@@ -136,7 +136,8 @@ public class OffsetEquation {
     String adds = String.join(" + ", sortedAdds);
     String minus = String.join(" - ", sortedSubs);
     if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
-      minus = "-" + minus;
+      // The space prevents "-" and a term such as "-y" from forming the token "--".
+      minus = (minus.startsWith("-") ? "- " : "-") + minus;
     } else if (!sortedSubs.isEmpty()) {
       minus = " - " + minus;
     }
@@ -457,8 +458,9 @@ public class OffsetEquation {
     // True if the most recent non-whitespace character ends an operand.  If so, a + or - that
     // follows it is a binary operator rather than a unary operator.
     boolean afterOperand = false;
-    for (int i = start; i < code.length(); i++) {
-      char c = code.charAt(i);
+    int c;
+    for (int i = start; i < code.length(); i += Character.charCount(c)) {
+      c = code.codePointAt(i);
       if (Character.isWhitespace(c)) {
         continue;
       }

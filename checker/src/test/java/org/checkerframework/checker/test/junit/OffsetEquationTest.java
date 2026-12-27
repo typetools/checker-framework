@@ -54,11 +54,30 @@ public class OffsetEquationTest {
     assertParsed("code('\\'') - x", "code('\\'') - x");
   }
 
+  /** Tests that a term can end with a supplementary character, which is two {@code char}s. */
+  @Test
+  public void supplementaryCharacters() {
+    assertParsed("\uD835\uDC31 + 1", "1 + \uD835\uDC31");
+    assertParsed("\uD835\uDC31 + 1", "\uD835\uDC31 + 2 - 1");
+  }
+
   /** Tests that a unary operator does not separate terms. */
   @Test
   public void unaryOperators() {
     assertParsed("x * -y", "x * -y");
     assertParsed("x * -1 - 2", "x * -1 - 2");
     assertParsed("x + 1", "x - -1");
+  }
+
+  /**
+   * Tests that the string representation of an equation separates a subtraction operator from a
+   * term that starts with a unary minus. The string {@code "--y"} would be a prefix decrement.
+   */
+  @Test
+  public void subtractedNegation() {
+    assertParsed("- -y", "x - -y - x");
+    assertParsed("- -y", "- -y");
+    assertParsed("x - -y", "x - -y");
+    assertParsed("- -y - 1", "- -y - 1");
   }
 }
