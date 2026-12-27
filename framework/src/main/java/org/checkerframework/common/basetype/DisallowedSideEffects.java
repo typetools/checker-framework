@@ -1072,18 +1072,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // as a callee may modify those of its receiver.  For example, `edit(this)`, where `edit` is
       // annotated `@SideEffectsOnly("#1")`, may modify `Outer.this`.
       denoted = arguments.get(formalParameter.getIndex() - 1);
-      if (denoted instanceof LocalVariable localVariable
-          && objectUnderConstructionAliases.containsKey(localVariable.getElement())) {
-        // The argument might be the object under construction, as in `Inner alias = this;
-        // edit(alias);`.  If the local variable might also hold another object, the enclosing
-        // instances of that object need no separate check:  they are reached through the expression
-        // that permits modification of that object.
-        denoted = new ThisReference(thisType);
-      }
       declaredType = formalParameter.getType();
       isReceiver = false;
     } else {
       return Collections.emptyList();
+    }
+    if (!isReceiver
+        && denoted instanceof LocalVariable localVariable
+        && objectUnderConstructionAliases.containsKey(localVariable.getElement())) {
+      // The argument might be the object under construction, as in `Inner alias = this;
+      // edit(alias);`.  If the local variable might also hold another object, the enclosing
+      // instances of that object need no separate check:  they are reached through the expression
+      // that permits modification of that object.
+      denoted = new ThisReference(thisType);
     }
     if (!(denoted instanceof ThisReference denotedThis)
         || isPossiblyEnclosingInstance(denotedThis.getType(), thisType)) {
