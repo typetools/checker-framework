@@ -44,6 +44,12 @@ public class Test {
     return null;
   }
 
+  // The CFG contains a call to Integer.valueOf() and a call to intValue().
+  public void boxAndUnbox(int i) {
+    Integer boxed = i;
+    int unboxed = boxed;
+  }
+
   void mightThrow() throws IOException {}
 
   void log() {}
@@ -414,10 +420,12 @@ public class Test {
     public void close() throws E {}
   }
 
-  // Unlike in selfSuppressionIntersectionBound, no override of close() can exist, because its
-  // class is final.  So close() can throw only an IntegerTaggedException, never the
-  // UntaggedException that the try block throws, and the addSuppressed() call for that primary
-  // exception cannot throw IllegalArgumentException.
+  // As in selfSuppressionIntersectionBound, close() might throw the UntaggedException that the try
+  // block throws, though the substituted throws clause permits only an IntegerTaggedException.  No
+  // override of close() can exist, because its class is final, but the body of such a close() might
+  // call a method whose override throws any IOException; javac accepts that override with an
+  // unchecked warning.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
   public void selfSuppressionFinalResource(FinalGenericResource<IntegerTaggedException> resource)
       throws IOException {
     try (FinalGenericResource<IntegerTaggedException> r = resource) {
@@ -540,6 +548,54 @@ public class Test {
       CloseThrowsSealed resource) throws IOException {
     try (CloseThrowsSealed r = resource) {
       this.<E>throwTagged();
+    }
+  }
+
+  // A sealed hierarchy in which several paths lead from SealedRoot to each final class.
+  sealed interface SealedRoot permits SealedLeft, SealedRight {}
+
+  sealed interface SealedLeft extends SealedRoot permits SealedBottom1, SealedBottom2 {}
+
+  sealed interface SealedRight extends SealedRoot permits SealedBottom1, SealedBottom2 {}
+
+  static final class SealedBottom1 extends IOException implements SealedLeft, SealedRight {}
+
+  static final class SealedBottom2 extends NonFinalCloseException
+      implements SealedLeft, SealedRight {}
+
+  static class NonFinalCloseException extends IOException {}
+
+  static class OtherNonFinalCloseException extends IOException {}
+
+  interface CloseThrowsNonFinal extends AutoCloseable {
+    @Override
+    void close() throws NonFinalCloseException;
+  }
+
+  interface CloseThrowsOtherNonFinal extends AutoCloseable {
+    @Override
+    void close() throws OtherNonFinalCloseException;
+  }
+
+  public <E extends IOException & SealedRoot> void throwSealedRoot() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because neither
+  // final class in the sealed hierarchy is an OtherNonFinalCloseException.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & SealedRoot> void selfSuppressionSealedDiamond(
+      CloseThrowsOtherNonFinal resource) throws IOException {
+    try (CloseThrowsOtherNonFinal r = resource) {
+      this.<E>throwSealedRoot();
+    }
+  }
+
+  // close() might throw the primary exception of type E that the try block throws, because a
+  // SealedBottom2 is a NonFinalCloseException.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & SealedRoot> void selfSuppressionSealedDiamondMatching(
+      CloseThrowsNonFinal resource) throws IOException {
+    try (CloseThrowsNonFinal r = resource) {
+      this.<E>throwSealedRoot();
     }
   }
 
