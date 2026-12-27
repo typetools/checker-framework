@@ -627,6 +627,11 @@ public abstract class AbstractType {
    * bound, and it is equivalent to each qualifier equal bound. A qualifier bound comes from a
    * constraint such as {@code null <: B}, which gives B no type lower bound.
    *
+   * <p>An upper bound X must also be compatible with each proper upper bound Y of the variable: if
+   * X and Y have supertypes that are parameterizations of the same class, then incorporation
+   * requires the type arguments of those supertypes to be equal; see {@link
+   * VariableBounds#areCompatibleUpperBounds}.
+   *
    * <p>The constraint {@code X <= B}, where B is a use of an inference variable, reduces to {@code
    * X = B}; so if X is not compatible with the bounds of B, then incorporation fails.
    *
@@ -710,22 +715,8 @@ public abstract class AbstractType {
       return true;
     }
 
-    if (t instanceof UseOfVariable use && s instanceof ProperType bound) {
-      return isConsistentBoundOfUse(
-          use,
-          bound,
-          kind == Constraint.Kind.SUBTYPE
-              ? VariableBounds.BoundKind.LOWER
-              : VariableBounds.BoundKind.EQUAL,
-          impliedBounds);
-    } else if (s instanceof UseOfVariable use && t instanceof ProperType bound) {
-      return isConsistentBoundOfUse(
-          use,
-          bound,
-          kind == Constraint.Kind.SUBTYPE
-              ? VariableBounds.BoundKind.UPPER
-              : VariableBounds.BoundKind.EQUAL,
-          impliedBounds);
+    if (s instanceof UseOfVariable || t instanceof UseOfVariable) {
+      return useIsConsistentWithVariableBounds(s, t, kind, false, impliedBounds);
     }
 
     if (t.getTypeKind() == TypeKind.DECLARED) {
@@ -744,9 +735,61 @@ public abstract class AbstractType {
     if (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
       AbstractType sComponent = s.getComponentType();
       AbstractType tComponent = t.getComponentType();
-      return sComponent == null
-          || tComponent == null
-          || isConsistentWithVariableBounds(sComponent, tComponent, kind, impliedBounds);
+      if (sComponent == null || tComponent == null) {
+        return true;
+      }
+      if (sComponent instanceof UseOfVariable || tComponent instanceof UseOfVariable) {
+        // If array subtyping is invariant, then the reduction requires the primary qualifiers of
+        // the component types to be equal, though it relates the component types by subtyping.
+        return useIsConsistentWithVariableBounds(
+            sComponent,
+            tComponent,
+            kind,
+            typeFactory.getTypeHierarchy().hasInvariantArrayComponents(),
+            impliedBounds);
+      }
+      return isConsistentWithVariableBounds(sComponent, tComponent, kind, impliedBounds);
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the constraint of kind {@code kind} between {@code s} and {@code t}, one of
+   * which is a use of an inference variable, is consistent with the current bounds of that variable
+   * and with {@code impliedBounds}; see {@link #isConsistentWithVariableBounds}. Returns true if
+   * the other one is not a proper type.
+   *
+   * @param s the left-hand side of the constraint, which is not a wildcard
+   * @param t the right-hand side of the constraint, which is not a wildcard
+   * @param kind the kind of the constraint: {@code SUBTYPE} or {@code TYPE_EQUALITY}
+   * @param qualifiersMustMatch true if the primary qualifiers of {@code s} and {@code t} must be
+   *     equal, even if {@code kind} is {@code SUBTYPE}
+   * @param impliedBounds the bounds that the parts of the view that have already been checked give
+   *     to inference variables; this method adds to it
+   * @return true if the constraint is consistent with the current bounds of the inference variable
+   *     and with {@code impliedBounds}
+   */
+  private boolean useIsConsistentWithVariableBounds(
+      AbstractType s,
+      AbstractType t,
+      Constraint.Kind kind,
+      boolean qualifiersMustMatch,
+      List<ImpliedBound> impliedBounds) {
+    boolean isSubtype = kind == Constraint.Kind.SUBTYPE;
+    if (t instanceof UseOfVariable use && s instanceof ProperType bound) {
+      return isConsistentBoundOfUse(
+          use,
+          bound,
+          isSubtype ? VariableBounds.BoundKind.LOWER : VariableBounds.BoundKind.EQUAL,
+          qualifiersMustMatch,
+          impliedBounds);
+    } else if (s instanceof UseOfVariable use && t instanceof ProperType bound) {
+      return isConsistentBoundOfUse(
+          use,
+          bound,
+          isSubtype ? VariableBounds.BoundKind.UPPER : VariableBounds.BoundKind.EQUAL,
+          qualifiersMustMatch,
+          impliedBounds);
     }
     return true;
   }
@@ -760,6 +803,8 @@ public abstract class AbstractType {
    * @param use a use of an inference variable
    * @param bound a part of a view that is not a wildcard
    * @param kind the kind of bound that {@code bound} is for the variable
+   * @param qualifiersMustMatch true if the primary qualifiers of the variable must equal those of
+   *     {@code bound}, whatever {@code kind} is
    * @param impliedBounds the bounds that the parts of the view that have already been checked give
    *     to inference variables; this method adds to it
    * @return true if {@code bound} is compatible with the current bounds of the variable and with
@@ -769,14 +814,18 @@ public abstract class AbstractType {
       UseOfVariable use,
       ProperType bound,
       VariableBounds.BoundKind kind,
+      boolean qualifiersMustMatch,
       List<ImpliedBound> impliedBounds) {
     // A use with a primary annotation gives the variable bounds whose annotations are ignored,
     // so the annotations of `bound` do not constrain it.
     if (!use.getAnnotatedType().getPrimaryAnnotations().isEmpty()) {
       return true;
     }
-    ImpliedBound impliedBound = new ImpliedBound(use.getVariable(), bound, kind);
-    if (!isConsistentWithBounds(bound, use.getVariable().getBounds(), kind)
+    ImpliedBound impliedBound =
+        new ImpliedBound(use.getVariable(), bound, kind, qualifiersMustMatch);
+    VariableBounds variableBounds = use.getVariable().getBounds();
+    if (!isConsistentWithBounds(bound, variableBounds, kind)
+        || (qualifiersMustMatch && !qualifiersMatchBounds(bound, variableBounds))
         || !isConsistentWithImpliedBounds(impliedBound, impliedBounds)) {
       return false;
     }
@@ -793,8 +842,36 @@ public abstract class AbstractType {
    * @param variable an inference variable
    * @param type the bound, which is not a wildcard
    * @param kind the kind of bound that {@code type} is for {@code variable}
+   * @param qualifiersMustMatch true if the primary qualifiers of {@code variable} must equal those
+   *     of {@code type}, whatever {@code kind} is
    */
-  private record ImpliedBound(Variable variable, ProperType type, VariableBounds.BoundKind kind) {}
+  private record ImpliedBound(
+      Variable variable,
+      ProperType type,
+      VariableBounds.BoundKind kind,
+      boolean qualifiersMustMatch) {
+
+    /**
+     * Returns true if this requires the primary qualifiers of {@code type} to be subtypes of those
+     * of {@code variable}.
+     *
+     * @return true if the qualifiers of {@code type} are a lower bound of those of {@code variable}
+     */
+    boolean qualifiersAreLowerBound() {
+      return qualifiersMustMatch || kind != VariableBounds.BoundKind.UPPER;
+    }
+
+    /**
+     * Returns true if this requires the primary qualifiers of {@code type} to be supertypes of
+     * those of {@code variable}.
+     *
+     * @return true if the qualifiers of {@code type} are an upper bound of those of {@code
+     *     variable}
+     */
+    boolean qualifiersAreUpperBound() {
+      return qualifiersMustMatch || kind != VariableBounds.BoundKind.LOWER;
+    }
+  }
 
   /**
    * Returns true if {@code impliedBound} is compatible with each bound in {@code impliedBounds} for
@@ -820,7 +897,11 @@ public abstract class AbstractType {
       } else if (kind == VariableBounds.BoundKind.EQUAL) {
         consistent = isConsistentWithEqualBound(other.type(), other.kind(), type);
       } else if (kind == other.kind()) {
-        consistent = true;
+        // Any two lower bounds are compatible.  The primary qualifiers of two upper bounds can
+        // differ, but not the type arguments of a class that is a supertype of both.
+        consistent =
+            kind == VariableBounds.BoundKind.LOWER
+                || impliedBound.variable().getBounds().areCompatibleUpperBounds(type, other.type());
       } else {
         ProperType lower = kind == VariableBounds.BoundKind.LOWER ? type : other.type();
         ProperType upper = kind == VariableBounds.BoundKind.LOWER ? other.type() : type;
@@ -828,6 +909,62 @@ public abstract class AbstractType {
       }
       if (!consistent) {
         return false;
+      }
+      if ((impliedBound.qualifiersMustMatch() || other.qualifiersMustMatch())
+          && !type.ignoreAnnotations
+          && !other.type().ignoreAnnotations) {
+        Set<AbstractQualifier> quals = type.getQualifiers();
+        Set<AbstractQualifier> otherQuals = other.type().getQualifiers();
+        if ((impliedBound.qualifiersAreLowerBound()
+                && other.qualifiersAreUpperBound()
+                && !qualifiersAreSubtypes(quals, otherQuals))
+            || (impliedBound.qualifiersAreUpperBound()
+                && other.qualifiersAreLowerBound()
+                && !qualifiersAreSubtypes(otherQuals, quals))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if an inference variable whose current bounds are {@code bounds} can have the
+   * primary qualifiers of {@code type}: they are supertypes of the qualifiers of each lower bound,
+   * subtypes of those of each upper bound, and equal to those of each equal bound. Ignores each
+   * bound that is not a proper type or whose annotations are ignored, and returns true if the
+   * annotations of {@code type} are ignored.
+   *
+   * <p>If array subtyping is invariant, then the reduction of a subtype constraint between two
+   * array types requires this of a component type that is a use of an inference variable. This
+   * method compares only primary qualifiers, because the Java types of the component types can
+   * differ.
+   *
+   * @param type a proper type that is not a wildcard
+   * @param bounds the bounds of an inference variable
+   * @return true if the primary qualifiers of {@code type} are compatible with {@code bounds}
+   */
+  private boolean qualifiersMatchBounds(ProperType type, VariableBounds bounds) {
+    if (type.ignoreAnnotations) {
+      return true;
+    }
+    Set<AbstractQualifier> quals = type.getQualifiers();
+    for (VariableBounds.BoundKind kind : VariableBounds.BoundKind.values()) {
+      List<Set<AbstractQualifier>> boundQuals = new ArrayList<>();
+      boundQuals.add(bounds.getQualifierBoundsOfKind(kind));
+      for (AbstractType bound : bounds.getBoundsOfKind(kind)) {
+        if (bound instanceof ProperType
+            && bound.getTypeKind() != TypeKind.WILDCARD
+            && !bound.ignoreAnnotations) {
+          boundQuals.add(bound.getQualifiers());
+        }
+      }
+      for (Set<AbstractQualifier> otherQuals : boundQuals) {
+        if ((kind != VariableBounds.BoundKind.UPPER && !qualifiersAreSubtypes(otherQuals, quals))
+            || (kind != VariableBounds.BoundKind.LOWER
+                && !qualifiersAreSubtypes(quals, otherQuals))) {
+          return false;
+        }
       }
     }
     return true;
@@ -883,6 +1020,13 @@ public abstract class AbstractType {
     if (isLower) {
       for (ProperType upper : bounds.findProperUpperBounds()) {
         if (type.isSubType(upper) != ConstraintSet.TRUE) {
+          return false;
+        }
+      }
+    }
+    if (kind == VariableBounds.BoundKind.UPPER) {
+      for (ProperType upper : bounds.findProperUpperBounds()) {
+        if (!bounds.areCompatibleUpperBounds(type, upper)) {
           return false;
         }
       }
