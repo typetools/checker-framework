@@ -1,7 +1,7 @@
 // This file unsoundly assumes that every Path has a name and a parent, and that every File has a
 // parent.  To use it, pass `-Astubs=paths-have-names-and-parents.astub` to the Nullness Checker.
-// The Nullness Checker then issues an `override.return` error for each method that overrides one of
-// the methods below and has a `@Nullable` return type.
+// An unfortunate side effect is that the Nullness Checker then issues an `override.return` error
+// for each method that overrides one of the methods below and has a `@Nullable` return type.
 // For documentation, see https://checkerframework.org/manual/#nullness-paths .
 
 import org.checkerframework.checker.nullness.qual.NonNull;
