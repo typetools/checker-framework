@@ -353,7 +353,10 @@ direct use of the parameter in the body stores it, overwrites it, returns it
 (including as the body of an expression lambda, as in \code{() -> f}), compares
 it with \<==> or \<!=>, concatenates it to a string, tests its type with a
 plain \<instanceof> such as \<f instanceof Serializable>, casts it, or calls
-a method other than the functional method on it.  In each of these uses, the
+a method other than the functional method on it.  (For this purpose, any
+method with the same name and number of parameters as the functional method,
+such as one that the functional method overrides, is treated as the
+functional method.)  In each of these uses, the
 parameter can be a result of a conditional expression or a switch
 expression, possibly cast, as in \<return enabled ? f : null;>,
 \<return (Object) (enabled ? f : null);>, \<(enabled ? f : null).hashCode()>,

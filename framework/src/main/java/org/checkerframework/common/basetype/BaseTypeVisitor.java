@@ -1819,7 +1819,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>This method must be called before {@code args} are scanned, because {@link
    * #checkLambdaPurity}, which runs when a lambda argument is visited, reports the errors in the
-   * lambda's body against the requirement that this method records.
+   * lambda's body against the requirement that this method records. {@link #visitMethodInvocation}
+   * and {@link #visitNewClass} call this method and then scan {@code args}. A subclass that calls
+   * this method from elsewhere must do the same; otherwise, only the error at the argument is
+   * reported, not the errors in the lambda's body.
    *
    * @param callee the invoked method or constructor
    * @param args the arguments to {@code callee}
@@ -2160,14 +2163,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to, or the qualifier of a method reference to, a
-   * method other than {@code parameterFunction} and its overrides, such as {@code hashCode}. Each
-   * such use can also be a result expression of a conditional expression or switch expression. The
-   * call runs {@code method}'s own body if {@code method} cannot be overridden, if every receiver
-   * of the call is an instance of a final class that neither declares nor inherits an override of
-   * {@code method} (a final class has no subclass that could override it), or if the call is
-   * through a {@code super} method reference such as {@code super::m}, which is not dispatched
-   * dynamically (JLS 15.13.3). Otherwise the result is true, because the body of an override that
-   * the checker does not see might rely on the assumption.
+   * method that cannot run the argument's implementation of {@code parameterFunction}, such as
+   * {@code hashCode}. Each such use can also be a result expression of a conditional expression or
+   * switch expression. (Storing the parameter in a variable does not rely on the assumption,
+   * because the Purity Checker does not assume that a call through that variable is pure: it issues
+   * an error at such a call.) The call runs {@code method}'s own body if {@code method} cannot be
+   * overridden, if every receiver of the call is an instance of a final class that neither declares
+   * nor inherits an override of {@code method} (a final class has no subclass that could override
+   * it), or if the call is through a {@code super} method reference such as {@code super::m}, which
+   * is not dispatched dynamically (JLS 15.13.3). Otherwise the result is true, because the body of
+   * an override that the checker does not see might rely on the assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2237,8 +2242,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return true;
     }
     FunctionalParameterUseScanner scanner =
-        new FunctionalParameterUseScanner(
-            parameter, parameterFunction, atypeFactory.getProcessingEnv());
+        new FunctionalParameterUseScanner(parameter, parameterFunction);
     scanner.scan(methodTree.getBody(), null);
     // A scan of an unattributed body treats more identifiers as uses than a scan of the attributed
     // body does, so only its negative result also holds once javac attributes the body.
@@ -2791,8 +2795,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement calleeElement;
       if (tree instanceof MethodInvocationTree mitree) {
         calleeElement = TreeUtils.elementFromUse(mitree);
+      } else if (tree instanceof NewClassTree newClassTree) {
+        calleeElement = TreeUtils.elementFromUse(newClassTree);
       } else {
-        calleeElement = TreeUtils.elementFromUse((NewClassTree) tree);
+        // `tree` is a resource of a try-with-resources statement, which implicitly calls `close()`.
+        calleeElement =
+            ElementUtils.resolveNoArgumentCall(
+                TreeUtils.typeOf(tree), "close", atypeFactory.getProcessingEnv());
+        if (calleeElement == null) {
+          throw new BugInCF("No close() method for resource " + tree);
+        }
       }
       args =
           new Object[] {
@@ -4611,7 +4623,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (erasure.getKind() != TypeKind.DECLARED) {
       return false;
     }
-    return isClosedSealedInterface((TypeElement) ((DeclaredType) erasure).asElement());
+    return isClosedSealedInterface(
+        (TypeElement) ((DeclaredType) erasure).asElement(), new HashSet<>());
   }
 
   /**
@@ -4619,18 +4632,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * classes or, in turn, such sealed interfaces.
    *
    * @param type a class or interface
+   * @param visited the sealed interfaces that the current traversal has reached; side-effected by
+   *     this method. It prevents examining a type once per path to it, which could take exponential
+   *     time because a type can be a permitted subtype of multiple interfaces.
    * @return true if {@code type} is a sealed interface whose permitted subtypes are all final
-   *     classes or such sealed interfaces
+   *     classes or such sealed interfaces, or if {@code type} is in {@code visited}. In the latter
+   *     case, true is safe because the whole traversal fails as soon as any type in it does.
    */
-  private static boolean isClosedSealedInterface(TypeElement type) {
+  private static boolean isClosedSealedInterface(TypeElement type, Set<TypeElement> visited) {
     if (!type.getKind().isInterface() || !type.getModifiers().contains(Modifier.SEALED)) {
       return false;
+    }
+    if (!visited.add(type)) {
+      return true;
     }
     for (TypeMirror permitted : type.getPermittedSubclasses()) {
       TypeElement subtype = (TypeElement) ((DeclaredType) permitted).asElement();
       boolean isFinalClass =
           subtype.getKind().isClass() && subtype.getModifiers().contains(Modifier.FINAL);
-      if (!isFinalClass && !isClosedSealedInterface(subtype)) {
+      if (!isFinalClass && !isClosedSealedInterface(subtype, visited)) {
         return false;
       }
     }

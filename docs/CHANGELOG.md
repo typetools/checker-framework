@@ -29,6 +29,11 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+Purity checking and purity inference account for the implicit call to `close()`
+at the end of a try-with-resources statement.  In a method or lambda that must
+be side-effect-free, there is a `purity.call` error if a resource's `close()`
+method is not side-effect-free.
+
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
