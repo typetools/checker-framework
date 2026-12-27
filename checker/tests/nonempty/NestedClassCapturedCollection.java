@@ -33,6 +33,39 @@ class NestedClassCapturedCollection {
     }
   }
 
+  // An effectively final local variable whose initializer is non-empty.
+
+  void localVariableAnonymousClass(List<String> list) {
+    if (!list.isEmpty()) {
+      List<String> l = list;
+      l.iterator().next();
+      Runnable r =
+          new Runnable() {
+            @Override
+            public void run() {
+              // :: error: [method.invocation]
+              l.iterator().next();
+            }
+          };
+      list.clear();
+      r.run();
+    }
+  }
+
+  void localVariableLocalClass(List<String> list) {
+    if (!list.isEmpty()) {
+      List<String> l = list;
+      class Local {
+        void m() {
+          // :: error: [method.invocation]
+          l.iterator().next();
+        }
+      }
+      list.clear();
+      new Local().m();
+    }
+  }
+
   // A final field always refers to the same collection, but the collection can change.
   final List<String> finalField;
 

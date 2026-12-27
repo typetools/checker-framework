@@ -86,6 +86,56 @@ class NestedClassCapturedRefinement {
     }
   }
 
+  @Pure
+  static @Nullable Object getStaticField() {
+    return staticField;
+  }
+
+  // No other code can modify the receiver or arguments of the call, but other code can change the
+  // state that the method reads.
+  void staticMethodCall() {
+    if (getStaticField() != null) {
+      getStaticField().toString();
+      class Local {
+        void m() {
+          // :: error: [dereference.of.nullable]
+          getStaticField().toString();
+        }
+      }
+      Runnable r =
+          new Runnable() {
+            @Override
+            public void run() {
+              // :: error: [dereference.of.nullable]
+              getStaticField().toString();
+            }
+          };
+      staticField = null;
+      r.run();
+    }
+  }
+
+  static NestedClassCapturedRefinement instance = new NestedClassCapturedRefinement("a");
+
+  @Pure
+  static NestedClassCapturedRefinement getInstance() {
+    return instance;
+  }
+
+  // The field is final, but the method call in its receiver can return a different object.
+  void finalFieldOfStaticMethodCall() {
+    if (getInstance().finalField != null) {
+      getInstance().finalField.toString();
+      new Runnable() {
+        @Override
+        public void run() {
+          // :: error: [dereference.of.nullable]
+          getInstance().finalField.toString();
+        }
+      };
+    }
+  }
+
   void fieldOfLocal(NestedClassCapturedRefinement other) {
     if (other.f != null) {
       new Runnable() {

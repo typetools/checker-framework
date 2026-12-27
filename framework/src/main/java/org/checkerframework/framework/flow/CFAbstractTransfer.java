@@ -334,7 +334,12 @@ public abstract class CFAbstractTransfer<
       addInitialFieldValues(store, method.getClassTree(), methodDeclTree);
 
       // The method might run more than once, so an assignment in its body might precede a use.
-      addFinalLocalValues(store, methodElem, enclosingScopes(atypeFactory.getPath(methodDeclTree)));
+      // It might also run after other code mutates the object that a captured variable refers to.
+      addFinalLocalValues(
+          store,
+          methodElem,
+          enclosingScopes(atypeFactory.getPath(methodDeclTree)),
+          analysis.atypeFactory.sideEffectsUnrefineAliases);
 
       if (shouldPerformWholeProgramInference(methodDeclTree, methodElem)) {
         Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
@@ -436,7 +441,7 @@ public abstract class CFAbstractTransfer<
         }
       }
       if (enclosingElement != null) {
-        addFinalLocalValues(store, enclosingElement, lambdaScopes);
+        addFinalLocalValues(store, enclosingElement, lambdaScopes, false);
       }
 
       // We want the initialization stuff, but need to throw out any refinements.
@@ -603,12 +608,19 @@ public abstract class CFAbstractTransfer<
    * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
    *     {@link #enclosingScopes}); a fact that names a variable that one of them assigns is not
    *     added
+   * @param omitModifiable if true, do not add information about a variable whose abstract value
+   *     other code can change by mutating the object that the variable refers to
    */
-  private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
+  private void addFinalLocalValues(
+      S store, Element enclosingElement, List<Tree> useScopes, boolean omitModifiable) {
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
       VariableElement elem = e.getKey();
+      LocalVariable l = new LocalVariable(elem);
+      if (omitModifiable && l.isModifiableByOtherCode()) {
+        continue;
+      }
 
       // TODO: There is a design flaw where the values of final local values leaks
       // into other methods of the same class. For example, in
@@ -640,7 +652,6 @@ public abstract class CFAbstractTransfer<
             @Nullable V value =
                 withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
             if (value != null) {
-              LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
             }
             break;

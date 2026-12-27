@@ -297,10 +297,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * field that holds at the class declaration.
    *
    * <p>This method treats the arbitrary code like a call to a method that has side effects (see
-   * {@link #updateForMethodCall}), with one difference: rather than removing the value of a field,
-   * this method replaces the value by the least upper bound of the value and the field's declared
-   * type. The presence of the value can indicate that the field has been initialized, and an
-   * initialized field remains initialized no matter what other code runs.
+   * {@link #updateForMethodCall}), with two differences:
+   *
+   * <ul>
+   *   <li>Rather than removing the value of a field, this method replaces the value by the least
+   *       upper bound of the value and the field's declared type. The presence of the value can
+   *       indicate that the field has been initialized, and an initialized field remains initialized
+   *       no matter what other code runs.
+   *   <li>This method discards the refinement of every expression that contains a method call. Even
+   *       a call whose receiver and arguments no other code can modify, such as a call to a static
+   *       method with no arguments, can read state that the arbitrary code changes.
+   * </ul>
    *
    * <p>A subclass that overrides {@link #updateForMethodCall} to discard more information should
    * also override this method.
@@ -319,6 +326,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     } else {
       updateFieldValuesForMethodCall(atypeFactory, null, null);
     }
+    // A method call in the receiver might return a different object, even if the field is final.
+    fieldValues.keySet().removeIf(e -> e.containsOfClass(MethodCall.class));
     for (Map.Entry<FieldAccess, V> e : oldFieldValues.entrySet()) {
       FieldAccess fieldAccess = e.getKey();
       if (!fieldValues.containsKey(fieldAccess)) {
@@ -331,7 +340,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     }
 
     arrayValues.keySet().removeIf(e -> isSideEffected(e, null, null));
-    methodCallExpressions.keySet().removeIf(e -> isSideEffected(e, null, null));
+    methodCallExpressions.clear();
+    iteratedCollectionElements
+        .keySet()
+        .removeIf(ice -> ice.reference.containsOfClass(MethodCall.class));
   }
 
   /**
