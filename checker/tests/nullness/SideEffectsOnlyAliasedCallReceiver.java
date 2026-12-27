@@ -145,4 +145,49 @@ public class SideEffectsOnlyAliasedCallReceiver {
       a.get().toString();
     }
   }
+
+  static class Keyed {
+    String key = "";
+
+    int count;
+
+    String[] keys = {""};
+
+    @Nullable Object item;
+
+    @Pure
+    @Nullable Object get() {
+      return item;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchInt(int i) {}
+
+  @SideEffectsOnly("#1.key")
+  static void setKey(Keyed k) {
+    k.key = "new";
+  }
+
+  // The call receives an immutable value.  It cannot reassign the field or element that holds the
+  // value, so it does not modify `c`, which might be `a`.
+  void immutableFieldOfAliasedReceiver(Keyed a, Keyed c) {
+    if (a.get() != null) {
+      touch(c.key);
+      a.get().toString();
+      touchInt(c.count);
+      a.get().toString();
+      touch(c.keys[0]);
+      a.get().toString();
+    }
+  }
+
+  // The call might reassign the field, even though the field holds an immutable value.
+  void immutableFieldAsLocation(Keyed a, Keyed c) {
+    if (a.get() != null) {
+      setKey(c);
+      // :: error: [dereference.of.nullable]
+      a.get().toString();
+    }
+  }
 }
