@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -62,6 +63,20 @@ public class SideEffectsOnlyWholeObjectAlias {
       clearNullable(b);
       // :: error: (dereference.of.nullable)
       a.item.toString();
+    }
+  }
+
+  @Pure
+  Box getBox() {
+    return box;
+  }
+
+  // `getBox()` might return `b`.
+  void fieldOfMethodCallResult(Box b) {
+    if (getBox().item != null) {
+      clear(b);
+      // :: error: (dereference.of.nullable)
+      getBox().item.toString();
     }
   }
 
