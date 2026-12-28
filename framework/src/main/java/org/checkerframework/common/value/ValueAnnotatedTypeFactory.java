@@ -978,10 +978,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @return the range of the values that casting each value in {@code range} from {@code exprType}
    *     to {@code castType} produces
    */
-  private Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
-    TypeKind exprKind = TypesUtils.unboxedTypeOrSelf(exprType, types).getKind();
+  private static Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
     TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-    if (!exprKind.isPrimitive()) {
+    if (exprKind == null) {
       // The cast is a checked cast followed by unboxing, neither of which changes a value.
       return NumberUtils.castRange(castType, range);
     } else if (castKind == TypeKind.FLOAT && exprKind != TypeKind.FLOAT) {
