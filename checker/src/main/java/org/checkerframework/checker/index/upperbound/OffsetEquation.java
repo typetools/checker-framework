@@ -362,6 +362,11 @@ public class OffsetEquation {
     addTerm(operator, term);
   }
 
+  /**
+   * Adds the given value to the int part of this equation, side-effecting this equation.
+   *
+   * @param value the value to add to the int part of this equation
+   */
   private void addInt(int value) {
     intValue += value;
   }
