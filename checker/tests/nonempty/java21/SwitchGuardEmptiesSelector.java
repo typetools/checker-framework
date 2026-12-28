@@ -209,6 +209,24 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard's postcondition refines only `first`.  The selector expression is a method call, so
+  // only the switch temporary variable can carry that refinement to the later case.
+  void sideEffectsOnlyPostconditionMethodCallSelectorLastCase() {
+    switch (fresh()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // `ensureOnly(first)` refines the list, and then `clearOnly(first)` empties it.
+  void sideEffectsOnlyPostconditionThenClearMethodCallSelectorLastCase() {
+    switch (fresh()) {
+      case List<String> first when ensureOnly(first) || clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   void sideEffectsOnlyLastCaseObject(List<String> xs) {
     if (xs.isEmpty()) {
       return;
