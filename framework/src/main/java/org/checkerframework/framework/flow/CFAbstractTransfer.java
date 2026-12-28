@@ -2492,7 +2492,7 @@ public abstract class CFAbstractTransfer<
       List<JavaExpression> partsOutsideCast =
           numPartsOutsideCast == -1 ? parts : parts.subList(0, numPartsOutsideCast);
       boolean selectorHasStablePart =
-          partsOutsideCast.stream().anyMatch(this::isStableSelectorPart);
+          partsOutsideCast.stream().anyMatch(CFAbstractTransfer::isStableSelectorPart);
       // The binding variable of a type pattern of this case, such as `first` in `case List<String>
       // first when clearOnly(first)`, is another alias of the tested value.
       for (JavaExpression bindingVar : getCaseBindingVariables(caseTree)) {
