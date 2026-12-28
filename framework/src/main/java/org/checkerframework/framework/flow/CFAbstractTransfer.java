@@ -2336,9 +2336,10 @@ public abstract class CFAbstractTransfer<
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
    *     this method side-effects it
    * @return lists of aliases that this method unrefined, which are stable and include the binding
-   *     variables of type patterns and the switch temporary variables (except those for a selector
-   *     expression that the CFG might unbox): for each group of switches whose parts overlap, the
-   *     list of their aliases
+   *     variables of type patterns: for each group of switches whose parts overlap, the list of
+   *     their aliases. If no part of a switch's selector expression itself, other than one within a
+   *     cast, is stable, the list also includes the switch temporary variables of that switch,
+   *     unless the CFG might unbox the selector expression.
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       MethodInvocationNode n, S store) {
@@ -2380,9 +2381,9 @@ public abstract class CFAbstractTransfer<
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
    *     this method side-effects it
    * @return lists of aliases that this method unrefined, which are stable and include the binding
-   *     variables of type patterns and the switch temporary variables (except those for a selector
-   *     expression that the CFG might unbox): for each group of switches whose parts overlap, the
-   *     list of their aliases
+   *     variables of type patterns, and possibly the switch temporary variables: for each group of
+   *     switches whose parts overlap, the list of their aliases; see {@link
+   *     #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(ObjectCreationNode n, S store) {
     if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
@@ -2418,9 +2419,9 @@ public abstract class CFAbstractTransfer<
    * @param store the store after {@code tree}, or the store for an exceptional successor of {@code
    *     tree}; this method side-effects it
    * @return lists of aliases that this method unrefined, which are stable and include the binding
-   *     variables of type patterns and the switch temporary variables (except those for a selector
-   *     expression that the CFG might unbox): for each group of switches whose parts overlap, the
-   *     list of their aliases
+   *     variables of type patterns, and possibly the switch temporary variables: for each group of
+   *     switches whose parts overlap, the list of their aliases; see {@link
+   *     #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       ExpressionTree tree, Predicate<JavaExpression> mightChange, S store) {
@@ -2460,6 +2461,8 @@ public abstract class CFAbstractTransfer<
       // refinements of one are not shared with the others, and this method unrefines them only if
       // the call might change the tested value through one of the parts.
       List<JavaExpression> possibleAliases = new ArrayList<>();
+      // The number of parts that are not within a cast, or -1 if the selector contains no cast.
+      int numPartsOutsideCast = -1;
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
       while (true) {
         selector = TreeUtils.withoutParens(selector);
@@ -2468,6 +2471,9 @@ public abstract class CFAbstractTransfer<
           selector = assignment.getExpression();
         } else if (isReferenceCast(selector)) {
           // A reference cast does not change the value, so its operand is another alias of it.
+          if (numPartsOutsideCast == -1) {
+            numPartsOutsideCast = parts.size();
+          }
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
           // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
@@ -2481,6 +2487,12 @@ public abstract class CFAbstractTransfer<
           break;
         }
       }
+      // Ignore a part within a cast, such as `xs` in `switch ((List<String>) xs)`, because
+      // computeMatchedValue examines it only if the switch temporary variable has no value.
+      List<JavaExpression> partsOutsideCast =
+          numPartsOutsideCast == -1 ? parts : parts.subList(0, numPartsOutsideCast);
+      boolean selectorHasStablePart =
+          partsOutsideCast.stream().anyMatch(this::isStableSelectorPart);
       // The binding variable of a type pattern of this case, such as `first` in `case List<String>
       // first when clearOnly(first)`, is another alias of the tested value.
       for (JavaExpression bindingVar : getCaseBindingVariables(caseTree)) {
@@ -2488,7 +2500,8 @@ public abstract class CFAbstractTransfer<
           parts.add(bindingVar);
         }
       }
-      groups.add(new SelectorAliasGroup(caseTree, inBody, parts, possibleAliases));
+      groups.add(
+          new SelectorAliasGroup(caseTree, inBody, parts, possibleAliases, selectorHasStablePart));
     }
     if (groups.stream().allMatch(SelectorAliasGroup::inBody)) {
       // No case's labels or guard run after a case body.
@@ -2584,13 +2597,17 @@ public abstract class CFAbstractTransfer<
       for (JavaExpression switchTemp : getSwitchTemporaryVariables(group.caseTree())) {
         store.clearValue(switchTemp);
         // Unlike a method call in the selector expression, the temporary variable still denotes the
-        // tested value, so it gets the fresh refinements that the postconditions of `tree` give its
-        // aliases.  For example, in `switch (fresh())`, a postcondition about the binding variable
-        // `first` refines the temporary variable, which refines the next case's binding variable.
-        // But if the CFG might unbox the selector expression, then leave the temporary variable
+        // tested value, so it can get the fresh refinements that the postconditions of `tree` give
+        // its aliases.  If no part of the selector expression can carry a fresh refinement to a
+        // later case, as for `switch (fresh())` with a guard `ensureOnly(first)`, then the
+        // temporary variable must carry it.  Otherwise, a stable part carries it, and a value for
+        // the temporary variable would make computeMatchedValue compute a least upper bound, which
+        // can lose a more specific declared type of that part.
+        // Also, if the CFG might unbox the selector expression, then leave the temporary variable
         // cleared:  a value for it would let getTestedReferenceValue use the value that the
         // original reference had before the call, which might be stale.
-        if (TypeKindUtils.primitiveOrBoxedToTypeKind(switchTemp.getType()) == null) {
+        if (!group.selectorHasStablePart()
+            && TypeKindUtils.primitiveOrBoxedToTypeKind(switchTemp.getType()) == null) {
           stableParts.add(switchTemp);
         }
       }
@@ -2666,12 +2683,15 @@ public abstract class CFAbstractTransfer<
    *     selector expression and the binding variables of the type patterns of {@code caseTree}
    * @param possibleAliases the expressions that might denote the value that the switch tests, such
    *     as {@code xs} and {@code ys} in {@code switch (b ? xs : ys)}
+   * @param selectorHasStablePart true if some part of the selector expression itself, other than
+   *     one within a cast, is stable (see {@link CFAbstractTransfer#isStableSelectorPart})
    */
   private record SelectorAliasGroup(
       CaseTree caseTree,
       boolean inBody,
       List<JavaExpression> parts,
-      List<JavaExpression> possibleAliases) {
+      List<JavaExpression> possibleAliases,
+      boolean selectorHasStablePart) {
 
     /**
      * Returns the expressions that might denote the value that the switch tests.
@@ -2782,12 +2802,17 @@ public abstract class CFAbstractTransfer<
    * part's value, not the value itself, because the parts might have different types.
    *
    * <p>This method uses and refines only stable parts (see {@link #isStableSelectorPart}), such as
-   * local variables, because only they still alias one another after the call.
+   * local variables, because only they still alias one another after the call. The switch temporary
+   * variable is among them if no part of the selector expression, other than one within a cast, is
+   * stable, unless the CFG might unbox the selector expression. For example, in {@code switch
+   * (fresh())}, a guard {@code ensureOnly(first)} refines only the binding variable {@code first},
+   * so this method refines the switch temporary variable, whose value {@link #computeMatchedValue}
+   * uses at a later case.
    *
-   * @param clearedParts lists of aliases, which {@link #unrefineSwitchSelectorAliases} unrefined:
+   * @param clearedParts lists of aliases, which {@link #unrefineSwitchSelectorAliases} returned:
    *     for each group of switches whose parts overlap, the stable parts of their selector
-   *     expressions, their binding variables, and their switch temporary variables; the lists are
-   *     disjoint
+   *     expressions, their binding variables, and possibly their switch temporary variables; the
+   *     lists are disjoint
    * @param store the store after the call and its postconditions, which this method side-effects
    */
   private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
@@ -3672,7 +3697,9 @@ public abstract class CFAbstractTransfer<
       // binding variable, in unrefineSwitchSelectorAliases.  Afterward, the temporary variable has
       // a value only if a postcondition of the call refines an alias of it (see
       // shareFreshRefinementsAmongAliases).  For example, in `switch (fresh())`, a guard
-      // `clearOnly(other)` keeps the qualifiers of the value that `fresh()` returned.
+      // `clearOnly(other)` keeps the qualifiers of the value that `fresh()` returned, and a guard
+      // `ensureOnly(first)` gives the temporary variable the qualifiers that the postcondition
+      // gives `first`.
       if (!analysis.atypeFactory.sideEffectsUnrefineAliases
           || store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null) {
         return switchValue;

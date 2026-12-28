@@ -681,11 +681,20 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when ensureOnly(first) -> {}
       case List<String> last -> requireNonEmpty(last);
     }
+    switch (fresh()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
   }
 
   // `ensureOnly(first)` refines the list, and then `clearOnly(first)` empties it.
   void sideEffectsOnlyPostconditionThenClearMethodCallSelectorLastCase() {
     switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) || clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+    switch (fresh()) {
       case List<String> first when ensureOnly(first) || clearOnly(first) -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
