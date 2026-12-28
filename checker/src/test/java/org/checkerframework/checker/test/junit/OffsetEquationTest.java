@@ -85,6 +85,21 @@ public class OffsetEquationTest {
     assertParsed("-2147483648", "+ -2147483648");
   }
 
+  /** Tests that the range check of an integer literal accounts for the operator before it. */
+  @Test
+  public void literalRange() {
+    assertParsed("1", "- -1");
+    assertParsed("2147483647", "- -2147483647");
+    assertParsed("-2147483648", "- 2147483648");
+    String[] outOfRange = {
+      "2147483648", "- -2147483648", "x - -2147483648", "-2147483649", "99999999999999999999"
+    };
+    for (String expression : outOfRange) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      Assert.assertTrue(expression, eq.hasError());
+    }
+  }
+
   /** Tests that parsing the string representation of an equation yields an equal equation. */
   @Test
   public void roundTrip() {

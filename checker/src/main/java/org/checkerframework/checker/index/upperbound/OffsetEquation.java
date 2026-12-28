@@ -302,20 +302,25 @@ public class OffsetEquation {
    */
   private void addTerm(char operator, String term) {
     term = term.trim();
-    if (operator == '-' && term.equals("2147483648")) {
-      addInt(-2147483648);
-      return;
-    }
     if (isIntLiteral(term)) {
-      int literal;
+      long value;
       try {
-        literal = Integer.parseInt(term);
+        value = Long.parseLong(term);
       } catch (NumberFormatException e) {
-        // The literal is outside the range of int, so it cannot be represented.
+        // The literal is outside the range of long, so it is outside the range of int.
         error = term;
         return;
       }
-      addInt(operator == '-' ? -1 * literal : literal);
+      // Apply the operator before checking the range:  2147483648 is not an int but its negation
+      // is, and -2147483648 is an int but its negation is not.
+      if (operator == '-') {
+        value = -value;
+      }
+      if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+        error = term;
+        return;
+      }
+      addInt((int) value);
       return;
     }
     if (operator == '-') {
@@ -357,6 +362,11 @@ public class OffsetEquation {
     addTerm(operator, term);
   }
 
+  /**
+   * Adds the given value to the int part of this equation, side-effecting this equation.
+   *
+   * @param value the value to add to the int part of this equation
+   */
   private void addInt(int value) {
     intValue += value;
   }
@@ -397,8 +407,8 @@ public class OffsetEquation {
    *
    * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
    * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
-   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}. However, a sign at the
-   * start of a term is combined with the operator before the term: the equation for {@code "x +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}. However, a sign at
+   * the start of a term is combined with the operator before the term: the equation for {@code "x +
    * -y"} is that for {@code "x - y"}.
    *
    * @param expressionEquation a Java expression made up of sums and differences

@@ -7,27 +7,21 @@ import org.checkerframework.checker.index.qual.LTLengthOf;
 
 public class OffsetUnarySign {
   void minusSign(int[] a, int x, int y, @LTLengthOf(value = "#1", offset = "#2 + -#3") int i) {
-    @LTLengthOf(value = "a", offset = "x + -y")
-    int k = i;
-    @LTLengthOf(value = "a", offset = "x - y")
-    int k2 = i;
+    @LTLengthOf(value = "a", offset = "x + -y") int k = i;
+    @LTLengthOf(value = "a", offset = "x - y") int k2 = i;
     @LTLengthOf(value = "a", offset = "x + y")
     // :: error: [assignment]
     int k3 = i;
   }
 
   void plusSign(int[] a, int x, int y, @LTLengthOf(value = "#1", offset = "#2 + +#3") int i) {
-    @LTLengthOf(value = "a", offset = "x + +y")
-    int k = i;
-    @LTLengthOf(value = "a", offset = "x + y")
-    int k2 = i;
+    @LTLengthOf(value = "a", offset = "x + +y") int k = i;
+    @LTLengthOf(value = "a", offset = "x + y") int k2 = i;
   }
 
   void signInCode(int[] a, int y, int z, @LTLengthOf("#1") int i) {
-    @LTLengthOf(value = "a", offset = "y")
-    int k = i + -y;
-    @LTLengthOf(value = "a", offset = "y * z")
-    int k2 = i + -y * z;
+    @LTLengthOf(value = "a", offset = "y") int k = i + -y;
+    @LTLengthOf(value = "a", offset = "y * z") int k2 = i + -y * z;
     @LTLengthOf(value = "a", offset = "-y")
     // :: error: [assignment]
     int k3 = i + -y;
