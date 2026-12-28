@@ -40,6 +40,10 @@ constructor annotated `@SideEffectsOnly("this")`, the checker reports
 The check does not issue the error if the new object is an array of primitives,
 such as `new int[1]`, which refers to no other object.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
