@@ -527,6 +527,44 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
+   * Returns a range that contains every integer that can compare as equal to a value in {@code
+   * range}. If {@code comparisonType} is {@code float} or {@code double}, then the comparison
+   * rounds each integral operand to that type, so unequal integers can compare as equal. For
+   * example, {@code 16777217 == 16777216f} is true, so if {@code range} is [0, 16777216] and {@code
+   * comparisonType} is {@code float}, then the result is [0, 16777218].
+   *
+   * <p>The result extends {@code range} by at most the distance between adjacent values of {@code
+   * comparisonType}, so the result is {@code range} if the magnitude of each bound of {@code range}
+   * is small.
+   *
+   * <p>A strict comparison or {@code !=} does not need this method. Rounding is monotonic, so if
+   * the rounded value of {@code x} is less than the rounded value of {@code y}, then {@code x} is
+   * less than {@code y}.
+   *
+   * @param range the range of a comparison operand
+   * @param comparisonType the type to which the comparison converts its operands
+   * @return a range that contains every integer that can compare as equal to a value in {@code
+   *     range}
+   */
+  private static Range extendForRounding(Range range, TypeMirror comparisonType) {
+    if (range.isNothing()) {
+      return range;
+    }
+    // Each conversion to `long` saturates at Long.MIN_VALUE and Long.MAX_VALUE.
+    return switch (comparisonType.getKind()) {
+      case FLOAT ->
+          Range.create(
+              (long) Math.ceil(Math.nextDown((float) range.from)),
+              (long) Math.floor(Math.nextUp((float) range.to)));
+      case DOUBLE ->
+          Range.create(
+              (long) Math.ceil(Math.nextDown((double) range.from)),
+              (long) Math.floor(Math.nextUp((double) range.to)));
+      default -> range;
+    };
+  }
+
+  /**
    * Returns true if subNode is annotated with {@code @IntRange}.
    *
    * @param subNode subNode of {@code p}
@@ -1368,13 +1406,22 @@ public class ValueTransfer extends CFTransfer {
     // Convert @IntVal into a range.
     Range leftRange = getIntRangeFromAnnotation(leftNode, leftAnno);
     Range rightRange = getIntRangeFromAnnotation(rightNode, rightAnno);
-    // The range of a floating-point operand encloses its values, which is what == and != and the
-    // strict comparisons need.  A non-strict comparison of an integral operand against it uses a
+    // Binary numeric promotion converts both operands to the same type.
+    TypeMirror comparisonType = leftNode.getType();
+    // The range of a floating-point operand encloses its values, which is what != and the strict
+    // comparisons need.  == and the non-strict comparisons also account for rounding.
+    Range rightEqualForLeft = extendForRounding(rightRange, comparisonType);
+    Range leftEqualForRight = extendForRounding(leftRange, comparisonType);
+    // A non-strict comparison of an integral operand against a floating-point operand uses a
     // tighter bound: for an int i, i <= 5.5 implies i <= 5, and i >= 5.5 implies i >= 6.
-    Range rightUpperForLeft = integralBound(rightRange, rightAnno, leftNode, true);
-    Range rightLowerForLeft = integralBound(rightRange, rightAnno, leftNode, false);
-    Range leftUpperForRight = integralBound(leftRange, leftAnno, rightNode, true);
-    Range leftLowerForRight = integralBound(leftRange, leftAnno, rightNode, false);
+    Range rightUpperForLeft =
+        extendForRounding(integralBound(rightRange, rightAnno, leftNode, true), comparisonType);
+    Range rightLowerForLeft =
+        extendForRounding(integralBound(rightRange, rightAnno, leftNode, false), comparisonType);
+    Range leftUpperForRight =
+        extendForRounding(integralBound(leftRange, leftAnno, rightNode, true), comparisonType);
+    Range leftLowerForRight =
+        extendForRounding(integralBound(leftRange, leftAnno, rightNode, false), comparisonType);
 
     if (mightExceedLongRange(leftNode, leftRange) || mightExceedLongRange(rightNode, rightRange)) {
       // Refining the other operand would be unsound.  For example, `l < Double.POSITIVE_INFINITY`
@@ -1402,8 +1449,8 @@ public class ValueTransfer extends CFTransfer {
 
     switch (op) {
       case EQUAL -> {
-        thenLeftRange = leftRange.refineEqualTo(rightRange);
-        thenRightRange = thenLeftRange; // Equality only needs to be computed once.
+        thenLeftRange = leftRange.refineEqualTo(rightEqualForLeft);
+        thenRightRange = rightRange.refineEqualTo(leftEqualForRight);
         elseLeftRange = leftRange.refineNotEqualTo(rightRange);
         elseRightRange = rightRange.refineNotEqualTo(leftRange);
       }
@@ -1454,8 +1501,8 @@ public class ValueTransfer extends CFTransfer {
       case NOT_EQUAL -> {
         thenLeftRange = leftRange.refineNotEqualTo(rightRange);
         thenRightRange = rightRange.refineNotEqualTo(leftRange);
-        elseLeftRange = leftRange.refineEqualTo(rightRange);
-        elseRightRange = elseLeftRange; // Equality only needs to be computed once.
+        elseLeftRange = leftRange.refineEqualTo(rightEqualForLeft);
+        elseRightRange = rightRange.refineEqualTo(leftEqualForRight);
       }
       default -> throw new TypeSystemError("ValueTransfer: unsupported operation: " + op);
     }
