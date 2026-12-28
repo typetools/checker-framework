@@ -35,6 +35,10 @@ Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
 non-null.  To retain the refinements, annotate the constructor as
 `@SideEffectFree`.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
