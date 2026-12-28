@@ -190,11 +190,16 @@ tasks.register("installPrekGitHook", Exec) {
   onlyIf { gitDir.exists() }
   // Read `localHooksDir` rather than assuming `${gitDir}/hooks`, which is not the hooks
   // directory of a worktree or a submodule (in which `.git` is a file, not a directory).
-  onlyIf { ! new File(localHooksDir, "pre-commit").exists() }
+  // The hook types must match `default_install_hook_types` in `prek.toml`.
+  onlyIf { ! ["pre-commit", "pre-merge-commit"].every { new File(localHooksDir, it).exists() } }
   onlyIf { System.getenv("CI") == null && System.getenv("TF_BUILD") == null }
   description = "Installs the prek git hooks, if prek is installed"
   // Do nothing if prek is not installed, rather than failing the build.
-  commandLine("sh", "-c", "if command -v prek > /dev/null; then prek install; fi")
+  // `--scope repo` installs into the hooks directory that all worktrees share, which is
+  // `localHooksDir`.  Without it, `prek install` in a worktree tries to install hooks for
+  // that worktree only, which requires Git 2.54 or later.  The second command, without
+  // `--scope`, is for a version of prek that does not support `--scope`.
+  commandLine("sh", "-c", "if command -v prek > /dev/null; then prek install --scope repo || prek install; fi")
 }
 
 subprojects { subProject ->
@@ -1207,8 +1212,9 @@ subprojects {
         exceptionFormat = "full"
         events("failed")
 
-        // Don't show the uninteresting stack traces from the exceptions.
-        showStackTraces = false
+        // Show the stack trace of an exception, so that a reader of a CI log can tell where a
+        // test failed, such as whether a unit test's own setup threw the exception.
+        showStackTraces = true
       }
     }
 
