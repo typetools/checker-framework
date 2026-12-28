@@ -261,14 +261,14 @@ class TypeFromExpressionVisitor extends TypeFromTreeVisitor {
       // outer type, or tree is "MyInterface.super", where "MyInterface" is a direct
       // superinterface of the innermost enclosing type.
       TypeMirror superTypeMirror = TreeUtils.typeOf(tree);
-      Element qualifierElt = TreeUtils.elementFromUse(tree.getExpression());
+      TypeElement qualifierElt = (TypeElement) TreeUtils.elementFromUse(tree.getExpression());
       AnnotatedDeclaredType thisType;
       if (qualifierElt.getKind().isClass()) {
         // Don't use getEnclosingSubType, because a class nested within MyClass might also be a
         // subtype of MyClass's superclass, with different type arguments.
-        thisType = f.getEnclosingType((TypeElement) qualifierElt, tree);
+        thisType = f.getEnclosingType(qualifierElt, tree);
       } else {
-        thisType = f.getEnclosingSubType(TypesUtils.getTypeElement(superTypeMirror), tree);
+        thisType = f.getEnclosingSubType(qualifierElt, tree);
       }
       return AnnotatedTypes.asSuper(
           f, thisType, AnnotatedTypeMirror.createType(superTypeMirror, f, false));
