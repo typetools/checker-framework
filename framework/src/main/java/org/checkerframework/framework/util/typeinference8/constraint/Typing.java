@@ -698,6 +698,12 @@ public class Typing extends TypeConstraint {
       if (S.getTypeKind() == TypeKind.WILDCARD) {
         return ConstraintSet.FALSE;
       }
+      if (isCovarTypeArg && keepsVariables) {
+        // This constraint is part of a constraint between the origins of two types that are
+        // already known to be subtypes, so the Java types of S and T are equal and only the
+        // qualifiers matter.  The type hierarchy compares the qualifiers by subtyping.
+        return new Typing(this, S, T, Kind.SUBTYPE);
+      }
       // This code is incorrect because the Java types must be equal, but the qualifiers can
       // be covariant.
       // if (isCovarTypeArg) {
@@ -706,7 +712,7 @@ public class Typing extends TypeConstraint {
       // However, this causes new false positives.  For example,
       // checker/tests/tainting/CovariantError.java
       // TODO: (#7708) Need to mark this bound as equal for java types, but subtype for qualifiers.
-      // isCovarTypeArg is ignored when reducing this constraint.
+      // isCovarTypeArg is ignored when reducing the resulting constraint.
       return new Typing(this, S, T, Kind.TYPE_EQUALITY, isCovarTypeArg);
 
     } else if (T.isUnboundWildcard()) {

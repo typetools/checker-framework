@@ -2139,9 +2139,14 @@ final class IgnoredAnnotations {
    * or the annotation must be both above and below that of the source.
    *
    * <p>In a hierarchy in which every copy is from the same source, {@code target} gets its primary
-   * annotation as by {@link #copyPrimaryAnnotationInHierarchy}. Otherwise, the annotations that are
-   * copied are combined so that {@code target} satisfies every source, if possible, according to
-   * its {@link Direction}:
+   * annotation as by {@link #copyPrimaryAnnotationInHierarchy}. The same is true if one source is a
+   * use of the same type variable as {@code target}, has no primary annotation, and satisfies every
+   * other source (see {@link #unannotatedSourceSatisfyingAll}); for example, if the copies are from
+   * {@code T} and {@code T}, or from {@code T} and {@code ? extends @Nullable T}, then {@code
+   * target} becomes {@code T}, which is not the same type as {@code @Nullable T}, even if the upper
+   * bound of {@code T} is {@code @Nullable}. Otherwise, the annotations that are copied are
+   * combined so that {@code target} satisfies every source, if possible, according to its {@link
+   * Direction}:
    *
    * <ul>
    *   <li>the bound of a wildcard with a lower bound requires the annotation to be above that of
@@ -2182,6 +2187,11 @@ final class IgnoredAnnotations {
       copyPrimaryAnnotationInHierarchy(sources.keySet().iterator().next(), target, top);
       return true;
     }
+    AnnotatedTypeMirror unannotated = unannotatedSourceSatisfyingAll(target, sources, top, qh);
+    if (unannotated != null) {
+      copyPrimaryAnnotationInHierarchy(unannotated, target, top);
+      return true;
+    }
     AnnotationMirror lower = null;
     AnnotationMirror upper = null;
     for (Map.Entry<AnnotatedTypeMirror, Direction> entry : sources.entrySet()) {
@@ -2203,6 +2213,80 @@ final class IgnoredAnnotations {
       target.replaceAnnotation(upper);
     }
     return true;
+  }
+
+  /**
+   * Returns a source that is a use of the same type variable as {@code target}, that has no primary
+   * annotation in the hierarchy of {@code top}, and that relates to every other source in that
+   * source's direction; or null if there is none. All such sources are the same in the hierarchy of
+   * {@code top}, so the result does not depend on the order of {@code sources}.
+   *
+   * @param target an ignored position
+   * @param sources a map from each source of a copy into {@code target} to its direction
+   * @param top the top annotation of the hierarchy in which to compare annotations
+   * @param qh the qualifier hierarchy
+   * @return a source without a primary annotation that satisfies every source, or null
+   */
+  private static @Nullable AnnotatedTypeMirror unannotatedSourceSatisfyingAll(
+      AnnotatedTypeMirror target,
+      Map<AnnotatedTypeMirror, Direction> sources,
+      AnnotationMirror top,
+      QualifierHierarchy qh) {
+    if (!(target instanceof AnnotatedTypeVariable targetTV)) {
+      return null;
+    }
+    AnnotatedTypeVariable result = null;
+    for (AnnotatedTypeMirror source : sources.keySet()) {
+      if (isUnannotatedUse(source, targetTV, top)) {
+        result = (AnnotatedTypeVariable) source;
+        break;
+      }
+    }
+    if (result == null) {
+      return null;
+    }
+    AnnotationMirror upper = result.getUpperBound().getAnnotationInHierarchy(top);
+    AnnotationMirror lower = result.getLowerBound().getAnnotationInHierarchy(top);
+    if (upper == null || lower == null) {
+      return null;
+    }
+    for (Map.Entry<AnnotatedTypeMirror, Direction> entry : sources.entrySet()) {
+      AnnotatedTypeMirror source = entry.getKey();
+      if (isUnannotatedUse(source, targetTV, top)) {
+        // `source` is the same as `result`, which satisfies every direction.
+        continue;
+      }
+      AnnotationMirror anno = source.getAnnotationInHierarchy(top);
+      if (anno == null) {
+        continue;
+      }
+      Direction direction = entry.getValue();
+      if ((direction != Direction.BELOW && !qh.isSubtypeQualifiersOnly(anno, lower))
+          || (direction != Direction.ABOVE && !qh.isSubtypeQualifiersOnly(upper, anno))) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} is a use of the same type variable as {@code typeVariable} and has
+   * no primary annotation in the hierarchy of {@code top}.
+   *
+   * @param type a type
+   * @param typeVariable a type variable
+   * @param top the top annotation of a hierarchy
+   * @return true if {@code type} is a use of the same type variable as {@code typeVariable} and has
+   *     no primary annotation in the hierarchy of {@code top}
+   */
+  private static boolean isUnannotatedUse(
+      AnnotatedTypeMirror type, AnnotatedTypeVariable typeVariable, AnnotationMirror top) {
+    return type instanceof AnnotatedTypeVariable typeTV
+        && typeTV
+            .getUnderlyingType()
+            .asElement()
+            .equals(typeVariable.getUnderlyingType().asElement())
+        && type.getPrimaryAnnotationInHierarchy(top) == null;
   }
 
   /** A test of a pair of corresponding positions; see {@link #allCorrespondingPositionsMatch}. */
