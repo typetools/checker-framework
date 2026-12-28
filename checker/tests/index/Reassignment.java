@@ -838,7 +838,65 @@ public class Reassignment {
     }
   }
 
-  // The same, where the target is a field whose receiver reads the assigned field.
+  // The declared type of this method makes its result an index of any array of length 2 or more,
+  // even after an assignment of an array element, which discards facts about method calls.
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 1) int smallIndex(int x) {
+    return 0;
+  }
+
+  // The assignment writes back the value that the element already holds, so it does not change the
+  // value of `smallIndex(0)`, and the fact about `rows[smallIndex(0)]` is kept.
+  void selfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if (rows[smallIndex(0)].length == saved.length) {
+      rows[smallIndex(0)] = rows[smallIndex(0)];
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The cast might make the assignment assign a different element than the one it reads, so it is
+  // not a self-assignment.
+  void narrowedTargetIndexIsNotSelfAssignment(int @MinLen(2) [][] rows, int x, int[] saved) {
+    if (rows[smallIndex(x)].length == saved.length) {
+      rows[smallIndex((short) x)] = rows[smallIndex(x)];
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(x)];
+    }
+  }
+
+  // The index of the target calls `smallIndex(0)`, which might read the element that the assignment
+  // assigns, so afterward `rows[smallIndex(0)]` might denote a different element than the one that
+  // was compared.
+  void equalityOperandTargetIndexCallsMethod(
+      int @MinLen(2) [][] rows, int[] incoming, int[] saved) {
+    if ((rows[smallIndex(0)] = incoming) == saved) {
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // A self-assignment does not change the value of `smallIndex(0)`, so the equality gives
+  // `rows[smallIndex(0)]` the same length as `saved`.
+  void equalityOperandSelfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if ((rows[smallIndex(0)] = rows[smallIndex(0)]) == saved) {
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The same as `equalityOperandTargetIndexCallsMethod`, where the elements are primitive, so the
+  // equality does not give `cells[smallIndex(0)]` the refined type of `i`.
+  void equalityOperandPrimitiveTargetIndexCallsMethod(
+      int @MinLen(2) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[smallIndex(0)] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[smallIndex(0)];
+      }
+    }
+  }
+
+  // The same as `assignmentTargetIndexCallsMethod`, where the target is a field whose receiver
+  // reads the assigned field.
   void assignmentChangesItsOwnReceiver(Reassignment[] boxes, Reassignment h, int[] b) {
     if (h.f.length < boxes.length) {
       boxes[h.f.length].f = b;

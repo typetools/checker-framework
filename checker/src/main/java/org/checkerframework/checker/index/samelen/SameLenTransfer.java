@@ -94,10 +94,12 @@ public class SameLenTransfer extends CFTransfer {
 
     // targetRec is the receiver for the left-hand side of the assignment.
     JavaExpression targetRec = JavaExpression.fromNode(recNode);
-    if (assignmentMightChangeSelector(targetRec, node)) {
+    if (atypeFactory.getDependentTypesHelper().mightChangeSelector(targetRec, node)) {
       // Afterward, the target's text might denote a different variable than the one that was
-      // assigned, so store no fact about it.  Also remove the value of the right-hand side, which
-      // `super.visitAssignment` stored for it.
+      // assigned, so store no fact about it.  For example, in `rows[rows[0][0]] = b` and
+      // `rows[index()] = b`, the index might read the assigned element.  But `cube[0][0] = b` does
+      // not change which element its target denotes.  Also remove the value of the right-hand side,
+      // which `super.visitAssignment` stored for the target.
       result.getRegularStore().clearValue(targetRec);
       return result;
     }
@@ -153,28 +155,6 @@ public class SameLenTransfer extends CFTransfer {
     }
 
     return result;
-  }
-
-  /**
-   * Returns true if evaluating {@code assignment} might change which variable its target denotes.
-   * For example, {@code rows[rows[0][0]] = b} might assign {@code rows[0]}, and then afterward
-   * {@code rows[rows[0][0]]} might denote a different element than the one that was assigned.
-   * Likewise, {@code rows[index()] = b} might do so if {@code index()} reads the assigned element.
-   * But {@code cube[0][0] = b} does not change which element its target denotes.
-   *
-   * @param target the Java expression for the target of {@code assignment}
-   * @param assignment an assignment
-   * @return true if evaluating {@code assignment} might change which variable its target denotes
-   */
-  private boolean assignmentMightChangeSelector(JavaExpression target, AssignmentNode assignment) {
-    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (dependentTypesHelper.mightChangeSelector(target, assignment)) {
-      return true;
-    }
-    // `mightChangeSelector` ignores a method call that might read an assigned array element.
-    return target instanceof ArrayAccess
-        && DependentTypesHelper.selectors(target).stream()
-            .anyMatch(selector -> dependentTypesHelper.mightRead(selector, target));
   }
 
   /**
@@ -373,9 +353,10 @@ public class SameLenTransfer extends CFTransfer {
    * {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code
    * rows[0]} if {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}.
    * Likewise, in {@code (rows[rows[0].length] = incoming) == saved}, the assignment itself might
-   * change the index. But {@code (cube[0][0] = incoming) == saved} does not change which element
-   * the target denotes. See {@link DependentTypesHelper#mightChangeSelector}. Returns false if
-   * {@code target} cannot appear in a {@code @SameLen} annotation.
+   * change the index, as it might in {@code (rows[index()] = incoming) == saved} if {@code index()}
+   * reads the assigned element. But {@code (cube[0][0] = incoming) == saved} does not change which
+   * element the target denotes. See {@link DependentTypesHelper#mightChangeSelector}. Returns false
+   * if {@code target} cannot appear in a {@code @SameLen} annotation.
    *
    * @param target the Java expression for the target of an assignment
    * @param side the argument to the equality operator, or its sequence, that contains the

@@ -1579,6 +1579,34 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if {@code assignmentTree} does not change the value of its target, as in {@code m
+   * = m} or {@code values[0] = values[0]}. Unlike {@link #isSelfAssignment(Tree, Tree,
+   * JavaExpression, JavaExpression)}, this method checks that the two sides perform the same
+   * conversions.
+   *
+   * @param assignmentTree an assignment
+   * @return true if the assignment does not change the value of its target
+   */
+  private boolean isSelfAssignment(AssignmentTree assignmentTree) {
+    // A cast, as in `end = (int) end`, might change the value, and it is neither an identifier, a
+    // member select, nor an array access.  JavaExpression.fromTree represents a cast within a
+    // receiver or an index, as in `holders[(short) x].arr`, by an Unknown, which is syntactically
+    // equal to nothing else.
+    // The other overload of isSelfAssignment checks for conversions that JavaExpression.fromTree
+    // does not represent, such as boxing and string conversion, which might yield a different
+    // object on each evaluation.
+    ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
+    return (rhs instanceof IdentifierTree
+            || rhs instanceof MemberSelectTree
+            || rhs instanceof ArrayAccessTree)
+        && isSelfAssignment(
+            assignmentTree.getVariable(),
+            rhs,
+            JavaExpression.fromTree(assignmentTree.getVariable()),
+            JavaExpression.fromTree(rhs));
+  }
+
+  /**
    * Returns true if other code, such as another thread, might reassign a variable in an expression
    * that selects which variable {@code target} denotes: the receiver of a field access, or the
    * array or the index of an array access. A selector that contains a method call counts: the
@@ -2316,24 +2344,7 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
-        // A self-assignment such as `m = m` or `values[0] = values[0]` does not change the value of
-        // its target.  A cast, as in `end = (int) end`, might change the value, and it is neither
-        // an identifier, a member select, nor an array access.  JavaExpression.fromTree represents
-        // a cast within a receiver or an index, as in `holders[(short) x].arr`, by an Unknown,
-        // which is syntactically equal to nothing else.
-        // isSelfAssignment checks for conversions that it does not represent, such as boxing and
-        // string conversion, which might yield a different object on each evaluation.
-        ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
-        boolean selfAssignment =
-            (rhs instanceof IdentifierTree
-                    || rhs instanceof MemberSelectTree
-                    || rhs instanceof ArrayAccessTree)
-                && isSelfAssignment(
-                    assignmentTree.getVariable(),
-                    rhs,
-                    JavaExpression.fromTree(assignmentTree.getVariable()),
-                    JavaExpression.fromTree(rhs));
-        if (!selfAssignment) {
+        if (!isSelfAssignment(assignmentTree)) {
           checkTarget(assignmentTree.getVariable());
         }
         return super.visitAssignment(assignmentTree, p);
@@ -3036,7 +3047,8 @@ public class DependentTypesHelper {
    * (rows[rows[0].length] = incoming) == saved}, it changes the index if it assigns {@code
    * rows[0]}. But in {@code (cube[0][0] = incoming) == saved}, where {@code cube} is an {@code
    * int[][][]}, it does not change {@code cube[0]} (see {@link #mightRead(JavaExpression,
-   * JavaExpression)}).
+   * JavaExpression)}). In {@code (rows[index()] = incoming) == saved}, it might change the index,
+   * because {@code index()} might read the assigned element.
    *
    * @param target the Java expression for the target of an assignment
    * @param ownOperand the operand of the comparison that contains the assignment, or the part of it
@@ -3069,7 +3081,9 @@ public class DependentTypesHelper {
   private boolean mightChangeValue(JavaExpression selector, Node operand) {
     String selectorString = selector.toString();
     if (!mightNameVariableAssignedIn(selectorString, operand)) {
-      return false;
+      // `mightNameVariableAssignedIn` ignores a method call that might read an assigned array
+      // element.
+      return mightReadElementAssignedInChain(selector, operand);
     }
     Node rest = operand;
     while (rest instanceof AssignmentNode assignment) {
@@ -3086,6 +3100,31 @@ public class DependentTypesHelper {
       rest = assignment.getExpression();
     }
     return mightNameVariableAssignedIn(selectorString, rest);
+  }
+
+  /**
+   * Returns true if {@code operand} is a chain of assignments, such as {@code a[0] = b[0] = c}, one
+   * of which might change an array element that {@code selector} might read (see {@link
+   * #mightRead(JavaExpression, JavaExpression)}). A self-assignment, such as {@code rows[index()] =
+   * rows[index()]} where {@code index()} is pure, does not change an array element.
+   *
+   * @param selector an expression that selects which variable an assignment assigns
+   * @param operand an operand of a comparison, or an assignment
+   * @return true if a write of the chain might change an array element that {@code selector} reads
+   */
+  private boolean mightReadElementAssignedInChain(JavaExpression selector, Node operand) {
+    Node rest = operand;
+    while (rest instanceof AssignmentNode assignment) {
+      JavaExpression assigned = JavaExpression.fromNode(assignment.getTarget());
+      if (assigned instanceof ArrayAccess
+          && mightRead(selector, assigned)
+          && !(assignment.getTree() instanceof AssignmentTree assignmentTree
+              && isSelfAssignment(assignmentTree))) {
+        return true;
+      }
+      rest = assignment.getExpression();
+    }
+    return false;
   }
 
   /**
