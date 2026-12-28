@@ -45,6 +45,10 @@ assign `null`, as when it changes the value of a method call that is used as an
 array index.  An assignment of a non-null value does not cause the error if it
 cannot change what the annotation covers.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
