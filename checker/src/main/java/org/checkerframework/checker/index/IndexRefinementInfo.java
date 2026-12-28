@@ -10,7 +10,7 @@ import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
-import org.checkerframework.framework.type.AnnotatedTypeFactory;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -159,7 +159,7 @@ public class IndexRefinementInfo {
       leftFirst = leftIsEvaluatedFirst;
       rightFirst = !leftIsEvaluatedFirst;
     } else {
-      AnnotatedTypeFactory factory = analysis.getTypeFactory();
+      GenericAnnotatedTypeFactory<?, ?, ?, ?> factory = analysis.getTypeFactory();
       leftFirst = IndexUtil.isEvaluatedBefore(left, right, factory);
       rightFirst = !leftFirst && IndexUtil.isEvaluatedBefore(right, left, factory);
     }

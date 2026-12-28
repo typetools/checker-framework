@@ -23,7 +23,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
-import org.checkerframework.framework.type.AnnotatedTypeFactory;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -130,7 +130,8 @@ public final class IndexUtil {
    *     the same binary operation
    */
   @SuppressWarnings("interning:not.interned") // AST node comparison
-  public static boolean isEvaluatedBefore(Node first, Node second, AnnotatedTypeFactory factory) {
+  public static boolean isEvaluatedBefore(
+      Node first, Node second, GenericAnnotatedTypeFactory<?, ?, ?, ?> factory) {
     Tree firstTree = operandTree(first, factory);
     Tree secondTree = operandTree(second, factory);
     if (firstTree == null || secondTree == null) {
@@ -163,7 +164,8 @@ public final class IndexUtil {
    * @return the tree of the expression that {@code node} converts, or the tree of {@code node} if
    *     it is not a conversion; null if there is no such tree
    */
-  private static @Nullable Tree operandTree(Node node, AnnotatedTypeFactory factory) {
+  private static @Nullable Tree operandTree(
+      Node node, GenericAnnotatedTypeFactory<?, ?, ?, ?> factory) {
     // Binary numeric promotion unboxes an operand and then widens it.
     while (node instanceof WideningConversionNode widening) {
       node = widening.getOperand();
