@@ -46,6 +46,10 @@ accessor, then expressions that depend on the record are dropped from the
 annotation.  A hand-written record accessor is treated like any other method,
 even if it is deterministic.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
