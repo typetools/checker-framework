@@ -125,6 +125,11 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
         TreeUtils.getMethod(Covariant.class, "value", 0, checker.getProcessingEnvironment());
   }
 
+  @Override
+  public boolean hasInvariantArrayComponents() {
+    return invariantArrayComponents;
+  }
+
   /**
    * Creates the equality comparer.
    *
@@ -540,10 +545,50 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitArray_Array(
       AnnotatedArrayType subtype, AnnotatedArrayType supertype, Void p) {
-    return isPrimarySubtype(subtype, supertype)
-        && (invariantArrayComponents
-            ? areEqualInHierarchy(subtype.getComponentType(), supertype.getComponentType())
-            : isSubtype(subtype.getComponentType(), supertype.getComponentType(), currentTop));
+    if (!isPrimarySubtype(subtype, supertype)) {
+      return false;
+    }
+    AnnotatedTypeMirror subComponent = subtype.getComponentType();
+    AnnotatedTypeMirror superComponent = supertype.getComponentType();
+    if (!invariantArrayComponents) {
+      return isSubtype(subComponent, superComponent, currentTop);
+    }
+    TypeMirror subComponentTM = subComponent.getUnderlyingType();
+    TypeMirror superComponentTM = superComponent.getUnderlyingType();
+    if (checker.getTypeUtils().isSameType(subComponentTM, superComponentTM)) {
+      return areEqualInHierarchy(subComponent, superComponent);
+    }
+    // Java permits covariant arrays whose component types differ, as in String[] <: Object[] or
+    // U[] <: Object[].  StructuralEqualityComparer compares only types with the same Java type, so
+    // compare the components by subtyping in both directions instead:
+    //  * subComponent <: superComponent, because an element read from the array must be a
+    //    superComponent.
+    //  * superComponent <: subComponent, because an element of type superComponent written to the
+    //    array must be a subComponent.  This check ignores the Java types:
+    //     * It views a declared subComponent as an instance of superComponent's class, so that it
+    //       compares the primary qualifiers and the type arguments.
+    //     * It views an array subComponent as an array of superComponent's component type, so
+    //       that it compares the primary qualifiers and the nested components.
+    //     * It compares a type-variable subComponent's lower bound with superComponent.
+    if (!isSubtype(subComponent, superComponent, currentTop)) {
+      return false;
+    }
+    TypeKind subComponentKind = subComponent.getKind();
+    TypeKind superComponentKind = superComponent.getKind();
+    if (subComponentKind == TypeKind.ARRAY && superComponentKind == TypeKind.DECLARED) {
+      // For example, suppose that the subtype is Object[][] and the supertype is Object[], so
+      // subComponent is Object[] and superComponent is Object.  Code that views the array as an
+      // Object[] can write any Object into it, including an array whose components have any
+      // qualifiers.  The JVM's ArrayStoreException check does not examine qualifiers, so the
+      // write would violate the qualifiers of the nested components of subComponent.
+      return false;
+    }
+    AnnotatedTypeMirror subComponentAsSuper =
+        (superComponentKind == TypeKind.DECLARED && subComponentKind == TypeKind.DECLARED)
+                || (superComponentKind == TypeKind.ARRAY && subComponentKind == TypeKind.ARRAY)
+            ? AnnotatedTypes.castedAsSuper(subComponent.atypeFactory, subComponent, superComponent)
+            : subComponent;
+    return isSubtype(superComponent, subComponentAsSuper, currentTop);
   }
 
   @Override
@@ -886,17 +931,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitPrimitive_Declared(
       AnnotatedPrimitiveType subtype, AnnotatedDeclaredType supertype, Void p) {
-    AnnotatedTypeFactory atypeFactory = subtype.atypeFactory;
-    Types types = atypeFactory.types;
-    AnnotatedPrimitiveType narrowedType = subtype;
-    if (TypesUtils.isBoxedPrimitive(supertype.getUnderlyingType())) {
-      TypeMirror unboxedSuper = types.unboxedType(supertype.getUnderlyingType());
-      if (unboxedSuper.getKind() != subtype.getKind()
-          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedSuper, types)) {
-        narrowedType = atypeFactory.getNarrowedPrimitive(subtype, unboxedSuper);
-      }
-    }
-    AnnotatedTypeMirror boxedSubtype = atypeFactory.getBoxedType(narrowedType);
+    AnnotatedTypeMirror boxedSubtype =
+        subtype.atypeFactory.getBoxedType(subtype, supertype.getUnderlyingType());
     return isPrimarySubtype(boxedSubtype, supertype);
   }
 
@@ -924,10 +960,10 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     if (shouldIgnoreRawTypeArgs(supertype)) {
       return true;
     }
-    // this can occur when passing a primitive to a method on a raw type (see test
-    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because we don't box
-    // primitives when we should and don't capture convert.
-    return isPrimarySubtype(subtype, supertype.getSuperBound());
+    // This can occur when passing a primitive to a method on a raw type (see test
+    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because the Checker
+    // Framework does not capture convert.  Box the primitive, as assignment conversion does.
+    return isPrimarySubtype(subtype.atypeFactory.getBoxedType(subtype), supertype.getSuperBound());
   }
 
   // ------------------------------------------------------------------------
@@ -1006,9 +1042,14 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
 
     if (TypesUtils.isCapturedTypeVariable(subTM) && TypesUtils.isCapturedTypeVariable(superTM)) {
       // This case happens when the captured type variables should be the same type, but
-      // aren't because type argument inference isn't implemented correctly.
+      // aren't because type argument inference isn't implemented correctly.  Require each to
+      // contain the other, because containment in one direction does not imply subtyping.  For
+      // example, the capture `C2` of `? super C1` contains `@Nullable C1`, but `@Nullable C1` is
+      // not a subtype of `C2`.
       if (isContainedWithinBounds(
-          subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)) {
+              subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)
+          && isContainedWithinBounds(
+              supertype, subtype.getLowerBound(), subtype.getUpperBound(), false)) {
         return true;
       }
     }
