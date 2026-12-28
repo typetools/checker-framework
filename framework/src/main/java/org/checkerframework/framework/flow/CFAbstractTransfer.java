@@ -2338,8 +2338,8 @@ public abstract class CFAbstractTransfer<
    * @return lists of aliases that this method unrefined, which are stable and include the binding
    *     variables of type patterns: for each group of switches whose parts overlap, the list of
    *     their aliases. If no part of a switch's selector expression itself, other than one within a
-   *     cast, is stable, the list also includes the switch temporary variables of that switch,
-   *     unless the CFG might unbox the selector expression.
+   *     cast, is stable (see {@link #selectorHasStablePart}), the list also includes the switch
+   *     temporary variables of that switch, unless the CFG might unbox the selector expression.
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       MethodInvocationNode n, S store) {
@@ -2461,9 +2461,8 @@ public abstract class CFAbstractTransfer<
       // refinements of one are not shared with the others, and this method unrefines them only if
       // the call might change the tested value through one of the parts.
       List<JavaExpression> possibleAliases = new ArrayList<>();
-      // The number of parts that are not within a cast, or -1 if the selector contains no cast.
-      int numPartsOutsideCast = -1;
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
+      boolean selectorHasStablePart = selectorHasStablePart(selector);
       while (true) {
         selector = TreeUtils.withoutParens(selector);
         if (selector instanceof AssignmentTree assignment) {
@@ -2471,9 +2470,6 @@ public abstract class CFAbstractTransfer<
           selector = assignment.getExpression();
         } else if (isReferenceCast(selector)) {
           // A reference cast does not change the value, so its operand is another alias of it.
-          if (numPartsOutsideCast == -1) {
-            numPartsOutsideCast = parts.size();
-          }
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
           // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
@@ -2487,12 +2483,6 @@ public abstract class CFAbstractTransfer<
           break;
         }
       }
-      // Ignore a part within a cast, such as `xs` in `switch ((List<String>) xs)`, because
-      // computeMatchedValue examines it only if the switch temporary variable has no value.
-      List<JavaExpression> partsOutsideCast =
-          numPartsOutsideCast == -1 ? parts : parts.subList(0, numPartsOutsideCast);
-      boolean selectorHasStablePart =
-          partsOutsideCast.stream().anyMatch(CFAbstractTransfer::isStableSelectorPart);
       // The binding variable of a type pattern of this case, such as `first` in `case List<String>
       // first when clearOnly(first)`, is another alias of the tested value.
       for (JavaExpression bindingVar : getCaseBindingVariables(caseTree)) {
@@ -2597,12 +2587,14 @@ public abstract class CFAbstractTransfer<
       for (JavaExpression switchTemp : getSwitchTemporaryVariables(group.caseTree())) {
         store.clearValue(switchTemp);
         // Unlike a method call in the selector expression, the temporary variable still denotes the
-        // tested value, so it can get the fresh refinements that the postconditions of `tree` give
-        // its aliases.  If no part of the selector expression can carry a fresh refinement to a
-        // later case, as for `switch (fresh())` with a guard `ensureOnly(first)`, then the
-        // temporary variable must carry it.  Otherwise, a stable part carries it, and a value for
-        // the temporary variable would make computeMatchedValue compute a least upper bound, which
-        // can lose a more specific declared type of that part.
+        // tested value.  If no part of the selector expression can carry a fresh refinement to a
+        // later case, then the temporary variable must carry it, so it gets the fresh refinements
+        // that the postconditions of `tree` give its aliases.  For example, in `switch (fresh())`
+        // with a guard `ensureOnly(first)`, a postcondition about the binding variable `first`
+        // refines the temporary variable, which refines the next case's binding variable.
+        // Otherwise, a stable part carries the refinement, and a value for the temporary variable
+        // could make computeMatchedValue compute a least upper bound, which can lose a more
+        // specific declared type of that part.
         // Also, if the CFG might unbox the selector expression, then leave the temporary variable
         // cleared:  a value for it would let getTestedReferenceValue use the value that the
         // original reference had before the call, which might be stale.
@@ -2684,7 +2676,8 @@ public abstract class CFAbstractTransfer<
    * @param possibleAliases the expressions that might denote the value that the switch tests, such
    *     as {@code xs} and {@code ys} in {@code switch (b ? xs : ys)}
    * @param selectorHasStablePart true if some part of the selector expression itself, other than
-   *     one within a cast, is stable (see {@link CFAbstractTransfer#isStableSelectorPart})
+   *     one within a cast, is stable, so it can carry a refinement to a later case; see {@link
+   *     CFAbstractTransfer#selectorHasStablePart}
    */
   private record SelectorAliasGroup(
       CaseTree caseTree,
@@ -2718,6 +2711,27 @@ public abstract class CFAbstractTransfer<
               (!onlyStable || isStableSelectorPart(expr))
                   && other.allExpressions().anyMatch(expr::equals));
     }
+  }
+
+  /**
+   * Returns true if a part of the switch selector expression {@code selector} is stable (see {@link
+   * #isStableSelectorPart}), so {@link #computeMatchedValue} can use its value at a later case. The
+   * parts are those that {@link #splitAssignments} returns. This method does not treat the operand
+   * of a cast, such as {@code xs} in {@code switch ((List<String>) xs)}, as a part, because {@link
+   * #computeMatchedValue} uses its value only if the switch temporary variable has no value.
+   *
+   * @param selector a switch selector expression
+   * @return true if a part of {@code selector} is stable
+   */
+  private static boolean selectorHasStablePart(ExpressionTree selector) {
+    selector = TreeUtils.withoutParens(selector);
+    while (selector instanceof AssignmentTree assignment) {
+      if (isStableSelectorPart(JavaExpression.fromTree(assignment.getVariable()))) {
+        return true;
+      }
+      selector = TreeUtils.withoutParens(assignment.getExpression());
+    }
+    return isStableSelectorPart(JavaExpression.fromTree(selector));
   }
 
   /**
