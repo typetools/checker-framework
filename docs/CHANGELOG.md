@@ -34,6 +34,10 @@ at the end of a try-with-resources statement.  In a method or lambda that must
 be side-effect-free, there is a `purity.call` error if a resource's `close()`
 method is not side-effect-free.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
