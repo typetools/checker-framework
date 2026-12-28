@@ -1386,10 +1386,10 @@ public class DependentTypesHelper {
    * any receiver, because that receiver might be an alias of the object whose field is assigned. An
    * expression that contains a method call, such as "this.getArr()", might name any field, because
    * the method might read the field. An array element might be named by an expression that contains
-   * "[", because any two arrays might be aliases and any two indices might be equal. For an array
-   * element, this method is unsound: it returns false for an expression that contains a method call
-   * but no "[", even though the method might read the array element. An expression that could not
-   * be parsed (see {@link DependentTypesError}) names nothing; the checker reports it separately.
+   * an array access, because any two arrays might be aliases and any two indices might be equal.
+   * For an array element, this method is unsound: it ignores method calls, even though a method
+   * might read the array element. An expression that could not be parsed (see {@link
+   * DependentTypesError}) names nothing; the checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field or a method call.
@@ -1399,11 +1399,17 @@ public class DependentTypesHelper {
    * a field if {@code s} is a local variable. An expression that cannot be parsed at {@code path}
    * might name {@code variable}.
    *
+   * <p>Likewise, if {@code variable} is null and {@code path} is the path to the array access that
+   * is assigned, an expression names the array element only if it contains an access of an array
+   * that might be the same array, according to the types of the two arrays' elements. For example,
+   * if {@code grid} is an {@code int[][]}, then assigning {@code grid[i][j]} does not affect
+   * "grid[i]", because an {@code int} element cannot be an {@code int[]}.
+   *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
    *     such as {@code f}; or null for an array element, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code anno}, or null to examine
-   *     only their text
+   *     only their text; if {@code variable} is null, the path to the array access that is assigned
    * @return true if a Java expression in {@code anno} might name {@code variable}
    */
   public boolean mightName(
@@ -1432,7 +1438,7 @@ public class DependentTypesHelper {
    * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
    *     such as {@code f}; or null for an array element, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code annos}, or null to examine
-   *     only their text
+   *     only their text; if {@code variable} is null, the path to the array access that is assigned
    * @return true if a Java expression in one of {@code annos} might name {@code variable}
    */
   public boolean mightName(
@@ -2451,7 +2457,8 @@ public class DependentTypesHelper {
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
    *     such as {@code f}; or null for an array element, such as {@code a[0]}
-   * @param path the location at which to parse {@code expression}, or null to examine only its text
+   * @param path the location at which to parse {@code expression}, or null to examine only its
+   *     text; if {@code variable} is null, the path to the array access that is assigned
    * @return true if {@code expression} might name {@code variable}
    */
   public boolean mightName(
@@ -2464,7 +2471,8 @@ public class DependentTypesHelper {
       // call, as in @SameLen("s.toString()"), and a loop that fills an array assigns an array
       // element on each iteration, so treating a method call as naming every array element would
       // discard too many refined types.
-      return code.indexOf('[') != -1;
+      return code.indexOf('[') != -1
+          && (path == null || mightContainAccessOfElement(expression, path));
     }
     boolean textMightName = textMightName(code, variable);
     if (!variable.getKind().isField()) {
@@ -2757,6 +2765,95 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if {@code expression}, parsed at {@code elementPath}, might contain an access of
+   * the array element that {@code elementPath} denotes: that is, if it contains an access of an
+   * array that might be the same array (see {@link #mightBeElementsOfSameArray}), or if the types
+   * of its array accesses are not known. The types are not known if {@code expression} cannot be
+   * parsed at {@code elementPath}, or if a name in it might denote a different variable there than
+   * where the expression was written:
+   *
+   * <ul>
+   *   <li>{@code this} or {@code super}, in a class that has an enclosing instance (see {@link
+   *       #hasEnclosingInstance}), because a standardized expression prints {@code Outer.this} as
+   *       "this".
+   *   <li>A local variable, if another local variable has the same name (see {@link
+   *       #mightDenoteAnotherLocal}).
+   *   <li>The name of a local variable that is not in scope at {@code elementPath}, which parses as
+   *       a field access. The text of the parsed expression differs from {@code expression},
+   *       because the former writes the field's receiver.
+   * </ul>
+   *
+   * This method ignores method calls, even though a method might read the array element.
+   *
+   * @param expression a standardized Java expression, such as "arrs[0].length"
+   * @param elementPath the path to an array access that is the target of an assignment
+   * @return true if {@code expression} might contain an access of the array element that {@code
+   *     elementPath} denotes
+   */
+  private boolean mightContainAccessOfElement(String expression, TreePath elementPath) {
+    if (!(elementPath.getLeaf() instanceof ArrayAccessTree elementTree)) {
+      return true;
+    }
+    JavaExpression javaExpr;
+    try {
+      javaExpr = StringToJavaExpression.atPath(expression, elementPath, factory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+    if (!javaExpr.toString().equals(expression)) {
+      return true;
+    }
+    TypeMirror elementType = TreeUtils.typeOf(elementTree);
+    boolean mightHideEnclosingFields = hasEnclosingInstance(elementPath);
+    /* Sets {@code found} if the scanned expression might contain an access of the element. */
+    class ElementAccessFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression might contain an access of the element. */
+      boolean found = false;
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (mightBeElementsOfSameArray(arrayAccessExpr.getType(), elementType)) {
+          found = true;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitLocalVariable(LocalVariable localVarExpr, Void p) {
+        if (mightDenoteAnotherLocal(localVarExpr, elementPath)) {
+          found = true;
+        }
+        return super.visitLocalVariable(localVarExpr, p);
+      }
+
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void p) {
+        if (mightHideEnclosingFields) {
+          found = true;
+        }
+        return super.visitThisReference(thisExpr, p);
+      }
+
+      @Override
+      protected Void visitSuperReference(SuperReference superExpr, Void p) {
+        if (mightHideEnclosingFields) {
+          found = true;
+        }
+        return super.visitSuperReference(superExpr, p);
+      }
+
+      @Override
+      protected Void visitUnknown(Unknown unknownExpr, Void p) {
+        found = true;
+        return super.visitUnknown(unknownExpr, p);
+      }
+    }
+    ElementAccessFinder finder = new ElementAccessFinder();
+    finder.scan(javaExpr, null);
+    return finder.found;
+  }
+
+  /**
    * Returns true if the innermost class that encloses {@code path} might have an enclosing
    * instance. Only within such a class can an expression contain {@code Outer.this}, which a
    * standardized expression prints as "this". A top-level class and a static member class have no
@@ -2901,14 +2998,13 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if evaluating {@code expression} might read the variable that {@code target}
-   * denotes, so that assigning {@code target} might change the value of {@code expression}. Unlike
-   * {@link #mightName(String, VariableElement, TreePath)}, this method uses the types of array
-   * accesses: an assignment of an array element does not affect an access of an array that cannot
-   * be the same array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code
-   * cube[0][0]} does not affect {@code cube[0]}, but if {@code rows} is an {@code int[][]}, then
-   * assigning {@code rows[i]} might affect {@code rows[0].length}. Also unlike {@code mightName},
-   * this method treats a method call, other than one of {@code String.length()}, as reading every
-   * field and every array element.
+   * denotes, so that assigning {@code target} might change the value of {@code expression}. An
+   * assignment of an array element does not affect an access of an array that cannot be the same
+   * array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code cube[0][0]}
+   * does not affect {@code cube[0]}, but if {@code rows} is an {@code int[][]}, then assigning
+   * {@code rows[i]} might affect {@code rows[0].length}. Unlike {@link #mightName(String,
+   * VariableElement, TreePath)}, this method treats a method call, other than one of {@code
+   * String.length()}, as reading every array element.
    *
    * <p>{@code expression} must denote what it denotes at the assignment. That is so if it was
    * created from a part of the assignment, rather than parsed at a different location.
@@ -3040,22 +3136,23 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if evaluating the given operands, such as those of a comparison, might change
-   * which variable {@code target} denotes, where {@code target} is the target of an assignment in
-   * {@code ownOperand}. For example, {@code k = 1} changes what {@code rows[k]} denotes in {@code
-   * (rows[k] = f(k = 1)) == saved}. The assignment itself might do so too: in {@code
-   * (rows[rows[0].length] = incoming) == saved}, it changes the index if it assigns {@code
-   * rows[0]}. But in {@code (cube[0][0] = incoming) == saved}, where {@code cube} is an {@code
-   * int[][][]}, it does not change {@code cube[0]} (see {@link #mightRead(JavaExpression,
-   * JavaExpression)}). In {@code (rows[index()] = incoming) == saved}, it might change the index,
-   * because {@code index()} might read the assigned element.
+   * Returns true if evaluating {@code ownOperand} and {@code otherOperands} might change which
+   * variable {@code target} denotes, where {@code target} is the target of an assignment in {@code
+   * ownOperand}. For example, {@code k = 1} changes what {@code rows[k]} denotes in {@code (rows[k]
+   * = f(k = 1)) == saved}. The assignment itself might do so too: in {@code (rows[rows[0].length] =
+   * incoming) == saved}, it changes the index if it assigns {@code rows[0]}. But in {@code
+   * (cube[0][0] = incoming) == saved}, where {@code cube} is an {@code int[][][]}, it does not
+   * change {@code cube[0]} (see {@link #mightRead(JavaExpression, JavaExpression)}). In {@code
+   * (rows[index()] = incoming) == saved}, it might change the index, because {@code index()} might
+   * read the assigned element.
    *
    * @param target the Java expression for the target of an assignment
    * @param ownOperand the operand of the comparison that contains the assignment, or the part of it
    *     that is an assignment node, whose expression might be another assignment node
    * @param otherOperands the other operand of the comparison; empty if the assignment is not
    *     considered as part of a comparison
-   * @return true if evaluating the operands might change which variable {@code target} denotes
+   * @return true if evaluating {@code ownOperand} and {@code otherOperands} might change which
+   *     variable {@code target} denotes
    */
   public boolean mightChangeSelector(
       JavaExpression target, Node ownOperand, Node... otherOperands) {

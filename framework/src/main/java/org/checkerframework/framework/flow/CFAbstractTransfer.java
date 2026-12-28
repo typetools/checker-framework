@@ -383,15 +383,6 @@ public abstract class CFAbstractTransfer<
             || !isExpressionOrStatementPure(lambdaBody, atypeFactory)) {
           store.methodCallExpressions.keySet().removeIf(MethodCall::isModifiableByOtherCode);
         }
-        // The lambda might run after an array element is assigned, so replace each value that
-        // might name an array element as if an array element were assigned, as for the values
-        // that addFinalLocalValues adds.  Otherwise a value that addFinalLocalValues replaces
-        // would be combined with the original value here.
-        if (analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
-          // A null variable denotes an array element.
-          store.removeValuesThatMightName(
-              null, null, value -> informativeValueNotNaming(value, null, null));
-        }
       } else {
         store = analysis.createEmptyStore(sequentialSemantics);
       }
@@ -605,10 +596,6 @@ public abstract class CFAbstractTransfer<
   /**
    * Adds information about effectively final variables (from outer scopes).
    *
-   * <p>The value of such a variable is its value where it was assigned, but the code being analyzed
-   * might run after an array element is assigned. So, each value that might name an array element
-   * is replaced as if an array element were assigned (see {@link #processCommonAssignment}).
-   *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
    * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
@@ -616,8 +603,6 @@ public abstract class CFAbstractTransfer<
    *     added
    */
   private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
-    boolean hasDependentAnnotations =
-        analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations();
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -650,15 +635,8 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            V capturedValue = e.getValue();
-            // A null variable denotes an array element.
             @Nullable V value =
-                hasDependentAnnotations && capturedValue.mightName(null, null)
-                    ? informativeValueNotNaming(capturedValue, null, null)
-                    : capturedValue;
-            if (value != null) {
-              value = withoutFactsNamingVariablesAssignedInScope(value, elem, useScopes, null);
-            }
+                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
             if (value != null) {
               LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
@@ -727,9 +705,9 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
    * as its value when it was initialized or when a lambda expression was created, without the facts
-   * that might name a local variable or field that the code in which {@code variable} is declared,
-   * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
-   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * that might name a local variable, field, or array element that the code in which {@code
+   * variable} is declared, or code that encloses it, assigns (see {@link #declaringScopes} and
+   * {@link #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
    * #valueNotNaming} and {@link #isInformative}).
    *
    * <p>The value is used within a lambda expression or a class that is declared in that code. When
@@ -751,7 +729,10 @@ public abstract class CFAbstractTransfer<
    * facts cannot be parsed there. For example, a fact "this.f" about {@code L.this.f}, where {@code
    * L} is a local class, would parse as an access of a different field {@code f} of the enclosing
    * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
-   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
+   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}). An exception is an
+   * assignment of an array element in a class that is nested within the class in which the facts
+   * are written: {@code mightName} parses a fact there, but does not rely on the meaning of {@code
+   * this}.
    *
    * <p>A value that a lambda expression captures might also contain facts that were established in
    * the class that encloses the lambda expression ({@code captureClass}), such as a fact "this.h.f"
@@ -801,11 +782,14 @@ public abstract class CFAbstractTransfer<
       boolean sameClass =
           factsHaveOneClass && declaringClass != null && enclosingClass(scope) == declaringClass;
       if (!sameClass) {
-        List<AssignedVariable> textOnly = new ArrayList<>(assigned.size());
+        boolean inFactsClass =
+            isWithin(scope, captureClass == null ? declaringClass : captureClass);
+        List<AssignedVariable> withoutPaths = new ArrayList<>(assigned.size());
         for (AssignedVariable a : assigned) {
-          textOnly.add(new AssignedVariable(a.variable(), null));
+          boolean keepPath = a.variable() == null && inFactsClass;
+          withoutPaths.add(keepPath ? a : new AssignedVariable(a.variable(), null));
         }
-        assigned = textOnly;
+        assigned = withoutPaths;
       }
       result = withoutFactsNaming(result, assigned);
       if (result == null) {
@@ -813,6 +797,24 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} is within {@code classTree}. Returns false if that is not known.
+   *
+   * @param tree a tree
+   * @param classTree a class, or null if it is not known
+   * @return true if {@code tree} is within {@code classTree}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of class trees
+  private boolean isWithin(Tree tree, @Nullable ClassTree classTree) {
+    ClassTree enclosing = enclosingClass(tree);
+    while (enclosing != null && enclosing != classTree) {
+      TreePath path = analysis.getTypeFactory().getPath(enclosing);
+      TreePath parent = path == null ? null : path.getParentPath();
+      enclosing = parent == null ? null : TreePathUtil.enclosingClass(parent);
+    }
+    return enclosing != null;
   }
 
   /**
@@ -907,15 +909,16 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables and fields that evaluating {@code scope}, or a lambda expression
-   * within it, assigns (see {@link
+   * Returns the local variables, fields, and array elements that evaluating {@code scope}, or a
+   * lambda expression within it, assigns. The result represents each assigned array element by an
+   * {@link AssignedVariable} whose {@code variable} is null (see {@link
    * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
    * lambda expression within {@code scope} might run at any time while the code of {@code scope}
    * runs, or afterward.
    *
    * @param scope the body of a method, lambda expression, or initializer
-   * @return the local variables and fields that evaluating {@code scope}, or a lambda expression
-   *     within it, assigns
+   * @return the local variables, fields, and array elements that evaluating {@code scope}, or a
+   *     lambda expression within it, assigns
    */
   private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
     TreePath scopePath = analysis.getTypeFactory().getPath(scope);
@@ -948,11 +951,14 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables and fields that evaluating one of {@code nodes} assigns (see {@link
+   * Returns the local variables, fields, and array elements that evaluating one of {@code nodes}
+   * assigns. The result represents each assigned array element by an {@link AssignedVariable} whose
+   * {@code variable} is null (see {@link
    * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Node...)}).
    *
    * @param nodes nodes, possibly assignment nodes
-   * @return the local variables and fields that evaluating one of {@code nodes} assigns
+   * @return the local variables, fields, and array elements that evaluating one of {@code nodes}
+   *     assigns
    */
   private List<AssignedVariable> variablesAssignedIn(Node... nodes) {
     List<AssignedVariable> result = new ArrayList<>();

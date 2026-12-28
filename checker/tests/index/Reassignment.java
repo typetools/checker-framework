@@ -4,6 +4,7 @@
 // established.  A refined type that names the reassigned variable is discarded.
 
 import java.io.File;
+import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -97,6 +98,88 @@ public class Reassignment {
       other[0] = c;
       // :: error: [array.access.unsafe.high.range]
       arrs[0][i] = 0;
+    }
+  }
+
+  // `objects` might be an alias of `arrs`, because arrays are covariant, so `objects[0] = c` might
+  // reassign `arrs[0]`.
+  void refinedArrayElementOfCovariantAlias(
+      int @MinLen(1) [][] arrs, Object @MinLen(1) [] objects, int i, int[] c) {
+    if (i >= 0 && i < arrs[0].length) {
+      objects[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      arrs[0][i] = 0;
+    }
+  }
+
+  // Assigning `cube[0]` reassigns a part of `cube[0][0]`.
+  void refinedNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int i, int @MinLen(1) [][] c) {
+    if (i >= 0 && i < cube[0][0].length) {
+      cube[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      cube[0][0][i] = 0;
+    }
+  }
+
+  // Where `alias[0]` is assigned, `rows` denotes a different local variable, whose elements are not
+  // arrays.  The refined type of `j` names the `rows` that is an alias of `alias`.
+  void capturedValueNamesElementOfShadowedLocal(int @MinLen(1) [][] alias, int i) {
+    Runnable r = () -> {};
+    if (i >= 0) {
+      int @MinLen(1) [][] rows = alias;
+      if (i < rows[0].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              rows[0][j] = 0;
+            };
+      }
+    }
+    if (i >= 0) {
+      boolean[] rows = {true};
+      alias[0] = new int[0];
+    }
+    r.run();
+  }
+
+  boolean[] flags = {true};
+
+  // Where `alias[0]` is assigned, `flags` denotes the field, whose elements are not arrays.  The
+  // refined type of `j` names the local variable `flags`, which is an alias of `alias`.
+  void capturedValueNamesElementOfLocalThatHidesField(int @MinLen(1) [][] alias, int i) {
+    Runnable r = () -> {};
+    if (i >= 0) {
+      int @MinLen(1) [][] flags = alias;
+      if (i < flags[0].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              flags[0][j] = 0;
+            };
+      }
+    }
+    alias[0] = new int[0];
+    r.run();
+  }
+
+  // Within `Local`, "this.arrsField" would denote a field whose elements are not arrays.  The
+  // refined type of `j` names the field `arrsField` of the enclosing class, which might be an alias
+  // of `alias`.
+  void capturedValueNamesElementOfHiddenField(int @MinLen(1) [][] alias, @NonNegative int i) {
+    if (i < arrsField[0].length) {
+      final int j = i;
+      class Local {
+        boolean[] arrsField = {true};
+
+        void use() {
+          alias[0] = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          Reassignment.this.arrsField[0][j] = 0;
+        }
+      }
     }
   }
 
@@ -696,6 +779,51 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a[i] = 1;
       a[i] = 2;
+    }
+  }
+
+  // Assigning an `int` element does not change `grid[i]`, whose type is `int[]`, so the refined
+  // type of `j` is kept.
+  void primitiveElementAssignmentKeepsRefinement(int[][] grid, @IndexFor("#1") int i, int s) {
+    for (int j = 0; j < grid[i].length; j++) {
+      grid[i][j] = 0;
+      grid[i][j] += s;
+      grid[i][j]++;
+      grid[i][j] *= 2;
+    }
+  }
+
+  // The same, where the assigned element is of an unrelated array.
+  void unrelatedElementAssignmentKeepsRefinement(
+      boolean @MinLen(1) [] seen, int @MinLen(1) [][] rows, @NonNegative int j) {
+    if (j < rows[0].length) {
+      seen[0] = true;
+      rows[0][j] = 0;
+    }
+  }
+
+  // The same, where the refined type names an element of a field.
+  void primitiveElementAssignmentKeepsRefinementOfField(@NonNegative int j) {
+    if (j < arrsField[0].length) {
+      arrsField[0][j] = 0;
+      arrsField[0][j] = 1;
+    }
+  }
+
+  // No code assigns an array element that is an array, so within the lambda and the local class,
+  // the captured variable keeps its refined type.
+  void captureWithoutArrayElementAssignment(int @MinLen(1) [][] rows, @NonNegative int i) {
+    if (i < rows[0].length) {
+      final int j = i;
+      Runnable r =
+          () -> {
+            rows[0][j] = 0;
+          };
+      class Local {
+        void use() {
+          rows[0][j] = 0;
+        }
+      }
     }
   }
 

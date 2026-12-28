@@ -1507,8 +1507,11 @@ discards a refined type that contains a method call, such as
 which reads no field other than those of its string.
 
 Assigning an array element, as in \<arrs[0] = c;>, discards a refined
-type that names any array element, such as \<@LTLengthOf("arrs[0]")>,
-because two arrays might be aliases and two indices might be equal.
+type that names any element of an array that might be the same array, such
+as \<@LTLengthOf("arrs[0]")> or \<@LTLengthOf("other[1]")>, because two
+arrays might be aliases and two indices might be equal.  Assigning an
+element of type \<int> does not discard those types, because each element
+of \<arrs> and \<other> is an array.
 
 A lambda expression might run after any statement of the code that creates
 it.  So, within a lambda expression (or a local or anonymous class), the
@@ -1518,14 +1521,14 @@ names, even if the reassignment follows the lambda expression.
 
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, and it does not account for a
-method call that reassigns a field that a type names.  Assigning an array
-element does not account for an array element that a method reads within
-its body:  it does not discard \<@LTLengthOf("this.getArray()")>, even
-though \<getArray()> might return \<arrs[0]>.  (It does discard
-\<@LTLengthOf("this.lookup(arrs[0])")>, whose argument names an array
-element.)  These omissions are unsound.  For example, the Index
-Checker issues no error for the following code, which throws an
-\<ArrayIndexOutOfBoundsException>:
+method call that reassigns a field or an array element that a type names.
+Assigning an array element does not account for an array element that a
+method reads within its body:  it does not discard
+\<@LTLengthOf("this.getArray()")>, even though \<getArray()> might return
+\<arrs[0]>.  (It does discard \<@LTLengthOf("this.lookup(arrs[0])")>, whose
+argument names an array element.)  These omissions are unsound.  For
+example, the Index Checker issues no error for the following code, which
+throws an \<ArrayIndexOutOfBoundsException>:
 
 \begin{Verbatim}
   int[] a = new int[10];

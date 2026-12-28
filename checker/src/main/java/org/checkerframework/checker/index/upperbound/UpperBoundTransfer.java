@@ -196,8 +196,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // `cube` is an `int[][][]`) do not read the assigned element.
         return result;
       }
-      // For an array-element target, `namesTarget` is true of every expression that contains an
-      // array access, so the more precise test above handles the assignment itself in that case.
+      // For an array-element target, the test above handles the assignment itself.
       Predicate<String> selectorNamesTarget =
           arrayExpr instanceof ArrayAccess ? expression -> false : namesTarget;
       if (selectorMightName(
@@ -233,9 +232,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
               : expression -> namesTarget.test(expression.toString());
       boolean dimNamesTarget = expressionNamesTarget.test(dimExpr);
       // An offset of a fact that is derived from the dimension is (a part of) an operand of the
-      // dimension.  For an array-element target, `namesTarget` is true of every offset that
-      // contains an array access and of no other offset, so use the more precise `mightRead`:
-      // keep an offset such as `sizes[0]` in `out[0] = new int[n + sizes[0]]`, but not `size()` in
+      // dimension.  For an array-element target, `namesTarget` ignores method calls, so use
+      // `mightRead`, which does not:  keep an offset such as `sizes[0]` in
+      // `out[0] = new int[n + sizes[0]]`, but not `size()` in
       // `out[0] = new int[n + size()]`.  If `mightRead` is false of the whole dimension, then it is
       // false of each part, so there is no need to parse the offsets.  The facts from `in` are
       // filtered by `stalePrevious`, which does not depend on the dimension.
