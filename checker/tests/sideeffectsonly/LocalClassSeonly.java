@@ -483,4 +483,74 @@ public class LocalClassSeonly {
     Local l = new Local();
     l.increment();
   }
+
+  // The declared type of a captured variable is mutable, but its value is immutable.
+  @SideEffectsOnly("#1")
+  void capturesImmutableValue(Cell permitted, int i) {
+    Object boxed = i;
+    class Local {
+      Object value = boxed;
+
+      @SideEffectFree
+      Local() {}
+    }
+    modify(new Local());
+    Local l = new Local();
+    modify(l);
+  }
+
+  @SideEffectsOnly("#1")
+  void capturesPossiblyMutableValue(Cell permitted, Cell other, int i, boolean flag) {
+    Object value = flag ? i : other;
+    class Local {
+      Object saved = value;
+
+      @SideEffectFree
+      Local() {}
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modify(new Local());
+  }
+
+  // The object under construction has no enclosing instance.
+  static class CapturedByConstructor {
+    int count;
+
+    @SideEffectsOnly("this")
+    CapturedByConstructor() {
+      class Local {
+        @SideEffectFree
+        Local() {}
+
+        @SideEffectsOnly("this")
+        void bump() {
+          CapturedByConstructor.this.count++;
+        }
+      }
+      Local l = new Local();
+      l.bump();
+    }
+  }
+
+  // The enclosing instance of the object under construction existed before the call.
+  class InnerCapturedByConstructor {
+    int count;
+
+    @SideEffectsOnly("this")
+    InnerCapturedByConstructor() {
+      class Local {
+        @SideEffectFree
+        Local() {}
+
+        @SideEffectsOnly("this")
+        void bump() {
+          InnerCapturedByConstructor.this.count++;
+          total++;
+        }
+      }
+      Local l = new Local();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      l.bump();
+    }
+  }
 }

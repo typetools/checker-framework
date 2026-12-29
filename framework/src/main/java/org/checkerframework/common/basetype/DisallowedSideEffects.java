@@ -170,6 +170,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private final Set<VariableElement> freshOrImmutableLocals;
 
   /**
+   * The local variables whose every possible value is one that a variable in {@link
+   * #freshOrImmutableLocals} might hold, or is an object that the {@link SideEffectsOnly}
+   * annotation permits to be modified, as {@code chosen} is after {@code Cell chosen = flag ? new
+   * Cell() : this.cell;} when the annotation lists {@code this}. A superset of {@link
+   * #freshOrImmutableLocals}. Storing such a variable's value into the contents of a fresh object
+   * does not make the object hold a pre-existing object whose modification is not permitted, unless
+   * the variable is in {@link #localsWithNonFreshContents}.
+   */
+  private final Set<VariableElement> freshOrPermittedLocals;
+
+  /**
    * The local variables that hold an object, typically an array, that might hold or reach an object
    * that existed before the call and that the {@link SideEffectsOnly} annotation does not permit to
    * be modified, because the method being checked stores such an object into it, lets it escape, or
@@ -291,6 +302,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ? Collections.emptyMap()
             : objectUnderConstructionAliases(localAssignments, thisType);
     this.constructionAliases = new HashSet<>(objectUnderConstructionAliases.keySet());
+    this.freshOrPermittedLocals =
+        freshOrPermittedLocals(
+            localAssignments,
+            freshOrImmutableLocals,
+            sideEffectsOnlyExpressionsFromAnnotation,
+            sideEffectsOnlyLocals,
+            checker.getTypeFactory(),
+            thisType,
+            thisCoversEnclosingInstances,
+            representatives,
+            constructionAliases);
     // A local variable that might hold a value that cannot be modified is as good as a fresh one
     // for
     // determining what the contents of an object might hold: such a value has no contents, and it
@@ -299,6 +321,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         localsWithNonFreshContents(
             localAssignments,
             freshOrImmutableLocals,
+            freshOrPermittedLocals,
             sideEffectsOnlyExpressionsFromAnnotation,
             sideEffectsOnlyLocals,
             checker.getTypeFactory(),
@@ -1531,7 +1554,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private boolean isFreshOrPermittedContent(ExpressionTree value) {
     return isFreshOrPermittedContent(
         value,
-        freshOrImmutableLocals,
+        freshOrPermittedLocals,
         localsWithNonFreshContents,
         sideEffectsOnlyExpressionsFromAnnotation,
         sideEffectsOnlyLocals,
@@ -1540,6 +1563,29 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         thisCoversEnclosingInstances,
         representatives,
         capturedValues,
+        constructionAliases);
+  }
+
+  /**
+   * Returns true if an object that captures the given local variables does not thereby hold a
+   * pre-existing object whose modification the {@link SideEffectsOnly} annotation does not permit.
+   *
+   * @param locals local variables that an object of a local or anonymous class captures
+   * @return true if the value of each of {@code locals} is fresh or permitted
+   * @see #areFreshOrPermitted(CapturedValues, Set, Set, List, List, AnnotatedTypeFactory,
+   *     TypeMirror, boolean, Map, Set)
+   */
+  private boolean areCapturedLocalsFreshOrPermitted(Set<VariableElement> locals) {
+    return areFreshOrPermitted(
+        new CapturedValues(locals, false),
+        freshOrPermittedLocals,
+        localsWithNonFreshContents,
+        sideEffectsOnlyExpressionsFromAnnotation,
+        sideEffectsOnlyLocals,
+        checker.getTypeFactory(),
+        thisType,
+        thisCoversEnclosingInstances,
+        representatives,
         constructionAliases);
   }
 
@@ -2708,15 +2754,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * For example, if {@code Inner.bump()} is annotated {@code @SideEffectsOnly("this")}, then {@code
    * new Inner().bump()} may modify {@code Outer.this}.
    *
-   * <p>If the value is a {@code new} expression for an object of a local or anonymous class whose
-   * {@linkplain #capturedValues captured values} are known, then the result also contains each
-   * captured local variable whose value might be modifiable. The object holds those values, so a
-   * callee that may modify the object may modify them too.
+   * <p>If the value is a {@code new} expression, then the result also contains {@linkplain
+   * #addUnpermittedContents each value that the new object might hold} and that is not fresh or
+   * permitted: an argument of the constructor, or a local variable that a local or anonymous class
+   * captures. A callee that may modify the object may modify those values too.
    *
-   * <p>If the value is a local variable, then the result omits the enclosing instances of an object
-   * of a local or anonymous class whose {@linkplain #capturedValues captured values} are known:
-   * {@link #localsWithNonFreshContents} already accounts for them when the local variable itself is
-   * checked.
+   * <p>If the value is a local variable, then the result omits the values that the object might
+   * hold, and also the enclosing instances of an object of a local or anonymous class whose
+   * {@linkplain #capturedValues captured values} are known: {@link #localsWithNonFreshContents}
+   * already accounts for them when the local variable itself is checked.
    *
    * @param valueTree the tree at the call site that the callee's expression denotes in its
    *     entirety, or null if there is none; see {@link #callSiteTree}
@@ -2724,9 +2770,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     valueTree} is non-null
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
-   * @return the enclosing instances of the object that {@code value} denotes, and the local
-   *     variables that it captures as described above, if the code being checked created it; or
-   *     null if one cannot be written at the call site
+   * @return the enclosing instances of the object that {@code value} denotes, and the values that
+   *     it might hold as described above, if the code being checked created it; or null if an
+   *     enclosing instance cannot be written at the call site
    */
   private @Nullable List<JavaExpression> enclosingInstancesOfFreshValue(
       @Nullable ExpressionTree valueTree,
@@ -2737,16 +2783,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && TreeUtils.withoutParensOrReferenceCasts(valueTree) instanceof NewClassTree creation) {
       List<JavaExpression> enclosing =
           enclosingInstancesOfCreatedObject(creation, false, node, invokedElem);
-      CapturedValues captured = capturedValues.get(creation);
-      if (enclosing == null || captured == null) {
-        return enclosing;
+      if (enclosing == null) {
+        // The error has been reported.
+        return null;
       }
       List<JavaExpression> result = new ArrayList<>(enclosing);
-      for (VariableElement local : captured.locals()) {
-        if (!TypesUtils.isImmutableTypeInJdk(local.asType())) {
-          result.add(new LocalVariable(local));
-        }
-      }
+      addUnpermittedContents(creation, result);
       return result;
     }
     if (!(value instanceof LocalVariable localVariable)
@@ -2771,6 +2813,58 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.addAll(enclosing);
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code result} each value that the object that the given {@code new} expression creates
+   * might hold, if the value might be a pre-existing object whose modification the {@link
+   * SideEffectsOnly} annotation does not permit. The constructor might store its arguments, or the
+   * local variables that a local or anonymous class captures, in the new object. The same holds for
+   * an enclosing instance that is itself given by a {@code new} expression, as in {@code (new
+   * Outer(n)).new Inner()}, which is reached through the new object.
+   *
+   * <p>{@link #isDisallowedSideEffectedExpression} returns true for each added expression. A value
+   * that has no such {@link JavaExpression} is represented by an {@link Unknown}.
+   *
+   * <p>This method disregards the enclosing instances that are not new, which {@link
+   * #enclosingInstancesOfCreatedObject} returns.
+   *
+   * @param creation a {@code new} expression
+   * @param result the list to which to add the values
+   */
+  private void addUnpermittedContents(NewClassTree creation, List<JavaExpression> result) {
+    if (LocalAssignmentScanner.mightRetainCapturedValues(creation)) {
+      CapturedValues captured = capturedValues.get(creation);
+      if (captured == null) {
+        // What the object captures is not known.
+        result.add(new Unknown(creation));
+      } else {
+        for (VariableElement local : captured.locals()) {
+          if (!areCapturedLocalsFreshOrPermitted(Collections.singleton(local))) {
+            JavaExpression content = new LocalVariable(local);
+            result.add(
+                isDisallowedSideEffectedExpression(content)
+                    ? content
+                    : new Unknown(local.asType(), local.toString()));
+          }
+        }
+      }
+    }
+    if (!LocalAssignmentScanner.copiesArguments(creation)) {
+      for (ExpressionTree argument : creation.getArguments()) {
+        if (!isFreshOrPermittedContent(argument)) {
+          JavaExpression content = expressionFromTree(argument, thisType);
+          result.add(
+              isDisallowedSideEffectedExpression(content) ? content : new Unknown(argument));
+        }
+      }
+    }
+    ExpressionTree enclosingTree = creation.getEnclosingExpression();
+    if (enclosingTree != null
+        && TreeUtils.withoutParensOrReferenceCasts(enclosingTree)
+            instanceof NewClassTree enclosingCreation) {
+      addUnpermittedContents(enclosingCreation, result);
+    }
   }
 
   /**
@@ -2904,18 +2998,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             instanceof NewClassTree enclosingCreation) {
       if (LocalAssignmentScanner.mightRetainCapturedValues(enclosingCreation)) {
         CapturedValues captured = capturedValues.get(enclosingCreation);
-        if (captured == null
-            || !areFreshOrPermitted(
-                new CapturedValues(captured.locals(), false),
-                freshOrImmutableLocals,
-                localsWithNonFreshContents,
-                sideEffectsOnlyExpressionsFromAnnotation,
-                sideEffectsOnlyLocals,
-                checker.getTypeFactory(),
-                thisType,
-                thisCoversEnclosingInstances,
-                representatives,
-                constructionAliases)) {
+        if (captured == null || !areCapturedLocalsFreshOrPermitted(captured.locals())) {
           return false;
         }
       }
@@ -4471,6 +4554,163 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns the local variables whose every possible value is {@code null}, an object that the
+   * given code created, a value of primitive type or of an immutable JDK type, or an object whose
+   * modification the {@link SideEffectsOnly} annotation permits. For example, given
+   * {@code @SideEffectsOnly("this")}, the result contains {@code chosen} for {@code Cell fresh =
+   * new Cell(); Cell chosen = flag ? fresh : this.cell;}, though {@code chosen} is neither fresh
+   * nor in {@link #sideEffectsOnlyLocals}.
+   *
+   * @param localAssignments the assignments to local variables in the code being checked
+   * @param freshOrImmutableLocals the local variables that always hold {@code null}, an object that
+   *     the code being checked created, or a value that cannot be modified
+   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
+   * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
+   *     {@code seOnlyExpressions} permits to be side-effected
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @param representatives a cache for {@link #canonicalize}
+   * @param constructionAliases the local variables that might hold the object under construction,
+   *     if the code being checked is a constructor; see {@link #objectUnderConstructionAliases}
+   * @return the local variables whose every possible value is fresh, immutable, or permitted
+   */
+  private static Set<VariableElement> freshOrPermittedLocals(
+      LocalAssignmentScanner localAssignments,
+      Set<VariableElement> freshOrImmutableLocals,
+      List<JavaExpression> seOnlyExpressions,
+      List<LocalVariable> sideEffectsOnlyLocals,
+      AnnotatedTypeFactory atypeFactory,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
+      Set<VariableElement> constructionAliases) {
+    Set<VariableElement> result = new HashSet<>(localAssignments.assignedValues.keySet());
+    result.removeAll(localAssignments.otherwiseAssigned);
+    // Compute a greatest fixed point.  Removing a local variable from the result can make another
+    // local variable that is assigned its value not fresh or permitted.  A local variable in
+    // `freshOrImmutableLocals` is never removed.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = result.iterator(); iter.hasNext(); ) {
+        VariableElement local = iter.next();
+        if (freshOrImmutableLocals.contains(local)) {
+          continue;
+        }
+        List<ExpressionTree> values = localAssignments.assignedValues.get(local);
+        assert values != null
+            : "@AssumeAssertion(nullness): result contains only keys of assignedValues";
+        for (ExpressionTree value : values) {
+          if (!isFreshOrPermittedValue(
+              value,
+              result,
+              seOnlyExpressions,
+              sideEffectsOnlyLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives,
+              constructionAliases)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if every value that the given expression might evaluate to is a {@code new}
+   * expression, {@code null}, a value of primitive type or of an immutable JDK type, one of the
+   * given local variables, or an object whose modification is permitted. Unlike {@link
+   * #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
+   * TypeMirror, boolean, Map, Map, Set)}, this method does not consider what a new object holds;
+   * {@link #localsWithNonFreshContents} accounts for that.
+   *
+   * @param tree an expression tree
+   * @param locals the local variables currently believed to hold only fresh, immutable, or
+   *     permitted values
+   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
+   * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
+   *     {@code seOnlyExpressions} permits to be side-effected
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @param representatives a cache for {@link #canonicalize}
+   * @param constructionAliases the local variables that might hold the object under construction,
+   *     if the code being checked is a constructor; see {@link #objectUnderConstructionAliases}
+   * @return true if every value of {@code tree} is fresh, immutable, or permitted
+   */
+  private static boolean isFreshOrPermittedValue(
+      ExpressionTree tree,
+      Set<VariableElement> locals,
+      List<JavaExpression> seOnlyExpressions,
+      List<LocalVariable> sideEffectsOnlyLocals,
+      AnnotatedTypeFactory atypeFactory,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
+      Set<VariableElement> constructionAliases) {
+    ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))
+        || stripped instanceof NewClassTree
+        || stripped instanceof NewArrayTree
+        || stripped.getKind() == Tree.Kind.NULL_LITERAL) {
+      return true;
+    }
+    // The subexpressions, every one of which must satisfy this predicate.
+    List<ExpressionTree> parts;
+    if (stripped instanceof ConditionalExpressionTree conditional) {
+      parts = List.of(conditional.getTrueExpression(), conditional.getFalseExpression());
+    } else if (stripped instanceof AssignmentTree assignment) {
+      parts = List.of(assignment.getExpression());
+    } else if (stripped instanceof SwitchExpressionTree switchExpression) {
+      parts = switchResults(switchExpression);
+    } else {
+      VariableElement local = possibleLocal(stripped);
+      if (local != null && locals.contains(local)) {
+        return true;
+      }
+      List<JavaExpression> alternatives = new ArrayList<>(1);
+      addPossibleValues(stripped, alternatives, thisType);
+      for (JavaExpression alternative : alternatives) {
+        if (!permitsModificationAsContent(
+            alternative,
+            seOnlyExpressions,
+            sideEffectsOnlyLocals,
+            atypeFactory,
+            thisType,
+            thisCoversEnclosingInstances,
+            representatives,
+            constructionAliases)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (ExpressionTree part : parts) {
+      if (!isFreshOrPermittedValue(
+          part,
+          locals,
+          seOnlyExpressions,
+          sideEffectsOnlyLocals,
+          atypeFactory,
+          thisType,
+          thisCoversEnclosingInstances,
+          representatives,
+          constructionAliases)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Returns the {@code new} expressions for objects whose values each of the given local variables
    * might hold, according to the assignments to it and, transitively, to the local variables whose
    * values it is assigned.
@@ -4701,6 +4941,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param localAssignments the assignments to local variables in the code being checked
    * @param freshLocals the local variables that always hold an object that the code being checked
    *     created
+   * @param freshOrPermittedLocals the local variables whose every possible value is fresh,
+   *     immutable, or permitted; see {@link #freshOrPermittedLocals}
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
    * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
    *     {@code seOnlyExpressions} permits to be side-effected
@@ -4717,6 +4959,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static Set<VariableElement> localsWithNonFreshContents(
       LocalAssignmentScanner localAssignments,
       Set<VariableElement> freshLocals,
+      Set<VariableElement> freshOrPermittedLocals,
       List<JavaExpression> seOnlyExpressions,
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
@@ -4735,6 +4978,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             : localsWithNonFreshContents(
                 localAssignments,
                 freshLocals,
+                // Nothing is permitted, so only a fresh local variable qualifies.
+                freshLocals,
                 Collections.emptyList(),
                 Collections.emptyList(),
                 atypeFactory,
@@ -4746,6 +4991,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     return localsWithNonFreshContents(
         localAssignments,
         freshLocals,
+        freshOrPermittedLocals,
         seOnlyExpressions,
         sideEffectsOnlyLocals,
         atypeFactory,
@@ -4759,12 +5005,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the local variables whose value might hold or reach a pre-existing object whose
    * modification is not permitted, as described for {@link
-   * #localsWithNonFreshContents(LocalAssignmentScanner, Set, List, List, AnnotatedTypeFactory,
+   * #localsWithNonFreshContents(LocalAssignmentScanner, Set, Set, List, List, AnnotatedTypeFactory,
    * TypeMirror, boolean, Map, Set)}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @param freshLocals the local variables that always hold an object that the code being checked
    *     created
+   * @param freshOrPermittedLocals the local variables whose every possible value is fresh,
+   *     immutable, or permitted; the same as {@code freshLocals} if {@code seOnlyExpressions} is
+   *     empty
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
    * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
    *     {@code seOnlyExpressions} permits to be side-effected
@@ -4786,6 +5035,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static Set<VariableElement> localsWithNonFreshContents(
       LocalAssignmentScanner localAssignments,
       Set<VariableElement> freshLocals,
+      Set<VariableElement> freshOrPermittedLocals,
       List<JavaExpression> seOnlyExpressions,
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
@@ -4822,7 +5072,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // `pair.first`.
       if (!areFreshOrPermitted(
           pair.second,
-          freshLocals,
+          freshOrPermittedLocals,
           Collections.emptySet(),
           seOnlyExpressions,
           sideEffectsOnlyLocals,
@@ -4907,7 +5157,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         publishedContentsUnknown =
             !isFreshOrPermittedContent(
                 value,
-                freshLocals,
+                freshOrPermittedLocals,
                 sets.unpermitted,
                 seOnlyExpressions,
                 sideEffectsOnlyLocals,
@@ -4930,7 +5180,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           if (!sets.unpermitted.contains(local)
               && !isFreshOrPermittedContent(
                   value,
-                  freshLocals,
+                  freshOrPermittedLocals,
                   sets.unpermitted,
                   seOnlyExpressions,
                   sideEffectsOnlyLocals,
@@ -4951,7 +5201,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           if (!sets.deepUnpermitted.contains(local)
               && !isFreshOrPermittedContent(
                   value,
-                  freshLocals,
+                  freshOrPermittedLocals,
                   sets.unpermitted,
                   seOnlyExpressions,
                   sideEffectsOnlyLocals,
@@ -5425,7 +5675,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param value an expression tree that is stored into the contents of an object
    * @param freshLocals the local variables that always hold an object that the code being checked
-   *     created
+   *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
+   *     #freshOrPermittedLocals}
    * @param nonFreshContentsLocals the local variables currently known to hold an object that might
    *     hold a pre-existing object whose modification is not permitted
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
@@ -5590,7 +5841,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param captured what the object captures, or null if that is unknown
    * @param freshLocals the local variables that always hold an object that the code being checked
-   *     created
+   *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
+   *     #freshOrPermittedLocals}
    * @param nonFreshContentsLocals the local variables currently known to hold an object that might
    *     hold a pre-existing object whose modification is not permitted
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
@@ -5619,16 +5871,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (captured == null) {
       return false;
     }
+    // In a constructor, `permitsModificationAsContent` also requires that each enclosing instance
+    // of the object under construction is permitted, because the captured instance might be one.
     if (captured.enclosingInstance()
-        && !(thisCoversEnclosingInstances
-            && permitsModification(
-                new ThisReference(thisType),
-                seOnlyExpressions,
-                sideEffectsOnlyLocals,
-                atypeFactory,
-                thisType,
-                thisCoversEnclosingInstances,
-                representatives))) {
+        && !permitsModificationAsContent(
+            new ThisReference(thisType),
+            seOnlyExpressions,
+            sideEffectsOnlyLocals,
+            atypeFactory,
+            thisType,
+            thisCoversEnclosingInstances,
+            representatives,
+            constructionAliases)) {
       return false;
     }
     for (VariableElement local : captured.locals()) {
@@ -5664,7 +5918,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param arrayTree an expression tree that evaluates to an array, from which an element is read
    * @param freshLocals the local variables that always hold an object that the code being checked
-   *     created
+   *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
+   *     #freshOrPermittedLocals}
    * @param nonFreshContentsLocals the local variables currently known to hold an object that might
    *     hold a pre-existing object whose modification is not permitted
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
