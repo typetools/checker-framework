@@ -924,18 +924,6 @@ public class EnclosingInstanceSeonly {
     (new Middle()).new InMiddle(0);
   }
 
-  // The enclosing instance of the new `LocalMiddle` existed before the call.
-  @SideEffectsOnly("#1")
-  void callWithNewLocalMiddle(int[] a) {
-    class LocalMiddle extends Middle {
-      @SideEffectFree
-      LocalMiddle() {}
-    }
-    Middle.InMiddle in = (new LocalMiddle()).new InMiddle();
-    // :: error: (purity.incorrect.sideeffectsonly)
-    in.edit();
-  }
-
   static class PlainBumper implements Bumper {
     @SideEffectFree
     PlainBumper() {}

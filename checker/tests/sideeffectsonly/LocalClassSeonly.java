@@ -1,8 +1,8 @@
 // An object of a local or anonymous class retains the variables and the enclosing instance that the
-// class captures.  It is permitted to modify a new object of such a class unless the class captures
-// something whose modification is not permitted.
+// class captures.  The analysis does not determine what the class captures, so it treats a new
+// object
+// of such a class as holding an object whose modification is not permitted.
 
-import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -45,95 +45,6 @@ public class LocalClassSeonly {
   @SideEffectsOnly("#1")
   static void modify(Object o) {}
 
-  // The class captures nothing.
-  @SideEffectsOnly("#1")
-  void capturesNothing(Cell permitted, Cell other) {
-    class Local {
-      int count;
-
-      @SideEffectFree
-      Local() {}
-
-      @SideEffectsOnly("this")
-      void increment() {
-        count++;
-        this.count++;
-        helper();
-      }
-
-      @SideEffectsOnly("this")
-      void helper() {
-        Local self = this;
-        self.count++;
-      }
-    }
-    Local l = new Local();
-    l.increment();
-    modify(l);
-    l.count++;
-    modify(new Local[] {new Local()});
-    // :: error: (purity.incorrect.sideeffectsonly)
-    modify(other);
-  }
-
-  @SideEffectsOnly("#1")
-  void localRecord(Cell permitted, Cell other) {
-    record Pair(Cell first, int second) {
-      // javac inserts a call to the constructor of `java.lang.Record`, which has no side-effect
-      // annotation.
-      @SideEffectsOnly("this")
-      // :: error: (purity.unknown.sideeffectsonly)
-      Pair {}
-    }
-    Pair p1 = new Pair(new Cell(), 1);
-    modify(p1);
-    Pair p2 = new Pair(permitted, 1);
-    modify(p2);
-    Pair p3 = new Pair(other, 1);
-    // :: error: (purity.incorrect.sideeffectsonly)
-    modify(p3);
-  }
-
-  @SideEffectsOnly("#1")
-  void anonymousCapturesNothing(Cell permitted) {
-    Counter c =
-        // :: error: (purity.unknown.sideeffectsonly)
-        new Counter() {
-          int decrements;
-
-          @Override
-          @SideEffectsOnly("this")
-          void increment() {
-            count++;
-            decrements--;
-          }
-        };
-    c.increment();
-    modify(c);
-  }
-
-  // The class captures only variables whose values are fresh, permitted, or immutable.
-  @SideEffectsOnly("#1")
-  void capturesPermittedVariables(Cell permitted, String s, int i) {
-    Cell fresh = new Cell();
-    Cell alias = permitted;
-    class Local {
-      @SideEffectFree
-      Local() {}
-
-      @SideEffectsOnly("this")
-      void use() {
-        Object o1 = fresh;
-        Object o2 = permitted;
-        Object o3 = alias;
-        Object o4 = s + i;
-      }
-    }
-    Local l = new Local();
-    modify(l);
-    modify(new Local[] {new Local()});
-  }
-
   @SideEffectsOnly("#1")
   void capturesUnpermittedParameter(Cell permitted, Cell other) {
     class Local {
@@ -170,26 +81,6 @@ public class LocalClassSeonly {
   }
 
   @SideEffectsOnly("#1")
-  void inlineObjectCapturesPermittedVariables(Cell permitted, String s) {
-    Cell fresh = new Cell();
-    class Local {
-      Cell c = permitted;
-
-      @SideEffectFree
-      Local() {}
-
-      @SideEffectsOnly("this")
-      void edit() {
-        c.val++;
-        Object o1 = fresh;
-        Object o2 = s;
-      }
-    }
-    new Local().edit();
-    modify(new Local());
-  }
-
-  @SideEffectsOnly("#1")
   void capturesUnpermittedContents(Cell permitted, Cell other) {
     Cell[] array = {other};
     class Local {
@@ -201,6 +92,23 @@ public class LocalClassSeonly {
     Local l = new Local();
     // :: error: (purity.incorrect.sideeffectsonly)
     modify(l);
+  }
+
+  // The new object holds the array that `array` holds, so the store changes that array.
+  @SideEffectsOnly("#1")
+  void storeThroughCapturingObject(Cell permitted, Cell other) {
+    Cell[] array = {new Cell()};
+    class Local {
+      Cell[] a = array;
+
+      @SideEffectFree
+      Local() {}
+    }
+    Local l = new Local();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    l.a[0] = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modify(array);
   }
 
   @SideEffectsOnly("#1")
@@ -353,48 +261,7 @@ public class LocalClassSeonly {
     l.increment();
   }
 
-  @SideEffectsOnly("this")
-  void usesPermittedEnclosingInstance() {
-    class Local {
-      @SideEffectFree
-      Local() {}
-
-      @SideEffectsOnly("this")
-      void increment() {
-        total++;
-      }
-    }
-    Local l = new Local();
-    l.increment();
-    // :: error: (purity.unknown.sideeffectsonly)
-    Inner i = new Inner() {};
-    i.increment();
-  }
-
   // An object of a member class of a local class captures what the local class captures.
-  @SideEffectsOnly("#1")
-  void memberOfCaptureFreeLocalClass(Cell permitted) {
-    class Wrapper {
-      @SideEffectFree
-      Wrapper() {}
-
-      class Child {
-        int count;
-
-        @SideEffectFree
-        Child() {}
-
-        @SideEffectsOnly("this")
-        void increment() {
-          count++;
-        }
-      }
-    }
-    Wrapper w = new Wrapper();
-    Wrapper.Child c = w.new Child();
-    c.increment();
-  }
-
   @SideEffectsOnly("#1")
   void memberOfLocalClassUsesUnpermittedEnclosingField(Cell permitted) {
     class Wrapper {
@@ -459,46 +326,6 @@ public class LocalClassSeonly {
     c.increment();
   }
 
-  interface Identified {
-    @Pure
-    default int id() {
-      return 0;
-    }
-  }
-
-  // `Identified.super` is the new object, not the enclosing instance.
-  @SideEffectsOnly("#1")
-  void interfaceSuperCall(Cell permitted) {
-    class Local implements Identified {
-      int count;
-
-      @SideEffectFree
-      Local() {}
-
-      @SideEffectsOnly("this")
-      void increment() {
-        count += Identified.super.id();
-      }
-    }
-    Local l = new Local();
-    l.increment();
-  }
-
-  // The declared type of a captured variable is mutable, but its value is immutable.
-  @SideEffectsOnly("#1")
-  void capturesImmutableValue(Cell permitted, int i) {
-    Object boxed = i;
-    class Local {
-      Object value = boxed;
-
-      @SideEffectFree
-      Local() {}
-    }
-    modify(new Local());
-    Local l = new Local();
-    modify(l);
-  }
-
   @SideEffectsOnly("#1")
   void capturesPossiblyMutableValue(Cell permitted, Cell other, int i, boolean flag) {
     Object value = flag ? i : other;
@@ -510,26 +337,6 @@ public class LocalClassSeonly {
     }
     // :: error: (purity.incorrect.sideeffectsonly)
     modify(new Local());
-  }
-
-  // The object under construction has no enclosing instance.
-  static class CapturedByConstructor {
-    int count;
-
-    @SideEffectsOnly("this")
-    CapturedByConstructor() {
-      class Local {
-        @SideEffectFree
-        Local() {}
-
-        @SideEffectsOnly("this")
-        void bump() {
-          CapturedByConstructor.this.count++;
-        }
-      }
-      Local l = new Local();
-      l.bump();
-    }
   }
 
   // The enclosing instance of the object under construction existed before the call.
