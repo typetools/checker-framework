@@ -59,6 +59,26 @@ public class Reassignment {
     }
   }
 
+  // After `cube[0] = x`, the `@SameLen("cube[0][0]")` type of `x` is about the old `cube[0][0]`.
+  void sameLenNamesElementOfReassignedElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][] x) {
+    if (x.length == cube[0][0].length) {
+      cube[0] = x;
+      // :: error: [assignment]
+      int @SameLen("x") [] r = cube[0][0];
+    }
+  }
+
+  // The same, where the right-hand side is a new array.
+  void sameLenNamesElementOfNewArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][] x) {
+    if (x.length == cube[0][0].length) {
+      cube[0] = new int[x.length][];
+      // :: error: [assignment]
+      int @SameLen("x") [] r = cube[0][0];
+    }
+  }
+
   // The index of the right-hand side reads `rows[0]`, which the assignment assigns, so afterward
   // `rows[rows[0][0]]` might denote a different element than the one that was read.
   void assignmentChangesIndexOfRightHandSide(
