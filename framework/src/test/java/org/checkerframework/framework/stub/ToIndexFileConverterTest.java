@@ -3227,10 +3227,9 @@ public class ToIndexFileConverterTest {
    * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
    * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. The converter cannot tell
    * whether {@code Q$A} declares a member type {@code X}, so it must not resolve {@code D.X} to
-   * {@code I.X}. The name is unresolvable, so the converter guesses its binary name from its
-   * spelling. As controls, which show that the converter can load the classes of this test, the
-   * converter resolves {@code D}, and it resolves {@code E.X}, where {@code E} implements only
-   * {@code I}, to {@code I.X}.
+   * {@code I.X}, and the name is unresolvable. As controls, which show that the converter can load
+   * the classes of this test, the converter resolves {@code D}, and it resolves {@code E.X}, where
+   * {@code E} implements only {@code I}, to {@code I.X}.
    */
   @Test
   public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
@@ -3263,7 +3262,7 @@ public class ToIndexFileConverterTest {
               "  void o(D x) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
-      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/D$X;)V");
+      assertMethod(jaif, "C", "m(LD/X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
       assertMethod(jaif, "C", "o(Lorg/checkerframework/framework/stub/incompatible/D;)V");
     } finally {
@@ -5466,8 +5465,9 @@ public class ToIndexFileConverterTest {
    * #testQualifiedNameOfProtectedMemberTypeInheritedByStubType}, but the class file of the
    * protected member type {@code Base.Inner} is missing. The class file of {@code Base} records
    * that {@code Inner} is protected, so the search continues past it to the public {@code I.Inner}.
-   * Without another candidate, as for {@code OnlyProtected.Inner}, the converter cannot load the
-   * protected member type, so the name is unresolved.
+   * {@code OnlyProtected.Inner} has no other candidate, so the converter does not resolve it.
+   * {@code OnlyProtected} is package-private in another package, so in package {@code q} it names
+   * no type, and the converter guesses that it is in {@code q}.
    */
   @Test
   public void testUnloadableProtectedMemberTypeIsFallback() throws Exception {
@@ -5497,7 +5497,7 @@ public class ToIndexFileConverterTest {
               "}");
       assertMethod(jaif, "C", "m(L" + pkgPath + "/I$Inner;)V");
       assertNoMethod(jaif, "C", "n(L" + pkgPath + "/Base$Inner;)V");
-      assertMethod(jaif, "C", "n(LOnlyProtected/Inner;)V");
+      assertMethod(jaif, "C", "n(Lq/OnlyProtected$Inner;)V");
 
       jaif =
           convert(
@@ -6607,7 +6607,8 @@ public class ToIndexFileConverterTest {
     // superclass.  A class has only one superclass, so the stub declaration replaces the classpath
     // superclass `Outer$Inner`, and the converter does not search `Outer$Inner`, even though
     // `Outer.Inner` merely has its binary name.  The member type `Deep` of the stub member type is
-    // private, so it is not inherited, and the converter emits `C.m` with the unresolved name.
+    // private, so it is not inherited.  The converter finds no type named `Deep`, so it guesses
+    // that `Deep` is in the stub file's package.
     jaif =
         convert(
             "package org.checkerframework.framework.stub.dollar;",
@@ -6621,7 +6622,7 @@ public class ToIndexFileConverterTest {
             "  }",
             "}");
     assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
-    assertMethod(jaif, "C", "m(LDeep;)V");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Deep;)V");
 
     // The stub file declares both the member type `Outer.Inner`, which is unrelated to the
     // classpath superclass `Outer$Inner`, and the top-level class `Outer$Inner`, which is that
@@ -7132,6 +7133,24 @@ public class ToIndexFileConverterTest {
         jaif,
         "MyClass",
         "myMethod(Lmypackage/MyOtherClass$MyNestedClass;Lother/pkg/MyOtherClass;)V");
+  }
+
+  /**
+   * If the first identifier of an unresolvable name names a type that is not in the stub file's
+   * package, the converter does not guess that the name refers to that package.
+   */
+  @Test
+  public void testUnresolvedMemberOfTypeInAnotherPackage() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "import java.util.*;",
+            "class MyClass {",
+            "  void m(String.Missing x) {}",
+            "  void n(ArrayList.Missing x) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "m(LString/Missing;)V");
+    assertMethod(jaif, "MyClass", "n(LArrayList/Missing;)V");
   }
 
   /** A single-type import qualifies an unresolvable name, including a nested one. */
