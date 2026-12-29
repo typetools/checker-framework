@@ -328,8 +328,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression {@linkplain #isObjectUnderConstruction is the object under
-   * construction} or is a method call that might return it, as {@code self()} does if its body is
-   * {@code return this;}.
+   * construction}, is a method call that might return it, as {@code self()} does if its body is
+   * {@code return this;}, is an expression such as {@code flag ? this : p} one of whose {@linkplain
+   * UnknownAlternatives possible values} might be it, or is a new array that might hold it, as in
+   * {@code new Inner[] {this}}.
    *
    * <p>A method call might return the object under construction if its receiver or an argument
    * might be that object and if its type is a supertype or a subtype of the class being
@@ -341,10 +343,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
    * @param aliases local variables that might hold the object under construction
    * @param types the type utilities
-   * @return true if {@code expr} might evaluate to the object under construction
+   * @return true if {@code expr} might evaluate to the object under construction or to a new array
+   *     that holds it
    */
   private static boolean mightBeObjectUnderConstruction(
       JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases, Types types) {
+    if (expr instanceof UnknownAlternatives unknown) {
+      return anyMightBeObjectUnderConstruction(unknown.possibleValues, thisType, aliases, types);
+    }
+    if (expr instanceof ArrayCreation arrayCreation) {
+      return anyMightBeObjectUnderConstruction(
+          arrayCreation.getInitializers(), thisType, aliases, types);
+    }
     if (!(expr instanceof MethodCall methodCall)) {
       return isObjectUnderConstruction(expr, thisType, aliases);
     }
@@ -357,12 +367,60 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || mightBeObjectUnderConstruction(methodCall.getReceiver(), thisType, aliases, types)) {
       return true;
     }
-    for (JavaExpression argument : methodCall.getArguments()) {
-      if (mightBeObjectUnderConstruction(argument, thisType, aliases, types)) {
+    return anyMightBeObjectUnderConstruction(methodCall.getArguments(), thisType, aliases, types);
+  }
+
+  /**
+   * Returns true if {@link #mightBeObjectUnderConstruction} returns true for any of the given
+   * expressions.
+   *
+   * @param exprs expressions
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param aliases local variables that might hold the object under construction
+   * @param types the type utilities
+   * @return true if any of {@code exprs} might evaluate to the object under construction
+   */
+  private static boolean anyMightBeObjectUnderConstruction(
+      List<JavaExpression> exprs, TypeMirror thisType, Set<VariableElement> aliases, Types types) {
+    for (JavaExpression expr : exprs) {
+      if (mightBeObjectUnderConstruction(expr, thisType, aliases, types)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * An unknown expression that evaluates to one of several known values, such as {@code flag ? this
+   * : p}. No single {@link JavaExpression} denotes its value, so it is treated like any other
+   * {@link Unknown}, except by {@link #mightBeObjectUnderConstruction}.
+   */
+  private static final class UnknownAlternatives extends Unknown {
+
+    /**
+     * The values that the expression might evaluate to, other than {@code null}; see {@link
+     * #addPossibleValues}.
+     */
+    final List<JavaExpression> possibleValues;
+
+    /**
+     * Creates an UnknownAlternatives.
+     *
+     * @param tree the expression
+     * @param possibleValues the values that the expression might evaluate to, other than {@code
+     *     null}
+     */
+    UnknownAlternatives(ExpressionTree tree, List<JavaExpression> possibleValues) {
+      super(tree);
+      this.possibleValues = possibleValues;
+    }
+
+    @SuppressWarnings("unchecked") // generic cast
+    @Override
+    public <T extends JavaExpression> @Nullable T containedOfClass(Class<T> clazz) {
+      // `containsUnknown()` must return true for this, but `Unknown` compares classes exactly.
+      return clazz == Unknown.class ? (T) this : super.containedOfClass(clazz);
+    }
   }
 
   /**
@@ -655,6 +713,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * same value as {@code tree} does if {@code tree} evaluates normally. ({@link
    * JavaExpression#fromTree} would make the cast an unknown expression.)
    *
+   * <p>The result for a conditional expression, a {@code switch} expression, or an assignment
+   * expression is an {@link UnknownAlternatives}, which records the values that the expression
+   * might evaluate to.
+   *
    * @param tree an expression tree
    * @param thisType the type of {@code this} in the code that contains {@code tree}
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
@@ -715,6 +777,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> arguments =
           CollectionsP.mapList(arg -> expressionFromTree(arg, thisType), invocation.getArguments());
       return new MethodCall(TreeUtils.typeOf(invocation), method, receiver, arguments);
+    }
+    if (t instanceof ConditionalExpressionTree
+        || t instanceof SwitchExpressionTree
+        || t instanceof AssignmentTree) {
+      List<JavaExpression> possibleValues = new ArrayList<>(2);
+      addPossibleValues(t, possibleValues, thisType);
+      return new UnknownAlternatives(t, possibleValues);
     }
     // The operands of an operator are converted by this method, so that an implicit receiver in an
     // operand, as in `index + 1`, is determined as it is elsewhere.
