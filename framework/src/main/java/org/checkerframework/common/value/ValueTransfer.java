@@ -1701,6 +1701,41 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
+   * Returns true if {@code node} converts an integer to a floating-point type and the annotation of
+   * the integer might write a negative value as the unsigned number with the same bits. For
+   * example, the annotation of a {@code byte} whose run-time value is -56 might be
+   * {@code @IntVal(200)}. The annotation of the converted value contains the run-time value (see
+   * {@link ValueAnnotatedTypeFactory#getWidenedAnnotations}).
+   *
+   * @param node a widening conversion
+   * @return true if {@code node} converts an integer to a floating-point type and the annotation of
+   *     the integer contains a value that the type of the integer cannot represent
+   */
+  private boolean mightWriteAsUnsigned(WideningConversionNode node) {
+    Node operand = node.getOperand();
+    TypeKind operandKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
+    if (operandKind == null
+        || !TypeKindUtils.isIntegral(operandKind)
+        || !TypesUtils.isFloatingPoint(node.getType())) {
+      return false;
+    }
+    AnnotationMirror operandAnno = storedAnnotation(operand);
+    if (operandAnno == null) {
+      return false;
+    }
+    Range range =
+        atypeFactory.getRange(
+            atypeFactory.convertSpecialIntRangeToStandardIntRange(operandAnno, operandKind));
+    if (range == null || range.isNothing()) {
+      return false;
+    }
+    // A bound of Long.MIN_VALUE or Long.MAX_VALUE is the absence of a bound, not a value.
+    Range everything = Range.create(operandKind);
+    return (range.from < everything.from && range.from != Long.MIN_VALUE)
+        || (range.to > everything.to && range.to != Long.MAX_VALUE);
+  }
+
+  /**
    * Takes a list of result values (i.e., the values possible after the comparison) and creates the
    * appropriate annotation from them, then combines that annotation with the existing annotation on
    * the node. The resulting annotation is inserted into the store.
@@ -1758,11 +1793,13 @@ public class ValueTransfer extends CFTransfer {
     for (Node internal : splitAssignments(node)) {
       if (node instanceof AssignmentNode
           && internal instanceof WideningConversionNode widening
-          && mightRound(widening)) {
+          && (mightRound(widening) || mightWriteAsUnsigned(widening))) {
         // `node` is an assignment, and `anno` describes values of its type.  `internal` is the
         // conversion of the assignment's right-hand side to that type, which might round it, as
         // `f = i` converts `i` to `float`.  If `i` is 16777217, then `f` is 16777216f, so `anno`
-        // for `(f = i) == 16777216f` is `@DoubleVal(16777216)`, which `i` does not satisfy.  Do not
+        // for `(f = i) == 16777216f` is `@DoubleVal(16777216)`, which `i` does not satisfy.
+        // Likewise, if `i` is a `byte` whose annotation is `@IntVal(200)`, then `f` is -56f, and
+        // the greatest lower bound of `@DoubleVal(-56)` and `@IntVal(200)` is bottom.  Do not
         // refine the unconverted expression.
         continue;
       }

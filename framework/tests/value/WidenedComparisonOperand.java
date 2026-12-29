@@ -1,3 +1,4 @@
+import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.signedness.qual.Unsigned;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.DoubleVal;
@@ -428,6 +429,54 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // The assignment in each of the next three methods converts the run-time value of its right-hand
+  // side, such as -56, to `float`.  The comparison permits that value, but the annotation of the
+  // right-hand side writes the value differently, such as 200.
+
+  void unsignedByteInAssignment(@Unsigned @IntVal(200) byte b) {
+    float f;
+    if ((f = b) != 5f) {
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteRangeInAssignment(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    float f;
+    if ((f = b) < 5f) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedIntInAssignment(@Unsigned @IntVal(4000000000L) int i) {
+    double d;
+    if ((d = i) != 5.0) {
+      @IntVal(4000000000L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  // The annotation of the right-hand side writes the run-time value, so the comparison refines the
+  // right-hand side.
+
+  void rangeWithoutUpperBoundInAssignment(@IntRange(from = 5) int i) {
+    double d;
+    if ((d = i) < 20.0) {
+      @IntRange(from = 5, to = 19) int refined = i;
+    }
+  }
+
+  void positiveByteInAssignment(@Positive byte b) {
+    float f;
+    if ((f = b) < 20f) {
+      @IntRange(from = 1, to = 19) byte refined = b;
+    }
+  }
+
   void roundedFloatGreaterThanSmallRange(
       @IntVal(16777217) int i, @IntRange(from = 0, to = 10) int k) {
     float f = i;
@@ -574,10 +623,12 @@ public class WidenedComparisonOperand {
     if (f == l) {
       // :: error: (assignment)
       @IntRange(from = 0, to = 1) float g = f;
+      @IntRange(from = 16777215, to = 16777216) float refined = f;
     }
     if (f >= l) {
       // :: error: (assignment)
       @IntRange(from = 0, to = 1) float g = f;
+      @IntRange(from = 16777215, to = 16777216) float refined = f;
     }
   }
 
