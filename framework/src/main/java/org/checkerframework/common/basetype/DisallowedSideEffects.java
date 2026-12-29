@@ -4786,9 +4786,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the type of the given expression, or its type in the sense of {@link
-   * #instantiatedType}, is immutable, such as {@code int} or {@code String}. If the latter is a type
-   * variable or a wildcard, then its upper bound is used. No side effect can modify the expression's
-   * value, and no modifiable object is reached through it.
+   * #instantiatedType}, is immutable, such as {@code int} or {@code String}. If the latter is a
+   * type variable or a wildcard, then its upper bound is used. No side effect can modify the
+   * expression's value, and no modifiable object is reached through it.
    *
    * @param expr an expression
    * @return true if the value of {@code expr} is immutable
