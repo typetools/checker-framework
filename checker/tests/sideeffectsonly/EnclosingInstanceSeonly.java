@@ -905,7 +905,44 @@ public class EnclosingInstanceSeonly {
       void edit() {
         bump();
       }
+
+      int own;
+
+      // A farther enclosing instance is reached through a nearer one, as in the body of `bump`.
+      @SideEffectsOnly("Middle.this")
+      void editDirectly() {
+        EnclosingInstanceSeonly.this.size++;
+        size++;
+        EnclosingInstanceSeonly.this.removeIndex(0);
+        middleCount++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        own++;
+      }
+
+      // The permitted enclosing instance is not the object under construction.
+      @SideEffectsOnly("Middle.this")
+      InMiddle(String s) {
+        size++;
+      }
+
+      // A nearer enclosing instance is not reached through a farther one.
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      void editFarther() {
+        size++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        middleCount++;
+      }
+
+      // The farther enclosing instance is not reached through a field of the nearer one.
+      @SideEffectsOnly("Middle.this.middleCount")
+      void editField() {
+        middleCount++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        size++;
+      }
     }
+
+    int middleCount;
   }
 
   // The new `Middle` is not visible to a caller, but its enclosing instance existed before the
@@ -934,6 +971,153 @@ public class EnclosingInstanceSeonly {
     Middle.InMiddle in = (new LocalMiddle()).new InMiddle();
     // :: error: (purity.incorrect.sideeffectsonly)
     in.edit();
+  }
+
+  // The qualifier of a superclass constructor invocation is the enclosing instance of the
+  // superclass part.  If the qualifier is a new object, then no caller can observe a modification
+  // of it.
+  static class SuperWithNewBox extends Box.InBox {
+    @SideEffectsOnly("this")
+    SuperWithNewBox() {
+      (new Box()).super();
+    }
+
+    @SideEffectsOnly("this")
+    SuperWithNewBox(Box box) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      box.super();
+    }
+  }
+
+  // The enclosing instance of the new qualifier existed before the call.
+  static class SuperWithNewMiddle extends Middle.InMiddle {
+    @SideEffectsOnly("#1")
+    SuperWithNewMiddle(EnclosingInstanceSeonly owner) {
+      (owner.new Middle()).super(0);
+    }
+
+    @SideEffectsOnly("this")
+    SuperWithNewMiddle(EnclosingInstanceSeonly owner, int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      (owner.new Middle()).super(0);
+    }
+  }
+
+  static class PartOwner {
+    int m;
+
+    @SideEffectFree
+    PartOwner() {}
+
+    class Part {
+      @SideEffectFree
+      Part() {}
+
+      @SideEffectsOnly("PartOwner.this")
+      void bump() {
+        m++;
+      }
+    }
+
+    class InnerDerivedOwner extends PartOwner {
+      class InnerSubPart extends Part {
+        @SideEffectFree
+        InnerSubPart() {}
+      }
+
+      // The enclosing instance of the `Part` part is `this`, not `PartOwner.this`.
+      @SideEffectsOnly("PartOwner.this")
+      void bumpNewSubPartNotPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        new InnerSubPart().bump();
+      }
+
+      @SideEffectsOnly("this.m")
+      void bumpNewSubPartOnlyFieldPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        new InnerSubPart().bump();
+      }
+    }
+  }
+
+  // The unqualified `super()` in `SubPart()` passes `DerivedOwner.this` as the enclosing instance
+  // of the `Part` part, which is what `Part` calls `PartOwner.this`.
+  static class DerivedOwner extends PartOwner {
+    class SubPart extends Part {
+      @SideEffectFree
+      SubPart() {}
+    }
+
+    @SideEffectsOnly("this")
+    void bumpNewSubPart() {
+      new SubPart().bump();
+      SubPart fresh = new SubPart();
+      fresh.bump();
+    }
+
+    @SideEffectsOnly("#1")
+    void bumpNewSubPartNotPermitted(int[] a) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new SubPart().bump();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpNewQualifiedSubPart(DerivedOwner owner, DerivedOwner other) {
+    owner.new SubPart().bump();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    other.new SubPart().bump();
+  }
+
+  interface ModifyingIterable extends Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    Iterator<Object> iterator();
+  }
+
+  static class PlainIterable implements ModifyingIterable {
+    @SideEffectFree
+    PlainIterable() {}
+
+    @Override
+    public Iterator<Object> iterator() {
+      return Collections.<Object>emptyList().iterator();
+    }
+  }
+
+  class InnerIterable implements ModifyingIterable {
+    @SideEffectFree
+    InnerIterable() {}
+
+    @Override
+    public Iterator<Object> iterator() {
+      size++;
+      return Collections.<Object>emptyList().iterator();
+    }
+  }
+
+  // The loop calls `iterator()` before the first iteration, so the assignment does not reach the
+  // call.
+  @SideEffectsOnly("#1")
+  static void reassignIterableInLoopBody(int[] a, EnclosingInstanceSeonly other) {
+    ModifyingIterable iterable = new PlainIterable();
+    for (Object o : iterable) {
+      iterable = other.new InnerIterable();
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : iterable) {}
+  }
+
+  // The assignment reaches the call to `iterator()` in the next iteration of the outer loop.
+  @SideEffectsOnly("#1")
+  static void reassignIterableInNestedLoopBody(int[] a, EnclosingInstanceSeonly other) {
+    ModifyingIterable iterable = new PlainIterable();
+    for (int i = 0; i < 2; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : iterable) {
+        iterable = other.new InnerIterable();
+      }
+    }
   }
 
   static class PlainBumper implements Bumper {
