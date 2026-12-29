@@ -112,6 +112,21 @@ public class CovariantCast {
     WithClass<@Tainted String> w = (WithClass<@Tainted String>) v;
   }
 
+  interface WithInvariantClass<T> extends View2<T, Class<T>> {
+    void set(T value);
+  }
+
+  // The second type argument of View2 is invariant, so the subtype check compares Class<T> by
+  // structural equality, which compares the type argument of Class.  So Class<T> determines T.
+  void invariantClassDetermines(View2<@Tainted String, Class<@Tainted String>> v) {
+    WithInvariantClass<@Tainted String> w = (WithInvariantClass<@Tainted String>) v;
+  }
+
+  void unsafeInvariantClassMismatch(View2<@Tainted String, Class<@Untainted String>> v) {
+    // :: warning: [cast.unsafe]
+    WithInvariantClass<@Tainted String> w = (WithInvariantClass<@Tainted String>) v;
+  }
+
   @Covariant(0)
   interface Box<E> {}
 
