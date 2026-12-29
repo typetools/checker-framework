@@ -4,13 +4,16 @@ import com.sun.source.tree.MethodInvocationTree;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.CalledMethodsTransfer;
 import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer;
 import org.checkerframework.common.accumulation.AccumulationStore;
 import org.checkerframework.common.accumulation.AccumulationValue;
@@ -22,6 +25,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.javacutil.ElementUtils;
@@ -96,6 +100,86 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
     }
 
     return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A store has a single entry for {@code this.f} and {@code Outer.this.f}, because {@link
+   * ThisReference#equals} ignores the type. If the entry was recorded for the same field of a
+   * different enclosing object than {@code node} accesses, then this implementation first discards
+   * the entry, so that the new entry's key and value describe only {@code node}.
+   */
+  @Override
+  protected void accumulate(
+      Node node,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      int invocationIndex,
+      String... values) {
+    if (JavaExpression.fromNode(node) instanceof FieldAccess target) {
+      if (result.containsTwoStores()) {
+        discardOtherEnclosingObject(result.getThenStore(), target);
+        discardOtherEnclosingObject(result.getElseStore(), target);
+      } else {
+        discardOtherEnclosingObject(result.getRegularStore(), target);
+      }
+      Map<TypeMirror, AccumulationStore> exceptionalStores = result.getExceptionalStores();
+      if (exceptionalStores != null) {
+        for (AccumulationStore exceptionalStore : exceptionalStores.values()) {
+          discardOtherEnclosingObject(exceptionalStore, target);
+        }
+      }
+    }
+    super.accumulate(node, result, invocationIndex, values);
+  }
+
+  /**
+   * Removes the store's entry for {@code target} if the entry was recorded for the same field of a
+   * different enclosing object, as when the entry is for {@code Outer.this.f} and {@code target} is
+   * {@code this.f}.
+   *
+   * @param store a store, which this method side-effects
+   * @param target a field access
+   */
+  private static void discardOtherEnclosingObject(AccumulationStore store, FieldAccess target) {
+    ThisReference targetThis = target.containedOfClass(ThisReference.class);
+    if (targetThis == null || store.getFieldValue(target) == null) {
+      return;
+    }
+    TypeElement targetClass = TypesUtils.getTypeElement(targetThis.getType());
+    for (FieldAccess key : store.getFieldValues().keySet()) {
+      if (key.equals(target)) {
+        ThisReference keyThis = key.containedOfClass(ThisReference.class);
+        TypeElement keyClass =
+            keyThis == null ? null : TypesUtils.getTypeElement(keyThis.getType());
+        // The type of a `this` in a store might be a supertype of the class whose `this` it is, so
+        // a difference in type matters only if one class encloses the other.
+        if (isNestedIn(keyClass, targetClass) || isNestedIn(targetClass, keyClass)) {
+          store.clearValue(target);
+        }
+        return;
+      }
+    }
+  }
+
+  /**
+   * Returns true if the declaration of {@code outer} encloses that of {@code inner}. Returns false
+   * if the two are the same class or if either is null.
+   *
+   * @param inner a class, or null
+   * @param outer a class, or null
+   * @return true if the declaration of {@code outer} encloses that of {@code inner}
+   */
+  private static boolean isNestedIn(@Nullable TypeElement inner, @Nullable TypeElement outer) {
+    if (inner == null || outer == null) {
+      return false;
+    }
+    for (Element e = inner.getEnclosingElement(); e != null; e = e.getEnclosingElement()) {
+      if (e.equals(outer)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

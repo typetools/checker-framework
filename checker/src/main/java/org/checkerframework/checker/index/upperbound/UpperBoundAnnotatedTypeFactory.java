@@ -66,6 +66,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -175,6 +176,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   /** The LTLengthOf.offset element/field. */
   public final ExecutableElement ltLengthOfOffsetElement =
       TreeUtils.getMethod(LTLengthOf.class, "offset", 0, processingEnv);
+
+  /** The LTEqLengthOf.value element/field. */
+  public final ExecutableElement ltEqLengthOfValueElement =
+      TreeUtils.getMethod(LTEqLengthOf.class, "value", 0, processingEnv);
+
+  /** The LTOMLengthOf.value element/field. */
+  public final ExecutableElement ltOMLengthOfValueElement =
+      TreeUtils.getMethod(LTOMLengthOf.class, "value", 0, processingEnv);
 
   /** Predicates about what method an invocation is calling. */
   private final IndexMethodIdentifier imf;
@@ -296,6 +305,11 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     if (containsSameByClass(valueType.getPrimaryAnnotations(), BottomVal.class)) {
       type.replaceAnnotation(BOTTOM);
     }
+  }
+
+  @Override
+  protected CFAnalysis createFlowAnalysis() {
+    return new UpperBoundAnalysis(checker, this);
   }
 
   @Override
