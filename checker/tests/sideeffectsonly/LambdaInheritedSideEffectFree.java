@@ -1,4 +1,5 @@
-// A lambda must satisfy the `@SideEffectsOnly` annotation of its functional interface method even if
+// A lambda must satisfy the `@SideEffectsOnly` annotation of its functional interface method even
+// if
 // that method is also `@SideEffectFree`, which happens if one of the annotations is inherited.  The
 // purity check for `@SideEffectFree` does not examine the implicit call to `iterator()` in an
 // enhanced `for` loop, but the `@SideEffectsOnly` check does.
