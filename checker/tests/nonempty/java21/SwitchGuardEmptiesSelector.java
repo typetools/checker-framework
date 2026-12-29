@@ -266,6 +266,55 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard might empty the list, through an alias of the selector expression, before the guard
+  // throws an exception.
+  void sideEffectsOnlyBindingVariableExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when clearOnly(first) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  // The same, but the alias is the target of an assignment in the selector expression.
+  void sideEffectsOnlyAssignmentSelectorExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    try {
+      switch (saved = xs) {
+        case List<String> first when clearOnly(saved) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  // The guard cannot empty the selector expression's list, even if the guard throws an exception.
+  void sideEffectsOnlyOtherListExceptionHandler(List<String> xs, List<String> other) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when clearOnly(other) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      requireNonEmpty(xs);
+    }
+  }
+
   // A side effect on only the selector expression unrefines the binding variable `first`.
   void sideEffectsOnlySelectorUnrefinesBindingVariable(List<String> xs) {
     if (xs.isEmpty()) {
@@ -896,6 +945,54 @@ public class SwitchGuardEmptiesSelector {
         requireNonEmpty(xs);
         requireNonEmpty(last);
       }
+    }
+  }
+
+  // The constructor might empty the list, through an alias of the selector expression, before it
+  // throws an exception.
+  void constructorExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when new Clears(first) == null -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  // If the selector expression evaluates to `xs`, then the constructor might empty `xs` before it
+  // throws an exception.
+  void constructorConditionalSelectorExceptionHandler(List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (b ? xs : ys) {
+        case List<String> first when new Clears(first) == null -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  void sideEffectFreeConstructorExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when new DoesNotClear(first) == null -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      requireNonEmpty(xs);
     }
   }
 
