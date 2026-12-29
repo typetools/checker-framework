@@ -212,6 +212,42 @@ class ResetFieldInRhs {
       }
     }
 
+    // This class is both nested in and a subclass of Outer.
+    class InnerExtendsOuter extends Outer {
+      @CreatesMustCallFor("Outer.this.f")
+      Foo resetEnclosingF() {
+        return new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceField() {
+        this.f.a();
+        // The reset affects a field of the enclosing object, not of `this`.
+        this.f = this.resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceFieldImplicitThis() {
+        f.a();
+        f = resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void replaceEnclosingField() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        Outer.this.f = this.resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceFieldOtherReceiver(InnerExtendsOuter other) {
+        this.f.a();
+        // The enclosing object of `other` might be `this`.
+        // :: error: (required.method.not.called)
+        this.f = other.resetEnclosingF();
+      }
+    }
+
     @CreatesMustCallFor("this")
     void resetThroughInner(ResetsOuter inner) {
       this.f.a();
