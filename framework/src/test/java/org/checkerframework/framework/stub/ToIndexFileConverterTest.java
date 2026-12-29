@@ -2518,9 +2518,10 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * The converter treats the classpath counterpart of a stub member type as unavailable if its
-   * class file is too new for this JVM, and so treats the stub member type, which has no access
-   * modifier, as public.
+   * If the class file of the classpath counterpart of a stub member type is too new for this JVM,
+   * then a stub member type that has no access modifier has the access modifier that the class file
+   * of its declaring class lists. The classpath class {@code Base} declares {@code N} as private,
+   * so a later import on demand supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass() throws Exception {
@@ -2531,16 +2532,18 @@ public class ToIndexFileConverterTest {
           packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Base$N.class"));
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
   }
 
   /**
-   * The converter treats the classpath counterpart of a stub member type as unavailable if it is
-   * its own superclass, and so treats the stub member type, which has no access modifier, as
-   * public. The classpath class {@code Base$N} extends {@code X}, which extends {@code Base$N}.
+   * If the classpath counterpart of a stub member type is its own superclass, then a stub member
+   * type that has no access modifier has the access modifier that the class file of its declaring
+   * class lists. The classpath class {@code Base$N} extends {@code X}, which extends {@code
+   * Base$N}. The class file of {@code Base} lists {@code N} as private, so a later import on demand
+   * supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithCircularClasspathClass() throws Exception {
@@ -2556,7 +2559,7 @@ public class ToIndexFileConverterTest {
       writeClassFiles(
           packageDir, pkg, "class Base { static class N {} } class X extends Base.N {}", "X");
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2678,8 +2681,9 @@ public class ToIndexFileConverterTest {
    * A classpath class is not the counterpart of a stub member type if its class file gives it a
    * different simple name, even if it has the stub member type's binary name and is a member of the
    * counterpart of the stub member type's declaring class. The class file of {@code Base$N} names
-   * it {@code O}, so the converter treats the stub member type {@code N}, which has no access
-   * modifier, as public.
+   * it {@code O}. The stub member type {@code N}, which has no access modifier, has the access
+   * modifier that the class file of {@code Base} lists for {@code N}. That is private, so a later
+   * import on demand supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass() throws Exception {
@@ -2699,7 +2703,7 @@ public class ToIndexFileConverterTest {
       bytes[index + 3] = 'O';
       Files.write(memberFile, bytes);
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -4063,6 +4067,60 @@ public class ToIndexFileConverterTest {
       assertMethod(jaif, "D", "m(Lr/N;)V");
       assertNoMethod(jaif, "D", "n(Lr/O;)V");
       assertMethod(jaif, "D", "n(LO;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * If a stub member type omits its access modifier and its classpath counterpart cannot be loaded,
+   * then the class file of the classpath class that declares the member type determines whether an
+   * import on demand makes the member type available. The classpath class {@code Owner} declares
+   * the private member type {@code N}, the package-private member type {@code O}, and the public
+   * member type {@code P}, whose class files are missing. The stub file declares all three without
+   * a modifier, and it imports {@code Owner.*} and then {@code r.*}, where {@code r} declares types
+   * of the same names. Only an accessible member type of {@code Owner} shadows the type in {@code
+   * r}.
+   */
+  @Test
+  public void testImportOnDemandOfStubMemberTypeUsesUnloadableCounterpartFlags() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableimportflags";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner {"
+              + " private static class N {} static class O {} public static class P {} }",
+          "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Owner.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "  void p(P x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {",
+              "  class N {}",
+              "  class O {}",
+              "  class P {}",
+              "}",
+              "class D {",
+              "  void n(O x) {}",
+              "}",
+              "package r;",
+              "public class N {}",
+              "public class O {}",
+              "public class P {}");
+      String ownerDescriptor = "L" + pkg.replace('.', '/') + "/Owner$";
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "n(Lr/O;)V");
+      assertMethod(jaif, "C", "p(" + ownerDescriptor + "P;)V");
+      assertMethod(jaif, "D", "n(" + ownerDescriptor + "O;)V");
     } finally {
       deleteRecursively(packageDir);
     }
