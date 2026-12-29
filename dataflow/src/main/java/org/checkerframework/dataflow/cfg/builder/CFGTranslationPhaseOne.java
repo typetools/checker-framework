@@ -1010,7 +1010,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       @Override
-      public boolean isBoolean() {
+      public boolean isBooleanAfterUnboxing() {
         return isBoolean;
       }
 
@@ -1194,10 +1194,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
    * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
-   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * that unboxing conversion converts to one of them, such as {@code Short}. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, assignment conversion
    * converts such a constant to the primitive type of varType, even by a narrowing conversion,
-   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
-   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
+   * before boxing it if varType is a wrapper class (JLS 5.2), as in {@code byte b = 1;}, {@code
+   * Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this conversion if the
+   * value is not representable, as in {@code byte b = 128;}, nor to other types that unbox to one
+   * of those primitive types, such as a type variable {@code T extends Short}: {@code T t = 1;} is
+   * illegal. This method does not check representability.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
@@ -1220,11 +1225,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
-   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
-   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
-   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
-   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
-   * {@code Short s = (byte) 1;}.
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them. The
+   * conversion widens or narrows the constant to the primitive type of varType, then, if varType is
+   * not primitive, boxes it to the wrapper class of that primitive type. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, this is what assignment
+   * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
+   * representable, nor to any other type, such as a type variable {@code T extends Short}. For
+   * example, this method boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s =
+   * (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
    *     {@code char}, or {@code int}
@@ -2295,8 +2304,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         this.caseTrees = switchExpressionTree.getCases();
         this.selectorExprTree = switchExpressionTree.getExpression();
       }
-      // "+ 1" for the default case.  If the switch has an explicit default case, then
-      // the last element of the array is never used.
+      // "+ 1" for the end of the switch, to which the last case falls through.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
     }
 
@@ -2481,12 +2489,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      // If true, no test of labels is necessary.
       // Unfortunately, if isLastCaseOfExhaustive==TRUE, no flow-sensitive refinement from the
       // labels occurs within the body of the CaseNode (but refinement from the guard does).  In the
       // future, that can be performed, but it requires addition of InfeasibleExitBlock, a new
       // SpecialBlock in the CFG.
-      boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
 
       Label thisBodyLabel = caseBodyLabels[index];
       Label nextBodyLabel = caseBodyLabels[index + 1];
@@ -2537,10 +2543,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (StatementTree stmt : caseTree.getStatements()) {
           scan(stmt, null);
         }
-        // Handle possible fallthrough by adding jump to next body.
-        if (!isTerminalCase) {
-          extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
-        }
+        // Handle possible fallthrough by adding jump to next body.  The jump is necessary even for
+        // the default case, whose CFG is built last but which might not be written last.
+        extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
       } else {
         // This is either the default case or a switch labeled rule (which appears in a
         // switch expression).
@@ -4388,8 +4393,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
           left = binaryNumericPromotion(left, promotedType);
           right = binaryNumericPromotion(right, promotedType);
-        } else if (leftInfo.isBoolean()
-            && rightInfo.isBoolean()
+        } else if (leftInfo.isBooleanAfterUnboxing()
+            && rightInfo.isBooleanAfterUnboxing()
             && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
           left = unboxAsNeeded(left, leftInfo.isUnboxable());
