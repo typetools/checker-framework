@@ -2494,6 +2494,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param type annotated type to which default annotations are added
    */
   public void addDefaultAnnotations(AnnotatedTypeMirror type) {
+    addDefaultAnnotations(type, null);
+  }
+
+  /**
+   * Adds default annotations to {@code type}, using the defaults that are in effect at the
+   * declaration of {@code scope}, such as those of an enclosing {@code @DefaultQualifier}
+   * annotation.
+   *
+   * @param type annotated type to which default annotations are added
+   * @param scope the element whose declaration determines which defaults apply, or null to use only
+   *     the defaults that apply everywhere
+   */
+  public void addDefaultAnnotations(AnnotatedTypeMirror type, @Nullable Element scope) {
     // Pass.
   }
 

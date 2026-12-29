@@ -390,4 +390,19 @@ public class Projections {
       x.add(t);
     }
   }
+
+  /**
+   * The component type of the lower bound gets the default qualifier that is in scope, as it does
+   * for a variable whose type is written explicitly.
+   */
+  @DefaultQualifier(Untainted.class)
+  static void lowerBoundWithScopedDefault(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<@Untainted String @Untainted []> u,
+      List<? super String[]> explicit) {
+    explicit = u;
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x = u;
+    }
+  }
 }
