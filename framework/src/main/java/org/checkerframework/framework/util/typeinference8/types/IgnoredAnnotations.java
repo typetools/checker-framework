@@ -3000,12 +3000,11 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * The type arguments of the subclass in {@link #alignedTypeArgumentsMatch}, or of the class of
-   * the lower bound in {@link #lowerBoundOccurrencesMatch}, together with those of its enclosing
-   * types. The declaration of the class's supertype can use the type parameters of the classes that
-   * enclose it: for example, given {@code class Outer<A> { class Inner implements Parent<A> {} }},
-   * in {@code Outer<@A String>.Inner} and {@code Parent<@B String>}, {@code @A String} corresponds
-   * to {@code @B String}.
+   * The type arguments of the subclass in {@link #alignedTypeArgumentsMatch}, together with those
+   * of its enclosing types. The declaration of the class's supertype can use the type parameters of
+   * the classes that enclose it: for example, given {@code class Outer<A> { class Inner implements
+   * Parent<A> {} }}, in {@code Outer<@A String>.Inner} and {@code Parent<@B String>}, {@code @A
+   * String} corresponds to {@code @B String}.
    *
    * @param params the type parameters of the class and of the classes that enclose it
    * @param args the type arguments of the class and of its enclosing types, one per element of
@@ -3059,8 +3058,8 @@ final class IgnoredAnnotations {
    *       class Wrap<A> implements Parent<ArrayList<A>>}, in {@code Wrap<@A String>} and {@code
    *       Parent<? extends List<@B String>>}, {@code @A String} corresponds to {@code @B String},
    *       because {@code ArrayList<A>} is viewed as {@code List<A>}.
-   *   <li>A lower bound of a subclass of {@code pattern}'s class is viewed as {@code pattern}'s
-   *       class; see {@link #lowerBoundOccurrencesMatch}.
+   *   <li>TODO: A lower bound of a subclass of {@code pattern}'s class should be viewed as {@code
+   *       pattern}'s class. Instead, no positions of it correspond.
    * </ul>
    *
    * <p>A position of {@code pattern} that is not a use of a type parameter, such as {@code String}
@@ -3171,16 +3170,17 @@ final class IgnoredAnnotations {
             // of the other type argument.
             return true;
           }
-          TypeElement partElement = (TypeElement) partDT.getUnderlyingType().asElement();
-          if (intoPart == Direction.BELOW) {
-            DeclaredType patternAsPart = supertypeOfClass(patternDT, partElement, types);
-            // Pass `superPart` rather than `part`, so that if `superPart` is a wildcard, the type
-            // arguments of `patternAsPart` are known to be compared for containment.
-            return patternAsPart == null
-                || occurrencesMatch(
-                    patternAsPart, superPart, intoPart, sub, test, visitedWildcards, types);
+          if (intoPart == Direction.ABOVE) {
+            // TODO: The type hierarchy views `part`, a lower bound, as the class of `pattern`.
+            return true;
           }
-          return lowerBoundOccurrencesMatch(patternDT, partDT, sub, test, visitedWildcards, types);
+          TypeElement partElement = (TypeElement) partDT.getUnderlyingType().asElement();
+          DeclaredType patternAsPart = supertypeOfClass(patternDT, partElement, types);
+          // Pass `superPart` rather than `part`, so that if `superPart` is a wildcard, the type
+          // arguments of `patternAsPart` are known to be compared for containment.
+          return patternAsPart == null
+              || occurrencesMatch(
+                  patternAsPart, superPart, intoPart, sub, test, visitedWildcards, types);
         }
         // The type hierarchy compares the type arguments for containment if it compares `pattern`
         // and `part` by subtyping (as when `part` is the bound of a wildcard), and for equality
@@ -3381,8 +3381,8 @@ final class IgnoredAnnotations {
             types.erasure(patternBound),
             types.erasure(((AnnotatedDeclaredType) partBound).getUnderlyingType()))) {
       // Pass the wildcard rather than its bound, so that #occurrencesMatch views `patternBound` as
-      // the class of the bound, or the bound as the class of `patternBound`, as the type hierarchy
-      // does when it checks the containment of the two wildcards.
+      // the class of an upper bound, as the type hierarchy does when it checks the containment of
+      // the two wildcards.
       Direction intoPartBound =
           boundDirection != Direction.EQUAL
               ? boundDirection
@@ -3518,431 +3518,6 @@ final class IgnoredAnnotations {
             subArg, superPart, intoSuperPart, test, visitedWildcards, types)
         : allCorrespondingPositionsMatch(
             superPart, subArg, intoSuperPart.converse(), test, visitedWildcards, types);
-  }
-
-  /**
-   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each type argument of the
-   * subclass and each position of {@code lowerBound} that corresponds to a position of {@code
-   * pattern} at which {@code pattern} uses the subclass's type parameter for that argument; see
-   * {@link #occurrencesMatch}. {@code lowerBound} is the lower bound of a wildcard that corresponds
-   * to {@code pattern}, and its class is a subclass of that of {@code pattern}. The type hierarchy
-   * compares {@code lowerBound} with the type that {@code pattern} describes by viewing {@code
-   * lowerBound} as {@code pattern}'s class, so the positions of {@code lowerBound} correspond
-   * through its class's declaration of its supertype. For example, given {@code class Wrap<A>
-   * implements Parent<List<A>>}, in {@code Wrap<@A String>} and {@code Parent<? super ArrayList<@B
-   * String>>}, {@code @A String} corresponds to {@code @B String}, because the declaration of
-   * {@code ArrayList<E>} gives {@code List<E>} as its supertype. If {@code lowerBound} is raw, or
-   * its class is not a subclass of that of {@code pattern}, then no positions correspond.
-   *
-   * <p>A part of that declaration that uses no type parameter, such as {@code @NonNull String} in
-   * {@code class NonNullStrings extends ArrayList<@NonNull String>}, has annotations of its own,
-   * which the type hierarchy compares. Where {@code pattern} uses a type parameter of the subclass
-   * and the declaration has such a part, that type argument corresponds to the part, in the
-   * supertype of {@code lowerBound} whose class is that of {@code pattern}. For example, in {@code
-   * Wrap<@A String>} and {@code Parent<? super NonNullStrings>}, {@code @A String} corresponds to
-   * the {@code @NonNull String} of {@code List<@NonNull String>}.
-   *
-   * @param pattern part of the subclass's declaration of its supertype
-   * @param lowerBound the lower bound of the wildcard that corresponds to {@code pattern}
-   * @param sub the type arguments of the subclass
-   * @param test the test to apply to each pair of corresponding positions; it might side-effect
-   *     them
-   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
-   *     been tested (see {@link #addPair})
-   * @param types the type utilities
-   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   *     positions
-   */
-  private static boolean lowerBoundOccurrencesMatch(
-      DeclaredType pattern,
-      AnnotatedDeclaredType lowerBound,
-      SubclassArguments sub,
-      PositionTest test,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
-      Types types) {
-    if (isRaw(lowerBound)) {
-      return true;
-    }
-    TypeElement lowerBoundElement = (TypeElement) lowerBound.getUnderlyingType().asElement();
-    TypeElement patternElement = (TypeElement) pattern.asElement();
-    DeclaredType lowerBoundPattern =
-        supertypeOfClass((DeclaredType) lowerBoundElement.asType(), patternElement, types);
-    if (lowerBoundPattern == null) {
-      return true;
-    }
-    // The type arguments of the class of `lowerBound` are on the other side of the comparison
-    // from those of the subclass.
-    SubclassArguments lowerBoundSub = SubclassArguments.of(lowerBound, !sub.isFirst());
-    // The type that `pattern` describes must be above the lower bound.
-    return patternsMatch(
-        pattern,
-        lowerBoundPattern,
-        Direction.ABOVE,
-        sub,
-        lowerBoundSub,
-        annotatedSupertypeOfClass(lowerBound, patternElement, types),
-        test,
-        visitedWildcards,
-        types);
-  }
-
-  /**
-   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   * positions of the types that {@code pattern1} and {@code pattern2} describe. {@code pattern1} is
-   * written in terms of the type parameters of {@code args1}, and each of its uses of one of those
-   * type parameters stands for the corresponding type argument; likewise {@code pattern2} and
-   * {@code args2}. Where {@code pattern1} uses a type parameter of {@code args1}, that type
-   * argument corresponds to the part of the type that {@code pattern2} describes at the same
-   * position (see {@link #occurrencesMatch}), and vice versa. Elsewhere, only positions where
-   * {@code pattern1} and {@code pattern2} have the same structure are matched.
-   *
-   * <p>Where {@code pattern1} uses a type parameter of {@code args1} and the corresponding part of
-   * {@code pattern2} uses no type parameter of {@code args2}, the annotations of that part are
-   * those of {@code projected2}, the annotated type that {@code pattern2} describes; then the type
-   * argument corresponds to the part of {@code projected2} at the same position. If that part of
-   * {@code pattern2} uses a type parameter of {@code args2} in some of its parts and not in others,
-   * such as {@code Map<E, @NonNull String>}, then the type argument is matched against each of them
-   * accordingly; see {@link #mixedPatternMatches}.
-   *
-   * <p>If the type hierarchy compares the two types by subtyping, as {@code into} says, then it
-   * compares their wildcard type arguments for containment in the same direction, and the bounds of
-   * two wildcards in the direction that containment implies. Where one pattern has a wildcard and
-   * the other uses a type parameter whose type argument is a wildcard, the two wildcards are
-   * matched in that direction too (see {@link #wildcardOccurrencesMatch}). For example, given
-   * {@code class Derived<E> extends Base<E>}, {@code Base<? super X>} must be above {@code
-   * Derived<? super @B String>}, so {@code ? super @B String} must be contained in {@code ? super
-   * X}, which requires only that {@code X} be below {@code @B}.
-   *
-   * @param pattern1 a type written in terms of the type parameters of {@code args1}
-   * @param pattern2 a type written in terms of the type parameters of {@code args2}
-   * @param into how the type that {@code pattern1} describes must relate to the type that {@code
-   *     pattern2} describes: {@link Direction#BELOW} or {@link Direction#ABOVE} if the type
-   *     hierarchy compares them by subtyping (if they are declared or array types) or by
-   *     containment (if they are wildcards), or {@link Direction#EQUAL} if it compares them for
-   *     equality
-   * @param args1 the type arguments for the type parameters that {@code pattern1} uses
-   * @param args2 the type arguments for the type parameters that {@code pattern2} uses
-   * @param projected2 the annotated type that {@code pattern2} describes, or null if it is not
-   *     known; its positions are not positions of either type being compared, so annotations copied
-   *     into them are discarded
-   * @param test the test to apply to each pair of corresponding positions; it might side-effect
-   *     them
-   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
-   *     been tested (see {@link #addPair})
-   * @param types the type utilities
-   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   *     positions
-   */
-  private static boolean patternsMatch(
-      TypeMirror pattern1,
-      TypeMirror pattern2,
-      Direction into,
-      SubclassArguments args1,
-      SubclassArguments args2,
-      @Nullable AnnotatedTypeMirror projected2,
-      PositionTest test,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
-      Types types) {
-    AnnotatedTypeMirror arg1 = argumentFor(pattern1, args1, types);
-    if (arg1 != null) {
-      if (projected2 != null && !usesTypeParameter(pattern2, args2, types)) {
-        return args1.isFirst()
-            ? allCorrespondingPositionsMatch(arg1, projected2, test, visitedWildcards, types)
-            : allCorrespondingPositionsMatch(projected2, arg1, test, visitedWildcards, types);
-      }
-      if (projected2 != null && into == Direction.EQUAL) {
-        // `pattern2` uses a type parameter of `args2` in some parts, and perhaps not in others,
-        // such as `Map<E, @NonNull String>`.
-        return mixedPatternMatches(
-            pattern2, arg1, projected2, args1, args2, test, visitedWildcards, types);
-      }
-      if (pattern2.getKind() == TypeKind.WILDCARD && into != Direction.EQUAL) {
-        // If the type argument `arg1` must be contained in `pattern2`, then `pattern2` must
-        // contain it, and vice versa.
-        return wildcardOccurrencesMatch(
-            (WildcardType) pattern2, arg1, into.converse(), args2, test, visitedWildcards, types);
-      }
-      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
-    }
-    AnnotatedTypeMirror arg2 = argumentFor(pattern2, args2, types);
-    if (arg2 != null) {
-      if (pattern1.getKind() == TypeKind.WILDCARD && into != Direction.EQUAL) {
-        return wildcardOccurrencesMatch(
-            (WildcardType) pattern1, arg2, into, args1, test, visitedWildcards, types);
-      }
-      return occurrencesMatch(pattern1, arg2, args1, test, visitedWildcards, types);
-    }
-    if (pattern1.getKind() != pattern2.getKind()) {
-      return true;
-    }
-    switch (pattern1.getKind()) {
-      case DECLARED -> {
-        DeclaredType dt1 = (DeclaredType) pattern1;
-        DeclaredType dt2 = (DeclaredType) pattern2;
-        if (!types.isSameType(types.erasure(dt1), types.erasure(dt2))) {
-          return true;
-        }
-        AnnotatedDeclaredType projectedDT =
-            projected2 instanceof AnnotatedDeclaredType adt ? adt : null;
-        List<? extends TypeMirror> typeArgs1 = dt1.getTypeArguments();
-        List<? extends TypeMirror> typeArgs2 = dt2.getTypeArguments();
-        if (typeArgs1.size() == typeArgs2.size()) {
-          List<? extends AnnotatedTypeMirror> projectedArgs =
-              projectedDT != null && projectedDT.getTypeArguments().size() == typeArgs2.size()
-                  ? projectedDT.getTypeArguments()
-                  : null;
-          for (int i = 0; i < typeArgs1.size(); i++) {
-            TypeMirror typeArg1 = typeArgs1.get(i);
-            TypeMirror typeArg2 = typeArgs2.get(i);
-            // The type hierarchy compares the type arguments of two types that it compares by
-            // subtyping for containment, which for type arguments that are not wildcards is
-            // equality.
-            Direction argInto =
-                typeArg1.getKind() == TypeKind.WILDCARD || typeArg2.getKind() == TypeKind.WILDCARD
-                    ? into
-                    : Direction.EQUAL;
-            if (!patternsMatch(
-                typeArg1,
-                typeArg2,
-                argInto,
-                args1,
-                args2,
-                projectedArgs != null ? projectedArgs.get(i) : null,
-                test,
-                visitedWildcards,
-                types)) {
-              return false;
-            }
-          }
-        }
-        TypeMirror enclosing1 = dt1.getEnclosingType();
-        TypeMirror enclosing2 = dt2.getEnclosingType();
-        return enclosing1.getKind() != TypeKind.DECLARED
-            || enclosing2.getKind() != TypeKind.DECLARED
-            || patternsMatch(
-                enclosing1,
-                enclosing2,
-                Direction.EQUAL,
-                args1,
-                args2,
-                projectedDT != null ? projectedDT.getEnclosingType() : null,
-                test,
-                visitedWildcards,
-                types);
-      }
-      case ARRAY -> {
-        // The type hierarchy compares covariant array component types in the direction in which
-        // it compares the arrays.
-        Direction componentInto = test.arrayComponentsAreCovariant() ? into : Direction.EQUAL;
-        return patternsMatch(
-            ((ArrayType) pattern1).getComponentType(),
-            ((ArrayType) pattern2).getComponentType(),
-            componentInto,
-            args1,
-            args2,
-            projected2 instanceof AnnotatedArrayType aat ? aat.getComponentType() : null,
-            test,
-            visitedWildcards,
-            types);
-      }
-      case WILDCARD -> {
-        WildcardType wt1 = (WildcardType) pattern1;
-        WildcardType wt2 = (WildcardType) pattern2;
-        TypeMirror extends1 = wt1.getExtendsBound();
-        TypeMirror extends2 = wt2.getExtendsBound();
-        TypeMirror super1 = wt1.getSuperBound();
-        TypeMirror super2 = wt2.getSuperBound();
-        AnnotatedWildcardType projectedWT =
-            projected2 instanceof AnnotatedWildcardType awt ? awt : null;
-        // A wildcard `? extends A` is contained in `? extends B` if `A` is below `B`, and `? super
-        // A` is contained in `? super B` if `A` is above `B`.
-        return (extends1 == null
-                || extends2 == null
-                || patternsMatch(
-                    extends1,
-                    extends2,
-                    into,
-                    args1,
-                    args2,
-                    projectedWT != null ? projectedWT.getExtendsBound() : null,
-                    test,
-                    visitedWildcards,
-                    types))
-            && (super1 == null
-                || super2 == null
-                || patternsMatch(
-                    super1,
-                    super2,
-                    into.converse(),
-                    args1,
-                    args2,
-                    projectedWT != null ? projectedWT.getSuperBound() : null,
-                    test,
-                    visitedWildcards,
-                    types));
-      }
-      default -> {
-        return true;
-      }
-    }
-  }
-
-  /**
-   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   * positions of {@code arg1} and the type that {@code pattern2} describes, which the type
-   * hierarchy compares for equality. {@code arg1} is a type argument for a type parameter of {@code
-   * args1}, and {@code pattern2} is written in terms of the type parameters of {@code args2}.
-   *
-   * <p>Where a part of {@code pattern2} uses no type parameter of {@code args2}, it has annotations
-   * of its own, those of the same part of {@code projected2}, so the part of {@code arg1} at the
-   * same position is matched against that part of {@code projected2}. Where a part of {@code
-   * pattern2} is a declared type or an array type that uses a type parameter of {@code args2}, its
-   * primary annotations are its own too, and its type arguments or component type are matched in
-   * the same way. Where a part of {@code pattern2} is a wildcard that uses a type parameter of
-   * {@code args2}, and the part of {@code arg1} is a wildcard of the same kind, their bounds are
-   * matched in the same way. Otherwise, the part of {@code arg1} is matched against that part of
-   * {@code pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A>
-   * implements Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull
-   * String>>}, in the types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super
-   * Mixed<Integer>>}, {@code @A String} corresponds to the {@code @NonNull String} of the
-   * declaration of {@code Mixed}.
-   *
-   * @param pattern2 a type written in terms of the type parameters of {@code args2}
-   * @param arg1 the part of a type argument for a type parameter of {@code args1} that corresponds
-   *     to {@code pattern2}
-   * @param projected2 the annotated type that {@code pattern2} describes; its positions are not
-   *     positions of either type being compared, so annotations copied into them are discarded
-   * @param args1 the type arguments of the class whose type argument {@code arg1} is part of
-   * @param args2 the type arguments for the type parameters that {@code pattern2} uses
-   * @param test the test to apply to each pair of corresponding positions; it might side-effect
-   *     them
-   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
-   *     been tested (see {@link #addPair})
-   * @param types the type utilities
-   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   *     positions
-   */
-  private static boolean mixedPatternMatches(
-      TypeMirror pattern2,
-      AnnotatedTypeMirror arg1,
-      AnnotatedTypeMirror projected2,
-      SubclassArguments args1,
-      SubclassArguments args2,
-      PositionTest test,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
-      Types types) {
-    if (!usesTypeParameter(pattern2, args2, types)) {
-      return args1.isFirst()
-          ? allCorrespondingPositionsMatch(arg1, projected2, test, visitedWildcards, types)
-          : allCorrespondingPositionsMatch(projected2, arg1, test, visitedWildcards, types);
-    }
-    if (pattern2.getKind() == TypeKind.ARRAY
-        && arg1 instanceof AnnotatedArrayType argArray
-        && projected2 instanceof AnnotatedArrayType projectedArray) {
-      if (areUnrelatedClasses(
-          argArray.getUnderlyingType(), projectedArray.getUnderlyingType(), types)) {
-        // No positions of the two arrays correspond, so the test is not applied to them, because a
-        // copy that it collected could not be undone.
-        return true;
-      }
-      // The primary annotations of this part of `pattern2` are those of the declaration.  The type
-      // hierarchy compares two arrays that it compares for equality component by component.
-      boolean primaryMatches =
-          args1.isFirst()
-              ? test.test(argArray, projectedArray, Direction.EQUAL, Direction.EQUAL)
-              : test.test(projectedArray, argArray, Direction.EQUAL, Direction.EQUAL);
-      return primaryMatches
-          && mixedPatternMatches(
-              ((ArrayType) pattern2).getComponentType(),
-              argArray.getComponentType(),
-              projectedArray.getComponentType(),
-              args1,
-              args2,
-              test,
-              visitedWildcards,
-              types);
-    }
-    if (pattern2.getKind() == TypeKind.WILDCARD
-        && arg1 instanceof AnnotatedWildcardType argWT
-        && projected2 instanceof AnnotatedWildcardType projectedWT) {
-      WildcardType patternWT = (WildcardType) pattern2;
-      TypeMirror patternSuper = patternWT.getSuperBound();
-      // At most one of the bounds is non-null, and the bound that #boundOf returns corresponds to
-      // it.  `pattern2` uses a type parameter, so it has a bound.
-      TypeMirror patternBound = patternSuper != null ? patternSuper : patternWT.getExtendsBound();
-      AnnotatedTypeMirror argBound = boundOf(argWT);
-      if (patternBound != null
-          && (patternSuper != null) == (argWT.getSuperBound().getKind() != TypeKind.NULL)
-          && (patternBound.getKind() != TypeKind.DECLARED
-              || types.isSameType(
-                  types.erasure(patternBound), types.erasure(argBound.getUnderlyingType())))) {
-        // The type hierarchy compares two wildcards that it compares for equality by comparing
-        // their bounds for equality.
-        return mixedPatternMatches(
-            patternBound,
-            argBound,
-            boundOf(projectedWT),
-            args1,
-            args2,
-            test,
-            visitedWildcards,
-            types);
-      }
-    }
-    if (pattern2.getKind() != TypeKind.DECLARED
-        || !(arg1 instanceof AnnotatedDeclaredType argDT)
-        || !(projected2 instanceof AnnotatedDeclaredType projectedDT)) {
-      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
-    }
-    DeclaredType patternDT = (DeclaredType) pattern2;
-    TypeMirror patternErasure = types.erasure(patternDT);
-    List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
-    List<? extends AnnotatedTypeMirror> argArgs = argDT.getTypeArguments();
-    List<? extends AnnotatedTypeMirror> projectedArgs = projectedDT.getTypeArguments();
-    if (isRaw(argDT)
-        || isRaw(projectedDT)
-        || !types.isSameType(patternErasure, types.erasure(argDT.getUnderlyingType()))
-        || !types.isSameType(patternErasure, types.erasure(projectedDT.getUnderlyingType()))
-        || patternArgs.size() != argArgs.size()
-        || patternArgs.size() != projectedArgs.size()) {
-      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
-    }
-    // The primary annotations of this part of `pattern2` are those of the declaration.
-    boolean primaryMatches =
-        args1.isFirst()
-            ? test.test(argDT, projectedDT, Direction.EQUAL, Direction.EQUAL)
-            : test.test(projectedDT, argDT, Direction.EQUAL, Direction.EQUAL);
-    if (!primaryMatches) {
-      return false;
-    }
-    for (int i = 0; i < patternArgs.size(); i++) {
-      if (!mixedPatternMatches(
-          patternArgs.get(i),
-          argArgs.get(i),
-          projectedArgs.get(i),
-          args1,
-          args2,
-          test,
-          visitedWildcards,
-          types)) {
-        return false;
-      }
-    }
-    TypeMirror patternEnclosing = patternDT.getEnclosingType();
-    AnnotatedDeclaredType argEnclosing = argDT.getEnclosingType();
-    AnnotatedDeclaredType projectedEnclosing = projectedDT.getEnclosingType();
-    return patternEnclosing.getKind() != TypeKind.DECLARED
-        || argEnclosing == null
-        || projectedEnclosing == null
-        || mixedPatternMatches(
-            patternEnclosing,
-            argEnclosing,
-            projectedEnclosing,
-            args1,
-            args2,
-            test,
-            visitedWildcards,
-            types);
   }
 
   /**
