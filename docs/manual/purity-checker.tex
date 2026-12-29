@@ -126,6 +126,13 @@ method.  With \<-Ainfer>, the purity annotations of the method that a method
 reference refers to are also used to infer the purity of the functional
 interface method.
 
+A class that inherits a method from its superclass, and in doing so
+implements an interface method, does not override the interface method.  A
+call through the interface method, or through a method that the interface
+method overrides, can run the inherited method.  So the class is an error
+(\<purity.inherited>) if the inherited method is less pure than any of those
+methods.
+
 
 \subsectionAndLabel{Functional-interface parameters of methods with purity annotations}{purity-functional-interface-parameters}
 

@@ -59,7 +59,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -699,6 +702,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     warnInvalidPolymorphicQualifier(classTree);
 
     checkExtendsAndImplements(classTree);
+
+    checkInheritedImplementations(classTree);
 
     checkQualifierParameter(classTree);
 
@@ -2114,6 +2119,181 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Checks each method that {@code classTree} inherits from a superclass and that implements an
+   * interface method only in {@code classTree}, as in {@code class Sub extends Base implements I
+   * {}}. The inherited method must be at least as pure as the interface method and each method that
+   * the interface method overrides, because a call through any of them can run it. The inherited
+   * method does not override the interface method, so {@link #checkPurityAnnotations} does not
+   * check that.
+   *
+   * <p>An interface method that the inherited method already implements as a member of the direct
+   * superclass is not considered, because it was checked at the inherited method's declaration or
+   * for the superclass's declaration. An interface method that the superclass has, but that the
+   * inherited method implements only with the type arguments that {@code classTree} gives the
+   * superclass, or only as a member of the raw superclass type, is considered.
+   *
+   * <p>Under {@code -Ainfer}, reports no error, but instead records in whole-program inference the
+   * purity of the interface method and of each method that it overrides, as constrained by the
+   * purity of the inherited method, just as for a method reference to the inherited method. (The
+   * inheritance of a method that the inherited method already implements in the superclass is
+   * accounted for when the inherited method's declaration or the superclass's declaration is
+   * visited.) Otherwise, inference could infer that the interface method is purer than the
+   * inherited method, and a later checking run would report {@code purity.inherited}.
+   *
+   * <p>The methods through which a call can run an inherited method are collected from all the
+   * interfaces together, so an interface method and a method that it overrides yield at most one
+   * error for the same missing purity.
+   *
+   * @param classTree a class declaration
+   */
+  protected void checkInheritedImplementations(ClassTree classTree) {
+    if (!checkPurityAnnotations && !infer) {
+      return;
+    }
+    TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
+    if (classElt == null
+        || classElt.getKind().isInterface()
+        || !(classElt.getSuperclass() instanceof DeclaredType superclassType)) {
+      return;
+    }
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    TypeElement superclassElt = (TypeElement) superclassType.asElement();
+    Set<TypeElement> superclassSupertypes =
+        new HashSet<>(ElementUtils.getAllSupertypes(superclassElt, env));
+    // An interface of the superclass needs to be considered only if some type parameter is in
+    // scope in the superclass's declaration, so that the superclass type is parameterized or raw.
+    // Then a method that the superclass inherits might implement the interface's method only with
+    // the type arguments that classTree supplies, as `Base<T>.run(IntSupplier, T)` does
+    // `Weak.run(IntSupplier, String)` in `class Sub extends Mid<String>`, where
+    // `abstract class Mid<T> extends Base<T> implements Weak`.  The type arguments might be those
+    // of an enclosing type, as in `class Sub extends Outer<String>.Mid`, where `Mid` is an inner
+    // class of `Outer<T>` and extends `Base<T>`.  Likewise, the inherited method might implement
+    // the interface's method only as an erased member of a raw superclass, as `Base<T>.run(T)`
+    // does `Weak.run(Object)` in `class Sub extends Mid`.
+    boolean superclassMightBeSpecialized = TypesUtils.isGenericOrEnclosedByGeneric(superclassElt);
+    List<TypeElement> interfaces = new ArrayList<>();
+    for (TypeElement supertype : ElementUtils.getAllSupertypes(classElt, env)) {
+      if (supertype.getKind().isInterface()
+          && (superclassMightBeSpecialized || !superclassSupertypes.contains(supertype))) {
+        interfaces.add(supertype);
+      }
+    }
+    if (interfaces.isEmpty()) {
+      return;
+    }
+    Elements elements = env.getElementUtils();
+    for (ExecutableElement inherited : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
+      Element declaringType = inherited.getEnclosingElement();
+      if (declaringType.equals(classElt)
+          || declaringType.getKind().isInterface()
+          || inherited.getModifiers().contains(Modifier.STATIC)
+          || inherited.getModifiers().contains(Modifier.ABSTRACT)) {
+        continue;
+      }
+      // The methods through which a call can run the inherited method, for every interface at
+      // once, so that an interface method and a method that it overrides, both of which the
+      // inherited method implements, yield one error rather than one for each.  Omit a method that
+      // the inherited method already implements in the superclass:  it was checked against the
+      // inherited method's declaration or in the superclass's declaration.
+      Set<ExecutableElement> methods = new LinkedHashSet<>();
+      for (TypeElement iface : interfaces) {
+        for (ExecutableElement interfaceMethod :
+            ElementFilter.methodsIn(iface.getEnclosedElements())) {
+          if (elements.overrides(inherited, interfaceMethod, classElt)
+              && !implementsInSuperclass(
+                  inherited, interfaceMethod, superclassElt, superclassSupertypes, elements)) {
+            methods.add(interfaceMethod);
+            for (ExecutableElement overridden :
+                ElementUtils.getOverriddenMethods(interfaceMethod, types)) {
+              if (!implementsInSuperclass(
+                  inherited, overridden, superclassElt, superclassSupertypes, elements)) {
+                methods.add(overridden);
+              }
+            }
+          }
+        }
+      }
+      if (methods.isEmpty()) {
+        continue;
+      }
+      if (infer) {
+        // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+        EnumSet<PurityKind> inheritedKinds = PurityUtils.getPurityKinds(atypeFactory, inherited);
+        for (ExecutableElement method : methods) {
+          inferFunctionalMethodPurity(method, EnumSet.copyOf(inheritedKinds), classTree);
+        }
+        continue;
+      }
+      checkInheritedImplementationPurity(classTree, inherited, methods);
+    }
+  }
+
+  /**
+   * Returns true if {@code inherited} is {@code method} or implements it already as a member of
+   * {@code superclass}. Then {@code inherited}'s relationship to {@code method} was checked at
+   * {@code inherited}'s declaration, if {@code inherited} overrides {@code method}, or by {@link
+   * #checkInheritedImplementations} for the declaration of {@code superclass} or of one of its
+   * superclasses.
+   *
+   * @param inherited a method that a class inherits from {@code superclass}
+   * @param method a method of an interface
+   * @param superclass the direct superclass of the class
+   * @param superclassSupertypes all the supertypes of {@code superclass}
+   * @param elements the element utilities
+   * @return true if {@code inherited} is {@code method} or implements it as a member of {@code
+   *     superclass}
+   */
+  private static boolean implementsInSuperclass(
+      ExecutableElement inherited,
+      ExecutableElement method,
+      TypeElement superclass,
+      Set<TypeElement> superclassSupertypes,
+      Elements elements) {
+    return inherited.equals(method)
+        || (superclassSupertypes.contains(method.getEnclosingElement())
+            && elements.overrides(inherited, method, superclass));
+  }
+
+  /**
+   * Checks that {@code inherited} is at least as pure as each of {@code declarations}, through any
+   * of which a call can run it. Reports an error for each declaration that requires a purity kind
+   * that {@code inherited} lacks, except a declaration whose missing kinds are among those of
+   * another reported declaration. Thus, the errors together name every missing kind, and no error
+   * is redundant.
+   *
+   * @param classTree the declaration of the class that inherits {@code inherited}
+   * @param inherited a concrete method that the class inherits from a superclass
+   * @param declarations interface methods that {@code inherited} implements in the class
+   */
+  private void checkInheritedImplementationPurity(
+      ClassTree classTree, ExecutableElement inherited, Set<ExecutableElement> declarations) {
+    EnumSet<PurityKind> inheritedPurity = implementationPurityKinds(inherited);
+    // The declarations to report, each paired with the purity kinds that it requires and
+    // `inherited` lacks.  No element's kinds are a subset of another element's kinds.
+    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    for (ExecutableElement declaration : declarations) {
+      EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(atypeFactory, declaration);
+      missing.removeAll(inheritedPurity);
+      if (missing.isEmpty()
+          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+        continue;
+      }
+      toReport.values().removeIf(missing::containsAll);
+      toReport.put(declaration, missing);
+    }
+    for (ExecutableElement declaration : toReport.keySet()) {
+      EnumSet<PurityKind> required = PurityUtils.getPurityKinds(atypeFactory, declaration);
+      checker.reportErrorOnce(
+          classTree,
+          "purity.inherited",
+          ElementUtils.getSimpleDescription(inherited),
+          ElementUtils.getSimpleDescription(declaration),
+          purityKindsToString(inheritedPurity),
+          purityKindsToString(required));
+    }
+  }
+
+  /**
    * Returns the purity of a method that implements a functional method: its declared purity, plus
    * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
    * returns no value, and is not a constructor.
@@ -3419,16 +3599,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Records in whole-program inference the purity of the given functional interface method, and of
-   * each method that it overrides, as constrained by a lambda or a method reference that implements
-   * it. Whole-program inference lubs the recorded purity with the purity that it already has for
-   * each method. The lambda or method reference constrains the functional method's purity just as
-   * an overriding method does; see the treatment of overridden methods in {@link
-   * #checkPurityAnnotations}.
+   * each method that it overrides, as constrained by an implementation of it: a lambda, a method
+   * reference, or a method that a class inherits from its superclass. Whole-program inference lubs
+   * the recorded purity with the purity that it already has for each method. The implementation
+   * constrains the functional method's purity just as an overriding method does; see the treatment
+   * of overridden methods in {@link #checkPurityAnnotations}.
    *
    * @param functionalMethod a functional interface method
-   * @param implementationKinds the purity kinds of a lambda or a method reference that implements
-   *     {@code functionalMethod}; this method modifies it
-   * @param tree the lambda or method reference; used for diagnostics
+   * @param implementationKinds the purity kinds of the implementation of {@code functionalMethod};
+   *     this method modifies it
+   * @param tree the lambda, the method reference, or the declaration of the class that inherits the
+   *     implementation; used for diagnostics
    */
   private void inferFunctionalMethodPurity(
       ExecutableElement functionalMethod, EnumSet<PurityKind> implementationKinds, Tree tree) {
