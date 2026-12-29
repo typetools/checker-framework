@@ -1,8 +1,8 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // Unboxing the value of an assignment refines the target of the assignment, and unboxing a
-// reference
-// cast refines the operand of the cast.  An explicit call to the unboxing method does the same.
+// reference cast refines the operand of the cast.  An explicit call to the unboxing method does the
+// same.
 public class UnboxingRefinesAssignmentAndCast {
   // Unboxing an assignment refines the assignment's target.
   void assignmentCondition(@Nullable Boolean b, @Nullable Boolean other) {
