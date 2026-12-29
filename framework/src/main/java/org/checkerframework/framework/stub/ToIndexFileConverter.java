@@ -2867,9 +2867,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * or annotation interface, is accessible; a private member type is not; a protected or
    * package-private type is accessible only in its own package.
    *
-   * <p>A stub file can omit the access modifier of a type. The accessibility of such a type is that
-   * of the class on the classpath that has the same binary name, if there is one. Otherwise, this
-   * method treats the type as public.
+   * <p>A stub file can omit the access modifier of a type. For such a type, this method uses the
+   * access modifier that the classpath shows for it, as {@link #classpathMemberAccess} determines
+   * for a member type, if any, and otherwise treats the type as public.
    *
    * @param member a top-level or member type: a {@link TypeDeclaration} of the stub file, a {@link
    *     Class} on the classpath, or null
@@ -2894,6 +2894,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return false;
     }
     if (!memberDecl.isProtected()) {
+      if (parent instanceof TypeDeclaration<?> declaringType) {
+        ClasspathMemberAccess access = classpathMemberAccess(declaringType, memberDecl);
+        return access == null
+            || access.declaringClass().isInterface()
+            || isImportAccessible(
+                access.flags(), access.declaringClass().getPackageName(), importPackage(cu));
+      }
       // `classpathClass` returns a class only if its declaring class can be loaded, so
       // `isClassImportAccessible` does not throw.
       Class<?> classpathType = classpathClass(memberDecl);
