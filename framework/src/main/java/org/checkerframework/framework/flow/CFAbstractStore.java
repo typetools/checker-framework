@@ -209,7 +209,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       overriding {@link #newFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
    *       CFAbstractValue)}.
    *   <li>Furthermore, if the field has a monotonic annotation, then its information can also be
-   *       kept.
+   *       kept, unless the method might change {@code a}. Then {@code a.f} might denote a different
+   *       field, about which the store has no information.
    * </ol>
    *
    * Furthermore, if the method is deterministic, we store its result {@code val} in the store.
@@ -418,14 +419,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code x.getF()} does not contain {@code x.f}.
    *
    * <p>The approximation misses state that a call reads but does not reach through its receiver or
-   * arguments. Static state is the main such case: the receiver of a static call is a class name,
-   * which reaches nothing, so only the arguments contribute. If {@code Util.getField()} returns
-   * {@code Other.field}, this method returns false for {@code Util.getField()} and {@code
-   * Other.field}, even though a call to a {@code @SideEffectsOnly("Other.field")} method can change
-   * the call's value. (For a static call with no modifiable argument, the omission is masked by
-   * {@link #isSideEffected}, which returns false before reaching this method because such a call is
-   * not {@link JavaExpression#isModifiableByOtherCode}; its refinement survives every call, not
-   * just a {@code @SideEffectsOnly} one.)
+   * arguments. Static state is the main such case, so this method conservatively returns true if
+   * {@code seOnlyExpr} contains an access of a static field: if {@code Util.getField()} returns
+   * {@code Other.field}, a call to a {@code @SideEffectsOnly("Other.field")} method can change the
+   * value of {@code Util.getField().g}. (For a static call with no modifiable argument, such as
+   * {@code Util.getField()} itself, {@link #isSideEffected} returns false before reaching this
+   * method because such a call is not {@link JavaExpression#isModifiableByOtherCode}; its
+   * refinement survives every call, not just a {@code @SideEffectsOnly} one.)
    *
    * <p>The call need not be {@code expr} itself: the value of {@code x.getF().g} and of {@code
    * x.getArr()[0]} also changes when the value of the call within them does. Such an expression
@@ -440,6 +440,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     if (expr instanceof MethodCall methodCall) {
+      if (readsStaticField(seOnlyExpr)) {
+        // Any method might read static state, which its receiver and arguments do not reach.
+        return true;
+      }
       if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
         return true;
       }
@@ -457,6 +461,28 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     } else {
       return false;
     }
+  }
+
+  /**
+   * Returns true if {@code expr} contains an access of a static field, so that modifying {@code
+   * expr} might change state that any method can read without reaching it through its receiver or
+   * arguments.
+   *
+   * @param expr an expression that might be modified
+   * @return true if {@code expr} contains an access of a static field
+   */
+  private static boolean readsStaticField(JavaExpression expr) {
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.isStatic()) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -480,7 +506,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>In this default implementation, the field's value is preserved if it is either not
    * assignable (see {@link FieldAccess#isAssignableByOtherCode()}) or has a monotonic qualifier
    * (see {@link #newMonotonicFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
-   * CFAbstractValue)}). Otherwise, it is removed from the store.
+   * CFAbstractValue)}). Otherwise, it is removed from the store. This method is not called for an
+   * assignable field whose receiver the method call might change; such a field is removed from the
+   * store even if it has a monotonic qualifier.
    *
    * @param fieldAccess the field whose value to update
    * @param atypeFactory AnnotatedTypeFactory of the associated checker
@@ -495,8 +523,48 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return value;
     }
 
-    // Handle fields with monotonic annotations.
+    // Handle fields with monotonic annotations.  No code can change such a field's value to one
+    // that is lower in the qualifier hierarchy.  The caller has already checked that the method
+    // call cannot change the receiver of the field access (see `receiverMayChange`).
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns true if a method call might change the receiver of {@code fieldAccess}, so that {@code
+   * fieldAccess} might denote a different field after the call. For example, a call might change
+   * {@code this.f} in {@code this.f.monotonicField} where {@code f} is not final. The value of a
+   * method call, such as {@code getF()} in {@code getF().monotonicField}, might depend on state
+   * that the method call changes.
+   *
+   * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
+   * {@code @SideEffectsOnly} annotation) and the receiver contains no method call, the receiver
+   * might change only if modifying one of those expressions might change its value (see {@link
+   * #mayChangeValue}). For example, a call to a {@code @SideEffectsOnly("this.head.f")} method
+   * cannot change {@code this.head}.
+   *
+   * @param fieldAccess a field access
+   * @param sideEffectsOnlyExpressions if non-null, the only expressions that the method call might
+   *     side-effect
+   * @return true if the method call might change the receiver of {@code fieldAccess}
+   */
+  private boolean receiverMayChange(
+      FieldAccess fieldAccess, @Nullable List<JavaExpression> sideEffectsOnlyExpressions) {
+    JavaExpression receiver = fieldAccess.getReceiver();
+    if (receiver.containsOfClass(MethodCall.class)) {
+      // `mayChangeValue` does not account for state, such as a static field, that a method call
+      // reads but does not reach through its receiver or arguments.
+      return true;
+    }
+    if (!receiver.isAssignableByOtherCode()) {
+      return false;
+    }
+    if (sideEffectsOnlyExpressions == null) {
+      return true;
+    }
+    // See `isSideEffected` for why `super` is replaced by `this`.
+    JavaExpression receiverWithThis = JavaExpression.superToThis(receiver);
+    return sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> mayChangeValue(receiverWithThis, seOnly));
   }
 
   /**
@@ -578,7 +646,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         // For unmodifiable fields, this is safe because they are not assignable by other code.
         // For the exempt receiver, skipping recomputation is necessary to preserve its value.
         newFieldValues.put(fieldAccess, previousValue);
-      } else {
+      } else if (!fieldAccess.isAssignableByOtherCode()
+          || !receiverMayChange(fieldAccess, sideEffectsOnlyExpressions)) {
+        // If the call might change the receiver of an assignable field, then the field access might
+        // denote a different field after the call, about which the store has no information, even
+        // if the field has a monotonic annotation.  Then the field is removed from the store.
         V newValue = newFieldValueAfterMethodCall(fieldAccess, atypeFactory, previousValue);
         if (newValue != null) {
           // Keep information for all hierarchies where we had a monotonic annotation.
