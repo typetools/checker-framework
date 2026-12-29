@@ -1858,6 +1858,18 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a value of the given type reaches no mutable object other than itself, as for
+   * an {@code int[]}. A call that side-effects such a value cannot write a location of any other
+   * object. See {@link WrittenLocations#reachesNoOtherMutableObject}.
+   *
+   * @param type the type of an expression that a call side-effects
+   * @return true if a value of {@code type} reaches no mutable object other than itself
+   */
+  /*package-private*/ final boolean reachesNoOtherMutableObject(TypeMirror type) {
+    return new WrittenLocations().reachesNoOtherMutableObject(type);
+  }
+
+  /**
    * Returns true if a call that evaluating one of {@code nodes} performs might change the value of
    * {@code expr}. For example, a call to a method that is not side-effect-free might change the
    * value of {@code this.f}, unless {@code f} is final, but not the value of a local variable. A
@@ -3227,7 +3239,11 @@ public abstract class CFAbstractTransfer<
       if (close == null) {
         addUnknownCall();
       } else {
-        addCall(close);
+        JavaExpression receiver =
+            resource instanceof VariableTree variableTree
+                ? JavaExpression.fromVariableTree(variableTree)
+                : JavaExpression.fromTree((ExpressionTree) resource);
+        addNoArgumentCall(close, receiver);
       }
     }
 
@@ -3235,6 +3251,10 @@ public abstract class CFAbstractTransfer<
      * Adds the writes of the calls to record component accessors that matching the given record
      * pattern performs, such as the call to {@code x()} when matching {@code R(var x)}. The writes
      * of nested record patterns are added when they are scanned.
+     *
+     * <p>This method does not determine the receiver of the calls, which is the value that is
+     * matched. So if an accessor has a {@code @SideEffectsOnly} annotation that mentions {@code
+     * this}, this method treats the call as writing every field and array element.
      *
      * @param deconstructionPattern a record pattern (a {@code DeconstructionPatternTree})
      */
@@ -3244,12 +3264,13 @@ public abstract class CFAbstractTransfer<
         addUnknownCall();
         return;
       }
+      JavaExpression receiver = new Unknown(deconstructionPattern);
       for (RecordComponentElement component : record.getRecordComponents()) {
         ExecutableElement accessor = component.getAccessor();
         if (accessor == null) {
           addUnknownCall();
         } else {
-          addCall(accessor);
+          addNoArgumentCall(accessor, receiver);
         }
       }
     }
@@ -3266,13 +3287,29 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Adds the writes of a call to the given method or constructor.
+     * Adds the writes of a call to the given method or constructor. Ignores a
+     * {@code @SideEffectsOnly} annotation on it.
      *
      * @param method a method or constructor that is called
      */
     private void addCall(ExecutableElement method) {
       if (!analysis.getTypeFactory().isSideEffectFree(method)) {
         anyHeapLocation = true;
+      }
+    }
+
+    /**
+     * Adds the writes of an implicit call {@code receiver.method()}, such as a call to {@code
+     * close()} or to a record component accessor. As for {@link #addMethodInvocation}, if {@code
+     * method} has a {@code @SideEffectsOnly} annotation, the call writes only what the annotation
+     * lists and what is reached through it.
+     *
+     * @param method a method that has no formal parameters
+     * @param receiver the receiver of the call; an {@link Unknown} if it is not known
+     */
+    private void addNoArgumentCall(ExecutableElement method, JavaExpression receiver) {
+      if (!analysis.getTypeFactory().isSideEffectFree(method)) {
+        addSideEffectsOnlyWrites(analysis.getSideEffectsOnlyExpressions(method, receiver));
       }
     }
 
@@ -3288,7 +3325,18 @@ public abstract class CFAbstractTransfer<
       if (analysis.getTypeFactory().isSideEffectFree(TreeUtils.elementFromUse(tree))) {
         return;
       }
-      List<JavaExpression> seOnlyExprs = sideEffectsOnlyExpressions(tree);
+      addSideEffectsOnlyWrites(sideEffectsOnlyExpressions(tree));
+    }
+
+    /**
+     * Adds the writes of a call that side-effects only the given expressions and what is reached
+     * through them.
+     *
+     * @param seOnlyExprs the expressions that the call side-effects, viewpoint-adapted to the call;
+     *     or null if they are not known, in which case the call might write every field and array
+     *     element
+     */
+    private void addSideEffectsOnlyWrites(@Nullable List<JavaExpression> seOnlyExprs) {
       if (seOnlyExprs == null) {
         anyHeapLocation = true;
       } else {
