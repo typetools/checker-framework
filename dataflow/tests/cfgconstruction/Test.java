@@ -217,6 +217,68 @@ public class Test {
     try (CloseThrowsUnchecked r = resource) {}
   }
 
+  interface CloseThrowsExceptionAndIOException1 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOException2 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOExceptionBoth
+      extends CloseThrowsExceptionAndIOException1, CloseThrowsExceptionAndIOException2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw Exception and
+  // IOException.  Each of the two types labels an exceptional edge of the implicit close() call.
+  public void closeMergedWithSubtypeLabels(CloseThrowsExceptionAndIOExceptionBoth resource)
+      throws Exception {
+    try (CloseThrowsExceptionAndIOExceptionBoth r = resource) {}
+  }
+
+  interface CloseThrowsIllegalArgumentAndNumberFormat1 extends AutoCloseable {
+    @Override
+    void close() throws IllegalArgumentException, NumberFormatException;
+  }
+
+  interface CloseThrowsIllegalArgumentAndNumberFormat2 extends AutoCloseable {
+    @Override
+    void close() throws IllegalArgumentException, NumberFormatException;
+  }
+
+  interface CloseThrowsIllegalArgumentAndNumberFormatBoth
+      extends CloseThrowsIllegalArgumentAndNumberFormat1,
+          CloseThrowsIllegalArgumentAndNumberFormat2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw
+  // IllegalArgumentException and its subtype NumberFormatException.  Each of the two types labels
+  // an exceptional edge of the implicit close() call.
+  public void closeMergedWithUncheckedSubtypeLabels(
+      CloseThrowsIllegalArgumentAndNumberFormatBoth resource) {
+    try (CloseThrowsIllegalArgumentAndNumberFormatBoth r = resource) {}
+  }
+
+  interface CloseThrowsIllegalStateOnly extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  interface CloseThrowsNothingMerged extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  interface CloseThrowsIllegalStateInOneOnly
+      extends CloseThrowsIllegalStateOnly, CloseThrowsNothingMerged {}
+
+  // The resource's type inherits two abstract close() methods, only one of which declares
+  // IllegalStateException.  That unchecked type still labels an exceptional edge of the implicit
+  // close() call, though the intersection of the two throws clauses is empty.
+  public void closeMergedWithOneSidedUncheckedLabel(CloseThrowsIllegalStateInOneOnly resource) {
+    try (CloseThrowsIllegalStateInOneOnly r = resource) {}
+  }
+
   abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
     @Override
     public abstract void close();
@@ -349,10 +411,41 @@ public class Test {
   interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
       extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
 
-  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
-  // exception, even though both have the same bound.
+  // Neither of E and F is a subtype of the other, so javac requires no handler for the implicit
+  // close() call.  But E and F might denote the same subclass of IOException, so the call can throw
+  // IOException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but the type variables are captured.  The upper bound of the first is IOException,
+  // and that of the second is Exception.
+  public void closeOfTwoCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<? extends IOException, ?> resource) {
+    try (CloseThrowsBothTypeVariables<? extends IOException, ?> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The type variable F might denote IOException, though javac considers it unrelated to
+  // IOException.
+  public <F extends Exception> void closeOfClassAndTypeVariable(
+      CloseThrowsBothTypeVariables<IOException, F> resource) {
+    try (CloseThrowsBothTypeVariables<IOException, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // No class is a subclass of both CloseException1 and CloseException2, so the implicit close()
+  // call can throw no checked exception.
+  public <E extends CloseException1, F extends CloseException2>
+      void closeOfTypeVariablesWithDisjointBounds(CloseThrowsBothTypeVariables<E, F> resource) {
     try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
   }
 

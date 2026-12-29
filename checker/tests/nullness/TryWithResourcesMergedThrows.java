@@ -117,6 +117,27 @@ public class TryWithResourcesMergedThrows {
     }
   }
 
+  interface AlsoThrowsTypeParameter<F extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws F;
+  }
+
+  interface ThrowsTwoTypeParameters<E extends Exception, F extends Exception>
+      extends ThrowsTypeParameter<E>, AlsoThrowsTypeParameter<F> {}
+
+  // javac considers the two captured type variables unrelated, so it requires no handler for the
+  // implicit close() call.  But `t` might be a ThrowsTwoTypeParameters<IOException, IOException>,
+  // whose close() might throw IOException.
+  void capturedTypeParametersThrow(ThrowsTwoTypeParameters<?, ?> t) {
+    @Nullable Object o = null;
+    try (ThrowsTwoTypeParameters<?, ?> r = t) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
   interface ThrowsFileNotFoundException extends AutoCloseable {
     @Override
     void close() throws FileNotFoundException;

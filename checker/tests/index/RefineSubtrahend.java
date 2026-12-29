@@ -49,4 +49,16 @@ public class RefineSubtrahend {
         break;
     }
   }
+
+  // If label 0 matches, then `l` is `a.length`.
+  void multipleLabels(int[] a, @NonNegative int l) {
+    switch (a.length - l) {
+      case 0, 1:
+        // :: error: [array.access.unsafe.high]
+        int x = a[l];
+        break;
+      default:
+        break;
+    }
+  }
 }
