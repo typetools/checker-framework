@@ -1575,6 +1575,61 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a member type that is inherited via a type that is only on the classpath
+   * imports from the stub file's declaration of the member type. Here, the stub file does not
+   * declare {@code HashMap}, and the classpath's {@code Map.Entry} does not declare {@code N}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeInheritedViaClasspath() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.Entry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends java.util.HashMap {}",
+            "package java.util;",
+            "public interface Map {",
+            "  interface Entry {",
+            "    interface N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
+  }
+
+  /**
+   * The name in an import on demand can pass through a member type that is only on the classpath,
+   * here {@code Line2D.Float}, to one that the stub file declares, here {@code Line2D.Double}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeOfClasspathMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.Float.Double.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends java.awt.geom.Line2D.Float {}",
+            "package java.awt.geom;",
+            "public class Line2D {",
+            "  public static class Double {",
+            "    public static class N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
@@ -5655,6 +5710,55 @@ public class ToIndexFileConverterTest {
               "  void m(X x) {}",
               "}");
       assertMethod(jaif, "B", "m(L" + pkg.replace('.', '/') + "/B$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath class that has a member type that cannot be linked does not prevent the converter
+   * from resolving a name that the class does not declare. The superclass of the member type {@code
+   * N} of {@code B} and of {@code S} is not on the classpath. The stub file declares {@code B}, and
+   * declares {@code D}, which extends the classpath class {@code S}. Neither {@code B} nor {@code
+   * S} declares a member type {@code String}, so {@code String} is {@code java.lang.String}. As a
+   * control, the classpath class {@code E} declares a member type {@code String} whose class file
+   * is missing, so {@code String}, written in the body of {@code E}, is {@code E.String}: a missing
+   * class file does not show that a class declares no such member type.
+   */
+  @Test
+  public void testUnlinkableMemberTypeDoesNotAffectUndeclaredName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeclaredname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class N extends Missing {} }"
+              + " class S { public static class N extends Missing {} }"
+              + " class E { public static class N extends Missing {}"
+              + " public static class String {} }",
+          "B",
+          "B$N",
+          "S",
+          "S$N",
+          "E",
+          "E$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class B {",
+              "  void m(String x) {}",
+              "}",
+              "class D extends S {",
+              "  void m(String x) {}",
+              "}",
+              "class E {",
+              "  void m(String x) {}",
+              "}");
+      assertMethod(jaif, "B", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "D", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "E", "m(L" + pkg.replace('.', '/') + "/E$String;)V");
     } finally {
       deleteRecursively(packageDir);
     }
