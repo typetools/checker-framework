@@ -46,6 +46,10 @@ warning suppression.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
