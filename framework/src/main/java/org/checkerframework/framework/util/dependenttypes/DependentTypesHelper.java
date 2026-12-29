@@ -2567,10 +2567,10 @@ public class DependentTypesHelper {
    * by a space. The quotation marks remain, and the result has the same length as {@code
    * expression}.
    *
-   * @param expression a standardized Java expression
+   * @param expression a Java expression
    * @return {@code expression}, with the contents of its literals replaced by spaces
    */
-  private static String withoutLiteralContents(String expression) {
+  public static String withoutLiteralContents(String expression) {
     if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
       return expression;
     }
