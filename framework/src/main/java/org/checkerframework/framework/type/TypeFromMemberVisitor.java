@@ -356,12 +356,13 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Java type of {@code javacLowerBound} is a subtype of that of {@code projectedLowerBound}. If
    * their erasures differ, as for {@code Object} and {@code String} when {@code List<Object>} is
    * matched against {@code List<? super String>}, {@link #copyQualifiers} cannot copy the
-   * qualifiers, so {@code javacLowerBound} gets only the primary qualifiers of {@code
-   * projectedLowerBound}. The wildcard then keeps its Java shape, so that a client can assign to
-   * the binding variable every value that its Java type permits.
+   * qualifiers, so {@code javacLowerBound} gets the primary qualifiers of {@code
+   * projectedLowerBound}, and each type nested in {@code javacLowerBound} gets its default
+   * qualifiers. The wildcard then keeps its Java shape, so that a client can assign to the binding
+   * variable every value that its Java type permits.
    *
-   * <p>A client can store a value of type {@code javacLowerBound} in the matched container, so the
-   * primary qualifiers do not suffice if {@code javacLowerBound} with those qualifiers is not a
+   * <p>A client can store a value of type {@code javacLowerBound} in the matched container, so
+   * those qualifiers do not suffice if {@code javacLowerBound} with those qualifiers is not a
    * subtype of {@code projectedLowerBound}. For example, {@code ArrayList<@Tainted String>} is not
    * a subtype of {@code List<@Untainted String>}. Then this method returns false.
    *
@@ -383,6 +384,10 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
             || projectedLowerBound.getKind() == TypeKind.ARRAY)
         && !TypesUtils.isErasedSameType(projectedJavaType, javacJavaType, f.types)) {
       javacLowerBound.replaceAnnotations(projectedLowerBound.getPrimaryAnnotations());
+      // `isSubtype` requires that every nested type, such as an array component type or a type
+      // argument, has qualifiers.  Side-effect `javacLowerBound` rather than a copy, so that the
+      // binding variable's type contains the qualifiers that `isSubtype` tests.
+      f.addDefaultAnnotations(javacLowerBound);
       return f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound);
     }
     return copyQualifiers(projectedLowerBound, javacLowerBound, f);

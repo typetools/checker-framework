@@ -344,4 +344,50 @@ public class Projections {
       x.add(t);
     }
   }
+
+  /**
+   * Like {@code lowerBoundWithOtherTypeArgument}, but the matched list holds lists of
+   * {@code @Tainted String}. An {@code ArrayList<@Untainted String>} is not a {@code List<@Tainted
+   * String>}, so a client cannot store one in the matched list.
+   */
+  static void lowerBoundWithOtherTaintedTypeArgument(
+      Supplier<List<@Untainted List<@Tainted String>>> s,
+      @Untainted ArrayList<@Untainted String> u,
+      @Untainted ArrayList<@Tainted String> t) {
+    if (s instanceof Box<? extends List<? super ArrayList<String>>>(var x)) {
+      x.add(t);
+      // :: error: [argument]
+      x.add(u);
+    }
+  }
+
+  /**
+   * The lower bounds are array types whose component types have different erasures. A client can
+   * store only an {@code @Untainted} array in the matched list.
+   */
+  static void lowerBoundWithOtherComponentType(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      @Tainted String @Untainted [] u,
+      @Tainted String @Tainted [] t) {
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+    }
+  }
+
+  /**
+   * An array of {@code @Tainted String} is not an array of {@code @Untainted Object}, so a client
+   * cannot store one in the matched list.
+   */
+  static void lowerBoundWithOtherUntaintedComponentType(
+      Supplier<List<@Untainted Object @Untainted []>> s,
+      @Untainted String @Untainted [] u,
+      @Tainted String @Untainted [] t) {
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+    }
+  }
 }
