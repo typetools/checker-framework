@@ -112,24 +112,41 @@ public class CFGConstruction {
             "closeInheritedFromTwoInterfaces",
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
-            "closeOfTwoTypeVariables",
+            "closeOfTypeVariablesWithDisjointBounds",
             "closeThrowingUncheckedException",
             "closeThrowingUncheckedTypeVariableWithIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
       String expectedUncheckedLabel = expectedUncheckedLabels.get(methodName);
-      if (expectedUncheckedLabel != null
-          && !closeThrowsLabels(cfg).contains(expectedUncheckedLabel)) {
-        throw new Error(
-            "Expected close() in "
-                + methodName
-                + " to have an exceptional edge for "
-                + expectedUncheckedLabel
-                + ", found "
-                + closeThrowsLabels(cfg));
+      if (expectedUncheckedLabel != null) {
+        // The declared unchecked exception labels an edge of each close() call, in addition to the
+        // general RuntimeException edge.
+        checkEveryCloseThrows(cfg, expectedUncheckedLabel);
       }
     }
+    // If the resource's type inherits several close() methods, then each type that every one of
+    // them throws labels its own edge, even if another such type is a supertype of it.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkEveryCloseThrows(cfg, "java.lang.Exception");
+    checkEveryCloseThrows(cfg, "java.io.IOException");
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithUncheckedSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
+    checkEveryCloseThrows(cfg, "java.lang.IllegalArgumentException");
+    checkEveryCloseThrows(cfg, "java.lang.NumberFormatException");
+    // An unchecked type that only one of the inherited close() methods declares labels an edge.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithOneSidedUncheckedLabel", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
+    checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
     // If the resource's type is an intersection type, then the implicit close() call throws the
     // checked exceptions of the close() method of each bound, each to its own catch block.  The
     // same holds if the resource is a multi-catch parameter, whose type is a union type whose
@@ -156,6 +173,18 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
+    }
+    // Two unrelated type variables, or a type variable and a class, might denote the same exception
+    // class at run time, so close() throws the more specific of their erasures.
+    for (String methodName :
+        List.of(
+            "closeOfTwoTypeVariables",
+            "closeOfTwoCapturedTypeVariables",
+            "closeOfClassAndTypeVariable")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsCheckedExceptionTo(
+          cfg, "java.io.IOException", "java.lang.Exception", methodName);
     }
     // The type variable T, whose bound is the intersection type `Exception & Marker`, is checked.
     String checkedIntersectionMethodName = "closeThrowingCheckedTypeVariableWithIntersectionBound";
@@ -475,7 +504,8 @@ public class CFGConstruction {
    */
   private static void checkCloseThrowsCheckedExceptionTo(
       ControlFlowGraph cfg, String expectedLabel, String catchTypeName, String methodName) {
-    boolean reachesCatchBlock = false;
+    // True if some call to close() has an exceptional edge for a checked exception.
+    boolean hasCheckedEdge = false;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
@@ -510,11 +540,11 @@ public class CFGConstruction {
                     + ", found "
                     + successors);
           }
-          reachesCatchBlock = true;
+          hasCheckedEdge = true;
         }
       }
     }
-    if (reachesCatchBlock) {
+    if (hasCheckedEdge) {
       return;
     }
     throw new Error(
@@ -633,24 +663,37 @@ public class CFGConstruction {
   }
 
   /**
-   * Returns the labels of the exceptional edges of the calls to {@code close()} in {@code cfg}.
+   * Throws an Error unless {@code cfg} contains a call to {@code close()} and every such call has
+   * an exceptional successor labeled {@code label}.
    *
    * @param cfg a control flow graph
-   * @return the labels, such as "java.lang.IllegalStateException", of the exceptional edges of the
-   *     calls to {@code close()} in {@code cfg}
+   * @param label the expected label, such as "java.lang.IllegalStateException"
    */
-  private static Set<String> closeThrowsLabels(ControlFlowGraph cfg) {
-    Set<String> result = new HashSet<>();
+  private static void checkEveryCloseThrows(ControlFlowGraph cfg, String label) {
+    int numCloseCalls = 0;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
           && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        numCloseCalls++;
+        boolean found = false;
         for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-          result.add(thrownType.toString());
+          if (thrownType.toString().equals(label)) {
+            found = true;
+          }
+        }
+        if (!found) {
+          throw new Error(
+              "Expected close() to throw "
+                  + label
+                  + ", found "
+                  + exceptionBlock.getExceptionalSuccessors().keySet());
         }
       }
     }
-    return result;
+    if (numCloseCalls == 0) {
+      throw new Error("Expected a call to close()");
+    }
   }
 
   /**
