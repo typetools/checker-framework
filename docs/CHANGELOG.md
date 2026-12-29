@@ -35,6 +35,10 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
+exactly `throw new E(...)`, where `E` is a given exception class or a subclass
+of it.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
