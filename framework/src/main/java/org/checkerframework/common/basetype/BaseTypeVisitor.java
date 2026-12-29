@@ -482,10 +482,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Does not scan the subtrees of the record pattern.
    *
    * <p>If inference fails, neither the accessors nor the nested type patterns are checked: the
-   * types of the record components are then derived from the record pattern's Java type with default
-   * qualifiers, so a diagnostic about them would mislead the user about the cause of the problem.
-   * For the same reason, a record pattern that is nested in a record pattern for which inference
-   * failed is not checked at all.
+   * types of the record components are then derived from the record pattern's Java type with
+   * default qualifiers, so a diagnostic about them would mislead the user about the cause of the
+   * problem. For the same reason, a record pattern that is nested in a record pattern for which
+   * inference failed is not checked at all.
    *
    * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
    *     that the Checker Framework compiles on JDK 17
