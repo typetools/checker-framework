@@ -482,6 +482,28 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // No `float` is 16777217, so `f` might be 16777216f.
+  void floatDeclaredWithUnrepresentableBound(
+      @IntRange(from = 16777217, to = 16777300) float f, @IntRange(from = 5, to = 5) int k) {
+    // `g` is unannotated, so its type is the refined type even if that is not a subtype of the
+    // declared type of `f`.
+    float g = f;
+    if (g > k) {
+      @IntRange(from = 16777216, to = 16777300) float ok = g;
+      // :: error: (assignment)
+      @IntRange(from = 16777217, to = 16777300) float wrong = g;
+    }
+  }
+
+  void floatDeclaredWithRepresentableBounds(
+      @IntRange(from = 0, to = 16777216) float f, @IntRange(from = 5, to = 5) int k) {
+    if (f > k) {
+      @IntRange(from = 6, to = 16777216) float ok = f;
+      // :: error: (assignment)
+      @IntRange(from = 7, to = 16777216) float wrong = f;
+    }
+  }
+
   // Each comparison below converts an integral operand to a floating-point type, which might round
   // it.
 
