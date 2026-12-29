@@ -14,10 +14,12 @@ import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -136,9 +138,39 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
   }
 
   /**
-   * A copy constructor.
+   * {@inheritDoc}
    *
-   * @param other the store to copy
+   * <p>If the side effect might change a field that has the 'invariant' annotation, then the
+   * field's new value is the invariant.
+   */
+  @Override
+  protected V newFieldValueAfterMethodCall(
+      FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
+    V invariantValue = invariantFields.get(fieldAccess);
+    if (invariantValue != null && fieldAccess.isAssignableByOtherCode()) {
+      // Not calling `super` avoids the performance issue reported in #1438.
+      return invariantValue;
+    }
+    return super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Additionally, this forgets the invariant of each field access that contains {@code var},
+   * because the field access now denotes a field of a different object, which might not be
+   * initialized.
+   */
+  @Override
+  protected void removeConflicting(LocalVariable var) {
+    super.removeConflicting(var);
+    invariantFields.keySet().removeIf(fa -> fa.containsSyntacticEqualJavaExpression(var));
+  }
+
+  /**
+   * Creates a copy of the given store.
+   *
+   * @param other a store to copy
    */
   public InitializationStore(S other) {
     super(other);
