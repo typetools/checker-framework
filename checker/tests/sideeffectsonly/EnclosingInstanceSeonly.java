@@ -309,7 +309,8 @@ public class EnclosingInstanceSeonly {
     fresh.shrink();
   }
 
-  // Every constructor of `SubNested` passes on its own enclosing instance, so the enclosing instance
+  // Every constructor of `SubNested` passes on its own enclosing instance, so the enclosing
+  // instance
   // of the `Nested` part of the new object is the one that the `new` expression passes.
   @SideEffectsOnly("this")
   void callEnclosingPermissionOnNewSubclassObject() {
