@@ -532,7 +532,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (thisCoversEnclosingInstances
         || receiver instanceof ThisReference
         || !mightBeObjectUnderConstruction(
-            receiver, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
+            receiver, thisType, constructionAliases, checker.getTypeUtils())) {
       return receiver;
     }
     if (receiver instanceof LocalVariable localVariable
@@ -1381,7 +1381,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (!isReceiver
         && mightBeObjectUnderConstruction(
-            denoted, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
+            denoted, thisType, constructionAliases, checker.getTypeUtils())) {
       // The argument might be the object under construction, as in `Inner alias = this;
       // edit(alias);` or `edit(self())`, or might be an array that holds it.  If the argument might
       // also be another object, the enclosing instances of that object need no separate check:
@@ -2580,7 +2580,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ClassTree classTree, TypeElement c, TypeElement superclass, TypeElement enclosingClass) {
     // True if an unqualified superclass constructor invocation passes `enclosingClass`'s `this`.
     boolean unqualifiedPasses =
-        enclosingClass.equals(unqualifiedSuperEnclosingClass(superclass, c));
+        Objects.equals(enclosingClass, unqualifiedSuperEnclosingClass(superclass, c));
     boolean hasConstructor = false;
     for (Tree member : classTree.getMembers()) {
       if (!(member instanceof MethodTree constructor) || !TreeUtils.isConstructor(constructor)) {
@@ -3333,7 +3333,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (s instanceof ExpressionStatementTree expressionStatement
           && TreeUtils.withoutParens(expressionStatement.getExpression())
               instanceof AssignmentTree assignment
-          && local.equals(TreeUtils.elementFromTree(assignment.getVariable()))) {
+          && Objects.equals(local, TreeUtils.elementFromTree(assignment.getVariable()))) {
         Set<VariableElement> valueLocals = new HashSet<>(1);
         addPossibleLocals(assignment.getExpression(), valueLocals);
         if (!valueLocals.contains(local)) {
@@ -3356,7 +3356,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean declaresLocal(BlockTree block, VariableElement local) {
     for (StatementTree statement : block.getStatements()) {
       if (statement instanceof VariableTree variable
-          && local.equals(TreeUtils.elementFromDeclaration(variable))) {
+          && Objects.equals(local, TreeUtils.elementFromDeclaration(variable))) {
         return true;
       }
     }
