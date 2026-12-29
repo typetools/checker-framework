@@ -73,6 +73,7 @@ import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
@@ -2140,7 +2141,9 @@ public class ValueTransfer extends CFTransfer {
 
     Range range = atypeFactory.getRange(anno);
     Range currentRange = atypeFactory.getRange(currentAnno);
-    if (range.isNothing()
+    if (range == null
+        || currentRange == null
+        || range.isNothing()
         || currentRange.isNothing()
         || !currentRange.isWithin(-modulus, modulus)) {
       // The last test prevents overflow in the arithmetic below.
@@ -2173,6 +2176,9 @@ public class ValueTransfer extends CFTransfer {
       return values::contains;
     }
     Range range = atypeFactory.getRange(anno);
+    if (range == null) {
+      throw new BugInCF("Expected @IntVal or @IntRange, got %s", anno);
+    }
     return range::contains;
   }
 
@@ -2397,8 +2403,8 @@ public class ValueTransfer extends CFTransfer {
       TransferResult<CFValue, CFStore> transferResult,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     if (firstValue == null) {
       return transferResult;

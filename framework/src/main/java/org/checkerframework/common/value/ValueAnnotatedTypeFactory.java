@@ -969,9 +969,18 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        AnnotationMirror castRangeAnno =
-            createIntRangeAnnotation(NumberUtils.castRange(castType, range));
         TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+        // A cast that does not change the primitive type, such as `(@Signed byte) b` for a `byte
+        // b`, does not change any bits, so it cannot overflow.
+        boolean isReinterpretation =
+            castKind != null
+                && TypeKindUtils.isIntegral(castKind)
+                && castKind == TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+        AnnotationMirror castRangeAnno =
+            createIntRangeAnnotation(
+                isReinterpretation
+                    ? range.reinterpretedAs(castKind)
+                    : NumberUtils.castRange(castType, range));
         return castKind == null ? castRangeAnno : roundIntegers(castRangeAnno, castKind);
       }
     } else {

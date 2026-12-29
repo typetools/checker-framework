@@ -340,6 +340,36 @@ public class RangeTest {
   }
 
   @Test
+  public void testReinterpretedAs() {
+    // The result does not depend on `Range.ignoreOverflow`.
+    for (boolean ignoreOverflow : new boolean[] {false, true}) {
+      Range.ignoreOverflow = ignoreOverflow;
+      try {
+        assert Range.create(200, 250).reinterpretedAs(TypeKind.BYTE).equals(Range.create(-56, -6));
+        assert Range.create(-56, -6).reinterpretedAs(TypeKind.BYTE).equals(Range.create(-56, -6));
+        assert Range.create(100, 200).reinterpretedAs(TypeKind.BYTE).equals(Range.BYTE_EVERYTHING);
+        assert Range.create(0, 1000).reinterpretedAs(TypeKind.BYTE).equals(Range.BYTE_EVERYTHING);
+        assert Range.create(65000, 65535)
+            .reinterpretedAs(TypeKind.SHORT)
+            .equals(Range.create(-536, -1));
+        assert Range.create(-2, -1)
+            .reinterpretedAs(TypeKind.CHAR)
+            .equals(Range.create(65534, 65535));
+        assert Range.create(4294967290L, 4294967295L)
+            .reinterpretedAs(TypeKind.INT)
+            .equals(Range.create(-6, -1));
+        assert Range.create(Long.MAX_VALUE - 1, Long.MAX_VALUE)
+            .reinterpretedAs(TypeKind.INT)
+            .equals(Range.create(-2, -1));
+        assert Range.LONG_EVERYTHING.reinterpretedAs(TypeKind.LONG).equals(Range.LONG_EVERYTHING);
+        assert Range.NOTHING.reinterpretedAs(TypeKind.BYTE).isNothing();
+      } finally {
+        Range.ignoreOverflow = false;
+      }
+    }
+  }
+
+  @Test
   public void testUnion() {
     for (Range range1 : ranges) {
       for (Range range2 : ranges) {

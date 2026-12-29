@@ -11,9 +11,14 @@ public class SwitchSelectorConcatenationGuard {
 
   String field = "";
 
+  boolean clearFlag() {
+    flag = false;
+    return flag;
+  }
+
   void concatenation(String prefix) {
     switch (prefix + "a") {
-      case String s when (this.flag = false) -> {}
+      case String s when clearFlag() -> {}
       case "ba" -> {}
       default -> {}
     }
@@ -23,7 +28,7 @@ public class SwitchSelectorConcatenationGuard {
   // concatenation.
   void assignedConcatenation(String prefix, String s) {
     switch (s = prefix + "a") {
-      case String t when (this.flag = false) -> {}
+      case String t when clearFlag() -> {}
       case "ba" -> {
         @StringVal("ba") String x = s;
         // :: error: (assignment)

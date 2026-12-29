@@ -1652,8 +1652,8 @@ public abstract class CFAbstractTransfer<
       TransferResult<V, S> res,
       Node firstNode,
       Node secondNode,
-      V firstValue,
-      V secondValue,
+      @Nullable V firstValue,
+      @Nullable V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
       // Do not insert a fact that might name a variable that an operand reassigns:  the value
@@ -5779,7 +5779,7 @@ public abstract class CFAbstractTransfer<
     // was evaluated.  If an earlier case might have written a location since then, then a part of
     // the selector expression might not have that value any more, so only the parts that the
     // writes cannot change are refined, as is the synthetic variable.
-    @Nullable WrittenLocations earlierWrites = earlierCasesWrites(n);
+    WrittenLocations earlierWrites = earlierCasesWrites(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
