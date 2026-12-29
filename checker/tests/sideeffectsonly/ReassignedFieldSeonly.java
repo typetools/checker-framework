@@ -641,6 +641,39 @@ public class ReassignedFieldSeonly {
     incrementContents(b);
   }
 
+  // The receiver's type is a type variable, whose upper bound determines the type of the field.
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<String>> void assignFieldOfBoundedReceiverThenCallSetter(B b) {
+    b.contents = "y";
+    setContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<Node>> void assignMutableFieldOfBoundedReceiverThenCall(B b) {
+    b.contents = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementContents(b);
+  }
+
+  @SideEffectsOnly("#1.contents")
+  static <T> void clearContents(GenericBox<T> b) {
+    b.contents = null;
+  }
+
+  // The field's type is a type variable whose upper bound is immutable.
+  @SideEffectsOnly("#1")
+  static <S extends String> void assignImmutableBoundedFieldThenCall(GenericBox<S> b, S s) {
+    b.contents = s;
+    clearContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static <N extends Node> void assignMutableBoundedFieldThenCall(GenericBox<N> b, N n) {
+    b.contents = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    clearContents(b);
+  }
+
   static class StringHolder {
     String name;
   }

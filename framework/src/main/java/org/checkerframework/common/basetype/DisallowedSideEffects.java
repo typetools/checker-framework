@@ -1240,7 +1240,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // `modified` denotes, so an assignment to `modified` itself is irrelevant.
     boolean isImmutable =
         TypesUtils.isImmutableTypeInJdk(modified.getType())
-            || TypesUtils.isImmutableTypeInJdk(instantiatedType(modified));
+            || TypesUtils.isImmutableTypeInJdk(TypesUtils.upperBound(instantiatedType(modified)));
     for (JavaExpression target : candidateTargets(nonFreshTargetIndex, modified, isImmutable)) {
       if (mightDenoteReceiverWithin(target, modified, isImmutable)) {
         return false;
@@ -1271,12 +1271,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * b.value} is {@code String}. By contrast, if {@code b.value} came from a {@link SideEffectsOnly}
    * annotation, then {@link JavaExpression#getType} returns the field's declared type, {@code T}.
    *
+   * <p>A receiver whose type is a type variable has the members of its upper bound. For example,
+   * the result for {@code b.value} is also {@code String} if {@code b} has type {@code B}, where
+   * {@code B extends Box<String>}. The result can itself be a type variable or a wildcard.
+   *
    * @param expr an expression
    * @return the type of {@code expr}, in terms of the type arguments of its receivers
    */
   private TypeMirror instantiatedType(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-      TypeMirror receiverType = instantiatedType(fieldAccess.getReceiver());
+      TypeMirror receiverType = TypesUtils.upperBound(instantiatedType(fieldAccess.getReceiver()));
       VariableElement field = fieldAccess.getField();
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
       Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
