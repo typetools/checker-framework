@@ -726,13 +726,34 @@ public class ReassignedFieldSeonly {
     p.next.next.value++;
   }
 
-  // Assigning to an element of an array does not change which array a variable denotes.
+  // `scratch` is a new array, but it holds `SHARED`, which existed before the call.  Therefore, the
+  // checker does not treat `scratch` as fresh.
   @SideEffectsOnly("#1")
   static void assignElementOfFreshArray(Node p, boolean b) {
     Node[] scratch = b ? new Node[1] : null;
     if (scratch != null) {
+      // :: error: (purity.incorrect.sideeffectsonly)
       scratch[0] = SHARED;
     }
+  }
+
+  // The callee modifies `SHARED`.
+  @SideEffectsOnly("#1")
+  static void assignElementOfFreshArrayThenCall(Node p) {
+    Node[] scratch = new Node[1];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    scratch[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  // An array remains fresh if each value that is assigned to an element is new or null.
+  @SideEffectsOnly("#1")
+  static void assignNewElementOfFreshArrayThenCall(Node p) {
+    Node[] scratch = new Node[2];
+    scratch[0] = new Node();
+    scratch[1] = null;
+    incrementFirst(scratch);
   }
 
   @SideEffectsOnly("#1")
