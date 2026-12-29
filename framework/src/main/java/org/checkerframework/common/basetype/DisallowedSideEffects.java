@@ -158,7 +158,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * The local variables that always hold {@code null} or an object that the method being checked
    * created. Modifying such an object is not a side effect that is visible to the caller. A local
    * variable that holds an array to whose elements the method assigns other objects is absent; see
-   * {@link #freshLocals(LocalAssignmentScanner)}.
+   * {@link #freshLocals(LocalAssignmentScanner, Set)}.
    */
   protected final Set<VariableElement> freshLocals;
 
@@ -238,12 +238,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
-    // A local variable that always holds `null` also always holds `null` or an object that the code
-    // being checked created.  `freshLocals` does not find it if it is assigned a copy of another
-    // such local variable, as in `Node empty = null; Node copy = empty;`.
-    Set<VariableElement> freshOrNullLocals = freshLocals(localAssignments);
-    freshOrNullLocals.addAll(nullOnlyLocals);
-    this.freshLocals = freshOrNullLocals;
+    this.freshLocals = freshLocals(localAssignments, nullOnlyLocals);
     Set<VariableElement> primitiveArrayLocals =
         localsAssignedOnly(localAssignments, DisallowedSideEffects::isNewPrimitiveArrayOrNull);
 
@@ -2049,10 +2044,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the local variables that always hold {@code null} or an object that the given code
    * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
-   * {@code null}}.
+   * {@code null}}, and those in {@code nullOnlyLocals}. An example of the latter is {@code copy}
+   * after {@code Node empty = null; Node copy = empty;}.
    *
-   * <p>A local variable that holds an array is not in the result if the code assigns any other
-   * non-primitive value to an element of the array, as in {@code a[0] = p}. A callee that modifies
+   * <p>A local variable that holds an array is not in the result if the code assigns to an element
+   * of the array a non-primitive value that is not {@linkplain #isFreshOrNull fresh or {@code
+   * null}}, given the local variables in the result, as in {@code a[0] = p}. A callee that modifies
    * the array might also modify the object that the element holds, which might have existed before
    * the call.
    *
@@ -2062,11 +2059,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code s} fresh. (That is of no consequence for a String, which cannot be modified.)
    *
    * @param localAssignments the assignments to local variables in the code being checked
+   * @param nullOnlyLocals the local variables that always hold {@code null}
    * @return the local variables that always hold {@code null} or an object that the code being
    *     checked created
    */
-  private static Set<VariableElement> freshLocals(LocalAssignmentScanner localAssignments) {
-    Set<VariableElement> result = new HashSet<>(2);
+  private static Set<VariableElement> freshLocals(
+      LocalAssignmentScanner localAssignments, Set<VariableElement> nullOnlyLocals) {
+    Set<VariableElement> result = new HashSet<>(nullOnlyLocals);
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
@@ -2080,16 +2079,28 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           break;
         }
       }
-      for (ExpressionTree value :
-          localAssignments.elementAssignedValues.getOrDefault(local, Collections.emptyList())) {
-        if (!isNewOrNull(value)) {
-          allNewOrNull = false;
-          break;
-        }
-      }
       if (allNewOrNull) {
         result.add(local);
       }
+    }
+    // Compute a greatest fixed point.  Removing a local variable from the result can make an array
+    // to whose element it is assigned no longer fresh.
+    boolean changed = true;
+    while (changed) {
+      changed =
+          result.removeIf(local -> {
+            if (nullOnlyLocals.contains(local)) {
+              return false;
+            }
+            for (ExpressionTree value :
+                localAssignments.elementAssignedValues.getOrDefault(
+                    local, Collections.emptyList())) {
+              if (!isFreshOrNull(value, result)) {
+                return true;
+              }
+            }
+            return false;
+          });
     }
     return result;
   }
@@ -2098,13 +2109,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if the given expression evaluates to {@code null} or to an object that the
    * expression itself creates. That is, the expression is a {@code new} expression or the {@code
    * null} literal, possibly within parentheses and reference casts, or it is a conditional
-   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
-   * null)}.
+   * expression each of whose branches is such an expression, or it is an assignment expression
+   * whose right-hand side is such an expression. Examples are {@code (b ? new Node() : null)} and
+   * {@code (x = new Node())}.
    *
    * <p>This method does not look through a cast that involves a primitive type. For example, {@code
    * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
    * Integer} that existed before the call. Likewise, this method does not look through a
-   * conditional expression of primitive type.
+   * conditional or assignment expression of primitive type.
+   *
+   * <p>This method returns false for an assignment expression whose value is an array of
+   * references, such as {@code (x = new Node[1])}. The variable {@code x} is another name for the
+   * array, and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment
+   * to an element of the array through another name.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -2139,6 +2156,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
             && isFreshOrNull(conditional.getTrueExpression(), freshLocals)
             && isFreshOrNull(conditional.getFalseExpression(), freshLocals);
+      }
+      case ASSIGNMENT -> {
+        ExpressionTree value = ((AssignmentTree) t).getExpression();
+        TypeMirror valueType = TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value));
+        // As for a conditional expression, boxing the result of an assignment expression of
+        // primitive type might yield a cached object.
+        yield !TreeUtils.typeOf(t).getKind().isPrimitive()
+            && (valueType.getKind() != TypeKind.ARRAY || isPrimitiveArray(valueType))
+            && isFreshOrNull(value, freshLocals);
       }
       default -> false;
     };
@@ -2191,7 +2217,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the given local variables. That is, the expression is a {@code new} expression for an array of
    * primitives, the {@code null} literal, or one of the given local variables, possibly within
    * parentheses and reference casts, or it is a conditional expression of reference type each of
-   * whose branches is such an expression.
+   * whose branches is such an expression, or it is an assignment expression of reference type whose
+   * right-hand side is such an expression.
    *
    * @param tree an expression tree
    * @param primitiveArrayLocals local variables that always hold {@code null} or an array of
@@ -2214,6 +2241,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
             && isNewPrimitiveArrayOrNull(conditional.getTrueExpression(), primitiveArrayLocals)
             && isNewPrimitiveArrayOrNull(conditional.getFalseExpression(), primitiveArrayLocals);
+      }
+      case ASSIGNMENT -> {
+        AssignmentTree assignment = (AssignmentTree) t;
+        yield !TreeUtils.typeOf(assignment).getKind().isPrimitive()
+            && isNewPrimitiveArrayOrNull(assignment.getExpression(), primitiveArrayLocals);
       }
       default -> false;
     };
