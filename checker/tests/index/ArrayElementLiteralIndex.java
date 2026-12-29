@@ -260,9 +260,8 @@ public class ArrayElementLiteralIndex {
 
   static final class Right extends Base {}
 
-  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.  The second
-  // test
-  // establishes the bound of `h.arr.length` again, because assigning `arr` discards it.
+  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.  The
+  // second test establishes the bound of `h.arr.length` again, because assigning `arr` discards it.
   void selectorReadsFieldOfNonAliasingReceiver(Left[] boxes, Right h, int[] b) {
     if (h.arr.length < boxes.length) {
       boxes[h.arr.length].arr = b;
