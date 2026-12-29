@@ -149,12 +149,14 @@ public class OffsetEquation {
     }
     String terms = (adds + minus).trim();
     if (intValue != 0) {
-      char op = intValue > 0 ? '+' : '-';
       if (terms.isEmpty()) {
         terms += intValue;
+      } else if (intValue == Integer.MIN_VALUE) {
+        // Do not use binary "-", because 2147483648 is not a legal int literal.
+        terms += " + " + intValue;
       } else {
-        // The cast is needed because the absolute value of Integer.MIN_VALUE is not an int.
-        terms += " " + op + " " + Math.abs((long) intValue);
+        char op = intValue > 0 ? '+' : '-';
+        terms += " " + op + " " + Math.abs(intValue);
       }
     }
     return terms;
