@@ -103,6 +103,34 @@ public class RecordPatternAccessorReceiver {
     }
   }
 
+  record Releasing(int a) {
+    @Override
+    @MayReleaseLocks
+    public int a() {
+      return a;
+    }
+  }
+
+  record ReleasingFirst(
+      Releasing r,
+      @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver g) {}
+
+  record ReleasingLast(
+      @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver g,
+      Releasing r) {}
+
+  // The accessor `a()`, which might release the lock, is invoked by a sibling nested pattern.
+  void releasingSibling(ReleasingFirst first, ReleasingLast last) {
+    synchronized (staticLock) {
+      // :: error: [lock.not.held]
+      if (first instanceof ReleasingFirst(Releasing(int a), GuardSatisfiedReceiver(int i))) {}
+    }
+    synchronized (staticLock) {
+      // The nested pattern for `g` invokes `i()` before the nested pattern for `r` invokes `a()`.
+      if (last instanceof ReleasingLast(GuardSatisfiedReceiver(int i), Releasing(int a))) {}
+    }
+  }
+
   void guardedSwitch(@GuardedBy("lock") Object o) {
     synchronized (lock) {
       switch (o) {
