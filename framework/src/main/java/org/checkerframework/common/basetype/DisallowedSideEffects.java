@@ -50,6 +50,7 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -60,6 +61,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -1443,8 +1445,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * checked created, or, within a constructor, to the object under construction. That is, {@code
    * tree} is such an expression in the sense of {@link #isFreshOrNull}, or it denotes the object
    * under construction, possibly within parentheses and reference casts, or it is a conditional
-   * expression of reference type each of whose branches is such an expression. An example is {@code
-   * (b ? this : null)} within a constructor.
+   * expression of reference type each of whose branches is such an expression, or it is an
+   * assignment expression of reference type whose right-hand side is such an expression. Examples
+   * are {@code (b ? this : null)} within a constructor, and {@code (x = new Node())}.
    *
    * @param tree an expression tree
    * @param unqualifiedThisIsOwn true if an unqualified {@code this} in {@code tree} denotes the
@@ -1479,6 +1482,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               unqualifiedThisIsOwn,
               constructedClass,
               freshLocals);
+    }
+    // The value of an assignment expression of primitive type is not an object; boxing it might
+    // yield a cached object.
+    if (t instanceof AssignmentTree assignment
+        && !TreeUtils.typeOf(assignment).getKind().isPrimitive()) {
+      return isFreshOrNullOrUnderConstruction(
+          assignment.getExpression(), unqualifiedThisIsOwn, constructedClass, freshLocals);
     }
     return isFreshOrNull(t, freshLocals);
   }
@@ -1572,12 +1582,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the value of the given expression, if it is an integral literal.
+   * Returns the value of the given expression, if it is an integral literal or an arithmetic,
+   * bitwise, or shift operation on such expressions, such as {@code 1 + 1}. This method does not
+   * look up the value of a constant variable.
    *
    * @param expr an expression
-   * @return the value of {@code expr} if it is an integral literal, otherwise null
+   * @return the value of {@code expr} if it is an integral literal or an operation on integral
+   *     literals, otherwise null
    */
   private static @Nullable Long integralLiteralValue(JavaExpression expr) {
+    if (expr instanceof UnaryOperation || expr instanceof BinaryOperation) {
+      Long result =
+          expr instanceof UnaryOperation unary
+              ? unaryOperationValue(unary)
+              : binaryOperationValue((BinaryOperation) expr);
+      if (result == null) {
+        return null;
+      }
+      return switch (expr.getType().getKind()) {
+        // Arithmetic on `int`s wraps around.
+        case INT -> (long) result.intValue();
+        case LONG -> result;
+        default -> null;
+      };
+    }
     if (!(expr instanceof ValueLiteral literal)) {
       return null;
     }
@@ -1592,6 +1620,61 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Returns the value of the given unary operation, if its operand has a value in the sense of
+   * {@link #integralLiteralValue}. The result is not wrapped around to fit the operation's type.
+   *
+   * @param unary a unary operation
+   * @return the value of {@code unary}, or null if it is not known
+   */
+  private static @Nullable Long unaryOperationValue(UnaryOperation unary) {
+    Long operand = integralLiteralValue(unary.getOperand());
+    if (operand == null) {
+      return null;
+    }
+    return switch (unary.getOperationKind()) {
+      case UNARY_PLUS -> operand;
+      case UNARY_MINUS -> -operand;
+      case BITWISE_COMPLEMENT -> ~operand;
+      default -> null;
+    };
+  }
+
+  /**
+   * Returns the value of the given binary operation, if its operands have values in the sense of
+   * {@link #integralLiteralValue}. The result is not wrapped around to fit the operation's type.
+   *
+   * @param binary a binary operation
+   * @return the value of {@code binary}, or null if it is not known
+   */
+  private static @Nullable Long binaryOperationValue(BinaryOperation binary) {
+    Long leftValue = integralLiteralValue(binary.getLeft());
+    Long rightValue = integralLiteralValue(binary.getRight());
+    if (leftValue == null || rightValue == null) {
+      return null;
+    }
+    long left = leftValue;
+    long right = rightValue;
+    // Shifting an `int` differs from shifting a `long`:  it uses fewer bits of the shift distance,
+    // and `>>>` shifts in zeros at a different position.
+    boolean isInt = binary.getType().getKind() == TypeKind.INT;
+    return switch (binary.getOperationKind()) {
+      case PLUS -> left + right;
+      case MINUS -> left - right;
+      case MULTIPLY -> left * right;
+      // Division by zero throws an exception rather than yielding a value.
+      case DIVIDE -> right == 0 ? null : Long.valueOf(left / right);
+      case REMAINDER -> right == 0 ? null : Long.valueOf(left % right);
+      case AND -> left & right;
+      case OR -> left | right;
+      case XOR -> left ^ right;
+      case LEFT_SHIFT -> isInt ? (int) left << right : left << right;
+      case RIGHT_SHIFT -> isInt ? (int) left >> right : left >> right;
+      case UNSIGNED_RIGHT_SHIFT -> isInt ? (int) left >>> right : left >>> right;
+      default -> null;
+    };
   }
 
   /**

@@ -93,6 +93,32 @@ public class ReassignedFieldSeonly {
     nodes[0].value++;
   }
 
+  // The value of an operation on literals is known, just as that of a literal is.
+  @SideEffectsOnly("#1")
+  static void assignConstantOperationElementThenWriteThroughOtherElement(Node[] a, Node q) {
+    a[1 + 1] = q;
+    a[(3 - 1) * 2] = q;
+    a[1 << 3] = q;
+    // Shifting an `int` uses only the low-order 5 bits of the shift distance, so the index is 2.
+    a[1 << 33] = q;
+    a[0].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignConstantOperationElementThenWriteThroughSameElement(Node[] a, Node q) {
+    a[1 + 1] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[2].value++;
+  }
+
+  // The addition overflows, so the index is 0.
+  @SideEffectsOnly("#1")
+  static void assignOverflowingIndexThenWriteThroughSameElement(Node[] a, Node q) {
+    a[2147483647 + 2147483647 + 2] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
   // Stores to other elements of an array that a field holds do not change an element.
   @SideEffectsOnly({"#1", "#2"})
   static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
@@ -396,6 +422,22 @@ public class ReassignedFieldSeonly {
     p.next = fresh;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.next.value++;
+  }
+
+  // The value of an assignment expression is the value of its right-hand side.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewAssignmentThenWrite(Node p) {
+    Node fresh;
+    p.next = (fresh = new Node());
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignExistingAssignmentThenWrite(Node p) {
+    Node existing;
+    p.next = (existing = SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
   }
 
   // A conditional expression whose branches are all null assigns no object.
@@ -843,6 +885,14 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link(char unused) {
       this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // The value of the assignment expression is the object under construction.
+    @SideEffectsOnly("this")
+    Link(short unused) {
+      Link me;
+      this.next = (me = this);
       this.next.value = 1;
     }
 
