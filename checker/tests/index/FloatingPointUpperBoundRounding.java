@@ -390,6 +390,25 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") int useF = (int) f;
   }
 
+  // Boxing the `float` does not change it, so the bound that is written in the cast holds.
+  void boxedAnnotatedCastShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    Float boxed = (@LTLengthOf("a") float) s;
+    float f = boxed;
+    @LTLengthOf("a") int useF = (int) f;
+  }
+
+  // Casting `n` or `l` to `float` might round it up, and boxing keeps the rounded value.
+  void boxedAnnotatedCastIntToFloat(int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") long l) {
+    Float boxedInt = (@LTLengthOf("a") float) n;
+    float f = boxedInt;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useF = (int) f;
+    Float boxedLong = (@LTLengthOf("a") float) l;
+    float g = boxedLong;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useG = (int) g;
+  }
+
   // Casting `s` to `float` and `n` to `double` does not round them, so a comparison with either
   // cast implies the bound for the other operand.  But the Upper Bound Checker does not propagate a
   // bound through an explicit cast to a floating-point type.  Casting `n` to `float` might round it
@@ -536,6 +555,40 @@ public class FloatingPointUpperBoundRounding {
     double e;
     if (polyFloat(n) > (e = i)) {
       // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  @PolyUpperBound double polyDouble(@PolyUpperBound double d) {
+    return d;
+  }
+
+  // The inner call converts `n` to `float`, which might round it up, but the result of each call
+  // has the type of `n`.  If `n` is 67108870, and `i` and `a.length` are 67108871, then the
+  // comparison is true, but `i` is not less than `a.length`.
+  void polymorphicDoubleResultOfRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyDouble(polyFloat(n));
+    // :: error: (assignment)
+    @LTLengthOf("a") int dCopy = (int) d;
+    double copy;
+    if (polyDouble(polyFloat(n)) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) copy;
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    if (polyDouble(polyFloat(n)) >= (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) copy;
+    }
+  }
+
+  // Converting `n` to `double` does not round it, so the bound of the call holds for its value.
+  void polymorphicDoubleResultOfInt(int @MinLen(1) [] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyDouble(n);
+    @LTLengthOf("a") int dCopy = (int) d;
+    double copy;
+    if (polyDouble(n) > (copy = i)) {
       @LTLengthOf("a") int j = i;
     }
   }

@@ -54,6 +54,22 @@ public class JavaParserUtilTest {
   }
 
   /**
+   * Tests that {@link JavaParserUtil#clearAnnotations} keeps an annotation that is an element of an
+   * array initializer, but removes an annotation that is a modifier within such an element.
+   */
+  @Test
+  public void testClearAnnotationsInArrayInitializer() {
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            "@interface A { B[] value() default {@B(@C)}; Object[] f = {(@D Object) null}; }");
+    JavaParserUtil.clearAnnotations(cu);
+    Assert.assertEquals(
+        StaticJavaParser.parse(
+            "@interface A { B[] value() default {@B(@C)}; Object[] f = {(Object) null}; }"),
+        cu);
+  }
+
+  /**
    * Tests that {@link JavaParserUtil#resolveTypeNameAsTypeElement} resolves the simple name of an
    * inherited member type only when the subtype really inherits it.
    */
