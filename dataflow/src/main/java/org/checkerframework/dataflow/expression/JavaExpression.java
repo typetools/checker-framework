@@ -1152,9 +1152,11 @@ public abstract class JavaExpression {
         // casts would be wasted work.
         TypeCastTree typeCastTree = (TypeCastTree) tree;
         ExpressionTree uncast = TreeUtils.withoutParensOrReferenceCasts(typeCastTree);
+        // Use the written type.  The type of `typeCastTree` itself is captured: for
+        // `(List<?>) null`, it is `List<capture#1 of ?>`, which is not valid Java when printed.
         result =
             uncast.getKind() == Tree.Kind.NULL_LITERAL
-                ? nullOfType(TreeUtils.typeOf(typeCastTree))
+                ? nullOfType(TreeUtils.typeOf(typeCastTree.getType()))
                 : null;
       }
       case UNARY_PLUS -> {
@@ -1229,7 +1231,7 @@ public abstract class JavaExpression {
    * Returns the literal {@code null} of the given type, which is the value of a cast of {@code
    * null} to that type.
    *
-   * @param type a reference type
+   * @param type the reference type that is written in a cast of {@code null}
    * @return the literal {@code null} of type {@code type}
    */
   private static ValueLiteral nullOfType(TypeMirror type) {
