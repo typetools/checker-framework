@@ -175,7 +175,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The local variables that always hold {@code null} or an object that the method being checked
-   * created. Modifying such an object is not a side effect that is visible to the caller.
+   * created. Modifying such an object is not a side effect that is visible to the caller. A local
+   * variable that holds an array to whose elements the method assigns other objects is absent; see
+   * {@link #freshLocals(LocalAssignmentScanner)}.
    */
   protected final Set<VariableElement> freshLocals;
 
@@ -2090,6 +2092,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
    * {@code null}}.
    *
+   * <p>A local variable that holds an array is not in the result if the code assigns any other
+   * non-primitive value to an element of the array, as in {@code a[0] = p}. A callee that modifies
+   * the array might also modify the object that the element holds, which might have existed before
+   * the call.
+   *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
    * reach; for example, a string literal is interned, so {@code String s = "hello";} does not make
@@ -2109,6 +2116,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       boolean allNewOrNull = true;
       for (ExpressionTree value : entry.getValue()) {
+        if (!isNewOrNull(value)) {
+          allNewOrNull = false;
+          break;
+        }
+      }
+      for (ExpressionTree value :
+          localAssignments.elementAssignedValues.getOrDefault(local, Collections.emptyList())) {
         if (!isNewOrNull(value)) {
           allNewOrNull = false;
           break;
@@ -2318,6 +2332,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Map<VariableElement, List<ExpressionTree>> assignedValues = new HashMap<>(2);
 
     /**
+     * The non-primitive values assigned to the elements of the array that each local variable
+     * holds, as in {@code a[0] = v}. A local variable with no such assignment is absent.
+     */
+    final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
+
+    /**
      * The local variables that are assigned a value that is not recorded in {@link
      * #assignedValues}: the target of a compound assignment, and the variable of an enhanced {@code
      * for} loop, which each iteration assigns.
@@ -2422,10 +2442,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
+      ExpressionTree target = node.getVariable();
       ExpressionTree value = node.getExpression();
-      record(assignedVariable(node.getVariable()), value);
-      if (!isFieldOfNestedObject(node.getVariable())) {
-        recordNonLocalAssignment(expressionFromTree(node.getVariable()), value);
+      Element assigned = assignedVariable(target);
+      record(assigned, value);
+      // A primitive value is not an object, so storing it in an array does not make an existing
+      // object reachable from the array.
+      if (assigned == null && !TreeUtils.typeOf(target).getKind().isPrimitive()) {
+        // For an array access such as `a[0]`, `elementFromTree` returns the element for `a`.
+        VariableElement array = localVariable(TreeUtils.elementFromTree(target));
+        if (array != null) {
+          elementAssignedValues.computeIfAbsent(array, k -> new ArrayList<>(1)).add(value);
+        }
+      }
+      if (!isFieldOfNestedObject(target)) {
+        recordNonLocalAssignment(expressionFromTree(target), value);
       }
       return super.visitAssignment(node, aVoid);
     }
