@@ -18,6 +18,8 @@ import org.checkerframework.afu.scenelib.AnnotationBuilder;
 import org.checkerframework.afu.scenelib.Annotations;
 import org.checkerframework.afu.scenelib.field.AnnotationFieldType;
 import org.checkerframework.afu.scenelib.util.MethodRecorder;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -148,7 +150,8 @@ public final class AnnotationDef extends AElement {
    * @return an AnnotationDef for the given annotation type
    */
   public static AnnotationDef fromClass(
-      Class<? extends java.lang.annotation.Annotation> annoType, Map<String, AnnotationDef> adefs) {
+      Class<? extends java.lang.annotation.Annotation> annoType,
+      @Growable @Replaceable Map<String, AnnotationDef> adefs) {
     @SuppressWarnings("signature:assignment") // not an array, so ClassGetName => BinaryName
     @BinaryName String name = annoType.getName();
     assert name != null;
