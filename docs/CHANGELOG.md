@@ -214,6 +214,9 @@ New methods in `JavaExpression`:
   It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
   is now deprecated and final; a subclass overrides
   `isDefinitelyReachedThrough` instead.
+* `containsCastNull()` returns true if an expression contains a cast of `null`,
+  such as `(Box) null`.  Some such casts, such as `(List<?>) null`, cannot be
+  parsed in an annotation.
 
 New methods `MethodCall.getArgumentsThatMightReachResult()` and
 `MethodCall.isSideEffectFree(AnnotationProvider)`.
