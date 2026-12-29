@@ -5341,8 +5341,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the type variable, such as {@code @Nullable T}, overwrites the qualifiers of its type argument,
    * so it does not determine them; this method ignores it. This method examines the annotated type,
    * not the Java type, because javac drops such a qualifier when it substitutes into an indirect
-   * supertype; see {@link #annotatedGenericCastTypeAsSuper}. The type arguments of {@code
-   * java.lang.Class}, which {@link TypeHierarchy#isSubtype} ignores, determine no type variable.
+   * supertype; see {@link #annotatedGenericCastTypeAsSuper}. The type arguments of a {@code
+   * java.lang.Class} that is compared by subtyping, which ignores them, determine no type variable.
    * Neither do the type arguments of an enclosing type, as {@code T} in {@code Outer<T>.Inner},
    * because {@link TypeHierarchy#isSubtype} does not compare them. (The callers examine the
    * enclosing types of the supertype itself separately, because {@link #areTypeArgumentsContained}
@@ -5350,7 +5350,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param type an annotated type, which is a part of a result of {@link
    *     #annotatedGenericCastTypeAsSuper}
-   * @param determined true if {@code type} is at a position that is determined
+   * @param determined true if {@code type} is at a position that is determined, which {@link
+   *     TypeHierarchy#isSubtype} compares by structural equality
    * @param typeParameters the declarations of the type parameters of the class of the cast; see
    *     {@link #castTypeParameterDeclarations}
    * @param result the set to which to add the elements of the type variables that {@code type}
@@ -5380,11 +5381,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case DECLARED -> {
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         List<AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
-        // TypeHierarchy#isSubtype ignores the type arguments of java.lang.Class, so they determine
-        // no type variable.
+        // Subtyping ignores the type arguments of java.lang.Class, so they determine no type
+        // variable.  Structural equality, which TypeHierarchy#isSubtype uses at a determined
+        // position, compares them.
         if (declaredType.isUnderlyingTypeRaw()
             || typeArgs.isEmpty()
-            || TypesUtils.isClass(declaredType.getUnderlyingType())) {
+            || (!determined && TypesUtils.isClass(declaredType.getUnderlyingType()))) {
           return;
         }
         List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(declaredType);
