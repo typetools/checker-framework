@@ -426,6 +426,47 @@ public class CovariantCast {
     ViewB<X6> b = (ViewB<X6>) v;
   }
 
+  @Covariant(0)
+  static final class UntaintedCovCell<E extends @Untainted Object> {}
+
+  // The declared upper bound of the type parameter of UntaintedCovCell excludes @Tainted String, so
+  // the type argument of UntaintedCovCell cannot be widened.  Therefore, @Tainted S has no proper
+  // supertype.
+  <S extends UntaintedCovCell<@Untainted String>> void typeVariableWithUpperBoundedTypeArgument(
+      View<List<? super @Tainted S>> v) {
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  // As for typeVariableWithUpperBoundedTypeArgument, but without a type variable.
+  void upperBoundedTypeArgument(
+      View<List<? super @Tainted UntaintedCovCell<@Untainted String>>> v) {
+    NestedSuperOnly<@Tainted UntaintedCovCell<@Untainted String>> n =
+        (NestedSuperOnly<@Tainted UntaintedCovCell<@Untainted String>>) v;
+  }
+
+  // The declared upper bound of the type parameter of UntaintedCovCell does not constrain the type
+  // argument of CovCell, so the value of `v` can be a
+  // `NestedSuperOnly<@Tainted UntaintedCovCell<@Untainted CovCell<@Tainted String>>>`.
+  <S extends UntaintedCovCell<@Untainted CovCell<@Untainted String>>>
+      void unsafeTypeVariableWithNestedWiderTypeArgument(View<List<? super @Tainted S>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  @Covariant({0, 1})
+  static final class UntaintedPair<A extends @Untainted Object, B extends @Untainted Object> {}
+
+  // Each type variable has no proper supertype within the declared upper bounds, so the cast is
+  // safe.  As in repeatedFinalBounds, each bound mentions the previous type variable twice.
+  <
+          X0 extends @Untainted String,
+          X1 extends @Untainted UntaintedPair<@Untainted X0, @Untainted X0>,
+          X2 extends @Untainted UntaintedPair<@Untainted X1, @Untainted X1>,
+          X3 extends @Untainted UntaintedPair<@Untainted X2, @Untainted X2>>
+      void repeatedUpperBoundedTypeArguments(View<List<? super @Untainted X3>> v) {
+    UntaintedNestedSuperOnly<@Untainted X3> n = (UntaintedNestedSuperOnly<@Untainted X3>) v;
+  }
+
   // The subtype check compares the invariant type argument of the expression bound
   // ViewB<List<? super @Untainted String>> by structural equality, which does not compare the
   // lower bound of the wildcard, so that bound does not determine T.  The value of `x` can be a
