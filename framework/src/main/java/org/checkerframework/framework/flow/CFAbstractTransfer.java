@@ -2262,6 +2262,7 @@ public abstract class CFAbstractTransfer<
       // The method might have side effects before it throws an exception.  The method call has no
       // value on the exceptional paths.
       exceptionalStore.updateForMethodCall(n, null);
+      unrefineSwitchSelectorAliases(n, exceptionalStore);
     }
     Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, exceptionalStore);
 
@@ -2539,22 +2540,6 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
-  }
-
-  /**
-   * If {@code node} is a method call in a case label or a guard of a switch, removes from {@code
-   * store}, the store for an exceptional successor of {@code node}, the refinements of the switch
-   * selector aliases that the call might have made stale before it threw the exception. See {@link
-   * #unrefineSwitchSelectorAliases}. The store for the normal successor already lacks them.
-   *
-   * @param node a node
-   * @param store the store for an exceptional successor of {@code node}; side-effected by this
-   *     method
-   */
-  /*package-private*/ void unrefineSwitchSelectorAliasesForException(Node node, S store) {
-    if (node instanceof MethodInvocationNode invocation) {
-      unrefineSwitchSelectorAliases(invocation, store);
-    }
   }
 
   /**
