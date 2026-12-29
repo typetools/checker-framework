@@ -279,9 +279,9 @@ public final class PurityChecker {
    * declaration does not guarantee; see {@link #guaranteedFunctionalArgumentPurity}. An overridden
    * declaration with no purity annotation guarantees only what the functional method of its
    * parameter promises. One whose parameter at {@code index} is not a functional interface, such as
-   * a type variable whose upper bound is not a functional interface, guarantees only what its
-   * parameter type's implementation of the functional method promises. That parameter type is the
-   * one that the overridden declaration has as a member of {@code method}'s class.
+   * a type variable whose upper bound is not a functional interface, guarantees only what the
+   * implementation of the functional method in its parameter type, as a member of {@code method}'s
+   * class, promises.
    *
    * <p>A method reference implements a functional method, but it is not an override. {@code
    * BaseTypeVisitor} checks it against the result of this method.
@@ -331,26 +331,49 @@ public final class PurityChecker {
       if (result.isEmpty()) {
         break;
       }
-      List<? extends VariableElement> overriddenParameters = overridden.getParameters();
-      if (index < 0 || index >= overriddenParameters.size()) {
-        result.clear();
-        break;
-      }
       // Every argument of a call that reaches `method` has the type of the overridden method's
       // parameter as a member of `method`'s class, which can be more specific than the declared
       // type of that parameter, such as `Both` for a parameter of type `T` in `Parent<T>`.
-      TypeMirror parameterType = overriddenParameters.get(index).asType();
+      TypeMirror parameterType;
       if (ownerType.getKind() == TypeKind.DECLARED) {
+        parameterType = parameterTypeAsMemberOf((DeclaredType) ownerType, overridden, index, types);
+      } else {
+        List<? extends VariableElement> overriddenParameters = overridden.getParameters();
         parameterType =
-            ((ExecutableType) types.asMemberOf((DeclaredType) ownerType, overridden))
-                .getParameterTypes()
-                .get(index);
+            index >= 0 && index < overriddenParameters.size()
+                ? overriddenParameters.get(index).asType()
+                : null;
+      }
+      if (parameterType == null) {
+        result.clear();
+        break;
       }
       result.retainAll(
           guaranteedFunctionalArgumentPurity(
               annoProvider, overridden, index, parameterType, parameterFunction, env));
     }
     return result;
+  }
+
+  /**
+   * Returns the type of {@code declaration}'s formal parameter at {@code index}, as a member of
+   * {@code type}, or null if there is no such parameter.
+   *
+   * <p>For example, if {@code declaration} is {@code int apply(T t)} in {@code interface I<T>}, and
+   * {@code type} is {@code I<Runnable>} or a class that implements it, the result for index 0 is
+   * {@code Runnable}.
+   *
+   * @param type a type of which {@code declaration} is a member
+   * @param declaration a method
+   * @param index the 0-based index of a formal parameter of {@code declaration}
+   * @param types the type utilities
+   * @return the type of the parameter at {@code index} as a member of {@code type}, or null
+   */
+  public static @Nullable TypeMirror parameterTypeAsMemberOf(
+      DeclaredType type, ExecutableElement declaration, int index, Types types) {
+    List<? extends TypeMirror> parameterTypes =
+        ((ExecutableType) types.asMemberOf(type, declaration)).getParameterTypes();
+    return index >= 0 && index < parameterTypes.size() ? parameterTypes.get(index) : null;
   }
 
   /**

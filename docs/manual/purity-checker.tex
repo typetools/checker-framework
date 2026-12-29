@@ -217,8 +217,10 @@ the method can assume only the purity that it and every method it overrides
 promise for that parameter.  An overridden method that makes no promise, or
 whose parameter at that position is not a functional interface (for example,
 its type is a type variable whose upper bound is not a functional interface),
-guarantees only the purity that the annotations
-on its parameter type's implementation of the functional method promise.
+guarantees only the purity that the annotations on its parameter type's
+implementation of the functional method promise.  A type variable whose upper
+bound is a functional interface, as in \code{<T extends Supplier<Integer>{}>},
+is treated as that interface.
 
 At each call to such a method, every argument passed to a functional-interface
 parameter must have the purity that the method promises (side-effect-free for
