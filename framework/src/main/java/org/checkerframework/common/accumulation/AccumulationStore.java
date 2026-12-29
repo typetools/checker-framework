@@ -13,6 +13,7 @@ import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 
 /** This class is boilerplate, to enable the logic in AccumulationValue. */
 public class AccumulationStore extends CFAbstractStore<AccumulationValue, AccumulationStore> {
@@ -21,7 +22,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * While the postconditions of an invocation are being inserted in this store, the expressions
    * about which a predicate postcondition of that invocation has been inserted. For each of them,
    * this store's negative facts, such as {@code "!b"}, come from postconditions of that invocation,
-   * so another predicate postcondition does not invalidate them. Null at all other times.
+   * so another postcondition does not invalidate them. Null at all other times.
    *
    * @see #startPostconditions
    * @see #finishPostconditions
@@ -59,8 +60,8 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
 
   /**
    * Prepares this store for the insertion of the postconditions of an invocation. Until {@link
-   * #finishPostconditions} is called, inserting more than one predicate about an expression retains
-   * what each of them says about values not having been accumulated.
+   * #finishPostconditions} is called, inserting another postcondition about an expression retains
+   * what previously-inserted predicates say about values not having been accumulated.
    */
   /*package-private*/ void startPostconditions() {
     predicatePostconditionExpressions = new HashSet<>();
@@ -80,7 +81,9 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * predicate and {@code newAnno}. The reason is that the predicate might describe the value before
    * the accumulation, such as before a call to a method whose postcondition accumulates values. For
    * example, if the predicate is {@code "a || !b"} and {@code newAnno} accumulates {@code b}, then
-   * the glb would be equivalent to {@code "a && b"}, which is unjustified.
+   * the glb would be equivalent to {@code "a && b"}, which is unjustified. However, if the
+   * predicate accounts for a predicate postcondition of the same invocation, then the glb is
+   * justified, because both postconditions hold after the invocation.
    *
    * <p>Likewise, if the store has no value for {@code expr} and the declared type of {@code expr}
    * (such as the declared type of a field) is a predicate, then this implementation accumulates
@@ -117,7 +120,12 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       if (oldValue != null) {
         for (AnnotationMirror oldAnno : oldValue.getAnnotations()) {
           if (atypeFactory.isPredicate(oldAnno)) {
-            replaceWithAccumulation(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
+            if (predicatePostconditionExpressions != null
+                && predicatePostconditionExpressions.contains(expr)) {
+              refineByAccumulator(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
+            } else {
+              replaceWithAccumulation(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
+            }
             return;
           }
         }
@@ -240,11 +248,68 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
     List<String> accumulated = atypeFactory.getAccumulatedValues(accumulatorAnno);
     AnnotationMirror resultAnno = atypeFactory.accumulateIntoPredicate(predicateAnno, accumulated);
-    AccumulationValue resultValue =
+    replaceAnnotation(expr, oldValue, resultAnno, accumulated, permitNondeterministic);
+  }
+
+  /**
+   * Replaces the value of {@code expr} by the conjunction of {@code predicateAnno} and what {@code
+   * accumulatorAnno} says about values having been accumulated. Use this, rather than {@link
+   * #replaceWithAccumulation}, if both annotations describe {@code expr} at the same time.
+   *
+   * @param expr an expression
+   * @param oldValue the store's value for {@code expr}
+   * @param predicateAnno the predicate annotation in {@code oldValue}
+   * @param accumulatorAnno an accumulator annotation that also describes {@code expr}
+   * @param permitNondeterministic whether nondeterministic expressions may be inserted
+   */
+  private void refineByAccumulator(
+      JavaExpression expr,
+      AccumulationValue oldValue,
+      AnnotationMirror predicateAnno,
+      AnnotationMirror accumulatorAnno,
+      boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    // Convert the accumulator to a predicate, because the glb of a trivial predicate and an
+    // accumulator is the accumulator, which is treated as saying that no other value has been
+    // accumulated.
+    AnnotationMirror resultAnno =
+        atypeFactory
+            .getQualifierHierarchy()
+            .greatestLowerBoundQualifiersOnly(
+                predicateAnno, atypeFactory.accumulatorAsOpenPredicate(accumulatorAnno));
+    if (resultAnno == null) {
+      throw new BugInCF("no glb of %s and %s", predicateAnno, accumulatorAnno);
+    }
+    replaceAnnotation(
+        expr,
+        oldValue,
+        resultAnno,
+        atypeFactory.getAccumulatedValues(accumulatorAnno),
+        permitNondeterministic);
+  }
+
+  /**
+   * Replaces the value of {@code expr} by one whose annotation is {@code newAnno}. The new value
+   * retains the set of accumulated values of {@code oldValue}, if any.
+   *
+   * @param expr an expression
+   * @param oldValue the store's value for {@code expr}, or null
+   * @param newAnno the new annotation for {@code expr}
+   * @param accumulated the newly-accumulated values
+   * @param permitNondeterministic whether nondeterministic expressions may be inserted
+   */
+  private void replaceAnnotation(
+      JavaExpression expr,
+      @Nullable AccumulationValue oldValue,
+      AnnotationMirror newAnno,
+      List<String> accumulated,
+      boolean permitNondeterministic) {
+    AccumulationValue newValue =
         analysis
-            .createSingleAnnotationValue(resultAnno, expr.getType())
+            .createSingleAnnotationValue(newAnno, expr.getType())
             .retainingAccumulatedValuesOf(oldValue, accumulated);
     clearValue(expr);
-    insertValue(expr, resultValue, permitNondeterministic);
+    insertValue(expr, newValue, permitNondeterministic);
   }
 }

@@ -392,9 +392,10 @@ public class AccumulationTransfer
   /**
    * Replaces the estimate of {@code node} in the then and else stores (or the regular store) of
    * {@code result} by one that retains only what the estimate says about values having been
-   * accumulated; see {@link #forgetNegativeFactsInStore}. If {@code node} might have been
-   * reassigned since it was evaluated (see {@link #mightHaveBeenReassigned}), then this method
-   * ignores the value of {@code node}, which might describe a different object.
+   * accumulated; see {@link #forgetNegativeFactsInStore}. Does nothing if {@code node} might have
+   * been reassigned since it was evaluated (see {@link #mightHaveBeenReassigned}), because then the
+   * estimate might describe a different object than the one that the method was invoked on. {@link
+   * #accumulateIntoTarget} treats such a node the same way.
    *
    * @param node a node into which unknown values might have been accumulated
    * @param result the transfer result containing the stores to be modified
@@ -404,13 +405,11 @@ public class AccumulationTransfer
   private void forgetNegativeFactsOfTarget(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result, int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)) {
+    if (!CFAbstractStore.canInsertJavaExpression(target)
+        || mightHaveBeenReassigned(node, target, invocationIndex)) {
       return;
     }
-    AccumulationValue nodeValue =
-        mightHaveBeenReassigned(node, target, invocationIndex)
-            ? null
-            : valueBeforeAccumulation(node, invocationIndex);
+    AccumulationValue nodeValue = valueBeforeAccumulation(node, invocationIndex);
     if (result.containsTwoStores()) {
       forgetNegativeFactsInStore(result.getThenStore(), target, nodeValue);
       forgetNegativeFactsInStore(result.getElseStore(), target, nodeValue);
