@@ -227,6 +227,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private final AScene scene;
 
   /**
+   * The annotation definitions in the input JAIF file, keyed by binary name and, when it is
+   * unambiguous, by simple name.
+   */
+  private final Map<String, AnnotationDef> annotationDefs;
+
+  /**
    * Maps a package name, such as {@code java.util}, to the compilation units of the stub file that
    * declare that package. A stub file has one compilation unit per {@code package} declaration, so
    * different compilation units can declare types in different packages. A list has more than one
@@ -234,7 +240,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>It omits the compilation units in the unnamed package, because no other package can refer to
    * a type in the unnamed package. It is empty for a converter that the {@linkplain
-   * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
+   * #ToIndexFileConverter(PackageDeclaration, List, AScene, Map) public constructor} creates, which
    * knows only the compilation unit in which each name is written.
    */
   private final Map<@DotSeparatedIdentifiers String, List<CompilationUnit>>
@@ -580,12 +586,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param detachedPkgDecl the AST node for the package declaration of a detached node
    * @param detachedImportDecls the AST nodes for the import declarations of a detached node
    * @param scene scene for visitor methods to fill in
+   * @param annotationDefs the annotation definitions in the input JAIF file, keyed by binary name
+   *     and, when it is unambiguous, by simple name
    */
   public ToIndexFileConverter(
       @Nullable PackageDeclaration detachedPkgDecl,
       List<ImportDeclaration> detachedImportDecls,
-      AScene scene) {
-    this(ImportContext.of(detachedPkgDecl, detachedImportDecls), Collections.emptyList(), scene);
+      AScene scene,
+      Map<String, AnnotationDef> annotationDefs) {
+    this(
+        ImportContext.of(detachedPkgDecl, detachedImportDecls),
+        Collections.emptyList(),
+        scene,
+        annotationDefs);
   }
 
   /**
@@ -596,10 +609,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param compilationUnits the compilation units of a stub file, or an empty list if the converter
    *     does not consider the types that other compilation units declare
    * @param scene scene for visitor methods to fill in
+   * @param annotationDefs the annotation definitions in the input JAIF file, keyed by binary name
+   *     and, when it is unambiguous, by simple name
    */
   private ToIndexFileConverter(
-      ImportContext detachedImportContext, List<CompilationUnit> compilationUnits, AScene scene) {
+      ImportContext detachedImportContext,
+      List<CompilationUnit> compilationUnits,
+      AScene scene,
+      Map<String, AnnotationDef> annotationDefs) {
     this.scene = scene;
+    this.annotationDefs = annotationDefs;
     this.detachedImportContext = detachedImportContext;
     for (CompilationUnit cu : compilationUnits) {
       ImportContext cuContext = ImportContext.of(cu);
@@ -640,10 +659,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     AScene scene = new AScene();
     try {
       // args[0] is a jaif file with needed annotation definitions
-      IndexFileParser.parseFile(args[0], scene);
+      Map<String, AnnotationDef> annotationDefs = IndexFileParser.parseFile(args[0], scene);
 
       if (args.length == 1) {
-        convert(scene, System.in, System.out);
+        convert(scene, annotationDefs, System.in, System.out);
         return;
       }
 
@@ -652,7 +671,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         String f1 = (f0.endsWith(".astub") ? f0.substring(0, f0.length() - 6) : f0) + ".jaif";
         try (InputStream in = new BufferedInputStream(Files.newInputStream(Paths.get(f0)));
             OutputStream out = new BufferedOutputStream(new FileOutputStream(f1)); ) {
-          convert(new AScene(scene), in, out);
+          convert(new AScene(scene), annotationDefs, in, out);
         }
       }
     } catch (Throwable e) {
@@ -666,6 +685,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * and writing a JAIF to an output stream.
    *
    * @param scene the initial scene
+   * @param annotationDefs the annotation definitions in the JAIF file that {@code scene} was read
+   *     from, keyed by binary name and, when it is unambiguous, by simple name
    * @param in stubfile contents
    * @param out the output stream for the JAIF file that holds the augmented scene
    * @throws ParseException if the stub file cannot be parsed
@@ -673,7 +694,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws IOException if there is trouble with file reading or writing
    */
   // Not private, so that tests can call it.
-  static void convert(AScene scene, InputStream in, OutputStream out)
+  static void convert(
+      AScene scene, Map<String, AnnotationDef> annotationDefs, InputStream in, OutputStream out)
       throws IOException, DefException, ParseException {
     StubUnit iu;
     try {
@@ -686,7 +708,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
               + "Problem message with problems encountered: "
               + e.getMessage());
     }
-    extractScene(iu, scene);
+    extractScene(iu, scene, annotationDefs);
     try (Writer w = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
       IndexFileWriter.write(scene, w);
     }
@@ -699,11 +721,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param iu {@link StubUnit} representing stubfile
    * @param scene the scene to augment with the annotations in {@code iu}
+   * @param annotationDefs the annotation definitions in the JAIF file that {@code scene} was read
+   *     from, keyed by binary name and, when it is unambiguous, by simple name
    */
-  private static void extractScene(StubUnit iu, AScene scene) {
+  private static void extractScene(
+      StubUnit iu, AScene scene, Map<String, AnnotationDef> annotationDefs) {
     // Every name is written in a compilation unit, whose package and imports apply to it.
     ToIndexFileConverter converter =
-        new ToIndexFileConverter(ImportContext.of(null, null), iu.getCompilationUnits(), scene);
+        new ToIndexFileConverter(
+            ImportContext.of(null, null), iu.getCompilationUnits(), scene, annotationDefs);
     for (CompilationUnit cu : iu.getCompilationUnits()) {
       NodeList<TypeDeclaration<?>> typeDecls = cu.getTypes();
       String pkgName = converter.importContext(cu).pkgName();
@@ -1077,12 +1103,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the element types in the {@code @Target} meta-annotation of the annotation interface
-   * that an annotation instantiates.
+   * that an annotation instantiates. The meta-annotation comes from the interface's definition in
+   * the input JAIF file if there is one, and otherwise from the interface itself, loaded
+   * reflectively.
    *
    * @param expr an annotation
    * @return the element types in the {@code @Target} meta-annotation of {@code expr}'s annotation
-   *     interface, or null if that interface cannot be loaded or read or has no {@code @Target}, or
-   *     if {@code expr}'s name denotes a type parameter
+   *     interface, or null if that interface has neither a definition with a {@code @Target} nor a
+   *     loadable and readable class with a {@code @Target}, if {@code expr}'s name denotes a type
+   *     parameter, or if the type that {@code expr}'s name denotes cannot be determined
    */
   private @Nullable List<ElementType> getTargets(AnnotationExpr expr) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
@@ -1093,26 +1122,221 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // A type parameter is not an annotation interface.
       return null;
     }
-    String binaryName = classBinaryName(expr, declaration, name, identifiers);
+    String binaryName;
+    boolean undetermined = false;
+    // The binary name of an unreadable top-level class that `name`, as a fully qualified name,
+    // denotes, or null.
+    String unreadableName = null;
+    try {
+      binaryName = classBinaryNameOrThrow(expr, declaration, name, identifiers);
+    } catch (UndeterminedNameException e) {
+      binaryName = null;
+      undetermined = true;
+      // A resolution can also fail at an unreadable class that the name does not denote, such as a
+      // supertype whose member types are searched, so use only the class that the name itself
+      // names.
+      if (name.equals(e.unreadableName)) {
+        unreadableName = e.unreadableName;
+      }
+    }
     if (binaryName == null) {
-      return null;
+      CompilationUnit cu = expr.findCompilationUnit().orElse(null);
+      if (isBoundBySingleImport(name, cu)) {
+        // The import determines what `name` denotes, even if the input JAIF file does not define
+        // it. A single-static-import might import only members that are not types, but an
+        // annotation interface with the same simple name as such a member is unlikely.  The
+        // exact definition of the imported annotation interface supplies its targets, even if its
+        // class file cannot be read.  A type in scope, however, shadows the import.
+        return declaration == null
+            ? getTargetsFromDefinition(singleImportJaifDefinition(name, cu))
+            : null;
+      }
+      if (undetermined) {
+        if (unreadableName != null && isJaifDefined(unreadableName)) {
+          // `name` is the fully qualified name of a top-level class whose class file cannot be
+          // read.  The exact definition of that class supplies its targets.
+          return getTargetsFromDefinition(annotationDefs.get(unreadableName));
+        }
+        // `name` might denote a type, such as an inherited member type, other than the one that a
+        // definition with the same simple name defines.  The caller treats the annotation as a
+        // declaration annotation.
+        return null;
+      }
+      // No type in scope, no import, and no type in the current package has the name `name`, so
+      // `name` denotes no definition of an annotation interface in another package, even one that
+      // `annotationDefs` maps by the simple name `name`.  Use only a definition whose binary name
+      // is `name` itself.  A simple name in a named package cannot denote a type in the unnamed
+      // package (JLS 7.4.2).
+      return isJaifDefined(name) && (identifiers.length > 1 || importPackage(cu).isEmpty())
+          ? getTargetsFromDefinition(annotationDefs.get(name))
+          : null;
     }
     if (getTargetsCache.containsKey(binaryName)) {
       return getTargetsCache.get(binaryName);
     }
-    Class<?> annoClass;
-    try {
-      annoClass = loadClass(binaryName);
-    } catch (ClassFormatError e) {
-      // The class file of the annotation interface cannot be read, such as because its version is
-      // too new for this JVM.  Its targets are unknown, so the caller treats the annotation as a
-      // declaration annotation.
-      annoClass = null;
+    // `annotationDefs` also maps an unambiguous simple name to its definition, which might be the
+    // definition of a different annotation interface than the one named `binaryName`.
+    AnnotationDef def = annotationDefs.get(binaryName);
+    List<ElementType> result =
+        def != null && def.name.equals(binaryName) ? getTargetsFromDefinition(def) : null;
+    if (result == null) {
+      Class<?> annoClass;
+      try {
+        annoClass = loadClass(binaryName);
+      } catch (ClassFormatError e) {
+        // The class file of the annotation interface cannot be read, such as because its version
+        // is too new for this JVM.  Its targets are unknown, so the caller treats the annotation as
+        // a declaration annotation.
+        annoClass = null;
+      }
+      Target target = annoClass == null ? null : annoClass.getAnnotation(Target.class);
+      result = target == null ? null : Arrays.asList(target.value());
     }
-    Target target = annoClass == null ? null : annoClass.getAnnotation(Target.class);
-    List<ElementType> result = target == null ? null : Arrays.asList(target.value());
     getTargetsCache.put(binaryName, result);
     return result;
+  }
+
+  /**
+   * Returns the element types in the {@code @Target} meta-annotation of an annotation interface's
+   * definition in the input JAIF file.
+   *
+   * @param def an annotation interface's definition in the input JAIF file, or null
+   * @return the element types in the {@code @Target} meta-annotation of {@code def}, or null if
+   *     {@code def} is null or has no {@code @Target} whose value is an array of element types
+   */
+  private static @Nullable List<ElementType> getTargetsFromDefinition(@Nullable AnnotationDef def) {
+    if (def == null) {
+      return null;
+    }
+    // `AnnotationDef.targets()` recognizes only the built-in definition of `@Target`, not one that
+    // the input JAIF file defines explicitly, so find the meta-annotation by its name.
+    List<?> targetNames = null;
+    for (Annotation metaAnno : def.tlAnnotationsHere) {
+      if (metaAnno.def().name.equals("java.lang.annotation.Target")
+          && metaAnno.getFieldValue("value") instanceof List<?> value) {
+        targetNames = value;
+        break;
+      }
+    }
+    if (targetNames == null) {
+      return null;
+    }
+    List<ElementType> result = new ArrayList<>(targetNames.size());
+    for (Object targetObject : targetNames) {
+      if (!(targetObject instanceof String targetName)) {
+        // The value is not an array of element types, so the targets are unknown.
+        return null;
+      }
+      // An element type may be written qualified, as in `ElementType.TYPE_USE`.
+      String simpleName = targetName.substring(targetName.lastIndexOf('.') + 1);
+      try {
+        result.add(ElementType.valueOf(simpleName));
+      } catch (IllegalArgumentException e) {
+        // An element type that this JDK does not define cannot be one that this class checks for.
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if a single-type import or a single-static-import of a compilation unit binds the
+   * first identifier of a name.
+   *
+   * @param name a possibly qualified name, as written in the stub file
+   * @param cu the compilation unit in which {@code name} is written, or null if it is not in any
+   *     compilation unit
+   * @return true if a single-type import or a single-static-import of {@code cu} binds the first
+   *     identifier of {@code name}
+   */
+  private boolean isBoundBySingleImport(
+      @FullyQualifiedName String name, @Nullable CompilationUnit cu) {
+    ImportContext context = importContext(cu);
+    for (String declName : context.singleTypeImports()) {
+      if (mergeImport(declName, name) != null) {
+        return true;
+      }
+    }
+    for (String declName : context.singleStaticImports()) {
+      if (mergeImport(declName, name) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the definition, in the input JAIF file, of the annotation interface that a name denotes
+   * via a single-type import or a single-static-import of a compilation unit, without loading any
+   * class. Only a definition whose binary name is that of the imported type, possibly followed by
+   * member types that the later identifiers of the name name, is a candidate; a definition that the
+   * input JAIF file maps only by its simple name is not.
+   *
+   * @param name a possibly qualified name, as written in the stub file
+   * @param cu the compilation unit in which {@code name} is written, or null if it is not in any
+   *     compilation unit
+   * @return the definition of the annotation interface that {@code name} denotes via a single
+   *     import, or null if there is none
+   */
+  @SuppressWarnings("signature") // string manipulation of names
+  private @Nullable AnnotationDef singleImportJaifDefinition(
+      @FullyQualifiedName String name, @Nullable CompilationUnit cu) {
+    ImportContext context = importContext(cu);
+    int firstDot = name.indexOf('.');
+    // The member types that the later identifiers of `name` name, each preceded by `$`, if the
+    // import supplies the first identifier of `name`.
+    String memberSuffix = firstDot < 0 ? "" : name.substring(firstDot).replace('.', '$');
+    for (String declName : context.singleTypeImports()) {
+      if (mergeImport(declName, name) != null) {
+        // A single-type import that binds `name` determines the type that it denotes.  A name that
+        // is the imported name itself, such as `q.A` with `import q.A;`, has no member suffix.
+        return exactJaifDefinition(declName, declName.equals(name) ? "" : memberSuffix);
+      }
+    }
+    for (String declName : context.singleStaticImports()) {
+      if (mergeImport(declName, name) != null) {
+        // A single-static-import imports a member of the type that qualifies the imported name.
+        int lastDot = declName.lastIndexOf('.');
+        if (lastDot > 0) {
+          String owner = declName.substring(0, lastDot);
+          String member = declName.substring(lastDot + 1);
+          String suffix = declName.equals(name) ? "" : memberSuffix;
+          AnnotationDef def = exactJaifDefinition(owner, "$" + member + suffix);
+          if (def != null) {
+            return def;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the definition, in the input JAIF file, of the annotation interface whose binary name
+   * is a binary name of a type with the given fully qualified name, followed by {@code
+   * memberSuffix}. A fully qualified name does not indicate which of its identifiers name packages
+   * and which name enclosing types, so this method tries each possibility, starting with the one
+   * that has the fewest enclosing types, as {@link #loadClassBinaryName} does.
+   *
+   * @param fqName the fully qualified name of a type
+   * @param memberSuffix the identifiers of member types of that type, each preceded by {@code $},
+   *     or the empty string
+   * @return the definition whose binary name is that of {@code fqName} followed by {@code
+   *     memberSuffix}, or null if the input JAIF file defines none
+   */
+  private @Nullable AnnotationDef exactJaifDefinition(String fqName, String memberSuffix) {
+    StringBuilder candidate = new StringBuilder(fqName);
+    int dot = candidate.length();
+    while (true) {
+      String binaryName = candidate + memberSuffix;
+      if (isJaifDefined(binaryName)) {
+        return annotationDefs.get(binaryName);
+      }
+      dot = candidate.lastIndexOf(".", dot - 1);
+      if (dot < 0) {
+        return null;
+      }
+      candidate.setCharAt(dot, '$');
+    }
   }
 
   /**
@@ -1924,7 +2148,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
    *     and imports this method uses; or null for a detached node, to use the package and imports
-   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene, Map) public
    *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
@@ -2027,7 +2251,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
    *     and imports this method uses; or null for a detached node, to use the package and imports
-   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene, Map) public
    *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
@@ -2112,24 +2336,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // member type.
       int firstDot = className.indexOf('.');
       @SuppressWarnings("signature") // a top-level type in a package
-      @ClassGetName String firstName =
+      @BinaryName String firstName =
           cuPkgName + "." + (firstDot < 0 ? className : className.substring(0, firstDot));
       Class<?> firstClass;
+      ClassFormatError unreadableFirst = null;
       try {
         firstClass = loadClass(firstName);
       } catch (ClassFormatError e) {
-        // The class file of `firstName` cannot be read, but it lists the member types that the
-        // class declares and shows whether the class is a top-level class, as for a fully
-        // qualified name in `classpathBinaryName`.  If which type the name denotes cannot be
-        // determined, then this throws an UndeterminedNameException, so that an import on demand
-        // does not supply the name.  A name whose later identifier names no member type that the
-        // search finds is not resolved here, as below.
-        String binaryName =
-            unreadablePrefixMemberBinaryName(firstName, identifiers(className), 1, cuPkgName, cu);
-        if (binaryName != null) {
-          return binaryName;
-        }
+        // The class file cannot be read, such as because its version is too new for this JVM.  The
+        // input JAIF file's definition, if any, still determines the type, as for a class that
+        // cannot be loaded.  Otherwise, the class file is examined below.
         firstClass = null;
+        unreadableFirst = e;
       }
       // The first identifier, such as `Outer$Inner`, can be the binary name of a member type,
       // without its package.  That member type is not a type of the current package, so do not
@@ -2141,10 +2359,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // `firstClass` resolves it.  If the first identifier names `firstClass`, but which member
         // type the name denotes cannot be determined, then this throws an
         // UndeterminedNameException, so that an import on demand does not supply the name.
-        String binaryName =
+        String memberName =
             classMemberFoundBinaryName(firstClass, identifiers(className), 1, cuPkgName, cu);
-        if (binaryName != null) {
-          return binaryName;
+        if (memberName != null) {
+          return memberName;
+        }
+      } else if (firstDot < 0 && className.indexOf('$') < 0 && isJaifDefined(firstName)) {
+        // The input JAIF file defines the type, such as `p.A`, which cannot be loaded.  A
+        // definition of a type whose name contains `$`, such as `p.Outer$A`, does not show that it
+        // is a type of the current package rather than a member type, so do not use it here.
+        return firstName;
+      } else if (unreadableFirst != null) {
+        // The class file of `firstName` cannot be read, but it lists the member types that the
+        // class declares and shows whether the class is a top-level class, as for a fully
+        // qualified name in `classpathBinaryName`.  The unreadable class might be the type that
+        // `className` denotes:  if which type the name denotes cannot be determined, then this
+        // throws an UndeterminedNameException, so that an import on demand does not supply the
+        // name.  A name whose later identifier names no member type that the search finds is not
+        // resolved here, as above.
+        String memberName =
+            unreadablePrefixMemberBinaryName(firstName, identifiers(className), 1, cuPkgName, cu);
+        if (memberName != null) {
+          return memberName;
         }
       }
     }
@@ -2339,29 +2575,32 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @SuppressWarnings("signature") // a package or type name, `.`, and an identifier
     @ClassGetName String firstName = prefix + "." + identifiers[0];
     @DotSeparatedIdentifiers String importPackage = importPackage(cu);
-    try {
-      loadClass(firstName);
-    } catch (ClassFormatError e) {
-      // The class file of `firstName` cannot be read, but it shows whether the class is a top-level
-      // class of package `prefix`, whether it is accessible, and which member types it declares,
-      // as for a fully qualified name in `classpathBinaryName`.  An inaccessible top-level type is
-      // not available via the import.  If which type the name denotes cannot be determined, then
-      // `unreadablePrefixMemberBinaryName` throws an UndeterminedNameException, so that a later
-      // import on demand does not supply the name.
-      @SuppressWarnings("signature") // the name of a class in a package
-      @BinaryName String firstBinaryName = firstName;
-      ClassFileInfo info = readClassFileInfo(firstBinaryName);
-      if (info != null
-          && !info.nested()
-          && (info.accessFlags() & java.lang.reflect.Modifier.PUBLIC) == 0
-          && !prefix.equals(importPackage)) {
-        return null;
+    if (!isJaifDefined(firstName)) {
+      try {
+        loadClass(firstName);
+      } catch (ClassFormatError e) {
+        // The class file of `firstName` cannot be read, but it shows whether the class is a
+        // top-level class of package `prefix`, whether it is accessible, and which member types it
+        // declares, as for a fully qualified name in `classpathBinaryName`.  An inaccessible
+        // top-level type is not available via the import.  If which type the name denotes cannot
+        // be determined, then `unreadablePrefixMemberBinaryName` throws an
+        // UndeterminedNameException, so that a later import on demand does not supply the name.
+        // The class file of an annotation interface that the input JAIF file defines is handled
+        // below instead, so that the definition determines it.
+        @SuppressWarnings("signature") // the name of a class in a package
+        @BinaryName String firstBinaryName = firstName;
+        ClassFileInfo info = readClassFileInfo(firstBinaryName);
+        if (info != null
+            && !info.nested()
+            && (info.accessFlags() & java.lang.reflect.Modifier.PUBLIC) == 0
+            && !prefix.equals(importPackage)) {
+          return null;
+        }
+        return unreadablePrefixMemberBinaryName(firstName, identifiers, 1, importPackage, cu);
       }
-      return unreadablePrefixMemberBinaryName(firstName, identifiers, 1, importPackage, cu);
     }
     String firstBinaryName = loadClassBinaryName(firstName);
-    Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
-    if (first == null) {
+    if (firstBinaryName == null) {
       if (mayImportUnloadableMemberType(prefix, identifiers[0], importPackage)) {
         // The name denotes, or might denote, a member type that type `prefix` declares but that
         // cannot be loaded, so its member types cannot be determined.  A later import must not
@@ -2369,6 +2608,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         throw new UndeterminedNameException();
       }
       return null;
+    }
+    Class<?> first;
+    try {
+      first = loadClass(firstBinaryName);
+    } catch (ClassFormatError e) {
+      if (!isJaifDefined(firstBinaryName)) {
+        throw e;
+      }
+      // The class file of an annotation interface that the input JAIF file defines cannot be read,
+      // such as because its version is too new for this JVM.  Treat it as one that cannot be
+      // loaded, so that the definition determines it.
+      first = null;
+    }
+    if (first == null) {
+      // A type that `loadClassBinaryName` finds but that cannot be loaded or read is an annotation
+      // interface that the input JAIF file defines, which is accessible.  A first identifier that
+      // contains `$`, such as `Outer$A` via `import q.*;`, might be the binary name of a member
+      // type, without its package, which the import does not make available.  A later identifier
+      // names no member type that the search finds.
+      return identifiers.length == 1 && identifiers[0].indexOf('$') < 0 ? firstBinaryName : null;
     }
     try {
       if (first.getDeclaringClass() == null) {
@@ -2427,7 +2686,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws ClassFormatError if the class file of a class that {@code ownerName} might refer to
    *     cannot be read
    */
-  private static boolean mayImportUnloadableMemberType(
+  private boolean mayImportUnloadableMemberType(
       String ownerName,
       @Identifier String identifier,
       @DotSeparatedIdentifiers String importPackage) {
@@ -3075,6 +3334,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @FullyQualifiedName String fqName, @Nullable CompilationUnit cu) {
     String usePackage = importPackage(cu);
     @Identifier String[] identifiers = identifiers(fqName);
+    if (identifiers.length == 1 && !usePackage.isEmpty()) {
+      // A simple name names a class in the unnamed package, which a name in a named package cannot
+      // refer to (JLS 7.4.2).
+      return null;
+    }
     StringBuilder prefix = new StringBuilder();
     for (int i = 1; i <= identifiers.length; i++) {
       // `prefix` is the first `i` identifiers of the name.
@@ -3145,13 +3409,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       int end,
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
-    if (end == identifiers.length) {
-      // The supertypes of the class cannot be read.  A name that denotes the class itself is
-      // unresolved, which yields the same descriptor.
-      throw new UndeterminedNameException();
-    }
     @SuppressWarnings("signature") // the name of a class in a package, which has no array brackets
     @BinaryName String binaryName = prefixName;
+    if (end == identifiers.length && identifiers[end - 1].indexOf('$') < 0) {
+      // The name denotes the class itself, whose binary name is the name, because its last
+      // identifier has no `$` and no shorter prefix names a loadable top-level class.  The
+      // supertypes of the class cannot be read.  The name is unresolved, which yields the same
+      // descriptor, but the input JAIF file's exact definition of the class, if any, still
+      // supplies its `@Target`.
+      throw new UndeterminedNameException(binaryName);
+    }
     // Whether the class is a top-level class can be read from its class file without loading it.
     // A class whose name contains `$`, such as `Outer$Inner`, can be a member type or a local
     // class, which the prefix does not name.  If the InnerClasses attribute of the class file has
@@ -3160,6 +3427,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     ClassFileInfo info = readClassFileInfo(binaryName);
     if (info == null || info.nested()) {
       throw new UndeterminedNameException();
+    }
+    if (end == identifiers.length) {
+      // The name denotes the class itself, a top-level class whose name contains `$`, so its binary
+      // name is the name.  The supertypes of the class cannot be read.  The name is unresolved,
+      // which yields the same descriptor, but the input JAIF file's exact definition of the class,
+      // if any, still supplies its `@Target`.
+      throw new UndeterminedNameException(binaryName);
     }
     MemberChainPrefix prefix = unloadableMemberChainPrefix(binaryName, identifiers, end);
     Class<?> loaded = prefix.loaded();
@@ -3270,9 +3544,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     /** Unique identifier for serialization. */
     private static final long serialVersionUID = 20261208L;
 
+    /**
+     * The fully qualified name, which is also a binary name, of a top-level class whose class file
+     * cannot be read and that the name being resolved denotes in its entirety, or null if the
+     * resolution did not identify such a class. For example, it is {@code q.A} if the name is
+     * {@code q.A}, no prefix of it names a class, and the class file {@code q/A.class} is too new
+     * for this JVM.
+     */
+    final @Nullable @BinaryName String unreadableName;
+
     /** Creates an UndeterminedNameException, which has no message, cause, or stack trace. */
     UndeterminedNameException() {
+      this(null);
+    }
+
+    /**
+     * Creates an UndeterminedNameException, which has no message, cause, or stack trace.
+     *
+     * @param unreadableName the binary name of an unreadable top-level class that the name being
+     *     resolved denotes in its entirety, or null
+     */
+    UndeterminedNameException(@Nullable @BinaryName String unreadableName) {
       super(null, null, false, false);
+      this.unreadableName = unreadableName;
     }
   }
 
@@ -3803,7 +4097,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     clazz} considers {@code cu} first, as {@link #stubDeclarationOfBinaryName(CompilationUnit,
    *     String)} does. Only {@code cu} can supply a stub declaration in the unnamed package, or one
    *     that a converter that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List,
-   *     AScene) public constructor} creates considers.
+   *     AScene, Map) public constructor} creates considers.
    * @return the member type named {@code identifier}: a {@link TypeDeclaration} if the stub file
    *     declares it, a {@link Class} if it is on the classpath, an {@link UnloadableMemberType} if
    *     {@code subclassPackage} is null and {@code clazz} declares it but it cannot be loaded, null
@@ -5498,7 +5792,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the package of the given type declaration of the stub file.
    *
    * <p>A declaration that is not part of any compilation unit is in the package that the
-   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene, Map) public constructor}
    * received.
    *
    * @param declaration a type declaration in the stub file
@@ -6039,19 +6333,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the binary name of the class that a fully qualified name refers to, or null if no such
-   * class can be loaded. A fully qualified name does not indicate which of its dot-separated
-   * components are packages and which are enclosing classes, so this method tries each possibility,
-   * starting with the one that has the fewest enclosing classes.
+   * class can be loaded and the input JAIF file defines no such annotation interface. A fully
+   * qualified name does not indicate which of its dot-separated components are packages and which
+   * are enclosing classes, so this method tries each possibility, starting with the one that has
+   * the fewest enclosing classes.
    *
    * @param fqName a fully qualified class name
    * @return the binary name of the class that {@code fqName} refers to, or null
    */
   @SuppressWarnings("signature") // string manipulation of signature strings
-  private static @Nullable @BinaryName String loadClassBinaryName(String fqName) {
+  private @Nullable @BinaryName String loadClassBinaryName(String fqName) {
     StringBuilder candidate = new StringBuilder(fqName);
     int dot = candidate.length();
     while (true) {
-      if (loadClass(candidate.toString()) != null) {
+      if (classExists(candidate.toString())) {
         return candidate.toString();
       }
       dot = candidate.lastIndexOf(".", dot - 1);
@@ -6060,6 +6355,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       candidate.setCharAt(dot, '$');
     }
+  }
+
+  /**
+   * Returns true if a class can be loaded or is an annotation interface that the input JAIF file
+   * defines.
+   *
+   * @param binaryName a class's binary name
+   * @return true if {@code binaryName} can be loaded or the input JAIF file defines it
+   */
+  private boolean classExists(@BinaryName String binaryName) {
+    return isJaifDefined(binaryName) || loadClass(binaryName) != null;
+  }
+
+  /**
+   * Returns true if the input JAIF file defines an annotation interface with the given binary name.
+   *
+   * @param binaryName a class's binary name
+   * @return true if the input JAIF file defines an annotation interface named {@code binaryName}
+   */
+  private boolean isJaifDefined(String binaryName) {
+    AnnotationDef def = annotationDefs.get(binaryName);
+    // `annotationDefs` also maps an unambiguous simple name to its definition.
+    return def != null && def.name.equals(binaryName);
   }
 
   /**
