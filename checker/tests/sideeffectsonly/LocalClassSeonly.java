@@ -203,6 +203,23 @@ public class LocalClassSeonly {
     modify(l);
   }
 
+  // The new object holds the array that `array` holds, so the store changes that array.
+  @SideEffectsOnly("#1")
+  void storeThroughCapturingObject(Cell permitted, Cell other) {
+    Cell[] array = {new Cell()};
+    class Local {
+      Cell[] a = array;
+
+      @SideEffectFree
+      Local() {}
+    }
+    Local l = new Local();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    l.a[0] = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modify(array);
+  }
+
   @SideEffectsOnly("#1")
   void superclassCapturesUnpermittedParameter(Cell permitted, Cell other) {
     class Base {
