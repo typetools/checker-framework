@@ -4464,13 +4464,15 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.toonewhost";
     Path packageDir = testClassesDirectory(pkg);
     try {
-      writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
-      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
       // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
       // class `Host$N` would hide.
       String targetPkg = pkg + ".Host$N";
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
       writeClassFiles(
           testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
+      writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
       String jaif =
           convert(
               "package q;",
@@ -5112,18 +5114,20 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.nestedprefix";
     Path packageDir = testClassesDirectory(pkg);
     try {
+      // A top-level class in a package whose name is the binary name of `Outer.Inner`.
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
+      writeClassFiles(
+          packageDir.resolve("Outer$Inner"),
+          pkg + ".Outer$Inner",
+          "public class Target {}",
+          "Target");
       writeClassFiles(
           packageDir,
           pkg,
           "public class Outer { public static class Inner {} }",
           "Outer",
           "Outer$Inner");
-      // A top-level class in a package whose name is the binary name of `Outer.Inner`.
-      writeClassFiles(
-          packageDir.resolve("Outer$Inner"),
-          pkg + ".Outer$Inner",
-          "public class Target {}",
-          "Target");
       String jaif =
           convert(
               "package q;",
@@ -5148,6 +5152,13 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.unloadablehost";
     Path packageDir = testClassesDirectory(pkg);
     try {
+      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
+      // class `Host$N` would hide.
+      String targetPkg = pkg + ".Host$N";
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
+      writeClassFiles(
+          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
       // Set the major version of the class file of `Host` to 0xFFFF.
       Path hostClassFile = packageDir.resolve("Host.class");
@@ -5155,11 +5166,6 @@ public class ToIndexFileConverterTest {
       bytes[6] = (byte) 0xFF;
       bytes[7] = (byte) 0xFF;
       Files.write(hostClassFile, bytes);
-      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
-      // class `Host$N` would hide.
-      String targetPkg = pkg + ".Host$N";
-      writeClassFiles(
-          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       String jaif =
           convert(
               "package q;",
