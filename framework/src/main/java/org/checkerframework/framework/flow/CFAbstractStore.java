@@ -594,6 +594,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * same object, as {@link CFAbstractAnalysis#canAlias} determines, and the two indices are not
    * different literals.
    *
+   * <p>Returns false if the array of {@code seOnlyExpr} is an array creation, because a fresh array
+   * is not the same object as any existing array. {@link #containsAccessOfAlias} accounts for an
+   * existing object that the element of the fresh array refers to.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
@@ -606,6 +610,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     JavaExpression seOnlyArray = seOnlyArrayAccess.getArray();
+    if (seOnlyArray instanceof ArrayCreation) {
+      return false;
+    }
     JavaExpression seOnlyIndex = seOnlyArrayAccess.getIndex();
     boolean[] found = {false};
     new JavaExpressionScanner<Void>() {
