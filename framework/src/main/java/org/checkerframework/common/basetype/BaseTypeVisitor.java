@@ -643,8 +643,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *   <li>in {@code recordPattern}, the accessor of each component that precedes that of {@code
    *       accessor}, and the accessors that the corresponding nested patterns invoke
    *   <li>in each record pattern that encloses {@code recordPattern}, the accessor of every
-   *       component, and the accessors that the other nested patterns invoke. (A Java compiler can
-   *       invoke all the accessors of a record pattern before it matches any nested pattern.)
+   *       component, and the accessors that the preceding nested patterns invoke. (A Java compiler
+   *       can invoke all the accessors of a record pattern before it matches any nested pattern.)
    * </ul>
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
@@ -652,7 +652,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return true if an accessor that is not side-effect-free might be invoked before {@code
    *     accessor}
    */
-  private boolean earlierAccessorsMightHaveSideEffects(
+  protected boolean earlierAccessorsMightHaveSideEffects(
       Tree recordPattern, ExecutableElement accessor) {
     List<ExecutableElement> accessors = getRecordPatternAccessors(recordPattern);
     List<? extends Tree> nestedPatterns =
@@ -680,7 +680,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       for (Tree sibling : DeconstructionPatternUtils.getNestedPatterns(parent)) {
-        if (sibling != child && patternMightHaveSideEffects(sibling)) {
+        if (sibling == child) {
+          break;
+        }
+        if (patternMightHaveSideEffects(sibling)) {
           return true;
         }
       }
