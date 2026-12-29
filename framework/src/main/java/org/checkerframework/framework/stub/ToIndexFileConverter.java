@@ -1277,7 +1277,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the definition of the annotation interface that {@code name} denotes via a single
    *     import, or null if there is none
    */
-  @SuppressWarnings("signature") // string manipulation of names
   private @Nullable AnnotationDef singleImportJaifDefinition(
       @FullyQualifiedName String name, @Nullable CompilationUnit cu) {
     ImportContext context = importContext(cu);
@@ -2815,7 +2814,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws UndeterminedNameException if whether the import makes available a static member type
    *     named {@code identifiers[0]}, or which type the name denotes, cannot be determined
    */
-  @SuppressWarnings("signature") // the declarations of the stub file or classpath determine it
   private @Nullable @BinaryName String staticImportBinaryName(
       String owner, @Identifier String[] identifiers, @Nullable CompilationUnit cu) {
     Object ownerType = importedOwnerType(owner, cu);
@@ -4440,8 +4438,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A class file with the member type's binary name need not be that of a member type of `c`;
     // it can be that of an unrelated class, such as a top-level class whose name contains `$`, or
     // a member type of a member type of `c`, such as `c$A$B` for the identifier `A$B`.
-    @Nullable SecurityException refusedCandidate = null;
-    @Nullable LinkageError unreadableCandidate = null;
+    SecurityException refusedCandidate = null;
+    LinkageError unreadableCandidate = null;
     if (candidate != null) {
       try {
         if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
@@ -5934,7 +5932,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName, Set<String> names) {
     try {
       Class<?> clazz = loadClass(binaryName);
-      return clazz != null && names.contains(clazz.getCanonicalName()) ? clazz : null;
+      String canonicalName = clazz == null ? null : clazz.getCanonicalName();
+      return canonicalName != null && names.contains(canonicalName) ? clazz : null;
     } catch (LinkageError | SecurityException e) {
       return null;
     }
