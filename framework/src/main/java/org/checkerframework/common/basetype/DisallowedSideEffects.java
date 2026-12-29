@@ -3964,8 +3964,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code null}}.
    *
    * <p>A local variable that holds an array is not in the result if the code assigns any other
-   * value to an element of the array, as in {@code a[0] = p}. A callee that modifies the array
-   * might also modify the object that the element holds, which might have existed before the call.
+   * non-primitive value to an element of the array, as in {@code a[0] = p}. A callee that modifies
+   * the array might also modify the object that the element holds, which might have existed before
+   * the call.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -4097,8 +4098,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Map<VariableElement, List<ExpressionTree>> assignedValues = new HashMap<>(2);
 
     /**
-     * The values assigned to the elements of the array that each local variable holds, as in {@code
-     * a[0] = v}. A local variable with no such assignment is absent.
+     * The non-primitive values assigned to the elements of the array that each local variable
+     * holds, as in {@code a[0] = v}. A local variable with no such assignment is absent.
      */
     final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
 
@@ -4204,7 +4205,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree value = node.getExpression();
       Element assigned = assignedVariable(target);
       record(assigned, value);
-      if (assigned == null) {
+      // A primitive value is not an object, so storing it in an array does not make an existing
+      // object reachable from the array.
+      if (assigned == null && !TreeUtils.typeOf(target).getKind().isPrimitive()) {
         // For an array access such as `a[0]`, `elementFromTree` returns the element for `a`.
         VariableElement array = localVariable(TreeUtils.elementFromTree(target));
         if (array != null) {

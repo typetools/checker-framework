@@ -281,6 +281,13 @@ public class AliasedLocalSeonly {
     modifyFirstElement(a);
   }
 
+  // A primitive value is not an object, so an array of primitives remains fresh.
+  @SideEffectsOnly("this")
+  void primitiveInFreshArray(int i) {
+    int[] counts = new int[1];
+    counts[0] = i;
+  }
+
   @SideEffectsOnly("#1")
   void aliasOfFieldOfCastParameter(Object p) {
     Node alias = ((Node) p).next;
