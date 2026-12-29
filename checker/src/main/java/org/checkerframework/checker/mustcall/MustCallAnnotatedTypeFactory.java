@@ -584,9 +584,10 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
       if (tm1NoMustCall == tm2NoMustCall) {
         return super.leastUpperBoundShallow(qualifier1, tm1, qualifier2, tm2);
       } else if (tm1NoMustCall) {
-        return qualifier1;
-      } else { // if (tm2NoMustCall) {
+        // Ignore the qualifier on a type that never has an obligation.
         return qualifier2;
+      } else { // if (tm2NoMustCall) {
+        return qualifier1;
       }
     }
   }
