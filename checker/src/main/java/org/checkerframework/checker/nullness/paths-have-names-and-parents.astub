@@ -1,0 +1,27 @@
+// This file unsoundly assumes that every Path has a name and a parent, and that every File has a
+// parent.  To use it, pass `-Astubs=paths-have-names-and-parents.astub` to the Nullness Checker.
+// An unfortunate side effect is that the Nullness Checker then issues an `override.return` error
+// for each method that overrides one of the methods below and has a `@Nullable` return type.
+// For documentation, see https://checkerframework.org/manual/#nullness-paths .
+
+import org.checkerframework.checker.nullness.qual.NonNull;
+
+package java.nio.file;
+
+interface Path {
+  // At run time, the result is null if this path is a root, such as "/".
+  @NonNull Path getFileName();
+
+  // At run time, the result is null if this path is a root or is a single name, such as "foo".
+  @NonNull Path getParent();
+}
+
+package java.io;
+
+class File {
+  // At run time, the result is null if this file is a root or is a single name, such as "foo".
+  @NonNull String getParent();
+
+  // At run time, the result is null if this file is a root or is a single name, such as "foo".
+  @NonNull File getParentFile();
+}
