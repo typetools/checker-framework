@@ -162,7 +162,7 @@ public class FieldAccess extends JavaExpression {
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
       return declaringClass != null
           && other instanceof ClassName className
-          && declaringClass.equals(TypesUtils.getTypeElement(className.getType()));
+          && Objects.equals(declaringClass, TypesUtils.getTypeElement(className.getType()));
     }
     return receiver.containsAsReceiver(provider, other);
   }
