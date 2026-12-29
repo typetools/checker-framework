@@ -1887,8 +1887,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (ExecutableElement method :
         dispatchCandidates(call.getElement(), callReceiverClass, atypeFactory)) {
       TypeMirror returnType = TypesUtils.substituteMethodReturnType(method, callReceiverType, env);
-      if (isErasedSubtype(returnType, result, types)
-          && !isErasedSubtype(result, returnType, types)) {
+      if (!isErasedSubtype(returnType, result, types)) {
+        continue;
+      }
+      // If the erasures are the same, then compare the type arguments.  For example, `G<String>` is
+      // more specific than the raw type `G`.
+      if (!isErasedSubtype(result, returnType, types)
+          || (types.isSubtype(returnType, result) && !types.isSubtype(result, returnType))) {
         result = returnType;
       }
     }
