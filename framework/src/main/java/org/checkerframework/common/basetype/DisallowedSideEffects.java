@@ -481,7 +481,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (thisCoversEnclosingInstances
         || receiver instanceof ThisReference
         || !mightBeObjectUnderConstruction(
-            receiver, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
+            receiver, thisType, constructionAliases, checker.getTypeUtils())) {
       return receiver;
     }
     if (receiver instanceof LocalVariable localVariable
@@ -1272,7 +1272,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (!isReceiver
         && mightBeObjectUnderConstruction(
-            denoted, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
+            denoted, thisType, constructionAliases, checker.getTypeUtils())) {
       // The argument might be the object under construction, as in `Inner alias = this;
       // edit(alias);` or `edit(self())`.  If the argument might also be another object, the
       // enclosing instances of that object need no separate check:  they are reached through the
@@ -2438,7 +2438,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // True if an unqualified superclass constructor invocation passes on the enclosing instance.
     boolean unqualifiedPassesOwn =
-        immediatelyEnclosingClass.equals(unqualifiedSuperEnclosingClass(superclass, c));
+        Objects.equals(immediatelyEnclosingClass, unqualifiedSuperEnclosingClass(superclass, c));
     boolean hasConstructor = false;
     for (Tree member : classTree.getMembers()) {
       if (!(member instanceof MethodTree constructor) || !TreeUtils.isConstructor(constructor)) {
@@ -3204,7 +3204,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the last assignment to {@code local} in {@code block} before {@code statement}, or null
    */
   private static @Nullable StatementTree lastAssignmentBefore(
-      BlockTree block, Tree statement, VariableElement local) {
+      BlockTree block, @FindDistinct Tree statement, VariableElement local) {
     StatementTree result = null;
     for (StatementTree s : block.getStatements()) {
       if (s == statement) {
@@ -3213,7 +3213,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (s instanceof ExpressionStatementTree expressionStatement
           && TreeUtils.withoutParens(expressionStatement.getExpression())
               instanceof AssignmentTree assignment
-          && local.equals(TreeUtils.elementFromTree(assignment.getVariable()))) {
+          && Objects.equals(local, TreeUtils.elementFromTree(assignment.getVariable()))) {
         Set<VariableElement> valueLocals = new HashSet<>(1);
         addPossibleLocals(assignment.getExpression(), valueLocals);
         if (!valueLocals.contains(local)) {
@@ -3236,7 +3236,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean declaresLocal(BlockTree block, VariableElement local) {
     for (StatementTree statement : block.getStatements()) {
       if (statement instanceof VariableTree variable
-          && local.equals(TreeUtils.elementFromDeclaration(variable))) {
+          && Objects.equals(local, TreeUtils.elementFromDeclaration(variable))) {
         return true;
       }
     }
