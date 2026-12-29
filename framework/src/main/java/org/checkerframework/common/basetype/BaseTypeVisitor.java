@@ -2138,122 +2138,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the purity annotations of {@code method}, or of code that a call to {@code
-   * method} runs, might hold only if the argument to {@code parameter} has the purity that {@link
-   * PurityChecker#functionalParameterPurity} computes.
-   *
-   * <p>The Purity Checker verifies {@code method}'s body, and the body of every override of {@code
-   * method}, under the assumption that the argument to {@code parameter} has that purity. For
-   * example, in the body of a {@code @SideEffectFree} method, a call {@code f.apply(s)} to a
-   * parameter {@code f} of type {@code Function} is treated as side-effect-free. A use of {@code
-   * parameter} <em>relies on</em> the assumption if it might run the argument's implementation of
-   * {@code parameterFunction}, so that an argument that lacks the purity might make the verified
-   * annotations false. Calling {@code parameterFunction} on the parameter relies on the assumption,
-   * as does passing the parameter to another method, which might call it.
-   *
-   * <p>The result is false only if the call runs {@code method}'s own body, its body is in source
-   * code, and no use of {@code parameter} in that body relies on the assumption: the body uses
-   * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
-   * destination or the value of an assignment, as the value of a variable initializer or of a
-   * return statement, or as the receiver of a call to, or the qualifier of a method reference to, a
-   * method that cannot run the argument's implementation of {@code parameterFunction}, such as
-   * {@code hashCode}. Each such use can also be a result expression of a conditional expression or
-   * switch expression. (Storing the parameter in a variable does not rely on the assumption,
-   * because the Purity Checker does not assume that a call through that variable is pure: it issues
-   * an error at such a call.) The call runs {@code method}'s own body if {@code method} cannot be
-   * overridden, if every receiver of the call is an instance of a final class that neither declares
-   * nor inherits an override of {@code method} (a final class has no subclass that could override
-   * it), or if the call is through a {@code super} method reference such as {@code super::m}, which
-   * is not dispatched dynamically (JLS 15.13.3). Otherwise the result is true, because the body of
-   * an override that the checker does not see might rely on the assumption.
-   *
-   * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
-   * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
-   * use that relies on the assumption.
-   *
-   * @param method a method or constructor
-   * @param parameter a functional-interface parameter of {@code method}
-   * @param parameterFunction the functional method of {@code parameter}'s type
-   * @param receiverType a type that every receiver of the call has, or null if it is not known
-   * @param isSuperReference true if the call is through a {@code super} method reference, which
-   *     runs {@code method} itself rather than an override of it
-   * @return true if the purity annotations of {@code method}, or of code that a call to {@code
-   *     method} runs, might hold only if the argument to {@code parameter} has the computed purity
-   */
-  boolean mightRelyOnFunctionalParameter(
-      ExecutableElement method,
-      VariableElement parameter,
-      ExecutableElement parameterFunction,
-      @Nullable TypeMirror receiverType,
-      boolean isSuperReference) {
-    return mightRelyOnFunctionalParameter(
-        method, parameter, parameterFunction, receiverType, false, isSuperReference);
-  }
-
-  /**
-   * Returns true if the purity annotations of {@code method}, or of code that a call to {@code
-   * method} runs, might hold only if the argument to {@code parameter} has the purity that {@link
-   * PurityChecker#functionalParameterPurity} computes. See {@link
-   * #mightRelyOnFunctionalParameter(ExecutableElement, VariableElement, ExecutableElement,
-   * TypeMirror, boolean)}.
-   *
-   * <p>If {@code exactReceiverClass} is true, then every receiver of the call is an instance of the
-   * class of {@code receiverType} itself, not of a subclass, as is the value of a class instance
-   * creation expression such as {@code new Base()}. Then the call runs {@code method}'s own body if
-   * that class neither declares nor inherits an override of {@code method}, even if the class is
-   * not final.
-   *
-   * @param method a method or constructor
-   * @param parameter a functional-interface parameter of {@code method}
-   * @param parameterFunction the functional method of {@code parameter}'s type
-   * @param receiverType a type that every receiver of the call has, or null if it is not known
-   * @param exactReceiverClass true if every receiver of the call is an instance of exactly the
-   *     class of {@code receiverType}
-   * @param isSuperReference true if the call is through a {@code super} method reference, which
-   *     runs {@code method} itself rather than an override of it
-   * @return true if the purity annotations of {@code method}, or of code that a call to {@code
-   *     method} runs, might hold only if the argument to {@code parameter} has the computed purity
-   */
-  boolean mightRelyOnFunctionalParameter(
-      ExecutableElement method,
-      VariableElement parameter,
-      ExecutableElement parameterFunction,
-      @Nullable TypeMirror receiverType,
-      boolean exactReceiverClass,
-      boolean isSuperReference) {
-    if (!isSuperReference
-        && isOverridable(method)
-        && !isFinalClassImplementing(receiverType, method, exactReceiverClass)) {
-      return true;
-    }
-    Boolean cached = bodyReliesOnFunctionalParameter.get(parameter);
-    if (cached != null) {
-      return cached;
-    }
-    if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
-        || methodTree.getBody() == null) {
-      return true;
-    }
-    FunctionalParameterUseScanner scanner =
-        new FunctionalParameterUseScanner(parameter, parameterFunction);
-    scanner.scan(methodTree.getBody(), null);
-    // A scan of an unattributed body treats more identifiers as uses than a scan of the attributed
-    // body does, so only its negative result also holds once javac attributes the body.
-    if (!scanner.found || !scanner.sawUnattributed) {
-      bodyReliesOnFunctionalParameter.put(parameter, scanner.found);
-    }
-    return scanner.found;
-  }
-
-  /**
-   * A cache for {@link #mightRelyOnFunctionalParameter}: maps a functional-interface parameter of a
-   * method whose body is in source code to true if a use of the parameter in that body relies on
-   * the purity of the argument. It holds no result that might change once javac attributes the
-   * body. The functional method of the parameter's type is determined by the parameter.
-   */
-  private final Map<VariableElement, Boolean> bodyReliesOnFunctionalParameter = new HashMap<>();
-
-  /**
    * Returns true if {@code method} can be overridden.
    *
    * @param method a method or constructor
@@ -2265,55 +2149,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         && !method.getModifiers().contains(Modifier.PRIVATE)
         && !ElementUtils.isFinal(method)
         && !ElementUtils.isFinal(method.getEnclosingElement());
-  }
-
-  /**
-   * Returns true if {@code type} is a final class whose implementation of {@code method} is {@code
-   * method} itself, so that a call of {@code method} on a value of that type runs {@code method}'s
-   * own body. A final class has no subclass that could override {@code method}, but the class or a
-   * superclass between it and {@code method}'s class might override it.
-   *
-   * <p>If {@code type} is a type variable or a wildcard, its upper bound is used: every value of a
-   * type variable whose upper bound is a final class is an instance of that class. If the type is
-   * an intersection type, such as the upper bound of {@code T extends Fixed & Serializable}, then
-   * its final class bound, if any, is used: every value of the intersection type is an instance of
-   * that class.
-   *
-   * @param type a type, or null
-   * @param method a method that is a member of {@code type}'s supertypes
-   * @param exactClass true if every value of {@code type} is an instance of exactly the class of
-   *     {@code type}, as the value of a class instance creation expression is; then the class need
-   *     not be final
-   * @return true if {@code type} is a final class that does not override {@code method}
-   */
-  private boolean isFinalClassImplementing(
-      @Nullable TypeMirror type, ExecutableElement method, boolean exactClass) {
-    if (type != null) {
-      type = TypesUtils.upperBound(type);
-    }
-    if (type instanceof IntersectionType intersection) {
-      type = null;
-      for (TypeMirror bound : intersection.getBounds()) {
-        if (bound instanceof DeclaredType boundType
-            && !boundType.asElement().getKind().isInterface()
-            && ElementUtils.isFinal(boundType.asElement())) {
-          type = bound;
-          break;
-        }
-      }
-    }
-    if (!(type instanceof DeclaredType declaredType)
-        || declaredType.asElement().getKind().isInterface()
-        || !(exactClass || ElementUtils.isFinal(declaredType.asElement()))) {
-      return false;
-    }
-    TypeElement classElt = (TypeElement) declaredType.asElement();
-    for (ExecutableElement member : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
-      if (!member.equals(method) && elements.overrides(member, method, classElt)) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**
@@ -2339,6 +2174,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * themselves have the declaration's parameter types as members of the type through which the call
    * is made, which can be more specific.
    *
+   * <p>This method does not examine whether {@code implementation}'s body uses the argument.
+   *
    * @param reportTree the tree at which to report an error
    * @param implementation the method that a call through any of {@code declarations} runs
    * @param declarations the methods through which a call can run {@code implementation}, starting
@@ -2346,14 +2183,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param offset the index of the functional method's parameter that corresponds to {@code
    *     implementation}'s first parameter: 1 for an unbound method reference such as {@code C::m},
    *     whose functional method's first parameter is the receiver, and 0 otherwise
-   * @param receiverType a type that every receiver of a call to {@code implementation} has, or null
-   *     if it is not known
-   * @param exactReceiverClass true if every receiver of a call to {@code implementation} is an
-   *     instance of exactly the class of {@code receiverType}; see {@link
-   *     #mightRelyOnFunctionalParameter(ExecutableElement, VariableElement, ExecutableElement,
-   *     TypeMirror, boolean, boolean)}
-   * @param isSuperReference true if the call is through a {@code super} method reference, which
-   *     runs {@code implementation} itself rather than an override of it
    * @param messageKey the key of the error message to report, or null to report no error
    * @return the purity kinds that {@code implementation}'s body assumes of some
    *     functional-interface argument but that some call might not guarantee of it; empty if every
@@ -2365,9 +2194,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement implementation,
       List<CallableDeclaration> declarations,
       int offset,
-      @Nullable TypeMirror receiverType,
-      boolean exactReceiverClass,
-      boolean isSuperReference,
       @Nullable @CompilerMessageKey String messageKey) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
@@ -2396,8 +2222,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (assumed.isEmpty()) {
         continue;
       }
-      // Whether the body might rely on the parameter; computed when first needed.
-      @Nullable Boolean mightRely = null;
       boolean reported = false;
       for (CallableDeclaration callable : declarations) {
         ExecutableElement declaration = callable.declaration();
@@ -2421,19 +2245,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 env);
         if (provided.containsAll(assumed)) {
           continue;
-        }
-        if (mightRely == null) {
-          mightRely =
-              mightRelyOnFunctionalParameter(
-                  implementation,
-                  params.get(i),
-                  parameterFunction,
-                  receiverType,
-                  exactReceiverClass,
-                  isSuperReference);
-        }
-        if (!mightRely) {
-          break;
         }
         EnumSet<PurityKind> missing = EnumSet.copyOf(assumed);
         missing.removeAll(provided);
@@ -2477,91 +2288,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // An array constructor has no functional-interface parameter.
       return EnumSet.noneOf(PurityKind.class);
     }
-    // A `super` method reference runs the referenced method itself, not an override of it.
-    boolean isSuperReference = kind == MemberReferenceKind.SUPER;
     // The index of the functional method's parameter that corresponds to the referenced method's
     // first parameter.  It is 1 for an unbound method reference such as `Collection::clear`, whose
     // functional method's first parameter is the referenced method's receiver.
     int offset = kind.isUnbound() ? 1 : 0;
-    ReferenceReceiver receiver = referenceReceiver(memberTree, declarations);
     return checkImplementationFunctionalParameters(
-        memberTree,
-        TreeUtils.elementFromUse(memberTree),
-        declarations,
-        offset,
-        receiver.type(),
-        receiver.exactClass(),
-        isSuperReference,
-        messageKey);
-  }
-
-  /**
-   * The receiver of a call through a method reference.
-   *
-   * @param type a type that every receiver of a call through the method reference has
-   * @param exactClass true if every receiver is an instance of exactly the class of {@code type}
-   */
-  record ReferenceReceiver(TypeMirror type, boolean exactClass) {}
-
-  /**
-   * Returns the receiver of a call through {@code memberTree}.
-   *
-   * <p>The receiver of a call through a bound reference is the value of the qualifier expression.
-   * That of an unbound reference is the functional method's first argument, which has the type that
-   * the qualifier names and also the type of that parameter. The receiver of a bound reference
-   * whose qualifier is a class instance creation expression, as in {@code new Base()::m}, is an
-   * instance of exactly the created class, which might be an anonymous class. A reference cast, as
-   * in {@code ((Base) new Sub())::m}, does not change the object, so the created class is that of
-   * the operand of the cast, not the cast type.
-   *
-   * @param memberTree a method reference
-   * @param declarations the methods through which a call can run the referenced method, as computed
-   *     by {@link #callableDeclarationsThatRun}
-   * @return the receiver of a call through {@code memberTree}
-   */
-  ReferenceReceiver referenceReceiver(
-      MemberReferenceTree memberTree, List<CallableDeclaration> declarations) {
-    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
-    if (MemberReferenceKind.getMemberReferenceKind(memberTree).isUnbound()) {
-      return new ReferenceReceiver(unboundReceiverType(declarations, receiverType), false);
-    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
-        instanceof NewClassTree newClass) {
-      return new ReferenceReceiver(TreeUtils.typeOf(newClass), true);
-    }
-    return new ReferenceReceiver(receiverType, false);
-  }
-
-  /**
-   * Returns a type that every receiver of a call through an unbound method reference has. The
-   * receiver is the first argument of the call, so it has the type of the first parameter of every
-   * method through which a call can run the method reference, as a member of the type through which
-   * the call is made. If those types all have the same erasure, the result is the first of them,
-   * which can be more specific than the type that the qualifier names: for example, a final
-   * subclass of the class that declares the referenced method. Otherwise the result is {@code
-   * qualifierType}.
-   *
-   * @param declarations the methods through which a call can run the referenced method
-   * @param qualifierType the type that the method reference's qualifier names
-   * @return a type that every receiver of a call through the method reference has
-   */
-  private TypeMirror unboundReceiverType(
-      List<CallableDeclaration> declarations, TypeMirror qualifierType) {
-    @Nullable TypeMirror result = null;
-    for (CallableDeclaration callable : declarations) {
-      List<? extends TypeMirror> parameterTypes =
-          ((ExecutableType) types.asMemberOf(callable.receiverType(), callable.declaration()))
-              .getParameterTypes();
-      if (parameterTypes.isEmpty()) {
-        return qualifierType;
-      }
-      TypeMirror first = parameterTypes.get(0);
-      if (result == null) {
-        result = first;
-      } else if (!types.isSameType(types.erasure(result), types.erasure(first))) {
-        return qualifierType;
-      }
-    }
-    return result == null ? qualifierType : result;
+        memberTree, TreeUtils.elementFromUse(memberTree), declarations, offset, messageKey);
   }
 
   /**
