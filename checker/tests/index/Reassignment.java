@@ -3,8 +3,8 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.
 // * A refined type that names the reassigned variable is discarded.
-// * An assignment that might make the declared type of a local variable, formal parameter, or
-//   pattern variable false is an error.
+// * An assignment that might make the declared type of a local variable or formal parameter false
+//   is an error.
 
 import java.io.File;
 import java.util.List;
@@ -189,63 +189,6 @@ public class Reassignment {
   void declaredInTermsOfOldValue(@LessThan("#2") int i, int j) {
     // :: error: [reassignment.invalidates.type]
     j = j + 1;
-  }
-
-  // The declared type of the pattern variable `i` names `a`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariable(Object o, int[] a, int[] c) {
-    if (o instanceof @IndexFor("a") Integer i) {
-      // :: error: [reassignment.invalidates.type]
-      a = c;
-      a[i] = 0;
-    }
-  }
-
-  // The pattern variable `i` is in scope after an `if` statement that cannot complete normally
-  // when the pattern does not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableAfterIf(Object o, int[] a, int[] c) {
-    if (!(o instanceof @IndexFor("a") Integer i)) {
-      return;
-    }
-    // :: error: [reassignment.invalidates.type]
-    a = c;
-    a[i] = 0;
-  }
-
-  // The pattern variable `i` is in scope in the right operand of `&&`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  boolean declaredPatternVariableInCondition(Object o, int[] a, int[] c) {
-    // :: error: [reassignment.invalidates.type]
-    return o instanceof @IndexFor("a") Integer i && (a = c).length > i;
-  }
-
-  // The pattern variable `i` is in scope in the right operand of `||` if the left operand is a
-  // negated pattern match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  boolean declaredPatternVariableAfterNegatedOr(Object o, int[] a, int[] c) {
-    // :: error: [reassignment.invalidates.type]
-    return !(o instanceof @IndexFor("a") Integer i) || (a = c).length > i;
-  }
-
-  // The pattern variable `i` is in scope in the else branch of a negated pattern match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableInNegatedElse(Object o, int[] a, int[] c) {
-    if (!(o instanceof @IndexFor("a") Integer i)) {
-      return;
-    } else {
-      // :: error: [reassignment.invalidates.type]
-      a = c;
-    }
-  }
-
-  // The pattern variable `i` is in scope in the body of the loop.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableInLoop(Object o, int[] a, int[] c) {
-    while (o instanceof @IndexFor("a") Integer i) {
-      // :: error: [reassignment.invalidates.type]
-      a = c;
-    }
   }
 
   // The declared type of the captured parameter `i` names the field `f`, which a method of an
@@ -1223,43 +1166,6 @@ public class Reassignment {
     }
   }
 
-  // A pattern variable in a block that has ended is not in scope.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void patternVariableNotInScope(Object o, int[] a, int[] c) {
-    {
-      if (o instanceof @IndexFor("a") Integer i) {
-        a[i] = 0;
-      }
-    }
-    a = c;
-  }
-
-  // A pattern variable is not in scope in the else branch.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void patternVariableNotInScopeInElse(Object o, int[] a, int[] c) {
-    if (o instanceof @IndexFor("a") Integer i) {
-      a[i] = 0;
-    } else {
-      a = c;
-    }
-  }
-
-  // A pattern variable is not in scope in the then branch if the pattern did not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void patternVariableNotInScopeInNegatedThen(Object o, int[] a, int[] c) {
-    if (!(o instanceof @IndexFor("a") Integer i)) {
-      a = c;
-    } else {
-      a[i] = 0;
-    }
-  }
-
-  // A pattern variable is not in scope in the right operand of `||` if the pattern did not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  boolean patternVariableNotInScopeAfterOr(Object o, int[] a, int[] c) {
-    return o instanceof @IndexFor("a") Integer i || (a = c).length > 0;
-  }
-
   // A local or anonymous class cannot reassign a local variable of the enclosing method, so its
   // own variable of the same name is unrelated.
   void localOfAnonymousClassIsUnrelated(@IndexFor("#2") int i, int[] a, int[] c) {
@@ -1885,15 +1791,6 @@ public class Reassignment {
     while (b) {
       // :: error: [reassignment.invalidates.type]
       i = (a = c) == c ? 0 : 0;
-    }
-  }
-
-  // The declared type of the pattern variable `i` names the field `f`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableNamesField(Object o, int[] c) {
-    if (o instanceof @IndexFor("f") Integer i) {
-      // :: error: [reassignment.invalidates.type]
-      f = c;
     }
   }
 

@@ -587,11 +587,10 @@ public class DependentTypesHelper {
     }
 
     switch (elt.getKind()) {
-      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER, BINDING_VARIABLE -> {
+      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
         Tree declarationTree = factory.declarationFromElement(elt);
         if (declarationTree == null) {
-          if (elt.getKind() == ElementKind.PARAMETER
-              || elt.getKind() == ElementKind.BINDING_VARIABLE) {
+          if (elt.getKind() == ElementKind.PARAMETER) {
             // The tree might be null when
             // org.checkerframework.framework.flow.CFAbstractTransfer.getValueFromFactory() gets the
             // assignment context for a pseudo assignment of an argument to a method

@@ -22,8 +22,8 @@ or anonymous class, the refined type of a captured effectively final local
 variable is discarded if the code that declares the variable reassigns a
 variable that the type names, before or after the lambda expression or class.
 An assignment to a local variable (including a formal parameter) or field that
-the declared type of another local variable, formal parameter, or pattern
-variable in scope names is an error, `reassignment.invalidates.type`, unless the
+the declared type of another local variable or formal parameter
+in scope names is an error, `reassignment.invalidates.type`, unless the
 checker can prove that the declared type still holds for the new value.  An
 increment, decrement, or compound assignment of such a variable is always an
 error, even one such as `a += 0` that preserves the declared type.  For example,
@@ -171,8 +171,7 @@ which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
 `DependentTypesHelper.mightName()`, `DependentTypesHelper.substitute()`, and
 `DependentTypesHelper.refersOnlyToCurrentObject()` support them.
-`DependentTypesHelper.atLocalVariable()` now also standardizes the type of a
-pattern variable, and `DependentTypesHelper.hasDependentType()` is now public.
+`DependentTypesHelper.hasDependentType()` is now public.
 The new method `DependentTypesHelper.mightNameVariableAssignedIn()` returns true
 if an
 annotation might name a variable that an expression, such as the operand

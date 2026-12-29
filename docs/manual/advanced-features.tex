@@ -1517,8 +1517,8 @@ Checker Framework handles a reassignment as follows.
 
 \item
   An assignment to a local variable (including a formal parameter) or field
-  that the declared type of a local variable, formal parameter, or pattern
-  variable in scope names is an error
+  that the declared type of a local variable or formal parameter
+  in scope names is an error
   (\<reassignment.invalidates.type>), unless the checker can prove that the
   declared type still holds after the assignment.  (An assignment to an array
   element, such as \<maps[0] = other>, is not checked in this way, even if a
@@ -1533,9 +1533,7 @@ Checker Framework handles a reassignment as follows.
   }
 \end{Verbatim}
 
-  The same is true for a pattern variable, such as \<i> in the
-  \<then> branch of \code{if (o instanceof @IndexFor("a") Integer i)}.  A
-  local variable that has not yet been assigned, such as \<i> in
+  A local variable that has not yet been assigned, such as \<i> in
   \code{@IndexFor("a") int i; a = c; i = 0;}, is not checked at \<a = c>,
   because it has no value yet.  If the declared type of the reassigned
   local variable itself names the variable, as in
@@ -1626,7 +1624,8 @@ the two arrays have the same length, and suppress the
 \<assignment> error.
 
 The checker does not check whether a reassignment makes false a dependent
-type in the declared type of a field (an assignment to a field is still
+type in the declared type of a pattern variable or of a field (an
+assignment to a field is still
 checked against the field's own declared type), it does not account for a
 method call that reassigns a field that a type names, and, when an array
 element is assigned, it neither discards a refined type that names the
