@@ -331,10 +331,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * construction} or is a method call that might return it, as {@code self()} does if its body is
    * {@code return this;}.
    *
-   * <p>A method call might return the object under construction if its receiver or an argument might
-   * be that object and if its type is a supertype or a subtype of the class being constructed. This
-   * is a heuristic. It does not consider an object that the call reaches through a field, nor a
-   * call whose type is an interface that only a subclass of the class being constructed implements.
+   * <p>A method call might return the object under construction if its receiver or an argument
+   * might be that object and if its type is a supertype or a subtype of the class being
+   * constructed. This is a heuristic. It does not consider an object that the call reaches through
+   * a field, nor a call whose type is an interface that only a subclass of the class being
+   * constructed implements.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
