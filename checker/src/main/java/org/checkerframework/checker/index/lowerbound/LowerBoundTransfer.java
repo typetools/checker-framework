@@ -546,6 +546,12 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return result;
     }
 
+    if (TypesUtils.isFloatingPoint(minusNode.getType())) {
+      // Offset equations use algebraic identities, which floating-point arithmetic does not
+      // satisfy because it rounds.
+      return UNKNOWN;
+    }
+
     OffsetEquation leftExpression =
         OffsetEquation.createOffsetFromNode(minusNode.getLeftOperand(), atypeFactory, '+');
     // The string of an equation with an error omits the erroneous term.
