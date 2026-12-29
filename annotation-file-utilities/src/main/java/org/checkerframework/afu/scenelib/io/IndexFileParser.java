@@ -99,7 +99,9 @@ public final class IndexFileParser {
   /**
    * Holds definitions we've seen so far. Maps from annotation name to the definition itself. Maps
    * from both the qualified name and the unqualified name. If the unqualified name is not unique,
-   * it maps to null and the qualified name should be used instead.
+   * it maps to null and the qualified name should be used instead. As an exception, if the
+   * unqualified name is also the qualified name of an annotation (one in the unnamed package), it
+   * maps to the definition of that annotation.
    */
   private final HashMap<String, AnnotationDef> defs;
 
@@ -815,8 +817,13 @@ public final class IndexFileParser {
     addDef(ad, basename);
   }
 
-  // Add the definition to the map of all definitions.
-  // also see addDef(AnnotationDef, String).
+  /**
+   * Adds a definition to the map of all definitions, under both its fully-qualified name and its
+   * short name. See {@link #addDef(AnnotationDef, String)}.
+   *
+   * @param ad an annotation definition
+   * @throws ParseException never
+   */
   public void addDef(AnnotationDef ad) throws ParseException {
     String basename = ad.name;
     int dotPos = basename.lastIndexOf('.');
@@ -826,21 +833,32 @@ public final class IndexFileParser {
     addDef(ad, basename);
   }
 
-  // Add the definition to the map of all definitions.
+  /**
+   * Adds a definition to the map of all definitions, under both its fully-qualified name and its
+   * short name. If the map already contains a definition of the same annotation, prints a message
+   * to standard error and replaces that definition.
+   *
+   * <p>If {@code basename} is also the short name of a previous definition, then {@code basename}
+   * becomes ambiguous: it maps to null. However, if {@code basename} is the fully-qualified name of
+   * an annotation (one in the unnamed package), then {@code basename} maps to the definition of
+   * that annotation, regardless of the order of the definitions.
+   *
+   * @param ad an annotation definition
+   * @param basename the short name of {@code ad}: its name without the package
+   * @throws ParseException never
+   */
   public void addDef(AnnotationDef ad, String basename) throws ParseException {
     // System.out.println("addDef:" + ad);
 
-    AnnotationDef existingDef = defs.get(ad.name);
-    // An entry for `ad.name` that is another definition's short name is not a duplicate.
-    if (existingDef != null && existingDef.name.equals(ad.name)) {
+    if (isDefined(ad.name)) {
       // TODO:  permit identical re-definition
       System.err.println("Duplicate definition of annotation type " + ad.name);
     }
     defs.put(ad.name, ad);
-    // Add short name; but if it's already there, remove it to avoid ambiguity.  A definition whose
-    // name is the short name itself, such as one in the unnamed package, keeps it.
-    AnnotationDef exactDef = defs.get(basename);
-    if (!basename.equals(ad.name) && (exactDef == null || !exactDef.name.equals(basename))) {
+    // Add short name; but if it's already there, make it map to null to avoid ambiguity.
+    // An annotation whose fully-qualified name is `basename` (possibly `ad` itself) keeps its
+    // entry.
+    if (!isDefined(basename)) {
       if (defs.containsKey(basename)) {
         // not "defs.remove(basename)" because then a subsequent
         // one could get added, which would be wrong.
@@ -849,6 +867,19 @@ public final class IndexFileParser {
         defs.put(basename, ad);
       }
     }
+  }
+
+  /**
+   * Returns true if {@link #defs} contains a definition of the annotation with the given
+   * fully-qualified name. Returns false if {@code fullName} is only the short name of one or more
+   * other annotations.
+   *
+   * @param fullName the fully-qualified name of an annotation
+   * @return true if {@link #defs} contains a definition of the annotation named {@code fullName}
+   */
+  private boolean isDefined(String fullName) {
+    AnnotationDef def = defs.get(fullName);
+    return def != null && def.name.equals(fullName);
   }
 
   private void parseInnerTypes(ATypeElement e) throws IOException, ParseException {
