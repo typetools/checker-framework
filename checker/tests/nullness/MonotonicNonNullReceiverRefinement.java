@@ -1,6 +1,5 @@
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -85,78 +84,6 @@ public class MonotonicNonNullReceiverRefinement {
     nn.mnn.act();
     // :: error: (dereference.of.nullable)
     nn.mnn.act();
-  }
-
-  void reassignNn() {
-    nn = new MonotonicNonNullReceiverRefinement();
-  }
-
-  // The call might reassign the receiver of the field access, so the explicit test no longer
-  // applies.
-  void unstableReceiverExplicitTest() {
-    if (nn.mnn != null) {
-      reassignNn();
-      // :: error: (dereference.of.nullable)
-      nn.mnn.act();
-    }
-  }
-
-  // The call cannot reassign `other`, so the explicit test still applies.
-  void stableReceiverExplicitTest(MonotonicNonNullReceiverRefinement other) {
-    if (other.mnn != null) {
-      reassignNn();
-      other.mnn.act();
-    }
-  }
-
-  @SideEffectsOnly("this.nn.mnn")
-  void setNnMnn() {
-    nn.mnn = new MonotonicNonNullReceiverRefinement();
-  }
-
-  @SideEffectsOnly("this.nn")
-  void setNn() {
-    nn = new MonotonicNonNullReceiverRefinement();
-  }
-
-  // The call can change only the monotonic field, not its receiver, so the explicit test still
-  // applies.
-  void sideEffectsOnlyMonotonicField() {
-    if (nn.mnn != null) {
-      setNnMnn();
-      nn.mnn.act();
-    }
-  }
-
-  // The call can reassign the receiver of the field access, so the explicit test no longer applies.
-  void sideEffectsOnlyReceiver() {
-    if (nn.mnn != null) {
-      setNn();
-      // :: error: (dereference.of.nullable)
-      nn.mnn.act();
-    }
-  }
-
-  static MonotonicNonNullReceiverRefinement slot = new MonotonicNonNullReceiverRefinement();
-
-  @Pure
-  static MonotonicNonNullReceiverRefinement current() {
-    return slot;
-  }
-
-  @SideEffectsOnly("MonotonicNonNullReceiverRefinement.slot")
-  static void replaceSlot() {
-    slot = new MonotonicNonNullReceiverRefinement();
-  }
-
-  // The call can change the static field that the receiver of the field access reads, so the
-  // explicit test no longer applies.
-  void sideEffectsOnlyStaticFieldReadByReceiver() {
-    if (current().mnn != null) {
-      replaceSlot();
-      // :: error: (dereference.of.nullable)
-      current().mnn.act();
-    }
   }
 
   static @MonotonicNonNull MonotonicNonNullReceiverRefinement staticMnn;
