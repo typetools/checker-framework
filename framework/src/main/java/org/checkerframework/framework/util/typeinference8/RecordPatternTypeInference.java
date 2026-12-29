@@ -254,12 +254,12 @@ public class RecordPatternTypeInference {
    * accepted the record pattern.
    *
    * <p>If no type argument in {@code matchedType} mentions a type variable, then no value of {@code
-   * matchedType} can match the record pattern. For example, no {@code Supplier<String>} is an
-   * {@code IntegerSupplier<?>}, where {@code record IntegerSupplier<E>(E e) implements
-   * Supplier<Integer>}.
+   * matchedType} can match the record pattern. For example, no {@code Supplier<String>} is a {@code
+   * NumberSupplier<?>}, where {@code record NumberSupplier<E extends Number>(E e) implements
+   * Supplier<E>}.
    *
    * <p>If a type argument mentions a type variable, then the bound false does not imply that. For
-   * example, a {@code Supplier<V>} can be an {@code IntegerSupplier<?>}, because {@code V} can be
+   * example, a {@code Supplier<V>} can be a {@code NumberSupplier<?>}, because {@code V} can be
    * instantiated by {@code Integer}. The accessors might be invoked, so inference fails.
    *
    * @param matchedType the type of the values that are matched against the record pattern
@@ -381,9 +381,14 @@ public class RecordPatternTypeInference {
           new ConstraintSet(
               new Typing("Record pattern " + pattern, tPrime, rPrime, Kind.TYPE_EQUALITY));
       // The reduction of an equality constraint between proper types does not compare their Java
-      // types, because javac has usually already checked that they are the same.
-      if (isNested() && haveConflictingJavaTypes(tPrime, rPrime)) {
-        return createFalseBoundResult(matchedType);
+      // types, because javac has usually already checked that they are the same.  If a type
+      // argument
+      // mentions a type variable, then different Java types can have the same instantiation, so
+      // inference continues.
+      if (isNested()
+          && haveConflictingJavaTypes(tPrime, rPrime)
+          && !typeArgumentMentionsTypeVariable(matchedType.getUnderlyingType())) {
+        return createImpossibleMatchResult(matchedType);
       }
       boundSet.incorporateToFixedPoint(constraints.reduce(context));
     }
