@@ -1487,6 +1487,61 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a member type that is inherited via a type that is only on the classpath
+   * imports from the stub file's declaration of the member type. Here, the stub file does not
+   * declare {@code HashMap}, and the classpath's {@code Map.Entry} does not declare {@code N}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeInheritedViaClasspath() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.Entry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends java.util.HashMap {}",
+            "package java.util;",
+            "public interface Map {",
+            "  interface Entry {",
+            "    interface N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
+  }
+
+  /**
+   * The name in an import on demand can pass through a member type that is only on the classpath,
+   * here {@code Line2D.Float}, to one that the stub file declares, here {@code Line2D.Double}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeOfClasspathMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.Float.Double.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends java.awt.geom.Line2D.Float {}",
+            "package java.awt.geom;",
+            "public class Line2D {",
+            "  public static class Double {",
+            "    public static class N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
