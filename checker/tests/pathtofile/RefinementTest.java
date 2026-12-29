@@ -78,6 +78,40 @@ public class RefinementTest {
     }
   }
 
+  static class Holder {
+    @MaybeToFileSupported Path path = Path.of("a");
+  }
+
+  // h2 might be an alias of h1.
+  void otherOperandAssignsAliasedField(Holder h1, Holder h2, @MaybeToFileSupported Path zip) {
+    FileSystem defaultFs = FileSystems.getDefault();
+    if (h1.path.getFileSystem() == ((h2.path = zip) != null ? defaultFs : defaultFs)) {
+      // :: error: (method.invocation)
+      h1.path.toFile();
+    }
+  }
+
+  // a2 might be an alias of a1.
+  void otherOperandAssignsAliasedArray(
+      @MaybeToFileSupported Path[] a1,
+      @MaybeToFileSupported Path[] a2,
+      @MaybeToFileSupported Path zip) {
+    FileSystem defaultFs = FileSystems.getDefault();
+    if (a1[0].getFileSystem() == ((a2[0] = zip) != null ? defaultFs : defaultFs)) {
+      // :: error: (method.invocation)
+      a1[0].toFile();
+    }
+  }
+
+  // Evaluating a lambda expression does not evaluate its body.
+  void otherOperandAssignsInLambda(Holder h, @MaybeToFileSupported Path zip) {
+    FileSystem defaultFs = FileSystems.getDefault();
+    Runnable r;
+    if (h.path.getFileSystem() == ((r = () -> h.path = zip) != null ? defaultFs : defaultFs)) {
+      h.path.toFile();
+    }
+  }
+
   void field(@MaybeToFileSupported Path p) {
     if (p.getFileSystem() == FileSystems.getDefault()) {
       this.f = p;
