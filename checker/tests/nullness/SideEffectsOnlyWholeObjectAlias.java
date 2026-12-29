@@ -318,6 +318,64 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  // The call modifies only the contents of the int[] that `b[0]` or `a[0]` holds.  It does not
+  // reassign `a[0]`, even if `a` is `b`.
+  void rowReferenceAfterRowIsSideEffected(int[] @Nullable [] a, int[] @Nullable [] b) {
+    if (a[0] != null) {
+      touchInts(b[0]);
+      a[0].toString();
+      touchInts(a[0]);
+      a[0].toString();
+    }
+  }
+
+  // Likewise for a field that holds an int[].
+  void fieldReferenceAfterArrayIsSideEffected(NullableIntsHolder p, NullableIntsHolder q) {
+    if (p.ints != null) {
+      touchInts(q.ints);
+      p.ints.toString();
+      touchInts(p.ints);
+      p.ints.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearString(@Nullable String[] array) {
+    array[0] = null;
+  }
+
+  // `a[0]` might be the array that `b[0]` holds, so the call might change `a[0][0]`.
+  void elementOfRowAfterRowIsSideEffected(@Nullable String[][] a, @Nullable String[][] b) {
+    if (a[0][0] != null) {
+      clearString(b[0]);
+      // :: error: (dereference.of.nullable)
+      a[0][0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearRow(int[] @Nullable [] rows) {
+    rows[0] = null;
+  }
+
+  // The annotation lists the location `#1[0]`, so the call might reassign it.
+  void rowReferenceAfterRowIsReassigned(int[] @Nullable [] a, int[] @Nullable [] b) {
+    if (a[0] != null) {
+      clearRow(b);
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  // The call might reassign `a[0]`:  `b[0].item` might refer to `a`.
+  void boxReferenceAfterBoxIsSideEffected(@Nullable Box[] a, @Nullable Box[] b) {
+    if (a[0] != null) {
+      touch(b[0]);
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
   // No object is both a Box and an Other.
   void fieldOfUnrelated(Box a, Other o) {
     if (a.item != null) {
