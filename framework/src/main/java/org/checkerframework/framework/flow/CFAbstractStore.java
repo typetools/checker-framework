@@ -551,8 +551,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess fieldAccess, @Nullable List<JavaExpression> sideEffectsOnlyExpressions) {
     JavaExpression receiver = fieldAccess.getReceiver();
     if (receiver.containsOfClass(MethodCall.class)) {
-      // `mayChangeValue` does not account for state, such as a static field, that a method call
-      // reads but does not reach through its receiver or arguments.
+      // Other than static fields, `mayChangeValue` accounts only for state that a method call
+      // reaches through its receiver or arguments.
       return true;
     }
     if (!receiver.isAssignableByOtherCode()) {
@@ -622,7 +622,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * information guaranteed by the method.
    *
    * <p>More specifically, removes all information about fields except for unassignable fields and
-   * fields that have a monotonic annotation.
+   * fields that have a monotonic annotation and whose receiver the method call cannot change (see
+   * {@link #receiverMayChange}).
    *
    * <p>A non-null {@code sideEffectsOnlyExpressions} indicates that the invoked method has limited
    * side effects. In this case, removes information for fields that appear in the list of
