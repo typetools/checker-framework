@@ -1511,7 +1511,9 @@ type that names any element of an array that might be the same array, such
 as \<@LTLengthOf("arrs[0]")> or \<@LTLengthOf("other[1]")>, because two
 arrays might be aliases and two indices might be equal.  Assigning an
 element of type \<int> does not discard those types, because each element
-of \<arrs> and \<other> is an array.
+of \<arrs> and \<other> is an array.  Assigning an element whose type is
+\<Object> or a type variable does discard them, because the assigned array
+might hold arrays.
 
 A lambda expression might run after any statement of the code that creates
 it.  So, within a lambda expression (or a local or anonymous class), the

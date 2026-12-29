@@ -771,7 +771,7 @@ public class Reassignment {
   Reassignment owner = this;
 
   //
-  // Reassignments that must be accepted
+  // Reassignments that must be accepted, and similar ones that must not be
   //
 
   // Assigning an array element does not discard a refined type that names the array.
@@ -790,6 +790,62 @@ public class Reassignment {
       grid[i][j] += s;
       grid[i][j]++;
       grid[i][j] *= 2;
+    }
+  }
+
+  // The same, where the array and the indices are local variables that are declared in the body,
+  // and two loops declare variables with the same names.
+  void primitiveElementAssignmentKeepsRefinementOfLocal(int n) {
+    int[][] grid = new int[3][3];
+    for (int i = 0; i < grid.length; i++) {
+      for (int j = 0; j < grid[i].length; j++) {
+        grid[i][j] = 0;
+        grid[i][j] += n;
+      }
+    }
+    int[][] other = new int[4][4];
+    for (int i = 0; i < other.length; i++) {
+      for (int j = 0; j < other[i].length; j++) {
+        other[i][j] = 0;
+        other[i][j] += n;
+      }
+    }
+  }
+
+  // The same, where the index is a lambda parameter.
+  java.util.function.IntConsumer primitiveElementAssignmentInLambda(int[][] grid) {
+    return i -> {
+      if (i >= 0 && i < grid.length) {
+        for (int j = 0; j < grid[i].length; j++) {
+          grid[i][j] = 0;
+          grid[i][j] = 1;
+        }
+      }
+    };
+  }
+
+  // The same, where the type of the local variable `classes` contains a wildcard.
+  void wildcardElementAssignmentKeepsRefinement(int[] counts) {
+    Class<?>[][] classes = new Class<?>[3][3];
+    for (int j = 0; j < classes[0].length; j++) {
+      classes[0][j] = String.class;
+      if (counts.length > 0) {
+        counts[0] = 1;
+      }
+      classes[0][j] = Integer.class;
+    }
+  }
+
+  // The same, where the refined type names a field of an inner class.  No enclosing class has a
+  // field named `innerGrid`, so "this.innerGrid" is unambiguous.
+  class InnerWithGrid {
+    int[][] innerGrid = new int[3][3];
+
+    void primitiveElementAssignmentKeepsRefinement(@IndexFor("this.innerGrid") int i) {
+      for (int j = 0; j < innerGrid[i].length; j++) {
+        innerGrid[i][j] = 0;
+        innerGrid[i][j] = 1;
+      }
     }
   }
 

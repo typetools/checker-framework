@@ -450,7 +450,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param store location to store the refined types
    * @param stalePrevious true of each expression whose facts to remove from the qualifiers in
    *     {@code in}
-   * @param staleOffset true of each expression that no stored fact may have as its offset
+   * @param staleOffset true of each expression that must not be the offset of a stored fact
    * @param staleOperand true of each operand for which to store no fact
    */
   private void propagateToOperands(

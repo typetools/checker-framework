@@ -35,6 +35,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -2775,9 +2776,10 @@ public class DependentTypesHelper {
    * <ul>
    *   <li>{@code this} or {@code super}, in a class that has an enclosing instance (see {@link
    *       #hasEnclosingInstance}), because a standardized expression prints {@code Outer.this} as
-   *       "this".
-   *   <li>A local variable, if another local variable has the same name (see {@link
-   *       #mightDenoteAnotherLocal}).
+   *       "this". But in a field access such as "this.f", it is unambiguous if no enclosing class
+   *       has a field named {@code f} (see {@link #enclosingClassHasField}).
+   *   <li>A local variable, if another local variable has the same name and a different type (see
+   *       {@link #mightDenoteAnotherLocal(LocalVariable, TreePath, Predicate)}).
    *   <li>The name of a local variable that is not in scope at {@code elementPath}, which parses as
    *       a field access. The text of the parsed expression differs from {@code expression},
    *       because the former writes the field's receiver.
@@ -2820,10 +2822,25 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitLocalVariable(LocalVariable localVarExpr, Void p) {
-        if (mightDenoteAnotherLocal(localVarExpr, elementPath)) {
+        // Another variable of the same type does not matter, because only the types of the array
+        // accesses matter.  For example, a method might contain two loops that declare `int i`.
+        TypeMirror localType = localVarExpr.getElement().asType();
+        if (mightDenoteAnotherLocal(
+            localVarExpr, elementPath, type -> !factory.types.isSameType(type, localType))) {
           found = true;
         }
         return super.visitLocalVariable(localVarExpr, p);
+      }
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        if ((receiver instanceof ThisReference || receiver instanceof SuperReference)
+            && !enclosingClassHasField(elementPath, fieldAccessExpr.getField().getSimpleName())) {
+          // Do not visit the receiver, which is unambiguous.
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
       }
 
       @Override
@@ -2874,6 +2891,33 @@ public class DependentTypesHelper {
       case MEMBER -> !ElementUtils.isStatic(classElement);
       default -> true;
     };
+  }
+
+  /**
+   * Returns true if a class that encloses the innermost class that encloses {@code path} has a
+   * field named {@code name}, which might be inherited.
+   *
+   * @param path a location
+   * @param name the name of a field
+   * @return true if a class that encloses the innermost class that encloses {@code path} has a
+   *     field named {@code name}
+   */
+  private boolean enclosingClassHasField(TreePath path, Name name) {
+    TreePath classPath = TreePathUtil.pathTillClass(path);
+    TreePath p = classPath == null ? null : classPath.getParentPath();
+    while (p != null) {
+      if (p.getLeaf() instanceof ClassTree classTree) {
+        for (VariableElement field :
+            ElementUtils.getAllFieldsIn(
+                TreeUtils.elementFromDeclaration(classTree), factory.getElementUtils())) {
+          if (field.getSimpleName().contentEquals(name)) {
+            return true;
+          }
+        }
+      }
+      p = p.getParentPath();
+    }
+    return false;
   }
 
   /**
@@ -2952,19 +2996,37 @@ public class DependentTypesHelper {
    *     different local variable where it was written
    */
   private static boolean mightDenoteAnotherLocal(LocalVariable local, TreePath path) {
+    return mightDenoteAnotherLocal(local, path, type -> true);
+  }
+
+  /**
+   * Like {@link #mightDenoteAnotherLocal(LocalVariable, TreePath)}, but considers only the other
+   * local variables whose type satisfies {@code typeTest}.
+   *
+   * @param local a local variable, as parsed at {@code path}
+   * @param path a location
+   * @param typeTest a test of the type of a local variable other than {@code local}
+   * @return true if an expression that names {@code local} at {@code path} might have named a
+   *     different local variable, whose type satisfies {@code typeTest}, where it was written
+   */
+  private static boolean mightDenoteAnotherLocal(
+      LocalVariable local, TreePath path, Predicate<TypeMirror> typeTest) {
     Tree member = outermostMember(path);
     if (member == null) {
       return true;
     }
-    VariableElement element = local.getElement();
-    Name name = element.getSimpleName();
+    Name name = local.getElement().getSimpleName();
     boolean[] found = {false};
     new TreeScanner<Void, Void>() {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
-        if (variableTree.getName().contentEquals(name)
-            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
-          found[0] = true;
+        if (variableTree.getName().contentEquals(name)) {
+          VariableElement declared = TreeUtils.elementFromDeclaration(variableTree);
+          // Compare LocalVariables rather than elements, because parsing an expression creates a
+          // copy of the element of a local variable that is declared in a method body.
+          if (!local.equals(new LocalVariable(declared)) && typeTest.test(declared.asType())) {
+            found[0] = true;
+          }
         }
         return super.visitVariable(variableTree, p);
       }
