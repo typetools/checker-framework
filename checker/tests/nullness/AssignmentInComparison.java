@@ -7,6 +7,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A comparison of an assignment refines only the sides that have the assigned value afterward.
 public class AssignmentInComparison {
@@ -944,6 +945,70 @@ public class AssignmentInComparison {
             try (resource) {
             } catch (Exception e) {
             }
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
+  static class CountingResource implements AutoCloseable {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public void close() {
+      count++;
+    }
+  }
+
+  static class ResettingResource implements AutoCloseable {
+    AssignmentInComparison owner;
+
+    ResettingResource(AssignmentInComparison owner) {
+      this.owner = owner;
+    }
+
+    @Override
+    @SideEffectsOnly("this.owner.f")
+    public void close() {
+      owner.f = null;
+    }
+  }
+
+  // `resource.close()` writes only `resource.count`.
+  void tryWithSideEffectsOnlyResourceInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `r.close()` writes only `r.count`.
+  void tryWithSideEffectsOnlyVariableInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (CountingResource r = resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `resource.close()` writes `resource.owner.f`, which might be `this.f`.
+  void tryWithSideEffectsOnlyResourceWritesOperand(ResettingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
             yield value;
           }
         }) {

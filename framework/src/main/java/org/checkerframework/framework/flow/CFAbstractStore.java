@@ -887,10 +887,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * example, a call that side-effects only a {@code String} {@code otherKey} does not change {@code
    * a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
    *
-   * <p>It is also the case if {@code seOnlyExpr} is a field, or an array element, that is reached
-   * from an object that might be the same object as {@code input} (see {@link
-   * #isReachedFromAliasOf}). For example, a call that side-effects {@code c.inner} might change the
-   * value of {@code a.getInnerItem()}, if {@code a} might be {@code c}.
+   * <p>It is also the case if {@code seOnlyExpr} is a field, an array element, or the result of a
+   * method call that is reached from an object that might be the same object as {@code input} (see
+   * {@link #isReachedFromAliasOf}). For example, a call that side-effects {@code c.inner} or {@code
+   * c.getInner()} might change the value of {@code a.getInnerItem()}, if {@code a} might be {@code
+   * c}.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
@@ -924,11 +925,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if {@code seOnlyExpr} is an instance field access or an array access, and the
-   * object that holds the field or element, or an object through which {@code seOnlyExpr} reaches
-   * that object, might be the same object as {@code input}. For example, if {@code seOnlyExpr} is
-   * {@code c.boxes[0]}, this method returns true if {@code input} might be the same object as
-   * {@code c.boxes} or as {@code c}.
+   * Returns true if {@code seOnlyExpr} is an instance field access, an array access, or a method
+   * call, and an object through which {@code seOnlyExpr} is reached might be the same object as
+   * {@code input}. Such an object is the one that holds the field or element, the receiver or an
+   * argument of the method call, or an object through which one of those is reached. For example,
+   * if {@code seOnlyExpr} is {@code c.boxes[0]}, this method returns true if {@code input} might be
+   * the same object as {@code c.boxes} or as {@code c}. If {@code seOnlyExpr} is {@code
+   * c.getInner()}, this method returns true if {@code input} might be the same object as {@code c},
+   * because the call might return an object that {@code c} reaches.
    *
    * <p>This method does not test whether {@code input} might be the same object as {@code
    * seOnlyExpr} itself; {@link #mayBeReachedFromAlias} does that.
@@ -936,26 +940,51 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param analysis the analysis, which determines which expressions can alias
    * @param input an expression that denotes an object
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code seOnlyExpr} is a field or array element that is reached from an object
-   *     that might be the same object as {@code input}
+   * @return true if {@code seOnlyExpr} is a field, array element, or method call result that might
+   *     be reached from an object that might be the same object as {@code input}
    */
   private static boolean isReachedFromAliasOf(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
-    JavaExpression location = seOnlyExpr;
-    while (true) {
-      JavaExpression holder;
-      if (location instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-        holder = fieldAccess.getReceiver();
-      } else if (location instanceof ArrayAccess arrayAccess) {
-        holder = arrayAccess.getArray();
-      } else {
-        return false;
-      }
-      if (mayBeSameObject(analysis, input, holder)) {
+    if (seOnlyExpr instanceof FieldAccess fieldAccess) {
+      return !fieldAccess.isStatic()
+          && isOrIsReachedFromAliasOf(analysis, input, fieldAccess.getReceiver());
+    } else if (seOnlyExpr instanceof ArrayAccess arrayAccess) {
+      return isOrIsReachedFromAliasOf(analysis, input, arrayAccess.getArray());
+    } else if (seOnlyExpr instanceof MethodCall methodCall) {
+      if (isOrIsReachedFromAliasOf(analysis, input, methodCall.getReceiver())) {
         return true;
       }
-      location = holder;
+      for (JavaExpression argument : methodCall.getArguments()) {
+        if (isOrIsReachedFromAliasOf(analysis, input, argument)) {
+          return true;
+        }
+      }
+      return false;
+    } else {
+      return false;
     }
+  }
+
+  /**
+   * Returns true if {@code source} might be the same object as {@code input}, or might be reached
+   * from an object that might be the same object as {@code input} (see {@link
+   * #isReachedFromAliasOf}). Returns false if {@code source} is a class name, such as the receiver
+   * of a static method call, or is null or a primitive value.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param input an expression that denotes an object
+   * @param source an expression through which a side-effected expression is reached
+   * @return true if {@code source} might be, or might be reached from, the same object as {@code
+   *     input}
+   */
+  private static boolean isOrIsReachedFromAliasOf(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression source) {
+    TypeKind sourceKind = source.getType().getKind();
+    if (source instanceof ClassName || sourceKind.isPrimitive() || sourceKind == TypeKind.NULL) {
+      return false;
+    }
+    return mayBeSameObject(analysis, input, source)
+        || isReachedFromAliasOf(analysis, input, source);
   }
 
   /**
