@@ -59,6 +59,26 @@ public class Reassignment {
     }
   }
 
+  // The index of the right-hand side reads `rows[0]`, which the assignment assigns, so afterward
+  // `rows[rows[0][0]]` might denote a different element than the one that was read.
+  void assignmentChangesIndexOfRightHandSide(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows) {
+    rows[0] = rows[rows[0][0]];
+    // :: error: [assignment]
+    int @SameLen("rows[0]") [] r = rows[rows[0][0]];
+  }
+
+  // The same, where the expression is in the type of the right-hand side.
+  void assignmentChangesIndexInTypeOfRightHandSide(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] c) {
+    if (c.length == rows[rows[0][0]].length) {
+      rows[0] = c;
+      // :: error: [assignment]
+      int @SameLen("c") [] r = rows[rows[0][0]];
+    }
+  }
+
   // The same, where an operand of an equality test reassigns `m`.
   void sameLenEqualityNamesElementOfReassigned(int @MinLen(1) [][] m, int @MinLen(1) [][] x) {
     if (x.length == m[0].length) {
@@ -1147,6 +1167,21 @@ public class Reassignment {
       boxes[h.f.length].f = b;
       // :: error: [assignment]
       int @SameLen("boxes[h.f.length].f") [] c = b;
+    }
+  }
+
+  // `rows[1]` denotes the same array before and after the assignment.
+  void assignmentKeepsElementOnRightHandSide(int @MinLen(2) [][] rows) {
+    rows[0] = rows[1];
+    int @SameLen("rows[0]") [] r = rows[1];
+  }
+
+  // Assigning `cube[0][0]` does not change `other[0]`, because the types of their elements differ.
+  void assignmentKeepsUnrelatedElementInType(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][][] other, int[] x) {
+    if (x.length == other[0].length) {
+      cube[0][0] = x;
+      int @SameLen("cube[0][0]") [][] r = other[0];
     }
   }
 

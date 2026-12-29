@@ -220,13 +220,8 @@ public class SameLenTransfer extends CFTransfer {
     if (isSelfAssignment(target, node.getTarget(), node.getExpression())) {
       return sameLenAnno;
     }
-    VariableElement variable = IndexUtil.assignedVariable(target);
-    TreePath path = atypeFactory.getPath(node.getTree());
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    Predicate<String> namesVariable =
-        variable == null
-            ? expr -> false
-            : expr -> dependentTypesHelper.mightName(expr, variable, path);
+    Predicate<String> namesVariable = expr -> mightNameVariableAssignedBy(expr, node);
     Predicate<String> namesVariableAssignedInRhs =
         expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, rhs);
     String targetString = target.toString();
