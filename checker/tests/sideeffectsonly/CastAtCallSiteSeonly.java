@@ -119,4 +119,76 @@ public class CastAtCallSiteSeonly {
   void loopOverCastOfNewBagPermitted() {
     for (Object o : (Bag) new Bag()) {}
   }
+
+  static class Holder implements Iterable<Object> {
+    Cell child;
+
+    @SideEffectsOnly("this")
+    Holder(Cell child) {
+      this.child = child;
+    }
+
+    @SideEffectsOnly("this")
+    void bumpChild() {
+      child.val++;
+    }
+
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Object> iterator() {
+      child.val++;
+      return Collections.emptyIterator();
+    }
+  }
+
+  static class HolderUser {
+    @SideEffectsOnly("#1")
+    HolderUser(Holder h) {
+      h.child.val++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchChild(Holder h) {
+    h.child.val++;
+  }
+
+  Cell cell = new Cell();
+
+  // The new object holds `n`, which existed before the call.
+  @SideEffectsOnly("this")
+  void newObjectHoldsUnpermittedObject(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchChild(new Holder(n));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchChild((Holder) new Holder(n));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchChild(new Holder((Cell) (Object) n));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Holder(n).bumpChild();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    ((Holder) new Holder(n)).bumpChild();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new HolderUser(new Holder(n));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new HolderUser((Holder) new Holder(n));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : new Holder(n)) {}
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : (Holder) new Holder(n)) {}
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectHoldsNewOrPermittedObject() {
+    Cell fresh = new Cell();
+    touchChild(new Holder(new Cell()));
+    touchChild((Holder) new Holder(fresh));
+    touchChild((Holder) new Holder(this.cell));
+    ((Holder) new Holder(fresh)).bumpChild();
+    ((Holder) new Holder(this.cell)).bumpChild();
+    new HolderUser((Holder) new Holder(fresh));
+    new HolderUser((Holder) new Holder(this.cell));
+    for (Object o : (Holder) new Holder(fresh)) {}
+    for (Object o : (Holder) new Holder(this.cell)) {}
+  }
 }

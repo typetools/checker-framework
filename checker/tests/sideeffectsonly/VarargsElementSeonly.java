@@ -53,11 +53,36 @@ public class VarargsElementSeonly {
     bumpFirst(others);
   }
 
+  static class Holder {
+    @SideEffectsOnly("#1[0]")
+    Holder(Cell... cells) {
+      cells[0].val++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void constructorCall(Cell c, Cell other) {
+    new Holder(c, other);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Holder(other, c);
+  }
+
   int count;
 
   @SideEffectsOnly("#1[0]")
   static void bumpFirstInner(Inner... inners) {
     inners[0].bumpOuter();
+  }
+
+  // A callee that may modify an array may also modify the objects in it.
+  @SideEffectsOnly("#1")
+  static void bumpInners(Inner... inners) {
+    inners[0].bumpOuter();
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpNestedInners(Inner[][] inners) {
+    inners[0][0].bumpOuter();
   }
 
   class Inner {
@@ -71,11 +96,20 @@ public class VarargsElementSeonly {
     Inner(int i) {
       // :: error: (purity.incorrect.sideeffectsonly)
       bumpFirstInner(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpInners(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpInners(new Inner[] {this});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpNestedInners(new Inner[][] {{this}});
     }
 
     @SideEffectsOnly("VarargsElementSeonly.this")
     Inner(String s) {
       bumpFirstInner(this);
+      bumpInners(this);
+      bumpInners(new Inner[] {this});
+      bumpNestedInners(new Inner[][] {{this}});
     }
   }
 }
