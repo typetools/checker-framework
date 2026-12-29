@@ -3037,8 +3037,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A class file with the member type's binary name need not be that of a member type of `c`;
     // it can be that of an unrelated class, such as a top-level class whose name contains `$`, or
     // a member type of a member type of `c`, such as `c$A$B` for the identifier `A$B`.
-    @Nullable SecurityException refusedCandidate = null;
-    @Nullable LinkageError unreadableCandidate = null;
+    SecurityException refusedCandidate = null;
+    LinkageError unreadableCandidate = null;
     if (candidate != null) {
       try {
         if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
@@ -4113,7 +4113,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName, Set<String> names) {
     try {
       Class<?> clazz = loadClass(binaryName);
-      return clazz != null && names.contains(clazz.getCanonicalName()) ? clazz : null;
+      String canonicalName = clazz == null ? null : clazz.getCanonicalName();
+      return canonicalName != null && names.contains(canonicalName) ? clazz : null;
     } catch (LinkageError | SecurityException e) {
       return null;
     }
