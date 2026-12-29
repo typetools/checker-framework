@@ -105,6 +105,20 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  @Pure
+  Box getBox() {
+    return box;
+  }
+
+  // `getBox()` might return `b`.
+  void fieldOfMethodCallResult(Box b) {
+    if (getBox().item != null) {
+      clear(b);
+      // :: error: (dereference.of.nullable)
+      getBox().item.toString();
+    }
+  }
+
   static class Holder {
     Box box = new Box();
   }
