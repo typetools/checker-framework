@@ -229,7 +229,9 @@ public final class PurityUtils {
    * returns true for a unary or binary operation, such as {@code i + 1}, whose operands are pure,
    * whose result is primitive, and that is not an increment or decrement. A non-primitive
    * operation, such as the string concatenation {@code s + t}, creates a new object at each
-   * evaluation, so this method returns false for it.
+   * evaluation, so this method returns false for it. For the same reason, this method returns false
+   * for a method call that boxes a primitive argument, such as {@code identity(i + 1)} where the
+   * formal parameter of {@code identity} has type {@code Object}.
    *
    * @param provider how to get annotations
    * @param expression an expression

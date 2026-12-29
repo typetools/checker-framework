@@ -276,10 +276,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     // An array index must have type int after unboxing and unary numeric promotion (JLS 15.10.3).
     TypeMirror indexType = index.getType();
     TypeKind indexKind = TypesUtils.unboxedTypeOrSelf(indexType, types).getKind();
-    if (indexKind == TypeKind.LONG
-        || indexKind == TypeKind.FLOAT
-        || indexKind == TypeKind.DOUBLE
-        || indexKind == TypeKind.BOOLEAN) {
+    if (indexKind != TypeKind.BYTE
+        && indexKind != TypeKind.SHORT
+        && indexKind != TypeKind.CHAR
+        && indexKind != TypeKind.INT) {
       throw new JavaExpressionParseExceptionUnchecked(
           JavaExpressionParseException.construct(
               exprTree.toString(),
