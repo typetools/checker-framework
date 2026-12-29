@@ -3650,13 +3650,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A method that is itself {@code @SideEffectFree} or {@code @Pure} is skipped: {@link
-   * #checkLambdaPurity} requires the body to be side-effect-free, which satisfies that method's
-   * {@code @SideEffectsOnly} annotation. The body is still checked against the
-   * {@code @SideEffectsOnly} annotations of the other methods, because this check examines calls
-   * that {@link #checkLambdaPurity} does not, such as the implicit call to {@code iterator()} in an
-   * enhanced {@code for} loop. Under {@code -Ainfer}, {@link #checkLambdaPurity} reports no error,
-   * so no method is skipped.
+   * <p>The body is checked even against the {@code @SideEffectsOnly} annotation of a method that is
+   * also {@code @SideEffectFree} or {@code @Pure}, as when one of the annotations is inherited.
+   * {@link #checkLambdaPurity} requires the body to be side-effect-free, but this check examines
+   * calls that {@link #checkLambdaPurity} does not, such as the implicit call to {@code iterator()}
+   * in an enhanced {@code for} loop.
    *
    * @param tree a lambda expression
    */
@@ -3673,9 +3671,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // A method that overrides another one in `methods` can inherit the same annotation.
     Set<Map<ExecutableElement, List<String>>> checked = new HashSet<>();
     for (ExecutableElement method : methods) {
-      if (!infer && getPureOrSideEffectFreeAnnotation(method) != null) {
-        continue;
-      }
       // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
       // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
       // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
