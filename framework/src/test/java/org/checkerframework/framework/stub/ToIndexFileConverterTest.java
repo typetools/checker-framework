@@ -2533,29 +2533,67 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A superclass that is on the classpath but cannot be loaded, because its own superclass is
-   * missing, is not absent, so a search for an inherited member type does not skip it. The stub
-   * class {@code C} extends the classpath class {@code Bad}, whose superclass {@code Missing} is
-   * not on the classpath, and implements the stub interface {@code I}, which declares {@code
-   * Target}. The converter cannot tell whether {@code Bad} declares or inherits a {@code Target}
-   * too, so it must not resolve {@code Target} to {@code I.Target}. As a control, when the
-   * superclass is the loadable class {@code Good}, the converter does resolve {@code Target} to
-   * {@code I.Target}.
+   * A superclass that is on the classpath but cannot be loaded does not prevent the converter from
+   * resolving the other names in the body of a stub class. The stub class {@code C} extends the
+   * classpath class {@code Bad}, whose superclass {@code Missing} is not on the classpath. {@code
+   * Bad} might inherit a member type named {@code String} or {@code List}, but treating each name
+   * in the body of {@code C} as undetermined would lose the annotations on the methods of {@code
+   * C}.
    */
   @Test
-  public void testInheritedMemberTypeSearchStopsAtSuperclassWithMissingSuperclass()
-      throws Exception {
-    String pkg = "org.checkerframework.framework.stub.missingsupersuperclass";
+  public void testNamesInSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Missing {} class Bad extends Missing {}", "Bad");
+      String jaif =
+          convert(
+              "package q;",
+              "import java.util.List;",
+              "class C extends " + pkg + ".Bad {",
+              "  void m(String x) {}",
+              "  void n(List x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "C", "n(Ljava/util/List;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a member type that the stub file omits, even if the superclass of the
+   * declaring class cannot be loaded. The classpath class {@code Outer} declares {@code Inner} and
+   * extends {@code Bad}, whose superclass {@code Missing} is not on the classpath. The stub
+   * declaration of {@code Outer} omits {@code Inner}.
+   */
+  @Test
+  public void testOmittedMemberTypeOfSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableomittedmember";
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
           packageDir,
           pkg,
-          "class Good {} class Missing {} class Bad extends Missing {}",
-          "Good",
-          "Bad");
-      assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      assertNoMethod(convert(inheritedMemberTypeStub(pkg + ".Bad")), "C", "m(Lq/I$Target;)V");
+          "class Missing {} class Bad extends Missing {}"
+              + " class Outer extends Bad { public static class Inner {} }",
+          "Bad",
+          "Outer",
+          "Outer$Inner");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer extends Bad {}",
+              "package q;",
+              "import " + pkg + ".Outer;",
+              "import " + pkg + ".Outer.Inner;",
+              "class C {",
+              "  void m(Inner x) {}",
+              "  void n(Outer.Inner x) {}",
+              "}");
+      String inner = "L" + pkg.replace('.', '/') + "/Outer$Inner;";
+      assertMethod(jaif, "C", "m(" + inner + ")V");
+      assertMethod(jaif, "C", "n(" + inner + ")V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3647,12 +3685,93 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A classpath counterpart of a stub type that exists but cannot be loaded, because its superclass
-   * is not on the classpath, might declare a member type that hides an inherited one. The classpath
-   * class {@code A} declares {@code N} and extends {@code Missing}, which is not on the classpath.
-   * The stub class {@code A} omits {@code N} and implements the stub interface {@code I}, which
-   * declares {@code N}. The converter must not resolve {@code N}, written in the body of {@code A},
-   * to {@code I.N}.
+   * A member type that the classpath counterpart of a stub type declares shadows a type of the same
+   * name in an enclosing scope (JLS 6.4.1), even if the counterpart cannot be loaded because its
+   * superclass is not on the classpath. The classpath class {@code A} extends {@code Missing},
+   * which is not on the classpath, and declares {@code N}, {@code O}, whose class file is missing,
+   * and the private member type {@code P}. The stub class {@code A} omits them, and the stub file
+   * declares top-level classes of the same names. The stub class {@code Sub} extends {@code A} but
+   * does not inherit {@code P}.
+   */
+  @Test
+  public void testMemberTypeOfUnlinkableClasspathCounterpartShadowsTopLevelType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableshadows";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class A extends Missing {"
+              + " static class N {} static class O {} private static class P {} }",
+          "A",
+          "A$N",
+          "A$P");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class N {}",
+              "class O {}",
+              "class P {}",
+              "class A {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "  void s(String x) {}",
+              "}",
+              "class Sub extends A {",
+              "  void m(P x) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "A", "m(L" + pkgPath + "/A$N;)V");
+      assertMethod(jaif, "A", "n(L" + pkgPath + "/A$O;)V");
+      assertMethod(jaif, "A", "s(Ljava/lang/String;)V");
+      assertMethod(jaif, "Sub", "m(L" + pkgPath + "/P;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * An unrelated top-level class whose name contains {@code $} is not the owner that an import on
+   * demand names. The classpath class {@code Outer$Base} declares {@code N}, whose class file is
+   * missing. The stub class {@code Outer} has no member type {@code Base}, so {@code import
+   * Outer.Base.*;} does not make {@code N} available, and a later import on demand supplies it. As
+   * a control, {@code import Outer$Base.*;} does name the classpath class, so a later import does
+   * not supply {@code N}.
+   */
+  @Test
+  public void testOnDemandImportOwnerIsNotUnrelatedClassWithSameBinaryName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unrelatedimportowner";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Outer$Base { public static class N {} }", "Outer$Base");
+      for (boolean namesClass : new boolean[] {false, true}) {
+        String jaif =
+            convert(
+                "package q;",
+                "import " + pkg + (namesClass ? ".Outer$Base.*;" : ".Outer.Base.*;"),
+                "import r.*;",
+                "class C {",
+                "  void m(N x) {}",
+                "}",
+                "package " + pkg + ";",
+                "public class Outer {}",
+                "package r;",
+                "public class N {}");
+        assertMethod(jaif, "C", namesClass ? "m(LN;)V" : "m(Lr/N;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type that the classpath counterpart of a stub type declares hides an inherited one,
+   * even if the counterpart cannot be loaded because its superclass is not on the classpath. The
+   * classpath class {@code A} declares {@code N} and extends {@code Missing}, which is not on the
+   * classpath. The stub class {@code A} omits {@code N} and implements the stub interface {@code
+   * I}, which declares {@code N}. The converter must resolve {@code N}, written in the body of
+   * {@code A}, to {@code A.N} rather than to {@code I.N}.
    */
   @Test
   public void testUnlinkableClasspathCounterpartDoesNotYieldAnInheritedMemberType()
@@ -3677,7 +3796,97 @@ public class ToIndexFileConverterTest {
               "}");
       String pkgPath = pkg.replace('.', '/');
       assertNoMethod(jaif, "A", "m(L" + pkgPath + "/I$N;)V");
-      assertMethod(jaif, "A", "m(LN;)V");
+      assertMethod(jaif, "A", "m(L" + pkgPath + "/A$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath counterpart that cannot be linked makes a member type of a later supertype
+   * undetermined even if a subtype reaches the counterpart only through an intermediate stub type.
+   * The classpath class {@code Bad} declares {@code N} and extends {@code Missing}, which is not on
+   * the classpath. The stub class {@code Bad} omits {@code N}. The stub class {@code C} extends
+   * {@code Middle}, which extends {@code Bad}, and implements {@code I}, which declares {@code N}.
+   * The converter must not resolve {@code N}, written in the body of {@code C}, to {@code I.N},
+   * whether or not an earlier search of {@code Middle}, for the class {@code First}, is cached.
+   * Names for which no supertype yields a member type are still resolved.
+   */
+  @Test
+  public void testUnlinkableIndirectSupertypeDoesNotYieldALaterInheritedMemberType()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableindirect";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Bad extends Missing { public static class N {} }",
+          "Bad",
+          "Bad$N");
+      String[] first = {"class First extends Middle {", "  void m(N x) {}", "}"};
+      String[] rest = {
+        "class C extends Middle implements I {",
+        "  void m(N x) {}",
+        "  void n(String x) {}",
+        "}",
+        "class Bad {}",
+        "class Middle extends Bad {}",
+        "interface I {",
+        "  class N {}",
+        "}"
+      };
+      for (boolean useFirst : new boolean[] {false, true}) {
+        List<String> lines = new ArrayList<>();
+        lines.add("package " + pkg + ";");
+        if (useFirst) {
+          lines.addAll(Arrays.asList(first));
+        }
+        lines.addAll(Arrays.asList(rest));
+        String jaif = convert(lines.toArray(new String[0]));
+        assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/I$N;)V");
+        assertMethod(jaif, "C", "m(LN;)V");
+        assertMethod(jaif, "C", "n(Ljava/lang/String;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath counterpart that cannot be linked makes a member type that an enum inherits from
+   * its implicit superclass undetermined. The classpath interface {@code Bad} declares {@code
+   * EnumDesc} and extends {@code Missing}, which is not on the classpath. The stub interface {@code
+   * Bad} omits {@code EnumDesc}, and the stub enum {@code E} implements {@code Bad}. The converter
+   * must not resolve {@code EnumDesc}, written in the body of {@code E}, to {@code Enum.EnumDesc}.
+   * As a control, it does so for the enum {@code F}, which implements no interface.
+   */
+  @Test
+  public void testUnlinkableSuperinterfaceOfEnumDoesNotYieldEnumMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableenum";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "interface Missing {} interface Bad extends Missing { class EnumDesc {} }",
+          "Bad",
+          "Bad$EnumDesc");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "interface Bad {}",
+              "enum E implements Bad {",
+              "  A;",
+              "  void m(EnumDesc x) {}",
+              "}",
+              "enum F {",
+              "  A;",
+              "  void m(EnumDesc x) {}",
+              "}");
+      assertNoMethod(jaif, "E", "m(Ljava/lang/Enum$EnumDesc;)V");
+      assertMethod(jaif, "E", "m(LEnumDesc;)V");
+      assertMethod(jaif, "F", "m(Ljava/lang/Enum$EnumDesc;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3753,6 +3962,103 @@ public class ToIndexFileConverterTest {
               "public class N {}");
       assertNoMethod(jaif, "C", "m(Lr/N;)V");
       assertMethod(jaif, "C", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type that a classpath class declares, but that cannot be loaded, does not prevent a
+   * later import on demand from supplying the name if the class file of the classpath class shows
+   * that the member type is inaccessible to the import. The classpath class {@code Owner} declares
+   * the private member type {@code N} and the package-private member type {@code O}, whose class
+   * files are missing. The stub file imports {@code Owner.*} and then {@code r.*}, where {@code r}
+   * declares {@code N} and {@code O}. An import in the package of {@code Owner} makes {@code O}
+   * available, so there the name is unresolved.
+   */
+  @Test
+  public void testInaccessibleUnloadableMemberTypeViaImportOnDemandIsSuppliedByLaterImport()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inaccessibleunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner { private static class N {} static class O {} }",
+          "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Owner.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class D {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "}",
+              "package r;",
+              "public class N {}",
+              "public class O {}");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "n(Lr/O;)V");
+      assertMethod(jaif, "D", "m(Lr/N;)V");
+      assertNoMethod(jaif, "D", "n(Lr/O;)V");
+      assertMethod(jaif, "D", "n(LO;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * If the classpath counterpart of a stub type cannot be linked, then a class with the binary name
+   * of a member type of it is that member type only if its class file says so. The classpath
+   * classes {@code Owner} and {@code Other} extend {@code Missing}, which is not on the classpath.
+   * {@code Owner$N} is an unrelated top-level class, so {@code import r.*;} supplies {@code
+   * Owner.N}. As a control, {@code Other} declares {@code N}, so the import does not supply {@code
+   * Other.N}.
+   */
+  @Test
+  public void testOnDemandImportOfUnlinkableTypeDoesNotUseUnrelatedClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Owner extends Missing {} class Owner$N {}"
+              + " class Other extends Missing { public static class N {} }",
+          "Owner",
+          "Owner$N",
+          "Other",
+          "Other$N");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(Owner.N x) {}",
+              "  void n(Other.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {}",
+              "public class Other {}",
+              "package r;",
+              "public class Owner {",
+              "  public static class N {}",
+              "}",
+              "public class Other {",
+              "  public static class N {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Owner$N;)V");
+      assertMethod(jaif, "C", "m(Lr/Owner$N;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/Other$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -4882,6 +5188,34 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name of the owner of an import on demand can denote a member type that the classpath
+   * declares and that the stub file omits. Such a member type hides one of the same name that the
+   * stub declaration of its enclosing type inherits, so the import does not make available the
+   * member types of the inherited one.
+   */
+  @Test
+  public void testOnDemandImportOwnerOmittedByStubHidesInherited() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.SimpleEntry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package r;",
+            "public class X {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements I {}",
+            "public interface I {",
+            "  class SimpleEntry {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/X;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the
@@ -5660,6 +5994,33 @@ public class ToIndexFileConverterTest {
             "  public static class Extra {}",
             "}");
     assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Extra;)V");
+  }
+
+  /**
+   * The name of the owner of an import on demand can denote a member type that a stub type inherits
+   * through a classpath class that the stub file does not declare. If the stub file declares that
+   * member type, then the import makes available the member types that only the stub file declares
+   * in it. The stub class {@code Holder} extends {@code HashMap}, which the stub file does not
+   * declare, and which inherits {@code SimpleEntry} from {@code AbstractMap}.
+   */
+  @Test
+  public void testOnDemandImportOwnerInheritedThroughClasspathOnlySupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Holder.SimpleEntry.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package p;",
+            "public class Holder extends java.util.HashMap {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class SimpleEntry<K, V> {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry$X;)V");
   }
 
   /**
