@@ -190,7 +190,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     // x.  (`AnnotatedTypes.asSuper` cannot compute this type: its result has the type arguments of
     // P.)
     AnnotatedTypeMirror result = f.type(bindingVariable);
-    if (copyQualifiers(projectedType, result, f)) {
+    VariableElement bindingVariableElt = TreeUtils.elementFromDeclaration(bindingVariable);
+    if (copyQualifiers(projectedType, result, bindingVariableElt, f)) {
       return result;
     }
     // javac does not always project the type of a `var` pattern: its type can mention a captured
@@ -221,11 +222,16 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method
+   * @param bindingVariable the binding variable whose type is being computed; its declaration
+   *     determines which default qualifiers apply
    * @param f the annotated type factory
    * @return true if this method copied the qualifiers, false if it does not handle the two types
    */
   private static boolean copyQualifiers(
-      AnnotatedTypeMirror projected, AnnotatedTypeMirror javacType, AnnotatedTypeFactory f) {
+      AnnotatedTypeMirror projected,
+      AnnotatedTypeMirror javacType,
+      VariableElement bindingVariable,
+      AnnotatedTypeFactory f) {
     if (f.types.isSameType(projected.getUnderlyingType(), javacType.getUnderlyingType())) {
       f.replaceAnnotations(projected, javacType);
       return true;
@@ -239,6 +245,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       if (!copyQualifiers(
           ((AnnotatedArrayType) projected).getComponentType(),
           ((AnnotatedArrayType) javacType).getComponentType(),
+          bindingVariable,
           f)) {
         return false;
       }
@@ -273,11 +280,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
         if ((projectedEnclosing == null) != (javacEnclosing == null)) {
           return false;
         }
-      } else if (!copyQualifiers(projectedEnclosing, javacEnclosing, f)) {
+      } else if (!copyQualifiers(projectedEnclosing, javacEnclosing, bindingVariable, f)) {
         return false;
       }
       for (int i = 0; i < projectedArgs.size(); i++) {
-        if (!copyQualifiersToTypeArgument(projectedArgs.get(i), javacArgs.get(i), f)) {
+        if (!copyQualifiersToTypeArgument(
+            projectedArgs.get(i), javacArgs.get(i), bindingVariable, f)) {
           return false;
         }
       }
@@ -308,20 +316,24 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
    *     method
+   * @param bindingVariable the binding variable whose type is being computed; its declaration
+   *     determines which default qualifiers apply
    * @param f the annotated type factory
    * @return true if this method copied the qualifiers, false if it does not handle the two types
    */
   private static boolean copyQualifiersToTypeArgument(
       AnnotatedTypeMirror projectedTypeArg,
       AnnotatedTypeMirror javacTypeArg,
+      VariableElement bindingVariable,
       AnnotatedTypeFactory f) {
     if (javacTypeArg.getKind() != TypeKind.WILDCARD) {
-      return copyQualifiers(projectedTypeArg, javacTypeArg, f);
+      return copyQualifiers(projectedTypeArg, javacTypeArg, bindingVariable, f);
     }
     AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
     TypeMirror javacLowerJava = javacWildcard.getUnderlyingType().getSuperBound();
     if (javacLowerJava != null) {
-      if (copyQualifiersToLowerBoundedWildcard(projectedTypeArg, javacWildcard, f)) {
+      if (copyQualifiersToLowerBoundedWildcard(
+          projectedTypeArg, javacWildcard, bindingVariable, f)) {
         return true;
       }
       // Otherwise, copy primary qualifiers to the lower bound, as below.  Copying primary
@@ -350,7 +362,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
             ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
             : projectedTypeArg;
     AnnotatedTypeMirror javacUpper = javacWildcard.getExtendsBound();
-    if (!copyQualifiers(projectedUpper, javacUpper, f)) {
+    if (!copyQualifiers(projectedUpper, javacUpper, bindingVariable, f)) {
       return false;
     }
     javacLower.replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
@@ -394,23 +406,31 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacWildcard the lower-bounded wildcard into which to copy the qualifiers;
    *     side-effected by this method
+   * @param bindingVariable the binding variable whose type is being computed; its declaration
+   *     determines which default qualifiers apply
    * @param f the annotated type factory
    * @return true if this method copied the qualifiers, false if it does not handle the two types
    */
   private static boolean copyQualifiersToLowerBoundedWildcard(
       AnnotatedTypeMirror projectedTypeArg,
       AnnotatedWildcardType javacWildcard,
+      VariableElement bindingVariable,
       AnnotatedTypeFactory f) {
     if (projectedTypeArg.getKind() != TypeKind.WILDCARD) {
-      return copyQualifiersToLowerBound(projectedTypeArg, javacWildcard.getSuperBound(), f);
+      return copyQualifiersToLowerBound(
+          projectedTypeArg, javacWildcard.getSuperBound(), bindingVariable, f);
     }
     AnnotatedWildcardType projectedWildcard = (AnnotatedWildcardType) projectedTypeArg;
     if (projectedWildcard.getUnderlyingType().getSuperBound() == null) {
       return false;
     }
     return copyQualifiersToLowerBound(
-            projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), f)
-        && copyQualifiers(projectedWildcard.getExtendsBound(), javacWildcard.getExtendsBound(), f);
+            projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), bindingVariable, f)
+        && copyQualifiers(
+            projectedWildcard.getExtendsBound(),
+            javacWildcard.getExtendsBound(),
+            bindingVariable,
+            f);
   }
 
   /**
@@ -481,12 +501,15 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * @param projectedLowerBound a lower bound whose qualifiers to copy
    * @param javacLowerBound the lower bound into which to copy the qualifiers; side-effected by this
    *     method
+   * @param bindingVariable the binding variable whose type is being computed; its declaration
+   *     determines which default qualifiers apply
    * @param f the annotated type factory
    * @return true if this method copied the qualifiers, false if it does not handle the two types
    */
   private static boolean copyQualifiersToLowerBound(
       AnnotatedTypeMirror projectedLowerBound,
       AnnotatedTypeMirror javacLowerBound,
+      VariableElement bindingVariable,
       AnnotatedTypeFactory f) {
     TypeMirror projectedJavaType = projectedLowerBound.getUnderlyingType();
     TypeMirror javacJavaType = javacLowerBound.getUnderlyingType();
@@ -499,10 +522,10 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // `isSubtype` requires that every nested type, such as an array component type or a type
       // argument, has qualifiers.  Side-effect `javacLowerBound` rather than a copy, so that the
       // binding variable's type contains the qualifiers that `isSubtype` tests.
-      f.addDefaultAnnotations(javacLowerBound);
+      f.addDefaultAnnotations(javacLowerBound, bindingVariable);
       return f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound);
     }
-    return copyQualifiers(projectedLowerBound, javacLowerBound, f);
+    return copyQualifiers(projectedLowerBound, javacLowerBound, bindingVariable, f);
   }
 
   /**
