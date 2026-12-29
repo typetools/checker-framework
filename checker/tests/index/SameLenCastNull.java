@@ -1,8 +1,7 @@
 // An expression that contains a cast of `null` must not appear in an inferred annotation, because
 // the Checker Framework cannot parse some casts, such as `(List<?>) null`, in an annotation.  A
-// cast
-// such as `(Object[]) a` parses the annotation that was inferred for its operand, and it should not
-// issue an "expression.unparsable" error.
+// cast such as `(Object[]) a` parses the annotation that was inferred for its operand, and it
+// should not issue an "expression.unparsable" error.
 
 import java.util.List;
 import org.checkerframework.dataflow.qual.Pure;
