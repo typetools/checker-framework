@@ -1473,9 +1473,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
               visiting.remove(typeParam);
               return result;
             }
-            String name = classBinaryName(type, declaration, typeName, identifiers);
-            if (name == null) {
-              name = unresolvedBinaryName(typeName, type.findCompilationUnit().orElse(null));
+            String name;
+            try {
+              name = classBinaryNameOrThrow(type, declaration, typeName, identifiers);
+              if (name == null) {
+                name = unresolvedBinaryName(typeName, type.findCompilationUnit().orElse(null));
+              }
+            } catch (UndeterminedNameException e) {
+              // A type that the name might denote exists but cannot be examined.  A guess could be
+              // the binary name of a different type, so leave the name as it is written.
+              name = typeName;
             }
             return "L" + name.replace('.', '/') + ";";
           }
@@ -6291,18 +6298,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the binary name that a type name most likely refers to, for a type name that cannot be
-   * resolved. Because such a name does not indicate which of its dot-separated components are
-   * package names and which are class names, this method uses the Java convention that a package
-   * name starts with a lowercase letter and a class name starts with an uppercase letter. A name
-   * whose first identifier a single-type import names is qualified by that import. Any other name
-   * with no package name is assumed to refer to the package of the compilation unit in which it is
-   * written.
+   * Returns the binary name that a type name most likely refers to, for a type name for which
+   * resolution finds no type. This method does not apply to a name whose type cannot be determined
+   * (see {@link UndeterminedNameException}). Because such a name does not indicate which of its
+   * dot-separated components are package names and which are class names, this method uses the Java
+   * convention that a package name starts with a lowercase letter and a class name starts with an
+   * uppercase letter. A name whose first identifier a single-type import names is qualified by that
+   * import. Any other name with no package name is assumed to refer to the package of the
+   * compilation unit in which it is written, unless its first identifier names a type that is not
+   * in that package. In that case, this method returns the name as it is written.
    *
    * @param typeName a type name that resolution failed on
    * @param cu the compilation unit in which {@code typeName} is written, or null if it is not in
    *     any compilation unit
-   * @return the binary name that {@code typeName} most likely refers to
+   * @return the binary name that {@code typeName} most likely refers to, or {@code typeName}
+   * @throws UndeterminedNameException if the type that the first identifier of {@code typeName}
+   *     names, or whether it names one, cannot be determined
    */
   private String unresolvedBinaryName(
       @FullyQualifiedName String typeName, @Nullable CompilationUnit cu) {
@@ -6315,7 +6326,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return splitBinaryName(qualifiedName, null);
       }
     }
-    return splitBinaryName(typeName, context.pkgName());
+    String pkgName = context.pkgName();
+    @Identifier String[] identifiers = identifiers(typeName);
+    if (identifiers.length > 1) {
+      String firstBinaryName = resolve(identifiers[0], cu);
+      if (firstBinaryName != null
+          && !firstBinaryName.equals(
+              pkgName == null ? identifiers[0] : pkgName + "." + identifiers[0])) {
+        // The first identifier names a type that is not in the package `pkgName`, such as
+        // `String` in `String.Missing`.  So, a guess that uses `pkgName` would be wrong.
+        return typeName;
+      }
+    }
+    return splitBinaryName(typeName, pkgName);
   }
 
   /**
