@@ -623,6 +623,9 @@ public class ReassignedFieldSeonly {
 
   static class Base {
     Node next;
+
+    @SideEffectFree
+    Base() {}
   }
 
   static final class Left extends Base {
@@ -1577,6 +1580,43 @@ public class ReassignedFieldSeonly {
       @SideEffectsOnly("this")
       void assignThisWithOnlyThisPermitted() {
         this.next = null;
+      }
+
+      // Permission to modify `this.next` is not permission to modify `OuterBase.this.next`.
+      @SideEffectsOnly("this.next")
+      void assignOuterWithOnlyThisNextPermitted() {
+        this.next = null;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        OuterBase.this.next = null;
+      }
+
+      @SideEffectsOnly("this.next")
+      void writeThroughOuterWithOnlyThisNextPermitted() {
+        this.next.value++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        OuterBase.this.next.value++;
+      }
+
+      // A constructor may modify the object under construction, but not an enclosing instance,
+      // which existed before the call.
+      @SideEffectsOnly("#1")
+      InnerBase(Node allowed) {
+        this.next = null;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        OuterBase.this.next = null;
+      }
+
+      @SideEffectsOnly("this")
+      InnerBase(Node allowed, int unused) {
+        next = null;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        OuterBase.this.next.value++;
+      }
+
+      @SideEffectsOnly("OuterBase.this")
+      InnerBase(Node allowed, boolean unused) {
+        this.next = null;
+        OuterBase.this.next = null;
       }
 
       // `OuterBase` is a `Base` too, so the checker conservatively treats the receiver of an

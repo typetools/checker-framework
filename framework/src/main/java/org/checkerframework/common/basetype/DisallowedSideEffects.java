@@ -1324,6 +1324,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
    *
+   * <p>An enclosing instance, such as {@code Outer.this}, is reached through {@code this}, so a
+   * listed {@code this} covers it, except in a constructor. There, {@code this} covers only the
+   * object under construction, because an enclosing instance existed before the call.
+   *
    * <p>The store that assigns to {@code expr}, if it executes at most once, is not considered to
    * change which object {@code expr}'s receiver denotes or the value of an index within {@code
    * expr}: Java evaluates them before it performs the store. For example, under the annotation
@@ -1347,7 +1351,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     boolean isListedTarget = false;
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+        // `ThisReference.syntacticEquals` ignores types, so `Outer.this.next` is syntactically
+        // equal to `this.next`.
         if (canonicalExpr.syntacticEquals(seOnlyExpression)
+            && !haveIncompatibleThisRoots(canonicalExpr, seOnlyExpression)
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           isListedTarget = true;
           break;
@@ -1371,9 +1378,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!isListedTarget) {
       boolean reachedThroughListed = false;
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        // `ThisReference.syntacticEquals` ignores types, so `@SideEffectsOnly("this")` covers an
-        // enclosing instance such as `Outer.this`, which is reached through `this`.
+        // `ThisReference.syntacticEquals` ignores types, so `containsAsReceiver` does not
+        // distinguish `Outer.this` from `this`.  In a method, `@SideEffectsOnly("this")` covers an
+        // enclosing instance such as `Outer.this`, which is reached through `this`.  But
+        // `this.next` does not cover `Outer.this.next`.  And in a constructor, `this` covers only
+        // the object under construction:  a caller disregards the constructor's modifications of
+        // `this`, but an enclosing instance existed before the call.
+        boolean coversEnclosingInstances =
+            seOnlyExpression instanceof ThisReference && constructorBeingChecked == null;
         if (modified.containsAsReceiver(provider, seOnlyExpression)
+            && (coversEnclosingInstances || !haveIncompatibleThisRoots(modified, seOnlyExpression))
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           reachedThroughListed = true;
           break;
