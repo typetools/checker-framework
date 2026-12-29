@@ -443,6 +443,34 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         List<? extends @Nullable String> b) -> null;
   }
 
+  // The ground type argument for `A` falls back to the lower bound, `List<String>`, which is within
+  // its declared bound only if the ground type argument for `B` is `String`.  So `B` falls back to
+  // its lower bound too, even though `@Nullable String` is within the declared bound of `B`, and
+  // the lambda may not return null.  The result does not depend on the order of the type
+  // parameters.
+
+  interface FallbackBoundFirst<A extends List<? super B>, B extends @Nullable Object> {
+    B apply(A a, B b);
+  }
+
+  interface FallbackBoundSecond<B extends @Nullable Object, A extends List<? super B>> {
+    B apply(A a, B b);
+  }
+
+  void fallbackViolatesBound() {
+    FallbackBoundFirst<? super List<String>, ? super String> f1 =
+        // :: error: [return]
+        (List<String> a, @Nullable String b) -> null;
+    FallbackBoundSecond<? super String, ? super List<String>> f2 =
+        // :: error: [return]
+        (List<String> a, @Nullable String b) -> null;
+    FallbackBoundFirst<? super List<String>, ? super String> f3 =
+        (List<String> a, @Nullable String b) -> "";
+    // `List<@Nullable String>` is within the declared bound of `A` when `B` is `@Nullable String`.
+    FallbackBoundFirst<? super List<@Nullable String>, ? super String> f4 =
+        (List<@Nullable String> a, @Nullable String b) -> null;
+  }
+
   // The first lambda parameter does not accept null, which the target permits, so the ground type
   // argument for `A` falls back to javac's type argument, `View<? super String>`.  Its qualifiers
   // depend on the ground type argument for `B`:  to be within the declared bound, it must be
