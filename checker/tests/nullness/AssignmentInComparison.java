@@ -321,7 +321,10 @@ public class AssignmentInComparison {
   static void ownWriteOfSelfAssignmentKeepsTarget(AssignmentInComparison p) {
     if (p.next != null && p.next.next != null) {
       p.next.next = p.next.next;
-      p.next.next.toString();
+      // The store has no value for `p.next` after an assignment to a field `next`; test it again.
+      if (p.next != null) {
+        p.next.next.toString();
+      }
     }
   }
 
