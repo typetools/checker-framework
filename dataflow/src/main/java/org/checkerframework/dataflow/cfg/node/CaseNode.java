@@ -142,7 +142,10 @@ public class CaseNode extends Node {
    * this is true, the CFG has no branch from this node to the next case: control always proceeds to
    * the guard or the case body, as if one of this case's labels matched.
    *
-   * <p>This is true for the last case of an exhaustive switch that has no default case. Java
+   * <p>This is true if this case's single label matches every value of the switch selector
+   * expression that is tested against it.
+   *
+   * <p>This is also true for the last case of an exhaustive switch that has no default case. Java
    * requires a switch expression or an enhanced switch statement (JLS 14.11.2) to be exhaustive:
    * the labels of all its cases, together, must cover every value of the selector expression's
    * type. Control reaches the last case only if no earlier case matched, so the last case's labels
@@ -153,12 +156,10 @@ public class CaseNode extends Node {
    * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
    * MatchException, which the CFG does not represent.
    *
-   * <p>This is also true for a case that has a type pattern that is unconditional for the type of
-   * the selector expression (JLS 14.30.3), such as {@code case List<String> l} when the selector
-   * expression has type {@code List<String>}, if the switch has no {@code case null} label. Such a
-   * pattern matches every non-null value, and the switch throws {@code NullPointerException} for a
-   * null value before testing any label. Control reaches the next case only if this case's guard is
-   * false.
+   * <p>A false result means only that the CFG tests this case's labels, not that they can fail to
+   * match. For example, given an enum with constants {@code A} and {@code B}, {@code case A, B}
+   * matches every value of the selector expression, but if a {@code default} case follows it, then
+   * the CFG tests it and this method returns false.
    *
    * @return true if the CFG omits the test of this case's labels
    */

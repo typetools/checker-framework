@@ -79,6 +79,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -1010,7 +1011,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       @Override
-      public boolean isBoolean() {
+      public boolean isBooleanAfterUnboxing() {
         return isBoolean;
       }
 
@@ -1194,10 +1195,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
    * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
-   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * that unboxing conversion converts to one of them, such as {@code Short}. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, assignment conversion
    * converts such a constant to the primitive type of varType, even by a narrowing conversion,
-   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
-   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
+   * before boxing it if varType is a wrapper class (JLS 5.2), as in {@code byte b = 1;}, {@code
+   * Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this conversion if the
+   * value is not representable, as in {@code byte b = 128;}, nor to other types that unbox to one
+   * of those primitive types, such as a type variable {@code T extends Short}: {@code T t = 1;} is
+   * illegal. This method does not check representability.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
@@ -1220,11 +1226,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
-   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
-   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
-   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
-   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
-   * {@code Short s = (byte) 1;}.
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them. The
+   * conversion widens or narrows the constant to the primitive type of varType, then, if varType is
+   * not primitive, boxes it to the wrapper class of that primitive type. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, this is what assignment
+   * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
+   * representable, nor to any other type, such as a type variable {@code T extends Short}. For
+   * example, this method boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s =
+   * (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
    *     {@code char}, or {@code int}
@@ -2265,6 +2275,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private final ExpressionTree selectorExprTree;
 
+    /** The type of {@link #selectorExprTree}. */
+    private final TypeMirror selectorExprType;
+
+    /** True if {@link #switchTree} has a {@code case null}. */
+    private final boolean hasNullCaseLabel;
+
+    /**
+     * The index in {@link #caseTrees} of the first case that has a {@code null} label and is not a
+     * default case, or -1 if there is none. A {@code case null, default} is a default case, which
+     * the CFG tests last.
+     */
+    private final int nonDefaultNullCaseIndex;
+
     /** The labels for the case bodies. */
     private final Label[] caseBodyLabels;
 
@@ -2329,6 +2352,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         this.caseTrees = switchExpressionTree.getCases();
         this.selectorExprTree = switchExpressionTree.getExpression();
       }
+      this.selectorExprType = TreeUtils.typeOf(selectorExprTree);
+      this.hasNullCaseLabel = TreeUtils.hasNullCaseLabel(switchTree);
+      int nullCaseIndex = -1;
+      if (hasNullCaseLabel) {
+        for (int i = 0; i < caseTrees.size(); i++) {
+          CaseTree caseTree = caseTrees.get(i);
+          if (!CaseUtils.isDefaultCaseTree(caseTree) && hasNullLabel(caseTree)) {
+            nullCaseIndex = i;
+            break;
+          }
+        }
+      }
+      this.nonDefaultNullCaseIndex = nullCaseIndex;
       // "+ 1" for the end of the switch, to which the last case falls through.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
     }
@@ -2444,7 +2480,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
-      TypeMirror selectorExprType = TreeUtils.typeOf(selectorExprTree);
       VariableTree selectorVarTree =
           treeBuilder.buildVariableDecl(
               selectorExprType,
@@ -2528,38 +2563,95 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
-     * Returns true if a label of {@code caseTree} is a type pattern that is unconditional for the
-     * type of the switch selector expression (JLS 14.30.3), such as {@code case List<String> l}
-     * when the selector expression has type {@code List<String>}, and the switch has no {@code case
-     * null} label. Such a pattern matches every non-null value, and the switch throws {@code
-     * NullPointerException} for a null value before testing any label. If the switch has a {@code
-     * case null} label, a null value skips this case and reaches that label, even if that label
-     * comes after this case.
+     * Returns true if the label of {@code caseTree} matches every value of the selector expression
+     * that is tested against it. This is true of a pattern that matches every non-null value of the
+     * selector expression's type, if a null selector expression is not tested against it. (Without
+     * a {@code case null}, a null selector expression causes a NullPointerException before any case
+     * is tested. A {@code case null} that the CFG tests before {@code caseTree} matches a null
+     * selector expression.)
      *
-     * <p>This method returns false if the selector expression or the pattern has a primitive type,
-     * for which the rules of unconditional patterns differ.
-     *
-     * @param caseTree a case of the switch
-     * @return true if a label of {@code caseTree} is an unconditional type pattern and the switch
-     *     has no {@code case null} label
+     * @param caseTree a case of {@link #switchTree}
+     * @param index the index of {@code caseTree} in {@link #caseTrees}
+     * @return true if the label of {@code caseTree} matches every value of the selector expression
+     *     that is tested against it
      */
-    private boolean hasUnconditionalPattern(CaseTree caseTree) {
-      TypeMirror selectorExprType = TreeUtils.typeOf(selectorExprTree);
-      if (selectorExprType.getKind().isPrimitive()) {
+    private boolean labelAlwaysMatches(CaseTree caseTree, int index) {
+      List<? extends Tree> labels = CaseUtils.getLabels(caseTree);
+      if (labels.size() != 1 || selectorExprType.getKind().isPrimitive()) {
         return false;
       }
+      if (!matchesEveryNonNullValue(labels.get(0), selectorExprType)) {
+        return false;
+      }
+      if (!hasNullCaseLabel) {
+        return true;
+      }
+      // The CFG tests the cases in order, except that it tests the default case (which might be
+      // `case null, default`) last.
+      return 0 <= nonDefaultNullCaseIndex && nonDefaultNullCaseIndex < index;
+    }
+
+    /**
+     * Returns true if {@code caseTree} has a {@code null} label.
+     *
+     * @param caseTree a case tree
+     * @return true if {@code caseTree} has a {@code null} label
+     */
+    private static boolean hasNullLabel(CaseTree caseTree) {
       for (Tree label : CaseUtils.getLabels(caseTree)) {
-        if (label instanceof BindingPatternTree bindingPattern) {
-          TypeMirror patternType = TreeUtils.typeOf(bindingPattern.getVariable());
-          if (!patternType.getKind().isPrimitive()
-              && types.isSubtype(types.erasure(selectorExprType), types.erasure(patternType))) {
-            // Check for a `case null` label only here, because doing so scans every label of the
-            // switch.  At most one case of a switch has an unconditional pattern.
-            return !TreeUtils.hasNullCaseLabel(switchTree);
-          }
+        if (label.getKind() == Tree.Kind.NULL_LITERAL) {
+          return true;
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if {@code pattern} matches every non-null value of type {@code type}. This is
+     * true of a type pattern whose type is a supertype of {@code type}, and of a record pattern
+     * whose type is a supertype of {@code type} and whose nested patterns are unconditional for the
+     * types of the record components.
+     *
+     * @param pattern a pattern
+     * @param type the type of the values that are tested against {@code pattern}
+     * @return true if {@code pattern} matches every non-null value of type {@code type}
+     */
+    private boolean matchesEveryNonNullValue(Tree pattern, TypeMirror type) {
+      if (pattern instanceof BindingPatternTree bindingPattern) {
+        TypeMirror patternType = TreeUtils.typeOf(bindingPattern.getVariable());
+        if (type.getKind().isPrimitive()) {
+          // Avoid treating a primitive widening conversion, such as int to float, as a subtype.
+          return types.isSameType(type, patternType);
+        }
+        return TypesUtils.isErasedSubtype(type, patternType, types);
+      }
+      if (!TreeUtils.isDeconstructionPatternTree(pattern)) {
+        return false;
+      }
+      if (!(TreeUtils.typeOf(pattern) instanceof DeclaredType recordType)
+          || !TypesUtils.isErasedSubtype(type, recordType, types)) {
+        return false;
+      }
+      List<? extends RecordComponentElement> components =
+          ((TypeElement) recordType.asElement()).getRecordComponents();
+      List<? extends Tree> nestedPatterns = DeconstructionPatternUtils.getNestedPatterns(pattern);
+      if (components.size() != nestedPatterns.size()) {
+        return false;
+      }
+      for (int i = 0; i < components.size(); i++) {
+        TypeMirror componentType = types.asMemberOf(recordType, components.get(i));
+        Tree nestedPattern = nestedPatterns.get(i);
+        // A nested type pattern that matches every non-null value also matches null.  A nested
+        // record pattern does not match null.
+        boolean unconditional =
+            nestedPattern.getKind().name().equals("ANY_PATTERN")
+                || (nestedPattern instanceof BindingPatternTree
+                    && matchesEveryNonNullValue(nestedPattern, componentType));
+        if (!unconditional) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**
@@ -2573,8 +2665,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      // The CFG omits the test of labels that match every value that reaches them.
-      boolean labelsUntested = isLastCaseOfExhaustive || hasUnconditionalPattern(caseTree);
 
       Label thisBodyLabel = caseBodyLabels[index];
       Label nextBodyLabel = caseBodyLabels[index + 1];
@@ -2604,6 +2694,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 : SideEffectScanner.sideEffects(guardTree, annotationProvider);
         boolean guardMightHaveSideEffects = guardSideEffects.mightHaveSideEffects();
 
+        // If true, the labels are not tested.
+        boolean labelsUntested = isLastCaseOfExhaustive || labelAlwaysMatches(caseTree, index);
         CaseNode caseNode =
             new CaseNode(
                 caseTree,
@@ -4506,8 +4598,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
           left = binaryNumericPromotion(left, promotedType);
           right = binaryNumericPromotion(right, promotedType);
-        } else if (leftInfo.isBoolean()
-            && rightInfo.isBoolean()
+        } else if (leftInfo.isBooleanAfterUnboxing()
+            && rightInfo.isBooleanAfterUnboxing()
             && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
           left = unboxAsNeeded(left, leftInfo.isUnboxable());
