@@ -667,8 +667,7 @@ public final class PurityChecker {
    * object of type {@code Both} is a {@code SefGetter}. A lambda or a method reference is checked
    * against every method that it implements, and so is a method that a class declares. So is a
    * concrete method that a class inherits from a superclass and that implements an interface method
-   * only in that class; see {@code
-   * BaseTypeVisitor#checkInheritedImplementationFunctionalParameters}.
+   * only in that class; see {@code BaseTypeVisitor#checkInheritedImplementations}.
    *
    * @param type a type, such as the type of an argument or of a formal parameter
    * @param paramFunction a functional interface's functional method, such as {@code Function.apply}

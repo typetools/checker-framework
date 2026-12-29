@@ -736,7 +736,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     checkExtendsAndImplements(classTree);
 
-    checkInheritedImplementationFunctionalParameters(classTree);
+    checkInheritedImplementations(classTree);
 
     checkQualifierParameter(classTree);
 
@@ -2617,7 +2617,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param classTree a class declaration
    */
-  protected void checkInheritedImplementationFunctionalParameters(ClassTree classTree) {
+  protected void checkInheritedImplementations(ClassTree classTree) {
     if (!checkPurityAnnotations && !infer) {
       return;
     }
@@ -2709,7 +2709,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         inferFunctionalMethodPurity(new ArrayList<>(methods), inheritedKinds, classTree);
         continue;
       }
-      checkInheritedImplementationPurity(classTree, inherited, declarations);
+      checkInheritedImplementationPurity(classTree, inherited, methods);
       if (assumesFunctionalArguments) {
         checkImplementationFunctionalParameters(
             classTree,
@@ -2728,8 +2728,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Returns true if {@code inherited} is {@code method} or implements it already as a member of
    * {@code superclass}. Then {@code inherited}'s relationship to {@code method} was checked at
    * {@code inherited}'s declaration, if {@code inherited} overrides {@code method}, or by {@link
-   * #checkInheritedImplementationFunctionalParameters} for the declaration of {@code superclass} or
-   * of one of its superclasses.
+   * #checkInheritedImplementations} for the declaration of {@code superclass} or of one of its
+   * superclasses.
    *
    * @param inherited a method that a class inherits from {@code superclass}
    * @param method a method of an interface
@@ -2762,13 +2762,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param declarations interface methods that {@code inherited} implements in the class
    */
   private void checkInheritedImplementationPurity(
-      ClassTree classTree, ExecutableElement inherited, List<CallableDeclaration> declarations) {
+      ClassTree classTree, ExecutableElement inherited, Set<ExecutableElement> declarations) {
     EnumSet<PurityKind> inheritedPurity = implementationPurityKinds(inherited);
     // The declarations to report, each paired with the purity kinds that it requires and
     // `inherited` lacks.  No element's kinds are a subset of another element's kinds.
     Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
-    for (CallableDeclaration callable : declarations) {
-      ExecutableElement declaration = callable.declaration();
+    for (ExecutableElement declaration : declarations) {
       EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(atypeFactory, declaration);
       missing.removeAll(inheritedPurity);
       if (missing.isEmpty()
