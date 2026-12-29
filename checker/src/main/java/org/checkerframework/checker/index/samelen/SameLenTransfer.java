@@ -1,6 +1,7 @@
 package org.checkerframework.checker.index.samelen;
 
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
@@ -95,6 +96,18 @@ public class SameLenTransfer extends CFTransfer {
     Node exprNode = node.getExpression();
     Node recNode = node.getTarget();
 
+    // targetRec is the receiver for the left-hand side of the assignment.
+    JavaExpression targetRec = JavaExpression.fromNode(recNode);
+    if (atypeFactory.getDependentTypesHelper().mightChangeSelector(targetRec, node)) {
+      // Afterward, the target's text might denote a different variable than the one that was
+      // assigned, so store no fact about it.  For example, in `rows[rows[0][0]] = b` and
+      // `rows[index()] = b`, the index might read the assigned element.  But `cube[0][0] = b` does
+      // not change which element its target denotes.  Also remove the value of the right-hand side,
+      // which `super.visitAssignment` stored for the target.
+      result.getRegularStore().clearValue(targetRec);
+      return result;
+    }
+
     // Handle b = new T[a.length]
     if (exprNode instanceof ArrayCreationNode acNode) {
       if (acNode.getDimensions().size() == 1) {
@@ -108,8 +121,6 @@ public class SameLenTransfer extends CFTransfer {
           // lengthNode is known to be "lengthNodeReceiver.length" or
           // "lengthNodeReceiver.length()"
 
-          // targetRec is the receiver for the left-hand side of the assignment.
-          JavaExpression targetRec = JavaExpression.fromNode(recNode);
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
           AnnotationMirror lengthNodeAnnotation =
@@ -137,8 +148,6 @@ public class SameLenTransfer extends CFTransfer {
     // If the left side of the assignment is an array or a string, then have both the right and
     // left side be SameLen of each other.
 
-    JavaExpression targetRec = JavaExpression.fromNode(recNode);
-
     JavaExpression exprRec = JavaExpression.fromNode(exprNode);
 
     if (IndexUtil.isSequenceType(recNode.getType())
@@ -165,8 +174,10 @@ public class SameLenTransfer extends CFTransfer {
    * {@code m}. The expressions are:
    *
    * <ul>
-   *   <li>{@code target}, which denotes the new value, unless the assignment might change which
-   *       variable it denotes (see {@link #denotesAssignedVariable}).
+   *   <li>{@code target}, which denotes the new value. It is removed only if it is not
+   *       deterministic and side-effect-free (see {@link DependentTypesHelper#isPureThroughout}).
+   *       The caller has already determined that {@code node} does not change which variable it
+   *       denotes (see {@link DependentTypesHelper#mightChangeSelector}).
    *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If it
    *       is a variable access, it is kept even if it names the variable that {@code node} assigns,
    *       if the assignment does not change which variable {@code source} denotes. For example,
@@ -240,7 +251,7 @@ public class SameLenTransfer extends CFTransfer {
     for (String expr : exprs) {
       boolean keep;
       if (expr.equals(targetString)) {
-        keep = denotesAssignedVariable(target, node, namesVariable);
+        keep = dependentTypesHelper.isPureThroughout(target);
       } else if (keepSource && expr.equals(sourceString)) {
         keep = true;
       } else {
@@ -255,55 +266,6 @@ public class SameLenTransfer extends CFTransfer {
     }
     // Removing elements preserves the alphabetical order that createSameLen requires.
     return atypeFactory.createSameLen(result);
-  }
-
-  /**
-   * Returns true if, after the assignment {@code node}, {@code target} denotes the variable that
-   * {@code node} assigns. That is not so if {@code target} is not deterministic and
-   * side-effect-free (see {@link DependentTypesHelper#isPureThroughout}); if either side reassigns
-   * a variable that selects which variable {@code target} denotes, as {@code k = 1} does in {@code
-   * rows[k] = ((k = 1) == 1 ? x : y)}; or if the assignment itself might change which variable
-   * {@code target} denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is
-   * {@code boxes[0]}. A write to the target itself within the right-hand side, as {@code h.arr =
-   * other} in {@code h.arr = pick(h.arr = other, x)}, does not matter, because {@code node} writes
-   * the target after evaluating its right-hand side.
-   *
-   * @param target the left-hand side of {@code node}
-   * @param node an assignment
-   * @param namesVariable true of each expression that might name the variable that {@code node}
-   *     assigns
-   * @return true if, after {@code node}, {@code target} denotes the variable that {@code node}
-   *     assigns
-   */
-  private boolean denotesAssignedVariable(
-      JavaExpression target, AssignmentNode node, Predicate<String> namesVariable) {
-    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    return dependentTypesHelper.isPureThroughout(target)
-        && (IndexUtil.denotesFixedVariable(target)
-            || !IndexUtil.selectorMightName(
-                target,
-                expr ->
-                    dependentTypesHelper.mightNameVariableAssignedIn(
-                        expr, node.getTarget(), node.getExpression())))
-        && !IndexUtil.selectorMightName(target, namesVariable);
-  }
-
-  /**
-   * Returns true if the right-hand side of {@code node} might reassign a variable that selects
-   * which variable {@code target} denotes, as {@code h = p} does in {@code h.arr = (h = p).arr}. A
-   * write to the target itself within the right-hand side, as in {@code h.arr = (h.arr = x)}, does
-   * not count, because {@code node} overwrites it.
-   *
-   * @param target the left-hand side of {@code node}
-   * @param node an assignment
-   * @return true if the right-hand side of {@code node} might reassign a variable that selects
-   *     which variable {@code target} denotes
-   */
-  private boolean rhsMightReassignSelector(JavaExpression target, AssignmentNode node) {
-    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    return IndexUtil.selectorMightName(
-        target,
-        expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, node.getExpression()));
   }
 
   /**
@@ -347,7 +309,7 @@ public class SameLenTransfer extends CFTransfer {
    */
   @Override
   protected @Nullable CFValue valueNotNaming(
-      CFValue value, VariableElement variable, @Nullable TreePath path) {
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     AnnotationMirror anno =
         atypeFactory
             .getQualifierHierarchy()
@@ -514,7 +476,8 @@ public class SameLenTransfer extends CFTransfer {
    *       evaluating its right-hand side;
    *   <li>for an assignment target, the assignment itself, if it might change which variable the
    *       target denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is
-   *       {@code boxes[0]};
+   *       {@code boxes[0]}, and as {@code rows[rows[0].length] = x} and {@code rows[index()] = x}
+   *       might (see {@link DependentTypesHelper#mightChangeSelector});
    *   <li>the enclosing assignments, which are evaluated after their right-hand sides, as the write
    *       to {@code h.arr} in {@code h.arr = (h.arr[0].arr = x)} changes what {@code h.arr[0].arr}
    *       denotes;
@@ -537,6 +500,7 @@ public class SameLenTransfer extends CFTransfer {
       // The arguments of a length method are evaluated after its receiver.
       laterNodes.addAll(invocation.getArguments());
     }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     Set<String> result = new HashSet<>();
     // The assignments whose right-hand side is, or contains, `node`.
     List<AssignmentNode> enclosing = new ArrayList<>();
@@ -552,9 +516,7 @@ public class SameLenTransfer extends CFTransfer {
       } else {
         targetNamesValue =
             namesValueAfterward(target, laterNodes, enclosing, assignment.getTarget())
-                && !rhsMightReassignSelector(target, assignment)
-                && !IndexUtil.selectorMightName(
-                    target, expr -> mightNameVariableAssignedBy(expr, assignment));
+                && !dependentTypesHelper.mightChangeSelector(target, assignment);
       }
       if (targetNamesValue) {
         result.add(target.toString());
@@ -617,24 +579,33 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if {@code expr} might name the variable that {@code assignment} assigns. Ignores
-   * the assignments within the right-hand side of {@code assignment}.
+   * Returns true if {@code expr} might name the variable or array element that {@code assignment}
+   * assigns. Ignores the assignments within the right-hand side of {@code assignment}.
    *
    * @param expr a Java expression
    * @param assignment an assignment
-   * @return true if {@code expr} might name the variable that {@code assignment} assigns
+   * @return true if {@code expr} might name the variable or array element that {@code assignment}
+   *     assigns
    */
   private boolean mightNameVariableAssignedBy(String expr, AssignmentNode assignment) {
-    VariableElement variable =
-        IndexUtil.assignedVariable(JavaExpression.fromNode(assignment.getTarget()));
-    return variable != null
-        && atypeFactory
-            .getDependentTypesHelper()
-            .mightName(expr, variable, atypeFactory.getPath(assignment.getTree()));
+    JavaExpression target = JavaExpression.fromNode(assignment.getTarget());
+    if (!(target instanceof LocalVariable
+        || target instanceof FieldAccess
+        || target instanceof ArrayAccess)) {
+      return false;
+    }
+    Tree targetTree = assignment.getTarget().getTree();
+    TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    // The assigned variable is null for an array element.
+    return atypeFactory
+        .getDependentTypesHelper()
+        .mightName(expr, IndexUtil.assignedVariable(target), targetPath);
   }
 
   /**
-   * Returns {@code n}'s annotation from the SameLen hierarchy.
+   * Returns {@code n}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown} if {@code
+   * n} has none. For example, an expression whose type is a type variable might have no primary
+   * annotation.
    *
    * <p>analysis.getValue fails if called on an lvalue. However, this method needs to always
    * succeed, even when n is an lvalue. Consider this code:
@@ -646,19 +617,23 @@ public class SameLenTransfer extends CFTransfer {
    * this method must return the type of a, which is an lvalue.
    *
    * @param n a node whose SameLen annotation to return
-   * @return {@code n}'s annotation from the SameLen hierarchy
+   * @return {@code n}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown}
    */
   AnnotationMirror getAnno(Node n) {
+    AnnotationMirror anno;
     if (n.isLValue()) {
-      return atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
+      assert n.getTree() != null : "@AssumeAssertion(nullness): an lvalue has a tree";
+      anno = atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
+    } else {
+      CFValue cfValue = analysis.getValue(n);
+      anno =
+          cfValue == null
+              ? null
+              : atypeFactory
+                  .getQualifierHierarchy()
+                  .findAnnotationInHierarchy(cfValue.getAnnotations(), UNKNOWN);
     }
-    CFValue cfValue = analysis.getValue(n);
-    if (cfValue == null) {
-      return UNKNOWN;
-    }
-    return atypeFactory
-        .getQualifierHierarchy()
-        .findAnnotationInHierarchy(cfValue.getAnnotations(), UNKNOWN);
+    return anno == null ? UNKNOWN : anno;
   }
 
   /** Implements the transfer rules for both equal nodes and not-equals nodes. */
