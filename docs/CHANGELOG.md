@@ -226,8 +226,6 @@ primitive type.
 
 ### Closed issues
 
-\#8786.
-
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
