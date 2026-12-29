@@ -928,6 +928,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
    *
+   * <p>The result is {@link UnknownVal} for a cast that always fails at run time because the value
+   * does not have type {@code castType}, such as {@code (Integer) o} where {@code o} is a
+   * {@code @StringVal("a") Object}.
+   *
    * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
@@ -938,6 +942,9 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
+    if (!isCompatibleWithCast(exprAnno, castType)) {
+      return UNKNOWNVAL;
+    }
     exprAnno = saturateToInt(exprAnno, exprType, castType);
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
@@ -947,9 +954,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       Class<?> castClass = TypesUtils.getClassFromType(castType);
       if (castClass == String.class) {
         return UNKNOWNVAL;
-      } else if (castClass == Boolean.class || castClass == boolean.class) {
-        throw new UnsupportedOperationException(
-            "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
         return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
@@ -958,6 +962,31 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
     }
+  }
+
+  /**
+   * Returns true unless {@code castType} is a primitive or boxed type to which no value described
+   * by {@code exprAnno} can be cast. For example, returns false if {@code exprAnno} is
+   * {@code @StringVal("a")} and {@code castType} is {@code Integer}, or if {@code exprAnno} is
+   * {@code @IntVal(1)} and {@code castType} is {@code boolean}.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param castType the type that the cast converts the value to
+   * @return true unless {@code castType} is a primitive or boxed type to which no value described
+   *     by {@code exprAnno} can be cast
+   */
+  private boolean isCompatibleWithCast(AnnotationMirror exprAnno, TypeMirror castType) {
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (castKind == null) {
+      return true;
+    }
+    boolean isBooleanCast = castKind == TypeKind.BOOLEAN;
+    return switch (AnnotationUtils.annotationName(exprAnno)) {
+      case STRINGVAL_NAME -> false;
+      case BOOLVAL_NAME -> isBooleanCast;
+      case INTVAL_NAME, DOUBLEVAL_NAME -> !isBooleanCast;
+      default -> !(isBooleanCast && isIntRange(exprAnno));
+    };
   }
 
   /**
