@@ -612,10 +612,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return true;
         }
       }
-      for (Tree sibling : DeconstructionPatternUtils.getNestedPatterns(parent)) {
-        if (sibling == child) {
-          break;
-        }
+      List<? extends Tree> siblings = DeconstructionPatternUtils.getNestedPatterns(parent);
+      for (Tree sibling : siblings.subList(0, siblings.indexOf(child))) {
         if (patternMightHaveSideEffects(sibling)) {
           return true;
         }
