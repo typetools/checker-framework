@@ -35,6 +35,9 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CaseNode` has a new boolean field, `sideEffectSinceSelector`, which its
+constructor takes as an argument.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.

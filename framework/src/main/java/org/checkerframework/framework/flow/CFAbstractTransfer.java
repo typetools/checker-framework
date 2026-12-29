@@ -2509,16 +2509,24 @@ public abstract class CFAbstractTransfer<
     // precise.
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
+    AssignmentNode assign = n.getSwitchOperand();
+    List<Node> selectorPartsToRefine =
+        getSelectorPartsToRefine(
+            n, assign.getExpression(), selectorExpressionDenotesSwitchValue(n));
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
               finishValue(null, store), in.getThenStore().copy(), in.getElseStore().copy(), false);
       V caseValue = in.getValueOfSubNode(caseOperand);
-      AssignmentNode assign = n.getSwitchOperand();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
-      result =
-          strengthenAnnotationOfEqualTo(
-              result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      // Refine each part of the selector expression that still denotes the value that the switch
+      // tests.  For example, in `switch (field = saved)`, a guard might assign `field` but cannot
+      // assign the local variable `saved`.
+      for (Node selectorPartToRefine : selectorPartsToRefine) {
+        result =
+            strengthenAnnotationOfEqualTo(
+                result, caseOperand, selectorPartToRefine, caseValue, switchValue, false);
+      }
       // Update value of switch temporary variable
       result =
           strengthenAnnotationOfEqualTo(
@@ -2536,6 +2544,119 @@ public abstract class CFAbstractTransfer<
       }
     }
     return lubResult;
+  }
+
+  /**
+   * Returns the nodes that {@link #visitCase} passes to {@link #strengthenAnnotationOfEqualTo} to
+   * refine the parts of the switch selector expression (see {@link #splitAssignments}) that still
+   * denote the value that the switch tests.
+   *
+   * <p>Each returned node is readable: none is the target of an assignment, because {@link
+   * #strengthenAnnotationOfEqualTo} and its overrides may look up the value of the node, which
+   * fails for an assignment target. For example, for {@code switch (x = (y = z))}, if every part
+   * denotes the tested value, the result is the whole selector expression, whose value is the value
+   * of all its parts and which {@link #strengthenAnnotationOfEqualTo} splits into {@code x}, {@code
+   * y}, and {@code z}. If a guard might reassign {@code z} but not the local variables {@code x}
+   * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
+   * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
+   *
+   * @param n a case node
+   * @param selector the switch selector expression of {@code n}
+   * @param refineSelectorExpression true if the whole selector expression denotes the tested value
+   * @return readable nodes whose parts are the parts of {@code selector} to refine
+   */
+  private List<Node> getSelectorPartsToRefine(
+      CaseNode n, Node selector, boolean refineSelectorExpression) {
+    // The assignments in the selector expression, outermost first, and the final right-hand side.
+    List<AssignmentNode> assignments = new ArrayList<>();
+    Node rhs = selector;
+    while (rhs instanceof AssignmentNode assignment) {
+      assignments.add(assignment);
+      rhs = assignment.getExpression();
+    }
+    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
+    // The assignments at index `firstWhole` and later denote the tested value, together with all
+    // their parts.
+    int firstWhole = assignments.size();
+    while (refineRhs
+        && firstWhole > 0
+        && (refineSelectorExpression
+            || selectorPartDenotesSwitchValue(n, assignments.get(firstWhole - 1).getTarget()))) {
+      firstWhole--;
+    }
+    List<Node> result = new ArrayList<>(firstWhole + 1);
+    for (int i = 0; i < firstWhole; i++) {
+      Node target = assignments.get(i).getTarget();
+      if (selectorPartDenotesSwitchValue(n, target)) {
+        Node readable = readableCopyOfTarget(target);
+        if (readable != null) {
+          result.add(readable);
+        }
+      }
+    }
+    if (refineRhs) {
+      result.add(firstWhole < assignments.size() ? assignments.get(firstWhole) : rhs);
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new node that reads the variable that {@code target} assigns, or null if this method
+   * does not support the kind of {@code target}. The new node is not an lvalue, and the analysis
+   * has no value for it.
+   *
+   * @param target the target of an assignment
+   * @return a new node that reads the variable that {@code target} assigns, or null
+   */
+  private @Nullable Node readableCopyOfTarget(Node target) {
+    Node result;
+    if (target instanceof LocalVariableNode local) {
+      result = new LocalVariableNode(local.getTree(), local.getReceiver());
+    } else if (target instanceof FieldAccessNode field) {
+      result = new FieldAccessNode(field.getTree(), field.getReceiver());
+    } else {
+      return null;
+    }
+    result.setInSource(target.getInSource());
+    return result;
+  }
+
+  /**
+   * Returns true if the switch selector expression (the right-hand side of {@code
+   * n.getSwitchOperand()}) is known to still denote the value that the switch tests, at {@code n}.
+   *
+   * <p>The selector expression might not denote the tested value if code with side effects, such as
+   * a guard, ran after the switch evaluated the selector expression. For example, a guard might
+   * reassign a field that is the selector expression.
+   *
+   * @param n a case node
+   * @return true if the switch selector expression still denotes the value that the switch tests
+   */
+  protected boolean selectorExpressionDenotesSwitchValue(CaseNode n) {
+    return selectorPartDenotesSwitchValue(n, n.getSwitchOperand().getExpression());
+  }
+
+  /**
+   * Returns true if {@code selectorPart} is known to still denote the value that the switch tests,
+   * at {@code n}. {@code selectorPart} is the switch selector expression or, if the selector
+   * expression is an assignment such as {@code switch (field = saved)}, one of its parts (see
+   * {@link #splitAssignments}). Such a part might denote the tested value even if the whole
+   * selector expression does not: in the example, a guard might assign {@code field} but cannot
+   * assign the local variable {@code saved}.
+   *
+   * @param n a case node
+   * @param selectorPart the selector expression of {@code n}, or a part of it
+   * @return true if {@code selectorPart} still denotes the value that the switch tests
+   */
+  private boolean selectorPartDenotesSwitchValue(CaseNode n, Node selectorPart) {
+    if (!n.sideEffectSinceSelector()) {
+      return true;
+    }
+    // Code in a guard cannot assign a local variable that is declared outside the guard.  A method
+    // call is excluded even if its receiver and arguments are unassignable, because the method
+    // might read mutable state (such as a static field) that the intervening code changed.
+    JavaExpression selector = JavaExpression.fromNode(selectorPart);
+    return !selector.isAssignableByOtherCode() && !selector.containsOfClass(MethodCall.class);
   }
 
   /**
