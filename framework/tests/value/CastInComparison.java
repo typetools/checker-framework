@@ -167,7 +167,6 @@ public class CastInComparison {
   }
 
   // The range is too wide to enumerate, so the annotation of the cast is an @IntRange.
-  @SuppressWarnings("value:cast.unsafe")
   void signedCastOfWideRange(@Unsigned @IntRange(from = 200, to = 250) byte b) {
     if ((@Signed byte) b != 5) {
       @IntRange(from = 200, to = 250) byte same = b;

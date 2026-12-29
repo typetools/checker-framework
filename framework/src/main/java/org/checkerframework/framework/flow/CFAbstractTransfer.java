@@ -1652,8 +1652,8 @@ public abstract class CFAbstractTransfer<
       TransferResult<V, S> res,
       Node firstNode,
       Node secondNode,
-      V firstValue,
-      V secondValue,
+      @Nullable V firstValue,
+      @Nullable V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
       // Do not insert a fact that might name a variable that an operand reassigns:  the value
@@ -4430,7 +4430,7 @@ public abstract class CFAbstractTransfer<
      * then the call might write the static fields of the class and every object that is reached
      * through them. The instance fields of the class do not matter: a final class {@code State}
      * that has no instance fields might have a static field that refers to the object that holds
-     * {@code location}. See {@link #staticFieldsReachNoMutableObject}.
+     * {@code location}. See {@link #staticMembersReachNoMutableObject}.
      *
      * @param location a field access or an array access
      * @param seOnlyExpr an expression that a call side-effects
@@ -4443,7 +4443,7 @@ public abstract class CFAbstractTransfer<
       // Object[0]` cannot, reaches only itself, which no location in the comparison denotes.
       boolean writesOnlyItself =
           isClassName
-              ? staticFieldsReachNoMutableObject(seOnlyExpr.getType())
+              ? staticMembersReachNoMutableObject(seOnlyExpr.getType())
               : (reachesNoOtherMutableObject(seOnlyExpr.getType())
                   || (seOnlyExpr instanceof ArrayCreation arrayCreation
                       && reachesNoExistingObject(arrayCreation)));
@@ -4476,15 +4476,16 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if no mutable object is reached through the static fields that the given class
-     * declares: if each of them is of a primitive or an immutable final JDK type (see {@link
-     * CFAbstractTransfer#isImmutableWithSubtypes}). Then a call that side-effects only the class
-     * writes only those static fields. A final static field matters too: the call cannot reassign
-     * it, but might write the object that it refers to.
+     * declares or through its static methods: if each of the fields is of a primitive or an
+     * immutable final JDK type (see {@link CFAbstractTransfer#isImmutableWithSubtypes}), and no
+     * static method is a getter for a mutable object (see {@link #mayReturnReachedObject}). Then a
+     * call that side-effects only the class writes only those static fields. A final static field
+     * matters too: the call cannot reassign it, but might write the object that it refers to.
      *
      * @param type the type that a class literal names
-     * @return true if no static field that {@code type} declares might refer to a mutable object
+     * @return true if no static field or static getter of {@code type} might yield a mutable object
      */
-    private boolean staticFieldsReachNoMutableObject(TypeMirror type) {
+    private boolean staticMembersReachNoMutableObject(TypeMirror type) {
       TypeElement element = TypesUtils.getTypeElement(type);
       if (element == null) {
         // A primitive type has no static fields.
@@ -4495,7 +4496,48 @@ public abstract class CFAbstractTransfer<
           return false;
         }
       }
-      return true;
+      return !hasGetterForMutableObject(element, true);
+    }
+
+    /**
+     * Returns true if the given class has, or inherits from a class or interface other than {@code
+     * Object}, a static (if {@code isStatic} is true) or instance (otherwise) method that is a
+     * getter for a mutable object (see {@link #mayReturnReachedObject}).
+     *
+     * @param element a class or interface
+     * @param isStatic whether to examine the static methods or the instance methods
+     * @return true if {@code element} has a getter for a mutable object
+     */
+    private boolean hasGetterForMutableObject(TypeElement element, boolean isStatic) {
+      for (ExecutableElement method :
+          ElementUtils.getAllMethodsIn(element, analysis.getEnv().getElementUtils())) {
+        if (ElementUtils.isStatic(method) == isStatic
+            // `Object.clone()` returns a fresh object, and `Object.getClass()` a `Class` object.
+            && !TypesUtils.isObject(method.getEnclosingElement().asType())
+            && mayReturnReachedObject(method)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if the given method is side-effect-free and might return a mutable object. The
+     * declaration of a {@code @SideEffectsOnly} method may modify the result of such a method: the
+     * result is assumed to be reached through the method's receiver, or its class if it is static
+     * (see {@link JavaExpression#containsAsReceiver}). For example, if {@code owner()} is
+     * side-effect-free, then {@code @SideEffectsOnly("#1")} permits {@code token.owner().item =
+     * null} for the formal parameter {@code token}. No field of the receiver need refer to the
+     * result, which might be the value of a static field of any class.
+     *
+     * @param method a method
+     * @return true if {@code method} is side-effect-free and might return a mutable object
+     */
+    private boolean mayReturnReachedObject(ExecutableElement method) {
+      TypeMirror returnType = method.getReturnType();
+      return returnType.getKind() != TypeKind.VOID
+          && mayBeMutable(returnType)
+          && analysis.getTypeFactory().isSideEffectFree(method);
     }
 
     /**
@@ -4507,8 +4549,9 @@ public abstract class CFAbstractTransfer<
      *
      * <p>Also returns true for a final class that is top-level or a static member, each of whose
      * instance fields, including inherited ones, is of a primitive or an immutable final JDK type
-     * (see {@link #hasOnlyImmutableInstanceFields}), such as a final class {@code Token} whose only
-     * field is an {@code int}.
+     * (see {@link #hasOnlyImmutableInstanceFields}), and that has no getter for a mutable object
+     * (see {@link #hasGetterForMutableObject}), such as a final class {@code Token} whose only
+     * member is an {@code int} field.
      *
      * <p>Returns false for every other type, including an array of arrays such as {@code int[][]},
      * whose rows are other mutable objects, a non-final immutable JDK class such as {@code
@@ -4525,8 +4568,11 @@ public abstract class CFAbstractTransfer<
       if (type.getKind() == TypeKind.ARRAY) {
         return isImmutableWithSubtypes(((ArrayType) type).getComponentType());
       }
-      return type.getKind() == TypeKind.DECLARED
-          && hasOnlyImmutableInstanceFields((TypeElement) ((DeclaredType) type).asElement());
+      if (type.getKind() != TypeKind.DECLARED) {
+        return false;
+      }
+      TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
+      return hasOnlyImmutableInstanceFields(element) && !hasGetterForMutableObject(element, false);
     }
 
     /**
@@ -5769,7 +5815,7 @@ public abstract class CFAbstractTransfer<
     // was evaluated.  If an earlier case might have written a location since then, then a part of
     // the selector expression might not have that value any more, so only the parts that the
     // writes cannot change are refined, as is the synthetic variable.
-    @Nullable WrittenLocations earlierWrites = earlierCasesWrites(n);
+    WrittenLocations earlierWrites = earlierCasesWrites(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
