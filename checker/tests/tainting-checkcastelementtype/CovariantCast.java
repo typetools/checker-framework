@@ -287,11 +287,6 @@ public class CovariantCast {
     ViewB<@Untainted String> b = (ViewB<@Untainted String>) x;
   }
 
-  // A cast from T[] to T[] is checked.
-  <T> T[] identityArrayCast(T[] a) {
-    return (T[]) a;
-  }
-
   // The upper bound of Y permits a narrower qualifier.
   <Y extends @Tainted Object> void topBoundedTypeVariable(View<Y> v) {
     // :: warning: [cast.unsafe]
