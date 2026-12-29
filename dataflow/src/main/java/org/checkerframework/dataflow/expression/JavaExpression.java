@@ -19,6 +19,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -455,6 +456,31 @@ public abstract class JavaExpression {
   @Pure
   public final @Nullable Unknown containedUnknown() {
     return containedOfClass(Unknown.class);
+  }
+
+  /**
+   * Returns true if some subexpression is the literal {@code null} cast to a reference type, such
+   * as {@code (Box) null}.
+   *
+   * <p>The printed form of such an expression contains a cast. {@link JavaExpressionParseUtil}
+   * cannot parse some casts, such as {@code (List<?>) null}, whose type has type arguments.
+   * Therefore, a client should not write the expression in an annotation that it infers.
+   *
+   * @return true if some subexpression is the literal {@code null} cast to a reference type
+   * @see ValueLiteral#isCastNull
+   */
+  public final boolean containsCastNull() {
+    AtomicBoolean found = new AtomicBoolean(false);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitValueLiteral(ValueLiteral literalExpr, Void unused) {
+        if (literalExpr.isCastNull()) {
+          found.set(true);
+        }
+        return super.visitValueLiteral(literalExpr, unused);
+      }
+    }.scan(this, null);
+    return found.get();
   }
 
   //

@@ -1169,7 +1169,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // The refinement names the receiver and the argument, so it is valid only if each evaluation
       // of the receiver yields a string of the same length, and likewise for the argument.  For
       // example, two calls to `next()` might return strings of different lengths.
+      // The receiver must not contain a cast, because the refinement writes the receiver in an
+      // annotation, and the Checker Framework cannot parse some casts, such as `(List<?>) null`,
+      // in an annotation.
       if (!receiverExpr.containsUnknown()
+          && !receiverExpr.containsCastNull()
           && !argumentExpr.containsUnknown()
           && hasDeterministicValue(receiverExpr)
           && argumentExpr.isDeterministic(atypeFactory)) {
