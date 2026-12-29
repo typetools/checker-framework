@@ -336,6 +336,9 @@ public class OffsetEquation {
    *       equation. If the value of the literal (with the operator applied) is outside the range of
    *       {@code int}, then this equation gets an error.
    *   <li>If {@code term} starts with a sign, this method combines the sign with {@code operator}.
+   *       For example, adding {@code "-y"} is the same as subtracting {@code "y"}. This makes an
+   *       equation equal to the result of parsing its string representation, in which any added
+   *       term might come first.
    *   <li>If {@code term} is a parenthesized expression, this method adds or subtracts each term of
    *       the expression.
    *   <li>Otherwise, this method places {@code term} in the added or subtracted terms set.
@@ -347,20 +350,25 @@ public class OffsetEquation {
    */
   private void addTerm(char operator, String term) {
     term = term.trim();
-    if (operator == '-' && term.equals("2147483648")) {
-      addInt(-2147483648);
-      return;
-    }
     if (isIntLiteral(term)) {
-      int literal;
+      long value;
       try {
-        literal = Integer.parseInt(term);
+        value = Long.parseLong(term);
       } catch (NumberFormatException e) {
-        // The literal is outside the range of int, so it cannot be represented.
+        // The literal is outside the range of long, so it is outside the range of int.
         error = term;
         return;
       }
-      addInt(operator == '-' ? -1 * literal : literal);
+      // Apply the operator before checking the range:  2147483648 is not an int but its negation
+      // is, and -2147483648 is an int but its negation is not.
+      if (operator == '-') {
+        value = -value;
+      }
+      if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+        error = term;
+        return;
+      }
+      addInt((int) value);
       return;
     }
     if (term.startsWith("-")) {
@@ -404,6 +412,11 @@ public class OffsetEquation {
     }
   }
 
+  /**
+   * Adds the given value to the int part of this equation, side-effecting this equation.
+   *
+   * @param value the value to add to the int part of this equation
+   */
   private void addInt(int value) {
     intValue += value;
   }
@@ -460,8 +473,8 @@ public class OffsetEquation {
    * operator before the term over the sum. For example, the equation for {@code "s.length() - (b +
    * 1)"} has {@code "s.length()"} as its only added term, {@code "b"} as its only subtracted term,
    * and -1 as its integer constant. Similarly, if a term starts with a sign, then this method
-   * combines the sign with the operator before the term: the equation for {@code "x - -y"} is that
-   * for {@code "x + y"}.
+   * combines the sign with the operator before the term: the equation for {@code "x + -y"} is that
+   * for {@code "x - y"}, and the equation for {@code "x - -y"} is that for {@code "x + y"}.
    *
    * <p>If the outermost operator of an expression binds less tightly than + and -, then the whole
    * expression is a single term. For example, {@code "n & m - 1"} means {@code "n & (m - 1)"}, so
