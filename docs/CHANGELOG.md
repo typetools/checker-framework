@@ -235,8 +235,6 @@ AnnotationMirror)` takes the name of the alias rather than its class, like
 
 ### Closed issues
 
-\#8788.
-
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
