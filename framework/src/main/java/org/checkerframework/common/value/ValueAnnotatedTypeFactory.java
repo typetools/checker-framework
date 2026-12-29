@@ -477,7 +477,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * <p>Converting an integer to {@code float} or {@code double} might round it, so this method
    * rounds the values of an {@code IntVal} annotation, or the bounds of an {@code IntRange}
    * annotation, as the conversion does. For example, if {@code i} is {@code @IntVal(16777217)},
-   * then after {@code float f = i;}, {@code f} is {@code @IntVal(16777216)}.
+   * then after {@code float f = i;}, {@code f} is {@code @IntVal(16777216)}. The conversion uses
+   * the run-time value, even if the annotation writes a negative value as an unsigned number.
    *
    * <p>This method also rounds the annotation of a {@code float} that is widened to {@code double},
    * because the annotation might contain a value that no {@code float} has (see {@link
@@ -489,10 +490,49 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     AnnotationMirror anno = convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind);
     if (typeKind == TypeKind.FLOAT) {
       anno = roundToFloat(anno, types.getPrimitiveType(TypeKind.FLOAT));
-    } else if (TypeKindUtils.isIntegral(typeKind)) {
-      anno = roundIntegers(anno, widenedTypeKind);
+    } else if (TypeKindUtils.isIntegral(typeKind)
+        && TypeKindUtils.isFloatingPoint(widenedTypeKind)) {
+      anno = roundIntegers(toRunTimeValues(anno, typeKind), widenedTypeKind);
     }
     return AnnotationMirrorSet.singleton(anno);
+  }
+
+  /**
+   * Returns an annotation that writes each value that {@code anno} permits as the run-time value,
+   * if {@code anno} is an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code
+   * anno}. An annotation can write a negative value as the unsigned number with the same bits. For
+   * example, an {@code int} that is {@code @IntVal(4000000001L)} has the run-time value -294967295,
+   * so the result is {@code @IntVal(-294967295)}.
+   *
+   * @param anno an annotation of a value of type {@code kind}
+   * @param kind the kind of an integral primitive type
+   * @return an annotation for the run-time values that {@code anno} permits; it is {@code anno}
+   *     itself if {@code anno} already writes them that way
+   */
+  private AnnotationMirror toRunTimeValues(AnnotationMirror anno, TypeKind kind) {
+    if (isIntRange(anno)) {
+      Range range = getRange(anno);
+      if (range == null || range.isNothing()) {
+        return anno;
+      }
+      // Dataflow can widen a bound to that of `long`, which does not write a value of a narrower
+      // type.  Replace such a bound by that of the type, so that the other bound is not lost.
+      Range everything = Range.create(kind);
+      Range bounded =
+          Range.createOrNothing(
+              range.from == Long.MIN_VALUE ? everything.from : range.from,
+              range.to == Long.MAX_VALUE ? everything.to : range.to);
+      Range result = (bounded.isNothing() ? range : bounded).reinterpretedAs(kind);
+      return result.equals(range) ? anno : createIntRangeAnnotation(result);
+    } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(anno);
+      List<Long> result =
+          CollectionsP.mapList(
+              Number::longValue, NumberUtils.castNumbers(types.getPrimitiveType(kind), values));
+      return result.equals(values) ? anno : createIntValAnnotation(result);
+    } else {
+      return anno;
+    }
   }
 
   /**
@@ -945,6 +985,15 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
    *
+   * <p>The result is {@link UnknownVal} for a cast that always fails at run time because the value
+   * does not have type {@code castType}, such as {@code (Integer) o} where {@code o} is a
+   * {@code @StringVal("a") Object}.
+   *
+   * <p>A cast of an integer to {@code float} or {@code double} converts the run-time value, even if
+   * the annotation writes a negative value as an unsigned number. For example, if {@code exprAnno}
+   * is {@code @IntVal(200)}, {@code exprType} is {@code byte}, and {@code castType} is {@code
+   * double}, the result is {@code @DoubleVal(-56)}.
+   *
    * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
@@ -955,8 +1004,19 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
-    exprAnno = roundToFloat(exprAnno, exprType);
+    if (!isCompatibleWithCast(exprAnno, castType)) {
+      return UNKNOWNVAL;
+    }
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (exprKind != null
+        && castKind != null
+        && TypeKindUtils.isIntegral(exprKind)
+        && TypeKindUtils.isFloatingPoint(castKind)) {
+      exprAnno =
+          toRunTimeValues(convertSpecialIntRangeToStandardIntRange(exprAnno, exprKind), exprKind);
+    }
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
@@ -965,9 +1025,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       Class<?> castClass = TypesUtils.getClassFromType(castType);
       if (castClass == String.class) {
         return UNKNOWNVAL;
-      } else if (castClass == Boolean.class || castClass == boolean.class) {
-        throw new UnsupportedOperationException(
-            "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
         TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
         // A cast that does not change the primitive type, such as `(@Signed byte) b` for a `byte
@@ -978,14 +1035,38 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
                     && castKind == TypeKindUtils.primitiveOrBoxedToTypeKind(exprType)
                 ? range.reinterpretedAs(castKind)
                 : NumberUtils.castRange(castType, range);
-        AnnotationMirror castRangeAnno = createIntRangeAnnotation(castRange);
-        return castKind == null ? castRangeAnno : roundIntegers(castRangeAnno, castKind);
+        return createIntRangeAnnotation(castRange);
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
     }
+  }
+
+  /**
+   * Returns true unless {@code castType} is a primitive or boxed type to which no value described
+   * by {@code exprAnno} can be cast. For example, returns false if {@code exprAnno} is
+   * {@code @StringVal("a")} and {@code castType} is {@code Integer}, or if {@code exprAnno} is
+   * {@code @IntVal(1)} and {@code castType} is {@code boolean}.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param castType the type that the cast converts the value to
+   * @return true unless {@code castType} is a primitive or boxed type to which no value described
+   *     by {@code exprAnno} can be cast
+   */
+  private boolean isCompatibleWithCast(AnnotationMirror exprAnno, TypeMirror castType) {
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (castKind == null) {
+      return true;
+    }
+    boolean isBooleanCast = castKind == TypeKind.BOOLEAN;
+    return switch (AnnotationUtils.annotationName(exprAnno)) {
+      case STRINGVAL_NAME -> false;
+      case BOOLVAL_NAME -> isBooleanCast;
+      case INTVAL_NAME, DOUBLEVAL_NAME -> !isBooleanCast;
+      default -> !(isBooleanCast && isIntRange(exprAnno));
+    };
   }
 
   /**
@@ -1048,8 +1129,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code float}s, and the result contains both. An annotation whose values are all represented
    * exactly is returned unchanged.
    *
-   * @param exprAnno an annotation of a value that a cast or a widening conversion converts
-   * @param exprType the type of the value that the cast or conversion converts
+   * @param exprAnno the annotation of an expression
+   * @param exprType the type of the expression
    * @return an annotation for the run-time values of the expression
    */
   /*package-private*/ AnnotationMirror roundToFloat(
@@ -1086,12 +1167,28 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
+   * Returns an annotation for the run-time values of an expression of type {@code exprType} whose
+   * annotation is {@code exprAnno}, if {@code exprType} is {@code float} or {@code double};
+   * otherwise returns {@code exprAnno}. The annotation of a floating-point expression might have a
+   * value that its type cannot represent; see {@link #roundToFloat(AnnotationMirror, TypeMirror)}.
+   *
+   * @param exprAnno the annotation of an expression
+   * @param exprType the type of the expression
+   * @return an annotation for the run-time values of the expression
+   */
+  /*package-private*/ AnnotationMirror roundToFloatingPoint(
+      AnnotationMirror exprAnno, TypeMirror exprType) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) == TypeKind.DOUBLE
+        ? roundIntegers(exprAnno, TypeKind.DOUBLE)
+        : roundToFloat(exprAnno, exprType);
+  }
+
+  /**
    * Returns an annotation for the results of converting the integers that {@code anno} permits to
    * the type {@code kind}, if {@code kind} is {@code float} or {@code double} and {@code anno} is
    * an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code anno}. Rounds each
-   * value of an {@link IntVal} annotation and each bound of an {@link IntRange} annotation.
-   * Rounding is monotonic, so the rounded range contains the rounded value of each value in the
-   * range.
+   * value of an {@link IntVal} annotation and each bound of an {@link IntRange} annotation. If the
+   * rounded value is 2<sup>63</sup>, the result represents it by {@link Long#MAX_VALUE}.
    *
    * @param anno an annotation of a value that is converted to {@code kind}
    * @param kind the kind of the type that the value is converted to
@@ -1104,18 +1201,17 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     }
     if (isIntRange(anno)) {
       Range range = getRange(anno);
-      if (range == null || range.isNothing()) {
+      if (range == null) {
         return anno;
       }
-      long from = roundInteger(range.from, kind);
-      long to = roundInteger(range.to, kind);
-      if (from == range.from && to == range.to) {
-        return anno;
-      }
-      return createIntRangeAnnotation(Range.create(from, to));
+      Range rounded = kind == TypeKind.FLOAT ? range.floatRange() : range.doubleRange();
+      return rounded.equals(range) ? anno : createIntRangeAnnotation(rounded);
     } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
       List<Long> values = getIntValues(anno);
-      List<Long> rounded = CollectionsP.mapList((Long value) -> roundInteger(value, kind), values);
+      List<Long> rounded =
+          CollectionsP.mapList(
+              (Long value) -> kind == TypeKind.FLOAT ? (long) (float) value : (long) (double) value,
+              values);
       if (rounded.equals(values)) {
         return anno;
       }
@@ -1123,19 +1219,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     } else {
       return anno;
     }
-  }
-
-  /**
-   * Returns the integer to which Java rounds {@code value} when converting it to the floating-point
-   * type {@code kind}.
-   *
-   * @param value a value
-   * @param kind {@link TypeKind#FLOAT} or {@link TypeKind#DOUBLE}
-   * @return the value of {@code (float) value} or {@code (double) value}, as a {@code long}; {@link
-   *     Long#MAX_VALUE} if that value is 2<sup>63</sup>, which is too large for a {@code long}
-   */
-  private static long roundInteger(long value, TypeKind kind) {
-    return kind == TypeKind.FLOAT ? (long) (float) value : (long) (double) value;
   }
 
   /**
