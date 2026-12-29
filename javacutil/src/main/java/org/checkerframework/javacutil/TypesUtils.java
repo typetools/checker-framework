@@ -1110,9 +1110,9 @@ public final class TypesUtils {
    *
    * <p>This method compares two array types by their erasures, except that it conservatively treats
    * a component type whose erasure is an interface as {@code Object} (see {@link
-   * #arrayClassBound}). For example, if {@code T extends Number & Runnable}, it returns false
-   * for {@code Integer[]} and {@code String[]}, and for {@code T[]} and {@code Thread[]}, but true
-   * for {@code T[]} and {@code Integer[]}, and (conservatively) for {@code Runnable[]} and {@code
+   * #arrayClassBound}). For example, if {@code T extends Number & Runnable}, it returns false for
+   * {@code Integer[]} and {@code String[]}, and for {@code T[]} and {@code Thread[]}, but true for
+   * {@code T[]} and {@code Integer[]}, and (conservatively) for {@code Runnable[]} and {@code
    * Integer[]}.
    *
    * <p>This method compares a wildcard by its extends bound only. It does not use the type
@@ -1158,9 +1158,10 @@ public final class TypesUtils {
     if (javacTypes.isSameType(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b))) {
       return true;
     }
-    // An object that has both types has the erased bound of each, so a value of one erased bound can
-    // be cast to the other.  Do not compare the other bounds of a type variable or an intersection
-    // type, nor the alternatives of a union type, because a value of the type need not have them.
+    // An object that has both types has the erased bound of each, so a value of one erased bound
+    // can be cast to the other.  Do not compare the other bounds of a type variable or an
+    // intersection type, nor the alternatives of a union type, because a value of the type need
+    // not have them.
     return javacTypes.isCastable(
         erasedBound((Type) a, javacTypes), erasedBound((Type) b, javacTypes));
   }

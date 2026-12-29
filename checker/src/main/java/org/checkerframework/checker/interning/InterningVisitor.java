@@ -883,8 +883,8 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
 
   /**
    * Returns true if a value of the expression might not have every bound of its intersection type,
-   * or might not have the type of any alternative of its union type. The value does have the erasure
-   * of the type.
+   * or might not have the type of any alternative of its union type. The value does have the
+   * erasure of the type.
    *
    * <p>The run-time class of a generic array creation, such as for a varargs parameter, is an array
    * of the erasure of the component type. For example, if {@code T extends Number & I}, a generic
