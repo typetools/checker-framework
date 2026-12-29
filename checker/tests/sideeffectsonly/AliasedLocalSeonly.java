@@ -641,6 +641,13 @@ public class AliasedLocalSeonly {
     modifyFirstElement(a);
   }
 
+  // A primitive value is not an object, so an array of primitives remains fresh.
+  @SideEffectsOnly("this")
+  void primitiveInFreshArray(int i) {
+    int[] counts = new int[1];
+    counts[0] = i;
+  }
+
   @SideEffectsOnly("#1")
   void aliasOfFieldOfCastParameter(Object p) {
     Node alias = ((Node) p).next;
@@ -1944,6 +1951,11 @@ public class AliasedLocalSeonly {
       new ArgumentBumper(alias);
       // :: error: (purity.incorrect.sideeffectsonly)
       bumpFirstArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(new InnerWithAlias[] {alias});
+      InnerWithAlias[] array = {this};
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(array);
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")
@@ -1951,6 +1963,7 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = this;
       bumpArgument(alias);
       new ArgumentBumper(alias);
+      bumpArray(new InnerWithAlias[] {alias});
     }
 
     // `alias` might be the object under construction, whose enclosing instance is not reached
@@ -1970,6 +1983,64 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = d > 0 ? this : p;
       bumpArgument(alias);
     }
+
+    @Pure
+    InnerWithAlias self() {
+      return this;
+    }
+
+    @Pure
+    List<Integer> list() {
+      return covered;
+    }
+
+    // A method call might return the object under construction, whose enclosing instance the
+    // constructor's permission to modify `this` does not cover.
+    @SideEffectsOnly("this")
+    InnerWithAlias(char c) {
+      InnerWithAlias alias = self();
+      alias.innerCounter++;
+      alias.bumpOwnCounter();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+      // :: error: (purity.unknown.sideeffectsonly)
+      self().bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      self().bumpThroughThis();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(self());
+    }
+
+    @Pure
+    InnerWithAlias choose(InnerWithAlias i) {
+      return i;
+    }
+
+    // An argument that is a conditional expression might be the object under construction, so a
+    // call might return that object.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, String s) {
+      InnerWithAlias alias = p.choose(s.isEmpty() ? this : p);
+      alias.bumpOwnCounter();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.unknown.sideeffectsonly)
+      p.choose(s.isEmpty() ? this : p).bumpEnclosing();
+      InnerWithAlias aliasOfP = p.choose(s.isEmpty() ? p : null);
+      aliasOfP.bumpEnclosing();
+    }
+
+    // The type of `list()` is unrelated to the class being constructed, so the call does not return
+    // the object under construction.
+    @SideEffectsOnly("this")
+    InnerWithAlias(float f) {
+      List<Integer> alias = list();
+      alias.add(1);
+    }
   }
 
   @SideEffectsOnly("#1")
@@ -1979,6 +2050,11 @@ public class AliasedLocalSeonly {
 
   @SideEffectsOnly("#1[0]")
   static void bumpFirstArgument(InnerWithAlias... a) {
+    a[0].bumpThroughThis();
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpArray(InnerWithAlias[] a) {
     a[0].bumpThroughThis();
   }
 

@@ -634,4 +634,38 @@ public class AliasedLocalSeonlyEdgeCases {
     CellOwner.Toucher t2 = (new CellOwner(this.cell)).new Toucher();
     t2.touch();
   }
+
+  // Each possible value of `chosen` is either new or permitted, though not every one is new and not
+  // every one is permitted.
+  @SideEffectsOnly("this")
+  void arrayHoldsNewOrPermittedLocal(boolean flag) {
+    Cell fresh = new Cell();
+    Cell chosen = flag ? fresh : this.cell;
+    Cell alias = chosen;
+    Cell[] cells = {chosen};
+    modifyFirstElement(cells);
+    Cell[] aliasCells = {alias};
+    modifyFirstElement(aliasCells);
+    modifyFirstElement(new Cell[] {chosen});
+  }
+
+  @SideEffectsOnly("this")
+  void arrayHoldsNewOrUnpermittedLocal(boolean flag, Cell p) {
+    Cell fresh = new Cell();
+    Cell chosen = flag ? fresh : p;
+    Cell[] cells = {chosen};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(cells);
+  }
+
+  @SideEffectsOnly("this")
+  void arrayHoldsPermittedOrUnpermittedLocal(boolean flag, Cell p) {
+    Cell chosen = this.cell;
+    if (flag) {
+      chosen = p;
+    }
+    Cell[] cells = {chosen};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(cells);
+  }
 }
