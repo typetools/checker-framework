@@ -3782,14 +3782,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * For each method through which a call can run the given lambda (see {@link #methodsThatRun}) to
-   * which a {@code @SideEffectsOnly} annotation applies -- whether that method declares the
-   * annotation or inherits it -- checks that the lambda's body side-effects at most the expressions
-   * that the annotation lists. Such a method is the functional interface method that the lambda
-   * implements, or another method of the functional interface, of one of its supertypes, or of
-   * another bound of an intersection target type. Nothing else checks a lambda's body against that
-   * annotation: unlike an overriding method, a lambda does not inherit the annotation, and unlike a
-   * method reference, a lambda has no declaration to compare the annotation against.
+   * If a {@code @SideEffectsOnly} annotation applies to the functional interface method that the
+   * given lambda implements -- whether that method declares the annotation or inherits it -- checks
+   * that the lambda's body side-effects at most the expressions that the annotation lists. Nothing
+   * else checks a lambda's body against that annotation: unlike an overriding method, a lambda does
+   * not inherit the annotation, and unlike a method reference, a lambda has no declaration to
+   * compare the annotation against.
    *
    * <p>An expression that mentions the interface method's {@code this} is ignored. It denotes the
    * object that evaluating the lambda expression creates, and that object has no state that the
@@ -3797,8 +3795,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A method that is {@code @SideEffectFree} or {@code @Pure} is not checked here; {@link
-   * #checkLambdaPurity} checks the lambda against it.
+   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
    *
    * @param tree a lambda expression
    */
@@ -3806,41 +3803,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!checkPurityAnnotationsOption) {
       return;
     }
-    ExecutableElement functionalMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
-    // The annotations that have been checked.  Two methods can have the same annotations, as when
-    // one inherits them from the other.
-    List<Map<ExecutableElement, List<String>>> checked = new ArrayList<>(1);
-    for (ExecutableElement method : methodsThatRun(tree, functionalMethod)) {
-      // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
-      // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
-      // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
-      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
-          atypeFactory.getSideEffectsOnlyExpressionMap(method);
-      if (seOnlyExpressionStrings == null
-          || getPureOrSideEffectFreeAnnotation(method) != null
-          || checked.contains(seOnlyExpressionStrings)) {
-        continue;
-      }
-      checked.add(seOnlyExpressionStrings);
-      checkLambdaSideEffectsOnly(tree, method, seOnlyExpressionStrings);
+    ExecutableElement interfaceMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
+    // The interface method might inherit the annotation rather than declare it, and
+    // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
+    // it; see `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        atypeFactory.getSideEffectsOnlyExpressionMap(interfaceMethod);
+    if (seOnlyExpressionStrings == null
+        || getPureOrSideEffectFreeAnnotation(interfaceMethod) != null) {
+      return;
     }
-  }
-
-  /**
-   * Checks that the lambda's body side-effects at most the expressions that the {@code
-   * SideEffectsOnly} annotations of {@code interfaceMethod} list. See {@link
-   * #checkLambdaSideEffectsOnly(LambdaExpressionTree)}.
-   *
-   * @param tree a lambda expression
-   * @param interfaceMethod a method through which a call can run {@code tree}, which is neither
-   *     {@code @SideEffectFree} nor {@code @Pure}
-   * @param seOnlyExpressionStrings the result of {@link
-   *     AnnotatedTypeFactory#getSideEffectsOnlyExpressionMap} for {@code interfaceMethod}
-   */
-  private void checkLambdaSideEffectsOnly(
-      LambdaExpressionTree tree,
-      ExecutableElement interfaceMethod,
-      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<? extends VariableTree> lambdaParameters = tree.getParameters();
     if (interfaceMethod.getParameters().size() != lambdaParameters.size()) {
       // javac rejects a lambda whose arity differs from that of the interface method that the
@@ -4033,8 +4005,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     returned by {@link #recordFunctionalArguments}
    */
   private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
-    for (LambdaExpressionTree lambda : recorded) {
-      checkUnconsumedFunctionalArgumentRequirements(lambda);
+    try {
+      for (LambdaExpressionTree lambda : recorded) {
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      discardFunctionalArgumentRequirements(recorded);
     }
   }
 
