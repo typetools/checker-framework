@@ -1752,33 +1752,64 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
    * topLevel} is the type that its first element names. Each later identifier names a member type,
-   * declared or inherited, as for {@link #memberType}.
+   * declared or inherited, as for {@link #memberType}. If an identifier names a class on the
+   * classpath that the stub file also declares, this method uses the stub file's declaration.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
    * @param usePackage the package in which the name is written, as for {@link #memberBinaryName}
    * @return the type declaration that {@code identifiers} names, or null if an identifier names no
-   *     member type or one that is on the classpath rather than declared in the stub file
+   *     member type or if the stub file does not declare the type that {@code identifiers} names
    * @throws UndeterminedNameException if whether an identifier names a member type cannot be
    *     determined
    */
   private @Nullable TypeDeclaration<?> stubMemberDeclaration(
       TypeDeclaration<?> topLevel, @Identifier String[] identifiers, @Nullable String usePackage) {
-    TypeDeclaration<?> declaration = topLevel;
+    CompilationUnit cu = topLevel.findCompilationUnit().orElse(null);
+    // The type that the identifiers so far name:  a TypeDeclaration, or a Class that the stub file
+    // does not declare.
+    Object type = topLevel;
     for (int i = 1; i < identifiers.length; i++) {
-      // A member type that only the classpath counterpart of `declaration` declares hides the
-      // inherited ones, so do not search only the stub file's declarations.
-      Object nestedType = memberType(declaration, identifiers[i], usePackage);
+      Object nestedType;
+      if (type instanceof TypeDeclaration<?> declaration) {
+        // A member type that only the classpath counterpart of `declaration` declares hides the
+        // inherited ones, so do not search only the stub file's declarations.
+        nestedType = memberType(declaration, identifiers[i], usePackage);
+      } else {
+        nestedType = classMemberType((Class<?>) type, identifiers[i], usePackage, cu);
+      }
       if (nestedType instanceof UndeterminedMemberType) {
         throw new UndeterminedNameException();
-      } else if (!(nestedType instanceof TypeDeclaration<?> nestedDecl)) {
-        // There is no such member type, or it is on the classpath.
-        return null;
+      } else if (nestedType instanceof Class<?> nestedClass) {
+        // The stub file might declare the member type, even though the search reached it via a type
+        // that is only on the classpath.
+        TypeDeclaration<?> stubDecl = stubDeclarationOfClass(cu, nestedClass);
+        type = stubDecl != null ? stubDecl : nestedClass;
+      } else if (nestedType instanceof TypeDeclaration<?>) {
+        type = nestedType;
       } else {
-        declaration = nestedDecl;
+        // There is no such member type, or neither the stub file nor a loadable class declares it.
+        return null;
       }
     }
-    return declaration;
+    return type instanceof TypeDeclaration<?> result ? result : null;
+  }
+
+  /**
+   * Returns the stub file's declaration of the given class on the classpath. A stub declaration
+   * that merely has the class's binary name, such as a top-level type {@code p.I$M} for a member
+   * type {@code p.I.M}, is not a declaration of the class.
+   *
+   * @param cu the compilation unit of the stub file in which to seek the stub declaration first, as
+   *     for {@link #stubDeclarationOfBinaryName(CompilationUnit, String)}, or null
+   * @param clazz a class on the classpath that is not an array
+   * @return the stub file's declaration of {@code clazz}, or null if there is none
+   */
+  private @Nullable TypeDeclaration<?> stubDeclarationOfClass(
+      @Nullable CompilationUnit cu, Class<?> clazz) {
+    @SuppressWarnings("signature") // the name of a non-array class
+    @BinaryName String binaryName = clazz.getName();
+    return stubDeclarationOfBinaryName(cu, binaryName, decl -> classpathClass(decl) == clazz);
   }
 
   /**
@@ -6102,10 +6133,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String pathPackage,
       @Nullable String usePackage,
       boolean staticOnly) {
-    @SuppressWarnings("signature") // the name of a class that is not an array
-    @BinaryName String binaryName = c.getName();
-    TypeDeclaration<?> stubDecl =
-        stubDeclarationOfBinaryName(cu, binaryName, decl -> classpathClass(decl) == c);
+    TypeDeclaration<?> stubDecl = stubDeclarationOfClass(cu, c);
     if (stubDecl == null) {
       return NoStubCounterpart.INSTANCE;
     }
