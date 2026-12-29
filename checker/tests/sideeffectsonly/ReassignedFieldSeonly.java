@@ -977,6 +977,25 @@ public class ReassignedFieldSeonly {
     p.next.value = 1;
   }
 
+  // A copy of a local variable that always holds a new object does too.
+  @SideEffectsOnly("#1.next")
+  static void reassignCopiedFreshLocalThenWrite(Node p) {
+    Node fresh = new Node();
+    Node copy = fresh;
+    p.next = copy;
+    p.next.value++;
+  }
+
+  // The copy might hold an object that existed before the call.
+  @SideEffectsOnly("#1.next")
+  static void reassignCopiedMaybeExistingLocalThenWrite(Node p, Node q, boolean b) {
+    Node maybeFresh = b ? new Node() : q;
+    Node copy = maybeFresh;
+    p.next = copy;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
@@ -1144,6 +1163,40 @@ public class ReassignedFieldSeonly {
     p.index += 1;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.children[p.index] = null;
+  }
+
+  @SideEffectsOnly("#1.index")
+  static void incrementIndex(Indexed p) {
+    p.index++;
+  }
+
+  // A callee that assigns to an index changes which element a listed expression denotes, too.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void callIncrementIndexThenWrite(Indexed p) {
+    incrementIndex(p);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void callIncrementIndexThenAssignElement(Indexed p) {
+    incrementIndex(p);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
+  // A callee that assigns to another field does not.
+  @SideEffectsOnly({"#2.value", "#1.children[#1.index]"})
+  static void callUnrelatedThenAssignElement(Indexed p, Node q) {
+    setValue(q);
+    p.children[p.index] = null;
+  }
+
+  // The primitive value of a listed field cannot be redirected, so a callee may also assign to it.
+  @SideEffectsOnly("#1.index")
+  static void assignIndexThenCallIncrementIndex(Indexed p) {
+    p.index = 1;
+    incrementIndex(p);
   }
 
   static class Slotted {
