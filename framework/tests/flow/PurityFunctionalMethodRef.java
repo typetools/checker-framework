@@ -512,6 +512,41 @@ public class PurityFunctionalMethodRef {
     ImpureDefaultApplier b = PurityFunctionalMethodRef::applyStatic;
   }
 
+  /** A class, not a functional interface, whose implementation of apply is side-effect-free. */
+  static final class PureFixedFunction implements Function<String, Integer> {
+    @Override
+    @SideEffectFree
+    public Integer apply(String s) {
+      return 0;
+    }
+  }
+
+  /** A class whose implementation of apply has no purity annotation. */
+  static final class ImpureFixedFunction implements Function<String, Integer> {
+    @Override
+    public Integer apply(String s) {
+      return 0;
+    }
+  }
+
+  @FunctionalInterface
+  interface PureFixedApplier {
+    int apply(PureFixedFunction f, String s);
+  }
+
+  @FunctionalInterface
+  interface ImpureFixedApplier {
+    int apply(ImpureFixedFunction f, String s);
+  }
+
+  void classTypedCallback() {
+    // A call through PureFixedApplier checks nothing, but every PureFixedFunction implements
+    // Function.apply with a side-effect-free method.
+    PureFixedApplier a = PurityFunctionalMethodRef::applyStatic;
+    // :: error: [purity.methodref.functional.parameter]
+    ImpureFixedApplier b = PurityFunctionalMethodRef::applyStatic;
+  }
+
   @FunctionalInterface
   interface GenericConsumer<T> {
     void accept(T t);
@@ -810,6 +845,108 @@ public class PurityFunctionalMethodRef {
     UnannotatedObjectMaker e = PurityFunctionalMethodRef::castConditionalReturn;
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedObjectMaker g = PurityFunctionalMethodRef::castConditionalCall;
+  }
+
+  /** Calls a method other than f's functional method on a conditional expression. */
+  @SideEffectFree
+  static Object conditionalReceiver(Function<String, Integer> f) {
+    return (enabled ? f : null).hashCode();
+  }
+
+  /** Calls f in the condition of a receiver of a call to a method other than apply. */
+  @SideEffectFree
+  static Object conditionalReceiverCallInCondition(Function<String, Integer> f) {
+    return (f.apply("") == 0 ? f : null).hashCode();
+  }
+
+  /** Refers to a method other than f's functional method, through a conditional expression. */
+  @SideEffectFree
+  static IntSupplier conditionalQualifier(Function<String, Integer> f) {
+    return (enabled ? f : null)::hashCode;
+  }
+
+  void conditionalReceiversOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::conditionalReceiver;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::conditionalReceiverCallInCondition;
+    UnannotatedHasher c = PurityFunctionalMethodRef::conditionalQualifier;
+  }
+
+  /**
+   * Calls f's implementation of {@code PlainFunction.apply} by invoking {@code Function.apply},
+   * which {@code PlainFunction.apply} overrides.
+   */
+  @SideEffectFree
+  static Object superinterfaceCall(PlainFunction f) {
+    // :: error: [purity.call]
+    return ((Function<String, Integer>) (enabled ? f : null)).apply("");
+  }
+
+  /** Refers to {@code Function.apply}, which {@code PlainFunction.apply} overrides. */
+  @SideEffectFree
+  static Function<String, Integer> superinterfaceReference(PlainFunction f) {
+    return ((Function<String, Integer>) f)::apply;
+  }
+
+  /** Calls a method of a superinterface that is not a functional method. */
+  @SideEffectFree
+  static Object superinterfaceHashCode(PlainFunction f) {
+    return ((Function<String, Integer>) f).hashCode();
+  }
+
+  @FunctionalInterface
+  interface UnannotatedPlainMaker {
+    Object make(PlainFunction f);
+  }
+
+  void superinterfaceMethodsOfParameter() {
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedPlainMaker a = PurityFunctionalMethodRef::superinterfaceCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedPlainMaker b = PurityFunctionalMethodRef::superinterfaceReference;
+    UnannotatedPlainMaker c = PurityFunctionalMethodRef::superinterfaceHashCode;
+  }
+
+  static int mode;
+
+  /** Returns f or null through a switch expression; no result expression calls f. */
+  @SideEffectFree
+  static Object switchReturn(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      case 1 -> {
+        yield f;
+      }
+      default -> null;
+    };
+  }
+
+  /** Calls f in a yield value of a switch expression. */
+  @SideEffectFree
+  static Object switchYieldCall(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      default -> {
+        yield f.apply("");
+      }
+    };
+  }
+
+  /** Calls f in the selector of a switch expression. */
+  @SideEffectFree
+  static Object switchSelectorCall(Function<String, Integer> f) {
+    return switch (f.apply("")) {
+      case 0 -> f;
+      default -> null;
+    };
+  }
+
+  void switchesOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::switchReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::switchYieldCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker c = PurityFunctionalMethodRef::switchSelectorCall;
   }
 
   /** Returns a lambda whose expression body is f; neither the lambda nor its body calls f. */
