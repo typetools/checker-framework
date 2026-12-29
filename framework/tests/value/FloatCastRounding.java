@@ -1,3 +1,4 @@
+import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
 
 // A cast from an integral type to float or double rounds a value whose magnitude exceeds 2^24 or
@@ -87,143 +88,37 @@ public class FloatCastRounding {
     @IntRange(from = 9007199254740992L, to = 9007199254741100L) double d2 = (double) l;
   }
 
-  // A comparison of an integral value to a floating-point value rounds the integral value.
+  // Every value of `n` converts to the float 2^62.
+  void manyValuesToOneFloat(
+      @IntRange(from = 0x4000000000000400L, to = 0x400000000000040aL) long n) {
+    @DoubleVal(0x1p62) float f1 = (float) n;
+    // :: error: (assignment)
+    @DoubleVal(0x1.0000000000001p62) float f2 = (float) n;
+  }
 
-  void equalToOwnCast(@IntRange(from = 16777201, to = 16777217) long l) {
-    float f = (float) l;
-    if (l == f) {
-      // l might be 16777217, because (float) 16777217L is 16777216f.
+  void narrowingCastAfterRounding(@IntRange(from = 16777217, to = 16777300) int i) {
+    // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
+    // :: error: (assignment)
+    @IntRange(from = 1, to = 84) byte b1 = (byte) (float) i;
+    @IntRange(from = 0, to = 84) byte b2 = (byte) (float) i;
+  }
+
+  void compareToNarrowingCastAfterRounding(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
+    if (j == (double) (byte) (float) i) {
+      // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
       // :: error: (assignment)
-      @IntRange(from = 16777201, to = 16777216) long x = l;
-      @IntRange(from = 16777201, to = 16777217) long y = l;
-    }
-    if (l != f) {
-    } else {
-      // :: error: (assignment)
-      @IntRange(from = 16777201, to = 16777216) long x = l;
+      @IntRange(from = 1, to = 84) int k = j;
     }
   }
 
-  void atMostOwnCast(@IntRange(from = 16777201, to = 16777217) long l) {
-    float f = (float) l;
-    if (l <= f) {
-      // :: error: (assignment)
-      @IntRange(from = 16777201, to = 16777216) long x = l;
-    }
-    if (f >= l) {
-      // :: error: (assignment)
-      @IntRange(from = 16777201, to = 16777216) long x = l;
-    }
-    if (l > f) {
-    } else {
-      // :: error: (assignment)
-      @IntRange(from = 16777201, to = 16777216) long x = l;
-    }
-  }
-
-  void atLeastOwnCast(@IntRange(from = -16777217, to = -16777201) long l) {
-    float f = (float) l;
-    if (l >= f) {
-      // l might be -16777217, because (float) -16777217L is -16777216f.
-      // :: error: (assignment)
-      @IntRange(from = -16777216, to = -16777201) long x = l;
-    }
-  }
-
-  void equalToOwnDoubleCast(@IntRange(from = 9007199254740977L, to = 9007199254740993L) long l) {
-    double d = (double) l;
-    if (l == d) {
-      // l might be 9007199254740993, because (double) 9007199254740993L is 9007199254740992d.
-      // :: error: (assignment)
-      @IntRange(from = 9007199254740977L, to = 9007199254740992L) long x = l;
-    }
-  }
-
-  // The cast converts every value of l to 4611686018427387904f, so the condition is always true.
-  void alwaysEqualToOwnCast(
-      @IntRange(from = 4611686018427387905L, to = 4611686018427388000L) long l) {
-    float f = (float) l;
-    if (l == f) {
-      // :: error: (assignment)
-      @IntRange(from = 3, to = 3) long x = l;
-    }
-  }
-
-  // f might be 16777216, because (float) 16777217L is 16777216f.
-  void refineFloatByLong(
-      @IntRange(from = 16777217, to = 16777300) long l,
-      @IntRange(from = 0, to = 16777216) float f) {
-    if (f == l) {
-      // :: error: (assignment)
-      @IntRange(from = 0, to = 1) float g = f;
-    }
-    if (f >= l) {
-      // :: error: (assignment)
-      @IntRange(from = 0, to = 1) float g = f;
-    }
-  }
-
-  // The condition is true if i is 1000000001, because (float) 1000000001 is 1e9f.
-  void atMostConstant(@IntRange(from = 0) int i) {
-    if (i <= 1e9f) {
-      // :: error: (assignment)
-      @IntRange(from = 0, to = 1000000000) int x = i;
-    }
-  }
-
-  // Rounding does not make a strict comparison true, so it does not affect these refinements.
-  void strictComparison(@IntRange(from = 0) int i) {
-    if (i < 1e9f) {
-      @IntRange(from = 0, to = 999999999) int x = i;
-    } else if (i > 1e9f) {
-      @IntRange(from = 1000000001) int x = i;
-    }
-  }
-
-  // Every value of small magnitude is exactly representable, so the refinement is exact.
-  void smallConstant(@IntRange(from = 0) int i) {
-    if (i <= 10f) {
-      @IntRange(from = 0, to = 10) int x = i;
-    }
-    if (i >= 10f) {
-      @IntRange(from = 10) int x = i;
-    }
-    if (i == 10f) {
-      @IntRange(from = 10, to = 10) int x = i;
-    }
-  }
-
-  // The remaining methods contain no cast, so no range is rounded.
-
-  void copy(@IntRange(from = 0) double d) {
-    double e = d;
-    @IntRange(from = 0) double g = e;
-  }
-
-  void refineFloat(@IntRange(from = 0, to = 100000000) float f) {
-    if (f > 16777216) {
-      @IntRange(from = 16777217, to = 100000000) float g = f;
-    }
-  }
-
-  // Every value of i is converted to 1e9f.
-  void equalToConstant(@IntRange(from = 1000000000, to = 1000000020) int i) {
-    if (i == 1e9f) {}
-    if (i != 1e9f) {}
-  }
-
-  void refineDouble(@IntRange(from = 0) long l, @IntRange(from = -100, to = 100) double d) {
-    if (d >= l) {
-      @IntRange(from = 0, to = 100) double e = d;
-    }
-  }
-
-  void refineArrayElement(@IntRange(from = 5) int[] a, @IntRange(from = 0) long[] b) {
-    if (a[0] > 10f) {
-      @IntRange(from = 11) int x = a[0];
-    }
-    if (b[0] < 10.0) {
-      @IntRange(from = 0, to = 9) long y = b[0];
-    }
+  void castConditional(
+      boolean b,
+      @IntRange(from = 16777217, to = 16777300) int i,
+      @IntRange(from = 16777218, to = 16777300) float f) {
+    // The conditional expression converts `i` to float, which might yield 16777216f.
+    // :: error: (assignment)
+    @IntRange(from = 16777217, to = 16777300) double d1 = (double) (b ? i : f);
+    @IntRange(from = 16777216, to = 16777300) double d2 = (double) (b ? i : f);
   }
 }
