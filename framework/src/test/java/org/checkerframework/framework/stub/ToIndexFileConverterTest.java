@@ -4079,8 +4079,8 @@ public class ToIndexFileConverterTest {
   /**
    * As for {@link #testInaccessibleUnloadableMemberTypeViaImportOnDemandIsSuppliedByLaterImport},
    * but the class files of the member types of {@code Owner} are too new for this JVM, rather than
-   * missing. As a control, a top-level class {@code T} whose class file is too new is not known to
-   * be inaccessible, so a later import on demand does not supply its name.
+   * missing. As a control, a public top-level class {@code T} whose class file is too new is
+   * available via an import on demand, so a later import on demand does not supply its name.
    */
   @Test
   public void testInaccessibleTooNewMemberTypeViaImportOnDemandIsSuppliedByLaterImport()
@@ -4091,11 +4091,11 @@ public class ToIndexFileConverterTest {
       writeClassFiles(
           packageDir,
           pkg,
-          "public class Owner { private static class N {} static class O {} } class T {}",
+          "public class Owner { private static class N {} static class O {} }",
           "Owner",
           "Owner$N",
-          "Owner$O",
-          "T");
+          "Owner$O");
+      writeClassFiles(packageDir, pkg, "public class T {}", "T");
       for (String className : new String[] {"Owner$N", "Owner$O", "T"}) {
         makeClassFileVersionUnsupported(packageDir.resolve(className + ".class"));
       }
