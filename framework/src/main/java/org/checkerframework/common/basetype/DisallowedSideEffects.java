@@ -1806,6 +1806,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given expression, which is written at the declaration of a method, mentions
+   * an enclosing instance, such as {@code Outer.this}, that is not known to be {@code this} or an
+   * enclosing instance at a call whose receiver is {@code receiver}.
+   *
+   * <p>For example, at the call {@code inner.m()}, no expression is known to denote the {@code
+   * Outer.this} of {@code m}. At the call {@code this.m()}, it is {@code Outer.this}, unless {@code
+   * m} is inherited from a superclass whose part of {@code this} might have a different enclosing
+   * instance.
+   *
+   * @param atDeclaration an expression written at the declaration of a method or constructor
+   * @param declaringThisType the type of {@code this} in {@code atDeclaration}
+   * @param receiver the receiver of a call to the method or constructor
+   * @param atypeFactory the type factory, used to find the declarations of constructors
+   * @return true if {@code atDeclaration} mentions an enclosing instance that is not known to be
+   *     {@code this} or an enclosing instance at the call
+   */
+  public static boolean mentionsUnknownEnclosingInstance(
+      JavaExpression atDeclaration,
+      TypeMirror declaringThisType,
+      JavaExpression receiver,
+      AnnotatedTypeFactory atypeFactory) {
+    if (!mentionsEnclosingInstance(atDeclaration, declaringThisType)) {
+      return false;
+    }
+    // The type of a `super` receiver is the superclass, so it does not indicate whether the
+    // superclass's part of `this` has the same enclosing instances as `this`.
+    if (!(receiver instanceof ThisReference)) {
+      return true;
+    }
+    TypeElement declaringClass = TypesUtils.getTypeElement(declaringThisType);
+    TypeElement receiverClass = TypesUtils.getTypeElement(receiver.getType());
+    return declaringClass == null
+        || receiverClass == null
+        || !isSubclassOrSame(receiverClass, declaringClass, new HashSet<>(4))
+        || !mostDerivedClassWithSameEnclosingInstances(declaringClass, receiverClass, atypeFactory)
+            .equals(receiverClass);
+  }
+
+  /**
    * Returns true if the given expression is {@code this} or an enclosing instance, or is reached
    * through one of them by field accesses, array accesses, and method calls.
    *
@@ -3063,6 +3102,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * hold: {@code this} is not reached through {@code Outer.this}, and {@code Outer.this.f} is not
    * reached through {@code this.f}.
    *
+   * <p>Likewise, a farther enclosing instance is reached through a nearer one: if {@code
+   * seOnlyExpression} is {@code Middle.this}, and {@code Middle} is an inner class of {@code
+   * Outer}, then this method returns true for {@code Outer.this}. This does not depend on {@code
+   * thisCoversEnclosingInstances}, because {@code Middle.this} is not the object under
+   * construction.
+   *
    * @param expr an expression
    * @param seOnlyExpression an expression that {@code expr} contains as a receiver
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
@@ -3084,6 +3129,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     while (true) {
       if (seOnlyIsThis && thisCoversEnclosingInstances && e instanceof ThisReference) {
         // `e` is `this` or an enclosing instance, which is reached through `this`.
+        return true;
+      }
+      if (!seOnlyIsThis
+          && seOnlyExpression instanceof ThisReference seOnlyEnclosing
+          && e instanceof ThisReference eThis
+          && !denotesThis(eThis, thisType)
+          && isEnclosingInstanceOf(eThis, seOnlyEnclosing)) {
+        // `e` is a farther enclosing instance, which is reached through the permitted one.
         return true;
       }
       if (e.syntacticEquals(seOnlyExpression)
@@ -3169,12 +3222,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // Neither denotes `this`.  They denote the same enclosing instance if their classes are the
     // same and they are enclosing instances of the same part of `this`.
-    TypeElement partClass1 =
-        thisReference1 instanceof SuperclassPartEnclosingInstance part1 ? part1.partClass : null;
-    TypeElement partClass2 =
-        thisReference2 instanceof SuperclassPartEnclosingInstance part2 ? part2.partClass : null;
-    return Objects.equals(partClass1, partClass2)
+    return isForSamePart(thisReference1, thisReference2)
         && isSameClass(thisReference1.getType(), thisReference2.getType());
+  }
+
+  /**
+   * Returns true if the given references to enclosing instances are for the same part of {@code
+   * this}; see {@link SuperclassPartEnclosingInstance}.
+   *
+   * @param enclosing1 a reference to an enclosing instance
+   * @param enclosing2 a reference to an enclosing instance
+   * @return true if the given references are for the same part of {@code this}
+   */
+  private static boolean isForSamePart(ThisReference enclosing1, ThisReference enclosing2) {
+    TypeElement partClass1 =
+        enclosing1 instanceof SuperclassPartEnclosingInstance part1 ? part1.partClass : null;
+    TypeElement partClass2 =
+        enclosing2 instanceof SuperclassPartEnclosingInstance part2 ? part2.partClass : null;
+    return Objects.equals(partClass1, partClass2);
+  }
+
+  /**
+   * Returns true if {@code farther} denotes an enclosing instance of the object that {@code nearer}
+   * denotes, as {@code Outer.this} does for {@code Middle.this} if {@code Middle} is an inner class
+   * of {@code Outer}.
+   *
+   * @param farther a reference to an enclosing instance of {@code this}
+   * @param nearer a reference to an enclosing instance of {@code this}
+   * @return true if {@code farther} denotes an enclosing instance of {@code nearer}
+   */
+  private static boolean isEnclosingInstanceOf(ThisReference farther, ThisReference nearer) {
+    TypeElement fartherClass = TypesUtils.getTypeElement(farther.getType());
+    TypeElement nearerClass = TypesUtils.getTypeElement(nearer.getType());
+    return fartherClass != null
+        && nearerClass != null
+        && !fartherClass.equals(nearerClass)
+        && TypesUtils.hasEnclosingInstanceOfType(nearerClass, fartherClass)
+        && isForSamePart(farther, nearer);
   }
 
   /**

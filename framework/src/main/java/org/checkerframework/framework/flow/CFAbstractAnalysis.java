@@ -16,6 +16,7 @@ import javax.tools.Diagnostic;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
+import org.checkerframework.common.basetype.DisallowedSideEffects;
 import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -322,6 +323,19 @@ public abstract class CFAbstractAnalysis<
             exprJe =
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
+          } else if (DisallowedSideEffects.mentionsUnknownEnclosingInstance(
+              atDeclaration,
+              declaringMethod.getEnclosingElement().asType(),
+              JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
+              atypeFactory)) {
+            // The expression mentions an enclosing instance of the callee, such as `Outer.this`.
+            // Viewpoint adaptation would replace it by the receiver, which is a different object.
+            // (If the receiver is `this`, that is harmless: every `ThisReference` is equal, so a
+            // side effect on `this` also discards the refinements of enclosing instances' fields.)
+            exprJe =
+                new Unknown(
+                    atDeclaration.getType(),
+                    "an unknown value (it mentions an enclosing instance of the receiver)");
           } else {
             // At a call that passes several arguments to a varargs formal parameter, an element of
             // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that

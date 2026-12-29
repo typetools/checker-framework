@@ -903,7 +903,44 @@ public class EnclosingInstanceSeonly {
       void edit() {
         bump();
       }
+
+      int own;
+
+      // A farther enclosing instance is reached through a nearer one, as in the body of `bump`.
+      @SideEffectsOnly("Middle.this")
+      void editDirectly() {
+        EnclosingInstanceSeonly.this.size++;
+        size++;
+        EnclosingInstanceSeonly.this.removeIndex(0);
+        middleCount++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        own++;
+      }
+
+      // The permitted enclosing instance is not the object under construction.
+      @SideEffectsOnly("Middle.this")
+      InMiddle(String s) {
+        size++;
+      }
+
+      // A nearer enclosing instance is not reached through a farther one.
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      void editFarther() {
+        size++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        middleCount++;
+      }
+
+      // The farther enclosing instance is not reached through a field of the nearer one.
+      @SideEffectsOnly("Middle.this.middleCount")
+      void editField() {
+        middleCount++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        size++;
+      }
     }
+
+    int middleCount;
   }
 
   // The new `Middle` is not visible to a caller, but its enclosing instance existed before the
