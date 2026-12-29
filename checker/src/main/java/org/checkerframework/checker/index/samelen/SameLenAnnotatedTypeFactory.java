@@ -320,8 +320,10 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         ExpressionTree sequenceTree =
             IndexUtil.getLengthSequenceTree(dimensionTree, imf, processingEnv);
         if (sequenceTree != null) {
+          // If the sequence's type is a type variable, it might have no primary annotation, so use
+          // the effective one.
           AnnotationMirror sequenceAnno =
-              getAnnotatedType(sequenceTree).getPrimaryAnnotationInHierarchy(UNKNOWN);
+              getAnnotatedType(sequenceTree).getAnnotationInHierarchy(UNKNOWN);
 
           JavaExpression sequenceExpr = JavaExpression.fromTree(sequenceTree);
           if (mayAppearInSameLen(sequenceExpr)) {
