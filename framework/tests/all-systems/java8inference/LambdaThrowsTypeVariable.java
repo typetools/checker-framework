@@ -84,4 +84,43 @@ public class LambdaThrowsTypeVariable {
       }
     });
   }
+
+  // For an anonymous class, javac rewrites the `throws` clause of the synthetic constructor.  The
+  // rewritten clause can have a different order and a different length than that of the superclass
+  // constructor.
+
+  static class ThrowingConstructor2 {
+    <X extends Exception> ThrowingConstructor2(Class<X> c) throws X, IOException {}
+  }
+
+  static class ThrowingConstructorUnchecked {
+    <X extends Exception> ThrowingConstructorUnchecked(Class<X> c)
+        throws IllegalArgumentException, X {}
+  }
+
+  static class ThrowingConstructorSubsumed {
+    ThrowingConstructorSubsumed() throws FileNotFoundException, IOException {}
+  }
+
+  static void anonymousClassCaughtException() {
+    callSql(() -> {
+      try {
+        new ThrowingConstructor2(SQLException.class) {};
+      } catch (IOException e) {
+        // Do nothing.
+      }
+    });
+  }
+
+  static void anonymousClassUncheckedException() {
+    call(() -> {
+      new ThrowingConstructorUnchecked(FileNotFoundException.class) {};
+    });
+  }
+
+  static void anonymousClassSubsumedException() {
+    call(() -> {
+      new ThrowingConstructorSubsumed() {};
+    });
+  }
 }

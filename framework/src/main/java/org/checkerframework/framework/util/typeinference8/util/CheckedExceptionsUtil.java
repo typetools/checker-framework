@@ -206,15 +206,19 @@ public final class CheckedExceptionsUtil {
       }
       AnnotatedExecutableType constructor =
           context.typeFactory.constructorFromUse(node).executableType();
+      // For an anonymous class, use the super constructor, because the throws clause of the
+      // anonymous constructor does not correspond to the thrown types of the other two arguments.
       addCheckedExceptions(
-          TreeUtils.elementFromUse(node), TreeUtils.typeFromUse(node), constructor, result);
+          TreeUtils.getSuperConstructor(node), TreeUtils.typeFromUse(node), constructor, result);
       return result;
     }
 
     /**
-     * Adds to {@code result} each checked exception that an invocation can throw.
+     * Adds to {@code result} each checked exception that an invocation can throw. The thrown types
+     * of the first three arguments must correspond, element by element.
      *
-     * @param element the invoked method or constructor
+     * @param element the invoked method or constructor; for an anonymous class, the super
+     *     constructor
      * @param javaInvokedType the type of {@code element} at the invocation, according to javac
      * @param annotatedInvokedType the type of {@code element} at the invocation, with annotations
      * @param result the list to add to; side-effected by this method

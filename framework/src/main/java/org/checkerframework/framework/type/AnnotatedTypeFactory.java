@@ -3208,7 +3208,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // 1. get unsubstituted type of the super constructor.
       // 2. adapt it to this call site.
       // 3. copy the parameters to the anonymous constructor, `con`.
-      // 4. copy annotations on the return type to `con`.
+      // 4. copy the thrown types to the anonymous constructor.
+      // 5. copy annotations on the return type to `con`.
       AnnotatedExecutableType superCon = getAnnotatedType(TreeUtils.getSuperConstructor(tree));
       constructorFromUsePreSubstitution(tree, superCon, inferTypeArgs);
       // no viewpoint adaptation needed for super invocation
@@ -3241,6 +3242,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       } else {
         con.setParameterTypes(superCon.getParameterTypes());
       }
+      // javac's flow analysis rewrites the throws clause of the anonymous constructor:  it can
+      // reorder the exceptions and it drops unchecked and redundant ones.  Use the throws clause of
+      // the super constructor, which corresponds to the constructor type that javac stores in
+      // `tree`.
+      con.setThrownTypes(superCon.getThrownTypes());
       Set<? extends AnnotationMirror> lub =
           qualHierarchy.leastUpperBoundsShallow(
               type.getPrimaryAnnotations(),
