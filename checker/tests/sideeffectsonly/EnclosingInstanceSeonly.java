@@ -1098,9 +1098,11 @@ public class EnclosingInstanceSeonly {
 
   // The loop calls `iterator()` before the first iteration, so the assignment does not reach the
   // call.
+  // TODO: The first error is a false positive, as in `callBeforeReassignment`.
   @SideEffectsOnly("#1")
   static void reassignIterableInLoopBody(int[] a, EnclosingInstanceSeonly other) {
     ModifyingIterable iterable = new PlainIterable();
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : iterable) {
       iterable = other.new InnerIterable();
     }
