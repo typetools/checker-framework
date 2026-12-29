@@ -154,10 +154,15 @@ class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
     return other.keyForSuperFieldSuperGet(key);
   }
 
-  <T extends KeyForSuperFieldHidden> Object keyForHidingFieldOnTypeVariable(
-      T other, @KeyFor("#1.map") String key) {
-    // :: error: (argument)
-    return other.keyForSuperFieldSuperGet(key);
+  // This uses `containsKey` rather than `@KeyFor("#1.map")`, because a Java expression cannot
+  // access a field of an expression whose type is a type variable.
+  <T extends KeyForSuperFieldHidden> Object containsKeyHidingFieldOnTypeVariable(
+      T other, String key) {
+    if (other.map.containsKey(key)) {
+      // :: error: (argument)
+      return other.keyForSuperFieldSuperGet(key);
+    }
+    return "";
   }
 
   Object keyForSuperFieldOnThis(@KeyFor("super.map") String key) {
