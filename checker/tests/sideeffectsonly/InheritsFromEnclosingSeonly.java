@@ -49,6 +49,11 @@ public class InheritsFromEnclosingSeonly {
     }
   }
 
+  @SideEffectsOnly("#1[0]")
+  static void bumpFirstCell(Cell[] a) {
+    a[0].val++;
+  }
+
   @SideEffectsOnly("this")
   void bumpOuter() {
     counter++;
@@ -213,6 +218,21 @@ public class InheritsFromEnclosingSeonly {
       bumpCell(cell);
       // :: error: (purity.incorrect.sideeffectsonly)
       new CellBumper(cell);
+    }
+
+    // An unqualified inherited field is a field of `this`, even as an element of a new array.
+    @SideEffectsOnly("this.cell")
+    void inheritedFieldInNewArray() {
+      bumpFirstCell(new Cell[] {cell});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirstCell(new Cell[] {InheritsFromEnclosingSeonly.this.cell});
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.cell")
+    void inheritedFieldInNewArrayPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirstCell(new Cell[] {cell});
+      bumpFirstCell(new Cell[] {InheritsFromEnclosingSeonly.this.cell});
     }
 
     @SideEffectsOnly("this.cells")
