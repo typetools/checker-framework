@@ -91,6 +91,24 @@ class CastReceiverFieldAssignment {
     }
   }
 
+  static class FooFieldHolder {
+    final FooField g;
+
+    FooFieldHolder(FooField g) {
+      this.g = g;
+    }
+
+    void clearThroughNestedCasts() {
+      this.g.owningFoo.a();
+      ((FooField) ((FooFieldHolder) this).g).owningFoo = null;
+    }
+
+    void clearThroughNestedCastsWithoutClosing() {
+      // :: error: (required.method.not.called)
+      ((FooField) ((FooFieldHolder) this).g).owningFoo = null;
+    }
+  }
+
   // A field of a local variable whose obligation the method tracks needs no @CreatesMustCallFor
   // annotation on the method, even if the receiver is a cast.
   void assignFieldOfTrackedLocal() {

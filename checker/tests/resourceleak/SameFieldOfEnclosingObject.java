@@ -1,0 +1,81 @@
+// Test case for calling methods on an owning field of `this` and on the same field of an enclosing
+// object.  The called methods are side-effect-free, so a call does not discard what is known about
+// the other field.
+
+import org.checkerframework.checker.calledmethods.qual.*;
+import org.checkerframework.checker.mustcall.qual.*;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+
+class SameFieldOfEnclosingObject {
+
+  @InheritableMustCall({"a1", "a2"})
+  static class Foo {
+    @SideEffectFree
+    void a1() {}
+
+    @SideEffectFree
+    void a2() {}
+  }
+
+  @InheritableMustCall("b")
+  static class Base {
+    protected @Owning Foo f;
+
+    @EnsuresCalledMethods(
+        value = "this.f",
+        methods = {"a1", "a2"})
+    void b() {
+      this.f.a1();
+      this.f.a2();
+    }
+  }
+
+  static class Outer extends Base {
+    class Inner extends Base {
+      @CreatesMustCallFor("this")
+      void closeOuterThenInner() {
+        Outer.this.f.a1();
+        Outer.this.f.a2();
+        this.f.a1();
+        this.f.a2();
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closeInnerThenOuter() {
+        this.f.a1();
+        this.f.a2();
+        Outer.this.f.a1();
+        Outer.this.f.a2();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlyOuterThenInner() {
+        Outer.this.f.a1();
+        this.f.a2();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlyInnerThenOuter() {
+        this.f.a1();
+        Outer.this.f.a2();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closeOuterThenInnerThenOverwriteOuter() {
+        Outer.this.f.a1();
+        Outer.this.f.a2();
+        this.f.a1();
+        this.f.a2();
+        // This is a false positive:  a store has facts about only one of the two fields.
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+    }
+  }
+}
