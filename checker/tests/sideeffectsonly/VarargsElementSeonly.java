@@ -45,6 +45,20 @@ public class VarargsElementSeonly {
     bumpFirst(others);
   }
 
+  static class Holder {
+    @SideEffectsOnly("#1[0]")
+    Holder(Cell... cells) {
+      cells[0].val++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void constructorCall(Cell c, Cell other) {
+    new Holder(c, other);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Holder(other, c);
+  }
+
   int count;
 
   @SideEffectsOnly("#1[0]")
