@@ -114,7 +114,7 @@ public class CastInComparison {
   }
 
   // `(float) 16_777_217` is 16_777_216f, so the comparison is true if `i` is 16_777_217 and `a` has
-  // length 16_777_216.  The cast of `i` might round, so the comparison does not refine `a`.
+  // length 16_777_216.  Refining `a` accounts for the rounding, so the branch is reachable.
   void lossyCastComparedToArrayLength(
       @IntRange(from = 16_777_217, to = 16_777_300) int i,
       int @ArrayLenRange(from = 0, to = 16_777_216) [] a) {

@@ -303,6 +303,45 @@ public class RangeTest {
   }
 
   @Test
+  public void testFloatRange() {
+    for (Range range : ranges) {
+      Range result = range.floatRange();
+      for (long value : values) {
+        assert !range.contains(value) || result.contains((long) (float) value)
+            : String.format(
+                "Range.floatRange failure: %s => %s; witness = %s", range, result, value);
+      }
+    }
+    // (float) 16777217 is 16777216f.
+    Assert.assertEquals(
+        Range.create(16777216, 16777300), Range.create(16777217, 16777300).floatRange());
+    Assert.assertEquals(
+        Range.create(-16777216, 16777216), Range.create(-16777216, 16777216).floatRange());
+    Assert.assertEquals(Range.EVERYTHING, Range.EVERYTHING.floatRange());
+    Assert.assertEquals(Range.NOTHING, Range.NOTHING.floatRange());
+  }
+
+  @Test
+  public void testDoubleRange() {
+    for (Range range : ranges) {
+      Range result = range.doubleRange();
+      for (long value : values) {
+        assert !range.contains(value) || result.contains((long) (double) value)
+            : String.format(
+                "Range.doubleRange failure: %s => %s; witness = %s", range, result, value);
+      }
+    }
+    // (double) 9007199254740993L is 9007199254740992.0.
+    Assert.assertEquals(
+        Range.create(9007199254740992L, 9007199254741100L),
+        Range.create(9007199254740993L, 9007199254741100L).doubleRange());
+    Assert.assertEquals(
+        Range.create(16777217, 16777300), Range.create(16777217, 16777300).doubleRange());
+    Assert.assertEquals(Range.EVERYTHING, Range.EVERYTHING.doubleRange());
+    Assert.assertEquals(Range.NOTHING, Range.NOTHING.doubleRange());
+  }
+
+  @Test
   public void testByteRange() {
     for (Range range : ranges) {
       Range result = range.byteRange();
