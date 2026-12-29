@@ -400,7 +400,6 @@ public class AssignmentInComparison {
     }
   }
 
-  @SuppressWarnings("index") // only the return type matters
   static @LTLengthOf(value = "#1", offset = "#2") int minusOffset(int[] array, int z, int unused) {
     return array.length - z - 1;
   }
