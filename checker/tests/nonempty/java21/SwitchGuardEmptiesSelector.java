@@ -266,9 +266,8 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The guard might empty the list, through an alias of the selector expression, before it throws
-  // an
-  // exception.
+  // The guard might empty the list, through an alias of the selector expression, before the guard
+  // throws an exception.
   void sideEffectsOnlyBindingVariableExceptionHandler(List<String> xs) {
     if (xs.isEmpty()) {
       return;
