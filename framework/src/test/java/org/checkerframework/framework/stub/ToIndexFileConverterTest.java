@@ -2648,9 +2648,10 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * The converter treats the classpath counterpart of a stub member type as unavailable if its
-   * class file is too new for this JVM, and so treats the stub member type, which has no access
-   * modifier, as public.
+   * If the class file of the classpath counterpart of a stub member type is too new for this JVM,
+   * then a stub member type that has no access modifier has the access modifier that the class file
+   * of its declaring class lists. The classpath class {@code Base} declares {@code N} as private,
+   * so a later import on demand supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass() throws Exception {
@@ -2661,16 +2662,18 @@ public class ToIndexFileConverterTest {
           packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Base$N.class"));
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
   }
 
   /**
-   * The converter treats the classpath counterpart of a stub member type as unavailable if it is
-   * its own superclass, and so treats the stub member type, which has no access modifier, as
-   * public. The classpath class {@code Base$N} extends {@code X}, which extends {@code Base$N}.
+   * If the classpath counterpart of a stub member type is its own superclass, then a stub member
+   * type that has no access modifier has the access modifier that the class file of its declaring
+   * class lists. The classpath class {@code Base$N} extends {@code X}, which extends {@code
+   * Base$N}. The class file of {@code Base} lists {@code N} as private, so a later import on demand
+   * supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithCircularClasspathClass() throws Exception {
@@ -2686,7 +2689,7 @@ public class ToIndexFileConverterTest {
       writeClassFiles(
           packageDir, pkg, "class Base { static class N {} } class X extends Base.N {}", "X");
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2808,8 +2811,9 @@ public class ToIndexFileConverterTest {
    * A classpath class is not the counterpart of a stub member type if its class file gives it a
    * different simple name, even if it has the stub member type's binary name and is a member of the
    * counterpart of the stub member type's declaring class. The class file of {@code Base$N} names
-   * it {@code O}, so the converter treats the stub member type {@code N}, which has no access
-   * modifier, as public.
+   * it {@code O}. The stub member type {@code N}, which has no access modifier, has the access
+   * modifier that the class file of {@code Base} lists for {@code N}. That is private, so a later
+   * import on demand supplies {@code N}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass() throws Exception {
@@ -2829,7 +2833,7 @@ public class ToIndexFileConverterTest {
       bytes[index + 3] = 'O';
       Files.write(memberFile, bytes);
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -4205,6 +4209,60 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * If a stub member type omits its access modifier and its classpath counterpart cannot be loaded,
+   * then the class file of the classpath class that declares the member type determines whether an
+   * import on demand makes the member type available. The classpath class {@code Owner} declares
+   * the private member type {@code N}, the package-private member type {@code O}, and the public
+   * member type {@code P}, whose class files are missing. The stub file declares all three without
+   * a modifier, and it imports {@code Owner.*} and then {@code r.*}, where {@code r} declares types
+   * of the same names. Only an accessible member type of {@code Owner} shadows the type in {@code
+   * r}.
+   */
+  @Test
+  public void testImportOnDemandOfStubMemberTypeUsesUnloadableCounterpartFlags() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableimportflags";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner {"
+              + " private static class N {} static class O {} public static class P {} }",
+          "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Owner.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "  void p(P x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {",
+              "  class N {}",
+              "  class O {}",
+              "  class P {}",
+              "}",
+              "class D {",
+              "  void n(O x) {}",
+              "}",
+              "package r;",
+              "public class N {}",
+              "public class O {}",
+              "public class P {}");
+      String ownerDescriptor = "L" + pkg.replace('.', '/') + "/Owner$";
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "n(Lr/O;)V");
+      assertMethod(jaif, "C", "p(" + ownerDescriptor + "P;)V");
+      assertMethod(jaif, "D", "n(" + ownerDescriptor + "O;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * If the classpath counterpart of a stub type cannot be linked, then a class with the binary name
    * of a member type of it is that member type only if its class file says so. The classpath
    * classes {@code Owner} and {@code Other} extend {@code Missing}, which is not on the classpath.
@@ -4542,13 +4600,15 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.toonewhost";
     Path packageDir = testClassesDirectory(pkg);
     try {
-      writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
-      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
       // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
       // class `Host$N` would hide.
       String targetPkg = pkg + ".Host$N";
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
       writeClassFiles(
           testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
+      writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
       String jaif =
           convert(
               "package q;",
@@ -5634,18 +5694,20 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.nestedprefix";
     Path packageDir = testClassesDirectory(pkg);
     try {
+      // A top-level class in a package whose name is the binary name of `Outer.Inner`.
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
+      writeClassFiles(
+          packageDir.resolve("Outer$Inner"),
+          pkg + ".Outer$Inner",
+          "public class Target {}",
+          "Target");
       writeClassFiles(
           packageDir,
           pkg,
           "public class Outer { public static class Inner {} }",
           "Outer",
           "Outer$Inner");
-      // A top-level class in a package whose name is the binary name of `Outer.Inner`.
-      writeClassFiles(
-          packageDir.resolve("Outer$Inner"),
-          pkg + ".Outer$Inner",
-          "public class Target {}",
-          "Target");
       String jaif =
           convert(
               "package q;",
@@ -5670,6 +5732,13 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.unloadablehost";
     Path packageDir = testClassesDirectory(pkg);
     try {
+      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
+      // class `Host$N` would hide.
+      String targetPkg = pkg + ".Host$N";
+      // Compile `Target` first:  javac rejects a package whose name is that of a class on the
+      // classpath.
+      writeClassFiles(
+          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
       // Set the major version of the class file of `Host` to 0xFFFF.
       Path hostClassFile = packageDir.resolve("Host.class");
@@ -5677,11 +5746,6 @@ public class ToIndexFileConverterTest {
       bytes[6] = (byte) 0xFF;
       bytes[7] = (byte) 0xFF;
       Files.write(hostClassFile, bytes);
-      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
-      // class `Host$N` would hide.
-      String targetPkg = pkg + ".Host$N";
-      writeClassFiles(
-          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       String jaif =
           convert(
               "package q;",
