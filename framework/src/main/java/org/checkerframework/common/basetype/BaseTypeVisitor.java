@@ -2271,8 +2271,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement calleeElement;
       if (tree instanceof MethodInvocationTree mitree) {
         calleeElement = TreeUtils.elementFromUse(mitree);
+      } else if (tree instanceof NewClassTree newClassTree) {
+        calleeElement = TreeUtils.elementFromUse(newClassTree);
       } else {
-        calleeElement = TreeUtils.elementFromUse((NewClassTree) tree);
+        // `tree` is a resource of a try-with-resources statement, which implicitly calls `close()`.
+        calleeElement =
+            ElementUtils.resolveNoArgumentCall(
+                TreeUtils.typeOf(tree), "close", atypeFactory.getProcessingEnv());
+        if (calleeElement == null) {
+          throw new BugInCF("No close() method for resource " + tree);
+        }
       }
       args =
           new Object[] {
