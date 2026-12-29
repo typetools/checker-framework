@@ -38,7 +38,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
-import org.checkerframework.framework.util.AssignmentScanner;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -473,7 +472,7 @@ public class NullnessTransfer
           // A later argument might reassign a variable in the argument expression, as in
           // `m(x, x = null)`.  Afterward, the expression denotes a different value than the one
           // that was passed.
-          && !AssignmentScanner.mightAssignTo(
+          && !mightAssignTo(
               JavaExpression.fromNode(n.getArgument(i)),
               methodArgs.subList(i + 1, methodArgs.size()))) {
         makeNonNull(result, n.getArgument(i));
