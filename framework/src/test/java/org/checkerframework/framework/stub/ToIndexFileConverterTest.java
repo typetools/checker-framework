@@ -4127,6 +4127,128 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As for {@link #testInaccessibleUnloadableMemberTypeViaImportOnDemandIsSuppliedByLaterImport},
+   * but the class files of the member types of {@code Owner} are too new for this JVM, rather than
+   * missing. As a control, a public top-level class {@code T} whose class file is too new is
+   * available via an import on demand, so a later import on demand does not supply its name.
+   */
+  @Test
+  public void testInaccessibleTooNewMemberTypeViaImportOnDemandIsSuppliedByLaterImport()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inaccessibletoonew";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner { private static class N {} static class O {} }",
+          "Owner",
+          "Owner$N",
+          "Owner$O");
+      writeClassFiles(packageDir, pkg, "public class T {}", "T");
+      for (String className : new String[] {"Owner$N", "Owner$O", "T"}) {
+        makeClassFileVersionUnsupported(packageDir.resolve(className + ".class"));
+      }
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Owner.*;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "  void t(T x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class D {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "}",
+              "package r;",
+              "public class N {}",
+              "public class O {}",
+              "public class T {}");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "n(Lr/O;)V");
+      assertNoMethod(jaif, "C", "t(Lr/T;)V");
+      assertMethod(jaif, "C", "t(LT;)V");
+      assertMethod(jaif, "D", "m(Lr/N;)V");
+      assertNoMethod(jaif, "D", "n(Lr/O;)V");
+      assertMethod(jaif, "D", "n(LO;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath member type is not the counterpart of a top-level stub class that has the same
+   * binary name, even if the class that declares the member type is missing. The classpath class
+   * {@code Outer.Inner}, whose class file {@code Outer$Inner} lists the member type {@code N}, is
+   * unrelated to the top-level stub class {@code Outer$Inner}. So {@code N}, written in the body of
+   * the stub class, names the top-level class {@code N}.
+   */
+  @Test
+  public void testMemberTypeWithMissingDeclaringClassIsNotCounterpartOfTopLevelClass()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollartoplevel";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { static class Inner { static class N {} } }",
+          "Outer$Inner",
+          "Outer$Inner$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", "class N {}", "class Outer$Inner {", "  void m(N x) {}", "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "Outer$Inner", "m(L" + pkgPath + "/Outer$Inner$N;)V");
+      assertMethod(jaif, "Outer$Inner", "m(L" + pkgPath + "/N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A top-level class whose binary name is that of a member type is not that member type. The
+   * classpath class {@code A} cannot be linked, and its class file lists the member type {@code N}.
+   * The class file {@code A$N} is that of an unrelated top-level class, which inherits {@code X}
+   * from {@code I}. The converter cannot tell which member types {@code A.N} has, so it leaves
+   * {@code N.X} unresolved rather than resolving it to {@code I.X}.
+   */
+  @Test
+  public void testUnrelatedClassIsNotMemberTypeOfUnlinkableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unrelatedmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "interface I { class X {} } class A$N implements I {}",
+          "I",
+          "I$X",
+          "A$N");
+      writeClassFiles(
+          packageDir, pkg, "class Missing {} class A extends Missing { static class N {} }", "A");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class A {",
+              "  void m(N.X x) {}",
+              "  void n(N x) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "A", "m(L" + pkgPath + "/I$X;)V");
+      assertMethod(jaif, "A", "m(LN/X;)V");
+      assertMethod(jaif, "A", "n(L" + pkgPath + "/A$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * If the classpath counterpart of a stub type cannot be linked, then a class with the binary name
    * of a member type of it is that member type only if its class file says so. The classpath
    * classes {@code Owner} and {@code Other} extend {@code Missing}, which is not on the classpath.
