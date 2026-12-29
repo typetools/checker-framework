@@ -1,6 +1,8 @@
 package org.checkerframework.checker.index.samelen;
 
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
@@ -386,8 +388,11 @@ public class SameLenTransfer extends CFTransfer {
    */
   private List<String> expressionsRelatedByCall(Node node) {
     if (!(node instanceof MethodInvocationNode invocation)
-        || invocation.getTree() == null
         || !invocation.getArguments().isEmpty()) {
+      return Collections.emptyList();
+    }
+    MethodInvocationTree invocationTree = invocation.getTree();
+    if (invocationTree == null) {
       return Collections.emptyList();
     }
     Node receiver = invocation.getTarget().getReceiver();
@@ -408,7 +413,7 @@ public class SameLenTransfer extends CFTransfer {
     }
     AnnotationMirror returnAnno =
         atypeFactory
-            .methodFromUse(invocation.getTree())
+            .methodFromUse(invocationTree)
             .executableType()
             .getReturnType()
             .getPrimaryAnnotation(SameLen.class);
@@ -523,7 +528,8 @@ public class SameLenTransfer extends CFTransfer {
    * @return true if a call in one of {@code operands} might change the value of {@code expression}
    */
   private boolean mightBeChangedByCallIn(String expression, Node... operands) {
-    TreePath path = atypeFactory.getPath(operands[0].getTree());
+    Tree operandTree = operands[0].getTree();
+    TreePath path = operandTree == null ? null : atypeFactory.getPath(operandTree);
     if (path == null) {
       // The expression cannot be parsed, so be conservative.
       return true;
