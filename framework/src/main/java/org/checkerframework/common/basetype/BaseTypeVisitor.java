@@ -2479,35 +2479,56 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference = kind == MemberReferenceKind.SUPER;
-    // The receiver of a call through a bound reference is the value of the qualifier expression.
-    // That of an unbound reference is the functional method's first argument, which has the type
-    // that the qualifier names and also the type of that parameter.
-    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     // The index of the functional method's parameter that corresponds to the referenced method's
     // first parameter.  It is 1 for an unbound method reference such as `Collection::clear`, whose
     // functional method's first parameter is the referenced method's receiver.
     int offset = kind.isUnbound() ? 1 : 0;
-    // The receiver of a bound reference whose qualifier is a class instance creation expression,
-    // as in `new Base()::m`, is an instance of exactly the created class, which might be an
-    // anonymous class.  A reference cast, as in `((Base) new Sub())::m`, does not change the
-    // object, so the created class is that of the operand of the cast, not the cast type.
-    boolean exactReceiverClass = false;
-    if (offset == 1) {
-      receiverType = unboundReceiverType(declarations, receiverType);
-    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
-        instanceof NewClassTree newClass) {
-      exactReceiverClass = true;
-      receiverType = TreeUtils.typeOf(newClass);
-    }
+    ReferenceReceiver receiver = referenceReceiver(memberTree, declarations);
     return checkImplementationFunctionalParameters(
         memberTree,
         TreeUtils.elementFromUse(memberTree),
         declarations,
         offset,
-        receiverType,
-        exactReceiverClass,
+        receiver.type(),
+        receiver.exactClass(),
         isSuperReference,
         messageKey);
+  }
+
+  /**
+   * The receiver of a call through a method reference.
+   *
+   * @param type a type that every receiver of a call through the method reference has
+   * @param exactClass true if every receiver is an instance of exactly the class of {@code type}
+   */
+  record ReferenceReceiver(TypeMirror type, boolean exactClass) {}
+
+  /**
+   * Returns the receiver of a call through {@code memberTree}.
+   *
+   * <p>The receiver of a call through a bound reference is the value of the qualifier expression.
+   * That of an unbound reference is the functional method's first argument, which has the type that
+   * the qualifier names and also the type of that parameter. The receiver of a bound reference
+   * whose qualifier is a class instance creation expression, as in {@code new Base()::m}, is an
+   * instance of exactly the created class, which might be an anonymous class. A reference cast, as
+   * in {@code ((Base) new Sub())::m}, does not change the object, so the created class is that of
+   * the operand of the cast, not the cast type.
+   *
+   * @param memberTree a method reference
+   * @param declarations the methods through which a call can run the referenced method, as computed
+   *     by {@link #callableDeclarationsThatRun}
+   * @return the receiver of a call through {@code memberTree}
+   */
+  ReferenceReceiver referenceReceiver(
+      MemberReferenceTree memberTree, List<CallableDeclaration> declarations) {
+    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
+    if (MemberReferenceKind.getMemberReferenceKind(memberTree).isUnbound()) {
+      return new ReferenceReceiver(unboundReceiverType(declarations, receiverType), false);
+    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
+        instanceof NewClassTree newClass) {
+      return new ReferenceReceiver(TreeUtils.typeOf(newClass), true);
+    }
+    return new ReferenceReceiver(receiverType, false);
   }
 
   /**

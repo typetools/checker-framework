@@ -395,17 +395,18 @@ public final class PurityChecker {
    * in {@code interface Both extends A, B}. The two are override-equivalent in that type, so every
    * argument implements both with the same method.
    *
-   * <p>If {@code declaration}'s parameter is not a functional interface (see {@link
-   * #functionalMethodOfType}), or if its functional method and {@code parameterFunction} are
-   * different methods of its type, then the call checks nothing about the code that {@code
-   * parameterFunction} runs. The parameter's type might nonetheless implement {@code
-   * parameterFunction}: for example, with a default method of a functional subinterface that
-   * declares an unrelated abstract method as its functional method, or with a method of a class
-   * that implements the functional interface. Every argument's implementation of {@code
-   * parameterFunction} is that method or an override of it, so it has the purity that that method's
-   * annotations promise, which is the result. The result is empty if the parameter's type has no
-   * implementation of {@code parameterFunction}, as for a type variable whose upper bound is {@code
-   * Object}.
+   * <p>If {@code declaration}'s parameter does not hold code (see {@link #functionalMethodOfType}),
+   * or if its functional method and {@code parameterFunction} are different methods of its type,
+   * then the call checks nothing about the code that {@code parameterFunction} runs. The
+   * parameter's type might nonetheless implement {@code parameterFunction}: it might be a class
+   * that implements the functional interface, or a functional subinterface that implements {@code
+   * parameterFunction} with a default method and declares an unrelated abstract method as its
+   * functional method. Every argument's implementation of {@code parameterFunction} is that type's
+   * implementation or an override of it, so it has the purity that that implementation's
+   * annotations promise, which is the result.
+   *
+   * <p>The result is empty if {@code declaration}'s parameter at {@code index} does not exist, or
+   * if its type, such as an unbounded type variable, does not implement {@code parameterFunction}.
    *
    * @param annoProvider the annotation provider
    * @param declaration a method that a call might invoke
