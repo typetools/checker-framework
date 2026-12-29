@@ -3,8 +3,7 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // javac infers an intersection type, such as `Base & Tag`, as the component type of a generic array
 // creation, but the run-time class of the array is an array of the erasure, `Base[]`.  So an
-// element
-// of the array need not have every bound of the intersection type.
+// element of the array need not have every bound of the intersection type.
 public class InferredIntersectionArrayElementAliasing {
 
   interface Tag {}
