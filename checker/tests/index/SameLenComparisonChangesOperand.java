@@ -236,20 +236,16 @@ public class SameLenComparisonChangesOperand {
   void callReassignsPeerInAnnotation(int[] peer) {
     slot = peer;
     if (peer.length == reset().length) {
-      for (int k = 0; k < peer.length; k++) {
-        // :: error: (array.access.unsafe.high)
-        slot[k] = 0;
-      }
+      // :: error: [assignment]
+      int @SameLen("this.slot") [] stale = peer;
     }
   }
 
   void sideEffectsOnlyCallReassignsPeerInAnnotation(int[] peer) {
     slot = peer;
     if (peer.length == resetOnlySlot().length) {
-      for (int k = 0; k < peer.length; k++) {
-        // :: error: (array.access.unsafe.high)
-        slot[k] = 0;
-      }
+      // :: error: [assignment]
+      int @SameLen("this.slot") [] stale = peer;
     }
   }
 
