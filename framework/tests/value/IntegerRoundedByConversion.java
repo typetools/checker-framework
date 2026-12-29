@@ -78,4 +78,25 @@ public class IntegerRoundedByConversion {
     @IntRange(from = 5) float f = i;
     @IntRange(from = 5) double d = i;
   }
+
+  // An explicit cast also converts the run-time value.
+
+  void castUnsignedByteValue(@Unsigned @IntVal(200) byte b) {
+    @DoubleVal(-56) double d = (double) b;
+    @DoubleVal(-56) float f = (float) b;
+    // :: error: (assignment)
+    @DoubleVal(200) double wrong = (double) b;
+  }
+
+  void castUnsignedShortValue(@Unsigned @IntVal(65000) short s) {
+    @DoubleVal(-536) double d = (double) s;
+    // :: error: (assignment)
+    @DoubleVal(65000) double wrong = (double) s;
+  }
+
+  void castUnsignedIntRange(@Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    @IntRange(from = -294967295, to = -294967196) double d = (double) i;
+    // :: error: (assignment)
+    @IntRange(from = 4000000001L, to = 4000000100L) double wrong = (double) i;
+  }
 }
