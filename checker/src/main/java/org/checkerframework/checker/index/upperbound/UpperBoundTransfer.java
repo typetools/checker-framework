@@ -488,13 +488,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if {@code rhs}, the right-hand side of an assignment, is a conversion to {@code
-   * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments, as in
-   * {@code f = s} or {@code f = (float) s} for a {@code short} {@code s}. Every value of those
-   * types is exactly representable as a {@code float}, so the conversion does not round the value,
-   * and the value's bound holds for the target. By contrast, a conversion of an {@code int} or
-   * {@code long} might round it. The type of an explicit cast does not have the bound of its
-   * operand, but it has a bound that is written in the cast, as in {@code f = (@LTLengthOf("a")
-   * float) s}.
+   * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments and
+   * boxing or unboxing of the {@code float}, as in {@code f = s} or {@code f = (float) s} for a
+   * {@code short} {@code s}. Every value of those types is exactly representable as a {@code
+   * float}, so the conversion does not round the value, and the value's bound holds for the target.
+   * By contrast, a conversion of an {@code int} or {@code long} might round it. The type of an
+   * explicit cast does not have the bound of its operand, but it has a bound that is written in the
+   * cast, as in {@code f = (@LTLengthOf("a") float) s}.
    *
    * @param rhs the right-hand side of an assignment
    * @return true if {@code rhs} converts a {@code byte}, {@code short}, or {@code char} to {@code
@@ -502,8 +502,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private static boolean isExactConversionToFloat(Node rhs) {
     Node node = rhs;
-    while (node instanceof AssignmentNode assignment) {
-      node = assignment.getExpression();
+    while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isFloatBoxingOrUnboxing(invocation)) {
+        // Boxing or unboxing a `float` does not change it, as in `Float boxed = (float) s`.
+        node = boxedOrUnboxedValue(invocation);
+      } else {
+        break;
+      }
     }
     Node operand;
     if (node instanceof WideningConversionNode widening) {
