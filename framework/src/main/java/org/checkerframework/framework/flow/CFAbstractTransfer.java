@@ -1858,6 +1858,18 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a value of the given type reaches no mutable object other than itself, as for
+   * an {@code int[]}. A call that side-effects such a value cannot write a location of any other
+   * object. See {@link WrittenLocations#reachesNoOtherMutableObject}.
+   *
+   * @param type the type of an expression that a call side-effects
+   * @return true if a value of {@code type} reaches no mutable object other than itself
+   */
+  /*package-private*/ final boolean reachesNoOtherMutableObject(TypeMirror type) {
+    return new WrittenLocations().reachesNoOtherMutableObject(type);
+  }
+
+  /**
    * Returns true if a call that evaluating one of {@code nodes} performs might change the value of
    * {@code expr}. For example, a call to a method that is not side-effect-free might change the
    * value of {@code this.f}, unless {@code f} is final, but not the value of a local variable. A

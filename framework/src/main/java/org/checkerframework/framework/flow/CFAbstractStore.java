@@ -349,6 +349,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * is, if {@link #mayChangeValue} holds of {@code expr} and one of those expressions. This is the
    * test that {@link #isSideEffected} uses for a call to a {@code @SideEffectsOnly} method.
    *
+   * <p>For an expression that the call passes as a field or array element that the call cannot
+   * reassign (see {@link #sideEffectsOnlyContentsOfLocation}), this method instead uses {@link
+   * #sideEffectedContentsMayChangeValue}, which is more precise.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression
    * @param sideEffectsOnlyExpressions the expressions that a call might side-effect
@@ -366,7 +370,78 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // field that hides `f`.
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     return sideEffectsOnlyExpressions.stream()
-        .anyMatch(seOnly -> mayChangeValue(analysis, exprWithThis, seOnly));
+        .anyMatch(
+            seOnly ->
+                sideEffectsOnlyContentsOfLocation(analysis, seOnly)
+                    ? sideEffectedContentsMayChangeValue(analysis, exprWithThis, seOnly)
+                    : mayChangeValue(analysis, exprWithThis, seOnly));
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is a field access or an array access, and a call that
+   * side-effects it might modify the object that the location holds but cannot reassign any
+   * location that holds the object. That is the case if {@code seOnlyExpr} designates an object
+   * rather than a location (see {@link CFAbstractAnalysis#designatesSideEffectedObject}), and the
+   * object reaches no other mutable object through which the call might reassign the location. For
+   * example, a call {@code touch(rows[0])} to a method that is annotated as
+   * {@code @SideEffectsOnly("#1")} does not reassign {@code rows[0]} if {@code rows} is an {@code
+   * int[][]}.
+   *
+   * <p>Returns false if side effects unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), because then modifying an object
+   * might change the abstract value of a location that holds it, even if the location is not
+   * reassigned.
+   *
+   * @param analysis the analysis
+   * @param seOnlyExpr an expression that a call side-effects
+   * @return true if {@code seOnlyExpr} is a field access or an array access, and the call modifies
+   *     only the object that it holds
+   */
+  private static boolean sideEffectsOnlyContentsOfLocation(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
+        || analysis.atypeFactory.sideEffectsUnrefineAliases
+        || !analysis.designatesSideEffectedObject(seOnlyExpr)) {
+      return false;
+    }
+    CFAbstractTransfer<?, ?, ?> transfer = analysis.getTransferFunction();
+    return transfer != null && transfer.reachesNoOtherMutableObject(seOnlyExpr.getType());
+  }
+
+  /**
+   * Returns true if modifying the object that {@code seOnlyExpr} denotes, without modifying any
+   * other object, might change the value of {@code expr}. Unlike {@link #mayChangeValue}, this
+   * method accounts for the fact that the location that {@code seOnlyExpr} denotes is not
+   * reassigned. For example, if {@code seOnlyExpr} is {@code b[0]}, which holds an {@code int[]},
+   * this method returns false for {@code a[0]} and for {@code b[0]}, but true for {@code a[0][1]},
+   * because {@code a[0]} might be the same array as {@code b[0]}.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr a field access or an array access for which {@link
+   *     #sideEffectsOnlyContentsOfLocation} returns true
+   * @return true if modifying only the object that {@code seOnlyExpr} denotes might change the
+   *     value of {@code expr}
+   */
+  private static boolean sideEffectedContentsMayChangeValue(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (expr instanceof FieldAccess fieldAccess) {
+      if (fieldAccess.isStatic()) {
+        // A static field is not part of any object.
+        return false;
+      }
+      JavaExpression receiver = fieldAccess.getReceiver();
+      return (!fieldAccess.isFinal() && mayBeReachedFromAlias(analysis, receiver, seOnlyExpr))
+          || sideEffectedContentsMayChangeValue(analysis, receiver, seOnlyExpr);
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      JavaExpression array = arrayAccess.getArray();
+      return mayBeReachedFromAlias(analysis, array, seOnlyExpr)
+          || sideEffectedContentsMayChangeValue(analysis, array, seOnlyExpr)
+          || sideEffectedContentsMayChangeValue(analysis, arrayAccess.getIndex(), seOnlyExpr);
+    } else {
+      // This is conservative for an expression such as a method call that contains `seOnlyExpr`.
+      return mayChangeValue(analysis, expr, seOnlyExpr);
+    }
   }
 
   /**
