@@ -58,6 +58,7 @@ import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -2667,6 +2668,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
       // An enhanced `for` loop evaluates its expression only once.
+      @SuppressWarnings("interning:not.interned") // is `child` this occurrence of the expression?
       boolean isLoopExpression =
           tree instanceof EnhancedForLoopTree enhancedFor && enhancedFor.getExpression() == child;
       child = tree;
@@ -2705,7 +2707,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the last assignment to {@code local} in {@code block} before {@code statement}, or null
    */
   private static @Nullable StatementTree lastAssignmentBefore(
-      BlockTree block, Tree statement, VariableElement local) {
+      BlockTree block, @FindDistinct Tree statement, VariableElement local) {
     StatementTree result = null;
     for (StatementTree s : block.getStatements()) {
       if (s == statement) {
