@@ -49,7 +49,6 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
-import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -139,7 +138,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * @param analysis the analysis for this transfer function
    */
-  public UpperBoundTransfer(CFAnalysis analysis) {
+  public UpperBoundTransfer(UpperBoundAnalysis analysis) {
     super(analysis);
     atypeFactory = (UpperBoundAnnotatedTypeFactory) analysis.getTypeFactory();
     intTM = atypeFactory.types.getPrimitiveType(TypeKind.INT);
@@ -458,14 +457,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
+      Tree otherTree = other.getTree();
       Long minValue =
-          ValueCheckerUtils.getMinValue(
-              other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-      if (minValue != null && minValue > 1) {
-        typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
-      }
+          otherTree == null
+              ? null
+              : ValueCheckerUtils.getMinValue(
+                  otherTree, atypeFactory.getValueAnnotatedTypeFactory());
+      UBQualifier typeOfNode =
+          (minValue != null && minValue > 1)
+              ? typeOfMultiplication.plusOffset(1)
+              : typeOfMultiplication;
       UBQualifier qual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(node, in));
-      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfNode);
       insertOperandValue(node, other, otherIsEvaluatedLater, newQual, store, staleNew);
     }
   }
@@ -1350,11 +1353,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
+    // For a case with several labels, as in `case 0, 1`, the then store holds if any label matches.
+    // Refining it by each label would combine the refinements as if every label matched.
+    if (caseNodes.size() != 1) {
+      return result;
+    }
     AssignmentNode assign = n.getSwitchOperand();
     Node switchNode = assign.getExpression();
-    for (Node caseNode : caseNodes) {
-      refineSubtrahendWithOffset(switchNode, caseNode, false, in, result.getThenStore());
-    }
+    refineSubtrahendWithOffset(switchNode, caseNodes.get(0), false, in, result.getThenStore());
     return result;
   }
 

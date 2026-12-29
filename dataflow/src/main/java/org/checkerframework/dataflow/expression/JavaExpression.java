@@ -789,7 +789,8 @@ public abstract class JavaExpression {
         JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
         return new UnaryOperation(TreeUtils.typeOf(tree), tree.getKind(), operand);
       }
-      case CONDITIONAL_AND,
+      case AND,
+          CONDITIONAL_AND,
           CONDITIONAL_OR,
           DIVIDE,
           EQUAL_TO,
