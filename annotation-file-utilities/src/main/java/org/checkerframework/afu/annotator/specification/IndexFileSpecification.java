@@ -94,15 +94,17 @@ public class IndexFileSpecification {
       Map<String, AnnotationDef> annotationDefs = IndexFileParser.parseFile(indexFileName, scene);
       Set<String> defKeys = annotationDefs.keySet();
       Set<String> ambiguous = new LinkedHashSet<>();
-      // If a qualified name's unqualified counterpart maps to null in
-      // defKeys, it means that the unqualified name is ambiguous and
-      // thus should always be qualified.
+      // If a qualified name's unqualified counterpart does not map to the
+      // definition with that qualified name, it means that the unqualified
+      // name is ambiguous (it maps to null) or is the name of an annotation
+      // in the unnamed package, and thus should always be qualified.
       for (String key : defKeys) {
         int ix = Math.max(key.lastIndexOf('.'), key.lastIndexOf('$'));
         if (ix >= 0) {
           String name = key.substring(ix + 1);
           // containsKey() would give wrong result here
-          if (annotationDefs.get(name) == null) {
+          AnnotationDef def = annotationDefs.get(name);
+          if (def == null || !def.name.equals(key)) {
             ambiguous.add(name);
           }
         }
