@@ -84,8 +84,8 @@ public final class CreatesMustCallForToJavaExpression {
    * <p>{@link JavaExpression#fromNode} converts a cast to {@link Unknown}, and a store contains no
    * expression that contains {@code Unknown}. A cast does not change which object an expression
    * denotes, so if the target is a field of a cast receiver or argument, this method ignores the
-   * cast. For example, the target "this.f" of {@code ((Sub) this).reset()} is {@code this.f}. If the
-   * target is itself a cast receiver or argument, the result is {@code Unknown}.
+   * cast. For example, the target "this.f" of {@code ((Sub) this).reset()} is {@code this.f}. If
+   * the target is itself a cast receiver or argument, the result is {@code Unknown}.
    *
    * <p>If the target is a field of a qualified {@code Outer.this}, as in "Outer.this.f", then it is
    * a field of an enclosing object of the receiver, not of the receiver. Viewpoint adaptation would

@@ -2390,11 +2390,11 @@ public class MustCallConsistencyAnalyzer {
    * of a different enclosing object.
    *
    * <p>A store has a single entry for {@code this.f} and {@code Outer.this.f}. The Called Methods
-   * transfer function makes the entry describe the field on which a method was most recently called,
-   * so after {@code Outer.this.f.m1(); this.f.m2();}, the result for {@code Outer.this.f} is null.
-   * However, the entry keeps its first key when facts from a postcondition or from another control
-   * flow path are merged into it, so the result can include facts about a different object, which is
-   * unsound. Fixing this requires stores to distinguish the two fields.
+   * transfer function makes the entry describe the field on which a method was most recently
+   * called, so after {@code Outer.this.f.m1(); this.f.m2();}, the result for {@code Outer.this.f}
+   * is null. However, the entry keeps its first key when facts from a postcondition or from another
+   * control flow path are merged into it, so the result can include facts about a different object,
+   * which is unsound. Fixing this requires stores to distinguish the two fields.
    *
    * @param <V> the type of the values in the store
    * @param <S> the type of the store
