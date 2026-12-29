@@ -42,9 +42,12 @@ given `record KeyedMap(Map<String, Integer> m, @KeyFor("m") String k)`, in
 `km instanceof KeyedMap(var mm, var k)` the type of `k` is `@KeyFor("km.m")`.
 If the matched expression might refer to a different record later, such as a
 non-final field or a method call other than a compiler-generated record
-accessor, then expressions that depend on the record are dropped from the
-annotation.  A hand-written record accessor is treated like any other method,
-even if it is deterministic.
+accessor, then an annotation with an expression that depends on the record is
+replaced by the top qualifier of its hierarchy, even if the annotation also has
+other expressions.  A hand-written record accessor is treated like any other
+method, even if it is deterministic.  So is every accessor of a record that is
+read from a class file, because a class file does not indicate whether the
+compiler generated the accessor.
 
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,

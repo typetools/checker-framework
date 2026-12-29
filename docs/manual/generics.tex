@@ -544,8 +544,11 @@ viewpoint-adapted to the value that the record pattern matches:  given
 \<km instanceof KeyedMap(var mm, var k)> the pattern variable \<k> is
 \<@KeyFor("km.m")>.  If the matched expression might refer to a different
 record later, such as a non-final field or a method call other than a
-compiler-generated record accessor, then expressions that refer to the record are dropped from the
-annotation.
+compiler-generated record accessor, then an annotation with an expression that
+refers to the record is replaced by the top qualifier of its hierarchy, even if
+the annotation also has other expressions.  An accessor of a record that is
+read from a class file is treated as hand-written, because a class file does
+not indicate whether the compiler generated the accessor.
 
 
 \subsectionAndLabel{The bottom type}{bottom-type}
