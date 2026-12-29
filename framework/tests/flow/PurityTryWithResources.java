@@ -214,13 +214,18 @@ public class PurityTryWithResources {
           return "";
         };
     Free f2 =
+        () -> {
+          try (free) {}
+          return "";
+        };
+    Free f3 =
         (Plain & Free)
             () -> {
               // :: error: [purity.call]
               try (impure) {}
               return "";
             };
-    Free f3 =
+    Free f4 =
         (Plain & Free)
             () -> {
               try (free) {}
