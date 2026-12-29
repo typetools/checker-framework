@@ -3,6 +3,7 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -491,6 +492,45 @@ public class AliasedLocalSeonly {
     InnerWithAlias(InnerWithAlias p, double d) {
       InnerWithAlias alias = d > 0 ? this : p;
       bumpArgument(alias);
+    }
+
+    @Pure
+    InnerWithAlias self() {
+      return this;
+    }
+
+    @Pure
+    List<Integer> list() {
+      return covered;
+    }
+
+    // A method call might return the object under construction, whose enclosing instance the
+    // constructor's permission to modify `this` does not cover.
+    @SideEffectsOnly("this")
+    InnerWithAlias(char c) {
+      InnerWithAlias alias = self();
+      alias.innerCounter++;
+      alias.bumpOwnCounter();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+      // :: error: (purity.unknown.sideeffectsonly)
+      self().bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      self().bumpThroughThis();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(self());
+    }
+
+    // The type of `list()` is unrelated to the class being constructed, so the call does not return
+    // the object under construction.
+    @SideEffectsOnly("this")
+    InnerWithAlias(float f) {
+      List<Integer> alias = list();
+      alias.add(1);
     }
   }
 
