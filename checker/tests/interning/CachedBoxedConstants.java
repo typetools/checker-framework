@@ -117,6 +117,21 @@ public class CachedBoxedConstants {
     Integer uncached = 1000;
     // :: error: [assignment]
     @Interned Object o2 = uncached;
+    // The constant is narrowed before it is boxed.
+    Short cachedShort = 5;
+    @Interned Object o3 = cachedShort;
+    Short uncachedShort = 1000;
+    // :: error: [assignment]
+    @Interned Object o4 = uncachedShort;
+    cached = 1000;
+    // :: error: [assignment]
+    @Interned Object o5 = cached;
+  }
+
+  void dataflowNonConstant(int i) {
+    Integer boxed = i;
+    // :: error: [assignment]
+    @Interned Object o = boxed;
   }
 
   void argument() {
