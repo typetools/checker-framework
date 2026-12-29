@@ -80,6 +80,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -3964,10 +3965,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             ? ((AnnotatedIntersectionType) exprType).getBounds()
             : Collections.singletonList(exprType);
     TypeMirror castTM = castType.getUnderlyingType();
-    boolean isUncheckedFromEveryBound = true;
+    // A cast from an expression bound itself can be checked even if the cast from each of its
+    // unchecked cast sources is unchecked, as for the cast from T[] to T[].
+    List<TypeMirror> castSources = new ArrayList<>();
     for (AnnotatedTypeMirror exprBound : exprBounds) {
-      if (!TypesUtils.isUncheckedCast(
-          exprBound.getUnderlyingType(), castTM, atypeFactory.getProcessingEnv())) {
+      castSources.add(exprBound.getUnderlyingType());
+    }
+    castSources.addAll(uncheckedCastSources(exprType.getUnderlyingType()));
+    boolean isUncheckedFromEveryBound = true;
+    for (TypeMirror exprBoundTM : castSources) {
+      if (!TypesUtils.isUncheckedCast(exprBoundTM, castTM, atypeFactory.getProcessingEnv())) {
         isUncheckedFromEveryBound = false;
         break;
       }
@@ -3976,23 +3983,186 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return false;
     }
     for (AnnotatedTypeMirror exprBound : exprBounds) {
-      TypeMirror exprBoundTM = exprBound.getUnderlyingType();
-      if (types.isSubtype(exprBoundTM, castTM)) {
-        if (!typeHierarchy.isSubtype(exprBound, castType)) {
-          return false;
+      if (!isCastFromExpressionBoundSafe(exprBound, castType)) {
+        return false;
+      }
+    }
+    return uncheckedTypeArgumentsContainAllPermittedTypes(castType, exprType.getUnderlyingType());
+  }
+
+  /**
+   * Returns true if the qualifiers of the expression bound {@code exprBound} are compatible with
+   * those of {@code castType}; see {@link #isCastSafeIncludingElementTypes}.
+   *
+   * <p>If {@code exprBound} is an array whose innermost component type is a type variable or an
+   * intersection, then this method also compares each of the arrays that {@link
+   * #annotatedArrayCastSources} returns for {@code exprBound}. {@link
+   * #uncheckedTypeArgumentsContainAllPermittedTypes} treats the bounds of such a component type as
+   * checking the type arguments of {@code castType}, so their qualifiers must be compared. For
+   * example, if {@code T extends Runnable & Collection<@Nullable String>}, the erasure {@code
+   * Runnable[]} of {@code T[]} is unrelated to {@code ArrayList<@NonNull String>[]}, but {@code
+   * Collection<@Nullable String>[]} is an erased supertype of it and is not compatible with it. If
+   * the Java type of {@code exprBound} is a subtype of that of {@code castType}, this method
+   * compares only those arrays whose Java type is also a subtype of that of {@code castType}.
+   *
+   * @param exprBound the type of the casted expression, or a bound of it if it is an intersection;
+   *     not a type variable or intersection
+   * @param castType an annotated type that an expression is cast to; not a type variable or
+   *     intersection
+   * @return true if the qualifiers of {@code exprBound} are compatible with those of {@code
+   *     castType}
+   */
+  private boolean isCastFromExpressionBoundSafe(
+      AnnotatedTypeMirror exprBound, AnnotatedTypeMirror castType) {
+    TypeMirror castTM = castType.getUnderlyingType();
+    TypeMirror exprBoundTM = exprBound.getUnderlyingType();
+    if (types.isSubtype(exprBoundTM, castTM)) {
+      if (!typeHierarchy.isSubtype(exprBound, castType)) {
+        return false;
+      }
+      if (exprBound.getKind() == TypeKind.ARRAY
+          && hasTypeVariableOrIntersectionInnermostComponent((AnnotatedArrayType) exprBound)) {
+        // TypeHierarchy#isSubtype compares only the primary qualifiers of the bounds of a type
+        // variable with an interface, but uncheckedTypeArgumentsContainAllPermittedTypes treats
+        // such a bound as checking the type arguments of castType.  So compare each array of a
+        // bound that is a subtype of castType.  For example, if T extends Serializable &
+        // Collection<@Nullable String>, then T[] is not compatible with
+        // Collection<@NonNull String>[], because Collection<@Nullable String>[] is not.
+        for (AnnotatedTypeMirror source : annotatedArrayCastSources(exprBound)) {
+          if (types.isSubtype(source.getUnderlyingType(), castTM)
+              && !typeHierarchy.isSubtype(source, castType)) {
+            return false;
+          }
         }
-      } else if (TypesUtils.isErasedSubtype(castTM, exprBoundTM, types)) {
-        // TypeHierarchy#isSubtype requires the Java type of its first argument to be a subtype of
-        // the Java type of its second argument, so compare exprBound to the supertype of castType
-        // that has the same erasure as exprBound.
-        AnnotatedTypeMirror castTypeAsExprBound =
-            AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
-        if (!typeHierarchy.isSubtype(exprBound, castTypeAsExprBound)) {
+      }
+      return true;
+    }
+    if (TypesUtils.isErasedSubtype(castTM, exprBoundTM, types)) {
+      // TypeHierarchy#isSubtype requires the Java type of its first argument to be a subtype of
+      // the Java type of its second argument, so compare exprBound to the supertype of castType
+      // that has the same erasure as exprBound.
+      AnnotatedTypeMirror castTypeAsExprBound =
+          AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
+      if (!typeHierarchy.isSubtype(exprBound, castTypeAsExprBound)) {
+        return false;
+      }
+    }
+    if (exprBound.getKind() == TypeKind.ARRAY
+        && hasTypeVariableOrIntersectionInnermostComponent((AnnotatedArrayType) exprBound)) {
+      // castTypeAsExprBound, if computed above, might be an array of a copy of the type variable,
+      // as for a cast from T[] to ArrayList<@NonNull String>[] where T extends
+      // Collection<@Nullable String>.  TypeHierarchy#isSubtype compares only the primary qualifiers
+      // of two uses of the same type variable, so compare the arrays of the bounds.
+      for (AnnotatedTypeMirror source : annotatedArrayCastSources(exprBound)) {
+        if (!isCastFromExpressionBoundSafe(source, castType)) {
           return false;
         }
       }
     }
-    return uncheckedTypeArgumentsContainAllPermittedTypes(castType, exprType.getUnderlyingType());
+    return true;
+  }
+
+  /**
+   * Returns true if the innermost component type of {@code arrayType} is a type variable or an
+   * intersection.
+   *
+   * @param arrayType an array type
+   * @return true if the innermost component type of {@code arrayType} is a type variable or an
+   *     intersection
+   */
+  private static boolean hasTypeVariableOrIntersectionInnermostComponent(
+      AnnotatedArrayType arrayType) {
+    AnnotatedTypeMirror component = arrayType.getComponentType();
+    while (component.getKind() == TypeKind.ARRAY) {
+      component = ((AnnotatedArrayType) component).getComponentType();
+    }
+    return component.getKind() == TypeKind.TYPEVAR || component.getKind() == TypeKind.INTERSECTION;
+  }
+
+  /**
+   * Returns the annotated analogue of {@link #uncheckedCastSources}: this method replaces a type
+   * variable by its upper bound, an intersection by its bounds, and an array by arrays of the
+   * results for its component type, which keep the primary qualifiers of the array. For example, if
+   * {@code type} is {@code T[]} where {@code T extends Runnable & Collection<@Nullable String>},
+   * the result is {@code Runnable[]} and {@code Collection<@Nullable String>[]}.
+   *
+   * @param type an annotated type
+   * @return the types that {@code type} stands for, none of which is a type variable or an
+   *     intersection or has one as its innermost component type
+   */
+  private List<AnnotatedTypeMirror> annotatedArrayCastSources(AnnotatedTypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        // Java forbids cyclic type variable bounds, so this recursion terminates.
+        return annotatedArrayCastSources(((AnnotatedTypeVariable) type).getUpperBound());
+      }
+      case INTERSECTION -> {
+        List<AnnotatedTypeMirror> result = new ArrayList<>();
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) type).getBounds()) {
+          result.addAll(annotatedArrayCastSources(bound));
+        }
+        return result;
+      }
+      case ARRAY -> {
+        AnnotatedArrayType arrayType = (AnnotatedArrayType) type;
+        List<AnnotatedTypeMirror> result = new ArrayList<>();
+        for (AnnotatedTypeMirror component :
+            annotatedArrayCastSources(arrayType.getComponentType())) {
+          AnnotatedArrayType newArrayType =
+              (AnnotatedArrayType)
+                  AnnotatedTypeMirror.createType(
+                      types.getArrayType(component.getUnderlyingType()), atypeFactory, false);
+          newArrayType.addAnnotations(arrayType.getPrimaryAnnotations());
+          newArrayType.setComponentType(component);
+          result.add(newArrayType);
+        }
+        return result;
+      }
+      default -> {
+        return Collections.singletonList(type);
+      }
+    }
+  }
+
+  /**
+   * Returns the types from which a cast is checked or unchecked in place of a cast from {@code
+   * exprTM}: a cast from {@code exprTM} is unchecked if a cast from each of them is unchecked. The
+   * result contains each bound of {@code exprTM} if it is an intersection, and otherwise {@code
+   * exprTM} itself, except that this method replaces a type variable by its upper bound and an
+   * array by arrays of the results for its component type. For example, if {@code exprTM} is {@code
+   * T[]} where {@code T extends Collection<String> & Serializable}, the result is {@code
+   * Collection<String>[]} and {@code Serializable[]}.
+   *
+   * <p>javac reports an unchecked cast from such a {@code T[]} to {@code ArrayList<String>[]}, but
+   * the cast from {@code Collection<String>[]} to {@code ArrayList<String>[]} is checked.
+   *
+   * @param exprTM the Java type of a casted expression
+   * @return the types from which a cast is checked or unchecked in place of a cast from {@code
+   *     exprTM}
+   */
+  private List<TypeMirror> uncheckedCastSources(TypeMirror exprTM) {
+    switch (exprTM.getKind()) {
+      case TYPEVAR -> {
+        return uncheckedCastSources(((TypeVariable) exprTM).getUpperBound());
+      }
+      case INTERSECTION -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror bound : ((IntersectionType) exprTM).getBounds()) {
+          result.addAll(uncheckedCastSources(bound));
+        }
+        return result;
+      }
+      case ARRAY -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror component : uncheckedCastSources(((ArrayType) exprTM).getComponentType())) {
+          result.add(types.getArrayType(component));
+        }
+        return result;
+      }
+      default -> {
+        return Collections.singletonList(exprTM);
+      }
+    }
   }
 
   /**
@@ -4129,6 +4299,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
    *
+   * <p>A type variable {@code exprTM}, including the component type of an array {@code exprTM},
+   * stands for its upper bound. For example, if {@code exprTM} is {@code T[]} where {@code T
+   * extends Serializable & Collection<String>}, then {@code Collection<String>} checks the type
+   * argument of {@code ArrayList<String>[]}.
+   *
    * <p>If {@code castType} or an array component of {@code castType} is an array that corresponds
    * to a non-array in {@code exprTM}, then {@code exprTM} determines nothing about the components
    * of that array. For example, {@code String[]} corresponds to {@code Object} in a cast from
@@ -4146,6 +4321,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
+    // Java forbids cyclic type variable bounds, so this loop terminates.
+    while (exprTM.getKind() == TypeKind.TYPEVAR) {
+      exprTM = ((TypeVariable) exprTM).getUpperBound();
+    }
     if (exprTM.getKind() == TypeKind.NULL) {
       // The only value of the null type is null, which has every type argument and no elements.
       return true;
