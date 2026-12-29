@@ -4400,6 +4400,55 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A classpath class that has a member type that cannot be linked does not prevent the converter
+   * from resolving a name that the class does not declare. The superclass of the member type {@code
+   * N} of {@code B} and of {@code S} is not on the classpath. The stub file declares {@code B}, and
+   * declares {@code D}, which extends the classpath class {@code S}. Neither {@code B} nor {@code
+   * S} declares a member type {@code String}, so {@code String} is {@code java.lang.String}. As a
+   * control, the classpath class {@code E} declares a member type {@code String} whose class file
+   * is missing, so {@code String}, written in the body of {@code E}, is {@code E.String}: a missing
+   * class file does not show that a class declares no such member type.
+   */
+  @Test
+  public void testUnlinkableMemberTypeDoesNotAffectUndeclaredName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeclaredname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class N extends Missing {} }"
+              + " class S { public static class N extends Missing {} }"
+              + " class E { public static class N extends Missing {}"
+              + " public static class String {} }",
+          "B",
+          "B$N",
+          "S",
+          "S$N",
+          "E",
+          "E$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class B {",
+              "  void m(String x) {}",
+              "}",
+              "class D extends S {",
+              "  void m(String x) {}",
+              "}",
+              "class E {",
+              "  void m(String x) {}",
+              "}");
+      assertMethod(jaif, "B", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "D", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "E", "m(L" + pkg.replace('.', '/') + "/E$String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A stub declaration of a type whose class file is too new for this JVM does not make a search
    * for an inherited member type skip the type: the class file might declare a member type that the
    * stub file omits. The stub class {@code Outer.C} extends the stub class {@code Bad}, whose class
