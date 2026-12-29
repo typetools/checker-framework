@@ -207,10 +207,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * While a constructor is checked, the local variables that might hold the object under
-   * construction, because they are assigned {@code this} or another such local variable, as {@code
-   * alias} is in {@code Inner alias = this;}. Each is mapped to true if it always holds that object
-   * (or {@code null}), and to false if it might also hold another object. Empty if the code being
-   * checked is not a constructor. See {@link #resolveObjectUnderConstruction}.
+   * construction, because they are assigned {@code this}, another such local variable, or a method
+   * call that {@linkplain #mightBeObjectUnderConstruction might return it}, as {@code alias} is in
+   * {@code Inner alias = this;} and in {@code Inner alias = self();}. Each is mapped to true if it
+   * is known to always hold that object (or {@code null}), and to false if it might also hold
+   * another object. Empty if the code being checked is not a constructor. See {@link
+   * #resolveObjectUnderConstruction}.
    */
   private final Map<VariableElement, Boolean> objectUnderConstructionAliases;
 
@@ -300,7 +302,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.objectUnderConstructionAliases =
         thisCoversEnclosingInstances
             ? Collections.emptyMap()
-            : objectUnderConstructionAliases(localAssignments, thisType);
+            : objectUnderConstructionAliases(localAssignments, thisType, checker.getTypeUtils());
     this.constructionAliases = new HashSet<>(objectUnderConstructionAliases.keySet());
     this.freshOrPermittedLocals =
         freshOrPermittedLocals(
@@ -337,11 +339,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param localAssignments the assignments to local variables in the constructor being checked
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param types the type utilities
    * @return each local variable that might hold the object under construction, mapped to true if it
-   *     always holds that object or {@code null}
+   *     is known to always hold that object or {@code null}
    */
   private static Map<VariableElement, Boolean> objectUnderConstructionAliases(
-      LocalAssignmentScanner localAssignments, TypeMirror thisType) {
+      LocalAssignmentScanner localAssignments, TypeMirror thisType, Types types) {
     // The values that each local variable is assigned.  A local variable that is also assigned
     // otherwise, such as the variable of an enhanced `for` loop, might hold any object; it is not
     // in `sideEffectsOnlyLocals`, so a call on it is not permitted anyway.
@@ -367,7 +370,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           continue;
         }
         for (JavaExpression value : entry.getValue()) {
-          if (isObjectUnderConstruction(value, thisType, mightHold)) {
+          if (mightBeObjectUnderConstruction(value, thisType, mightHold, types)) {
             mightHold.add(entry.getKey());
             changed = true;
             break;
@@ -375,7 +378,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
-    // A greatest fixed point: those that hold nothing else.
+    // A greatest fixed point: those that hold nothing else.  A method call might return another
+    // object, so a local variable that is assigned one is not in the result.
     Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
     changed = true;
     while (changed) {
@@ -418,31 +422,70 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given expression {@linkplain #isObjectUnderConstruction is the object under
+   * construction} or is a method call that might return it, as {@code self()} does if its body is
+   * {@code return this;}.
+   *
+   * <p>A method call might return the object under construction if its receiver or an argument
+   * might be that object and if its type is a supertype or a subtype of the class being
+   * constructed. This is a heuristic. It does not consider an object that the call reaches through
+   * a field, nor a call whose type is an interface that only a subclass of the class being
+   * constructed implements.
+   *
+   * @param expr an expression
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param aliases local variables that might hold the object under construction
+   * @param types the type utilities
+   * @return true if {@code expr} might evaluate to the object under construction
+   */
+  private static boolean mightBeObjectUnderConstruction(
+      JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases, Types types) {
+    if (!(expr instanceof MethodCall methodCall)) {
+      return isObjectUnderConstruction(expr, thisType, aliases);
+    }
+    TypeMirror callType = types.erasure(methodCall.getType());
+    TypeMirror erasedThisType = types.erasure(thisType);
+    if (!types.isSubtype(erasedThisType, callType) && !types.isSubtype(callType, erasedThisType)) {
+      return false;
+    }
+    if (methodCall.getReceiver() instanceof SuperReference
+        || mightBeObjectUnderConstruction(methodCall.getReceiver(), thisType, aliases, types)) {
+      return true;
+    }
+    for (JavaExpression argument : methodCall.getArguments()) {
+      if (mightBeObjectUnderConstruction(argument, thisType, aliases, types)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns the given receiver of a call, with a local variable that always holds the object under
    * construction replaced by {@code this}, as {@code alias} is after {@code Inner alias = this;}.
    *
    * <p>A call on the object under construction may modify its enclosing instances, which existed
    * before the call and which a constructor's implicit permission to modify {@code this} does not
    * cover. The checking of a call distinguishes such a receiver only if it is written as {@code
-   * this}; see {@link #atCallSite}. So the alias is replaced. A local variable that might hold
-   * either the object under construction or another object is replaced by an unknown expression if
-   * that object might have an enclosing instance: no single expression stands for both objects, and
-   * the alias's permission to be modified does not extend to the enclosing instance. {@link
-   * #receiverForEffect} uses the local variable anyway for an effect that reaches no enclosing
-   * instance.
+   * this}; see {@link #atCallSite}. So the alias is replaced. A local variable or a method call
+   * that might evaluate to either the object under construction or another object is replaced by an
+   * unknown expression if that object might have an enclosing instance: no single expression stands
+   * for both objects, and the alias's permission to be modified does not extend to the enclosing
+   * instance. {@link #receiverForEffect} uses the original receiver anyway for an effect that
+   * reaches no enclosing instance.
    *
    * @param receiver the receiver of a call
    * @return the receiver, with an alias of the object under construction resolved
    */
   private JavaExpression resolveObjectUnderConstruction(JavaExpression receiver) {
-    if (!(receiver instanceof LocalVariable localVariable)) {
+    if (thisCoversEnclosingInstances
+        || receiver instanceof ThisReference
+        || !mightBeObjectUnderConstruction(
+            receiver, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
       return receiver;
     }
-    Boolean always = objectUnderConstructionAliases.get(localVariable.getElement());
-    if (always == null) {
-      return receiver;
-    }
-    if (always) {
+    if (receiver instanceof LocalVariable localVariable
+        && objectUnderConstructionAliases.getOrDefault(localVariable.getElement(), false)) {
       return new ThisReference(thisType);
     }
     for (TypeElement c = TypesUtils.getTypeElement(thisType);
@@ -461,10 +504,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * SideEffectsOnly} annotation.
    *
    * <p>This is usually {@code resolvedReceiver}. But if {@link #resolveObjectUnderConstruction}
-   * replaced a local variable that might hold either the object under construction or another
-   * object by an unknown expression, the local variable itself is used for an expression that
-   * reaches no enclosing instance, such as {@code this.count}: the local variable denotes the
-   * receiver, whichever object it holds. The unknown expression is used for the callee's own {@code
+   * replaced a local variable or a method call that might evaluate to either the object under
+   * construction or another object by an unknown expression, the original receiver is used for an
+   * expression that reaches no enclosing instance, such as {@code this.count}: it denotes the
+   * receiver, whichever object that is. The unknown expression is used for the callee's own {@code
    * this}, which covers the callee's enclosing instances, and for an expression that mentions an
    * enclosing instance, such as {@code Outer.this}.
    *
@@ -482,7 +525,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression receiver,
       JavaExpression resolvedReceiver) {
     if (resolvedReceiver instanceof Unknown
-        && receiver instanceof LocalVariable
         && !(atDeclaration instanceof ThisReference)
         && !mentionsEnclosingInstance(atDeclaration, calleeThisType)) {
       return receiver;
@@ -1229,12 +1271,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     if (!isReceiver
-        && denoted instanceof LocalVariable localVariable
-        && objectUnderConstructionAliases.containsKey(localVariable.getElement())) {
+        && mightBeObjectUnderConstruction(
+            denoted, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
       // The argument might be the object under construction, as in `Inner alias = this;
-      // edit(alias);`.  If the local variable might also hold another object, the enclosing
-      // instances of that object need no separate check:  they are reached through the expression
-      // that permits modification of that object.
+      // edit(alias);` or `edit(self())`.  If the argument might also be another object, the
+      // enclosing instances of that object need no separate check:  they are reached through the
+      // expression that permits modification of that object.
       denoted = new ThisReference(thisType);
     }
     if (!(denoted instanceof ThisReference denotedThis)
@@ -2854,8 +2896,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       for (ExpressionTree argument : creation.getArguments()) {
         if (!isFreshOrPermittedContent(argument)) {
           JavaExpression content = expressionFromTree(argument, thisType);
-          result.add(
-              isDisallowedSideEffectedExpression(content) ? content : new Unknown(argument));
+          result.add(isDisallowedSideEffectedExpression(content) ? content : new Unknown(argument));
         }
       }
     }
@@ -3212,10 +3253,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instance, which the {@code new} expression determines; see {@link
    * #enclosingInstanceAtCreation}. For example, if {@code Inner.bumpOuter()} is annotated
    * {@code @SideEffectsOnly("Outer.this")}, then in the code of {@code Outer}, {@code new
-   * Inner().bumpOuter()} may modify {@code this}. This holds only if the new object's class is the
-   * callee's class. If it is a subclass, then a constructor chose the enclosing instance of the
-   * callee's part of the object. The result is null as well if {@code atDeclaration} also mentions
-   * the receiver itself, as {@code this.pick(Outer.this)} does.
+   * Inner().bumpOuter()} may modify {@code this}. If the new object's class is a subclass of the
+   * callee's class, then a constructor chose the enclosing instance of the callee's part of the
+   * object. It is known only if that part {@linkplain #partHasSameEnclosingInstances has the same
+   * enclosing instances} as the object itself; otherwise the result is null. The result is null as
+   * well if {@code atDeclaration} also mentions the receiver itself, as {@code
+   * this.pick(Outer.this)} does.
    *
    * <p>An enclosing instance that the {@code new} expression also {@linkplain
    * #isEnclosingInstanceCreatedAt creates} is omitted from the result, but its own enclosing
@@ -3247,7 +3290,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (NewClassTree creation : creations) {
       TypeMirror createdType = TreeUtils.typeOf(creation);
       UnaryOperator<JavaExpression> enclosingInstance = null;
-      if (isSameClass(createdType, calleeThisType)) {
+      if (partHasSameEnclosingInstances(createdType, calleeThisType)
+          && !mentionsOwnThis(atDeclaration, calleeThisType)) {
         if (atDeclaration instanceof ThisReference thisReference
             && isEnclosingInstanceCreatedAt(thisReference, creation, createdType)) {
           // The enclosing instance is new too, as in `(new Outer()).new Inner()`.  Its own
@@ -3269,7 +3313,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           result.addAll(farther);
           continue;
         }
-        enclosingInstance = enclosingInstanceAtCreation(atDeclaration, creation, calleeThisType);
+        enclosingInstance = enclosingInstanceAtCreation(atDeclaration, creation, createdType);
       }
       boolean stable = true;
       if (enclosingInstance != null && onlyThis) {
@@ -3303,6 +3347,44 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.addAll(enclosing);
     }
     return result;
+  }
+
+  /**
+   * Returns true if the {@code partType} part of an object of class {@code createdType} is known to
+   * have the same enclosing instances as the object itself: the classes are the same, or every
+   * constructor of {@code createdType}, and of each class between the two, {@linkplain
+   * #passesOwnEnclosingInstance passes on} the enclosing instance.
+   *
+   * @param createdType the type of an object
+   * @param partType the type of a superclass of {@code createdType}, or {@code createdType} itself
+   * @return true if the {@code partType} part of the object is known to have the same enclosing
+   *     instances as the object itself
+   */
+  private boolean partHasSameEnclosingInstances(TypeMirror createdType, TypeMirror partType) {
+    TypeElement createdClass = TypesUtils.getTypeElement(createdType);
+    TypeElement partClass = TypesUtils.getTypeElement(partType);
+    return createdClass != null
+        && partClass != null
+        && mostDerivedClassWithSameEnclosingInstances(
+                partClass, createdClass, checker.getTypeFactory())
+            .equals(createdClass);
+  }
+
+  /**
+   * Returns true if the given expression contains a reference to {@code this} itself, as opposed to
+   * an enclosing instance such as {@code Outer.this}.
+   *
+   * @param expr an expression
+   * @param exprThisType the type of {@code this} in {@code expr}
+   * @return true if {@code expr} contains a reference to {@code this} itself
+   */
+  private static boolean mentionsOwnThis(JavaExpression expr, TypeMirror exprThisType) {
+    for (ThisReference thisReference : thisReferences(expr)) {
+      if (!isPossiblyEnclosingInstance(thisReference.getType(), exprThisType)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

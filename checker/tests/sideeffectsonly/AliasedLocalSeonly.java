@@ -620,6 +620,13 @@ public class AliasedLocalSeonly {
     modifyFirstElement(a);
   }
 
+  // A primitive value is not an object, so an array of primitives remains fresh.
+  @SideEffectsOnly("this")
+  void primitiveInFreshArray(int i) {
+    int[] counts = new int[1];
+    counts[0] = i;
+  }
+
   @SideEffectsOnly("#1")
   void aliasOfFieldOfCastParameter(Object p) {
     Node alias = ((Node) p).next;
@@ -1874,6 +1881,45 @@ public class AliasedLocalSeonly {
     InnerWithAlias(InnerWithAlias p, double d) {
       InnerWithAlias alias = d > 0 ? this : p;
       bumpArgument(alias);
+    }
+
+    @Pure
+    InnerWithAlias self() {
+      return this;
+    }
+
+    @Pure
+    List<Integer> list() {
+      return covered;
+    }
+
+    // A method call might return the object under construction, whose enclosing instance the
+    // constructor's permission to modify `this` does not cover.
+    @SideEffectsOnly("this")
+    InnerWithAlias(char c) {
+      InnerWithAlias alias = self();
+      alias.innerCounter++;
+      alias.bumpOwnCounter();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+      // :: error: (purity.unknown.sideeffectsonly)
+      self().bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      self().bumpThroughThis();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(self());
+    }
+
+    // The type of `list()` is unrelated to the class being constructed, so the call does not return
+    // the object under construction.
+    @SideEffectsOnly("this")
+    InnerWithAlias(float f) {
+      List<Integer> alias = list();
+      alias.add(1);
     }
   }
 
