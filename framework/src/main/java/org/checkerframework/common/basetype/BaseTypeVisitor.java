@@ -3845,17 +3845,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement
-   * that the visit of the lambda did not consume, and discards the requirement. That happens only
-   * if a subclass overrides {@link #visitLambdaExpression} without calling {@code super}. A
-   * requirement that the visit of the lambda consumed is not checked again.
+   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement,
+   * during the current invocation, that the visit of the lambda did not consume, and discards the
+   * requirement. That happens only if a subclass overrides {@link #visitLambdaExpression} without
+   * calling {@code super}. A requirement that the visit of the lambda consumed is not checked
+   * again. If the arguments were not completely checked, because checking them threw an exception,
+   * call {@link #discardFunctionalArgumentRequirements} instead.
+   *
+   * <p>Requirements that an enclosing invocation recorded are not affected.
    *
    * @param recorded the lambdas for which requirements were recorded for the current invocation, as
    *     returned by {@link #recordFunctionalArguments}
    */
   private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
-    for (LambdaExpressionTree lambda : recorded) {
-      checkUnconsumedFunctionalArgumentRequirements(lambda);
+    try {
+      for (LambdaExpressionTree lambda : recorded) {
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      discardFunctionalArgumentRequirements(recorded);
     }
   }
 
