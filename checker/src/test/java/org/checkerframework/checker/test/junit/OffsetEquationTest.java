@@ -73,11 +73,18 @@ public class OffsetEquationTest {
   public void signedTerms() {
     assertParsed("x + 1", "x - -1");
     assertParsed("x - y", "x + -y");
+    assertParsed("x + y", "x + +y");
     assertParsed("x + y", "x - -y");
+    assertParsed("x - y", "x - +y");
     assertParsed("y", "x - -y - x");
+    assertParsed("y", "- -y");
     assertParsed("y", "-(-y)");
     assertParsed("-y", "+-y");
+    assertParsed("y - 1", "- -y - 1");
+    assertParsed("x - y * z", "x + -y * z");
+    assertParsed("x - 1", "x + - 1");
     assertParsed("-2147483648", "-2147483648");
+    assertParsed("-2147483648", "+ -2147483648");
   }
 
   /** Tests that an operator is distributed over a parenthesized sum. */
@@ -104,5 +111,33 @@ public class OffsetEquationTest {
     assertParsed("x - (n & m) - 1", "x - ((n & m) + 1)");
     assertParsed("f(n & m) - 1", "f(n & m) - 1");
     assertParsed("f(\"&\") - 1", "f(\"&\") - 1");
+  }
+
+  /** Tests that the range check of an integer literal accounts for the operator before it. */
+  @Test
+  public void literalRange() {
+    assertParsed("1", "- -1");
+    assertParsed("2147483647", "- -2147483647");
+    assertParsed("-2147483648", "- 2147483648");
+    String[] outOfRange = {
+      "2147483648", "- -2147483648", "x - -2147483648", "-2147483649", "99999999999999999999"
+    };
+    for (String expression : outOfRange) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      Assert.assertTrue(expression, eq.hasError());
+    }
+  }
+
+  /** Tests that parsing the string representation of an equation yields an equal equation. */
+  @Test
+  public void roundTrip() {
+    String[] expressions = {
+      "x + -y", "x + +y", "x - -y", "x - +y", "- -y", "x - -1", "-y + x", "x + -y * z - 1"
+    };
+    for (String expression : expressions) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      OffsetEquation reparsed = OffsetEquation.createOffsetFromJavaExpression(eq.toString());
+      Assert.assertEquals(expression, eq, reparsed);
+    }
   }
 }
