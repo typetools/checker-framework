@@ -44,7 +44,6 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
-import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1472,11 +1471,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * or value are syntactically equal. The rewriting makes two changes:
    *
    * <ul>
-   *   <li>The receiver of every access to a static field becomes the class that declares the field.
-   *       A static field can be written in several ways, such as {@code global}, {@code
-   *       Node.global}, and {@code p.global}, all of which denote the same location. After this
-   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
-   *       through {@code p}.
+   *   <li>The receiver of every access to a static field becomes the class that declares the field;
+   *       see {@link JavaExpression#qualifyStaticFieldsByDeclaringClass}. After this rewriting,
+   *       {@code p.global} is no longer reached through {@code p}.
    *   <li>The method of every call that dispatches virtually becomes the method that {@link
    *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
    *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
@@ -1510,28 +1507,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeMirror thisType,
       AnnotatedTypeFactory atypeFactory,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
-    if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
-      return expr;
-    }
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    JavaExpression result = JavaExpression.qualifyStaticFieldsByDeclaringClass(expr, types);
+    if (!result.containsOfClass(MethodCall.class)) {
+      return result;
+    }
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
-          @Override
-          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
-            if (!fieldAccessExpr.isStatic()) {
-              return super.visitFieldAccess(fieldAccessExpr, unused);
-            }
-            VariableElement field = fieldAccessExpr.getField();
-            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
-            if (declaringClass == null) {
-              return fieldAccessExpr;
-            }
-            return new FieldAccess(
-                new ClassName(types.erasure(declaringClass.asType())),
-                fieldAccessExpr.getType(),
-                field);
-          }
-
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
             MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
@@ -1559,11 +1541,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     != isSideEffectFree(atypeFactory, method)) {
               return converted;
             }
-            return new MethodCall(
-                converted.getType(), representative, receiver, converted.getArguments());
+            // Use the return type of `representative`, which can differ from that of `method`,
+            // because the representative of an enclosing method call depends on it.
+            DeclaredType receiverDeclaredType =
+                receiverType instanceof DeclaredType declaredType
+                    ? declaredType
+                    : (DeclaredType) receiverClass.asType();
+            TypeMirror returnType =
+                ((ExecutableType) types.asMemberOf(receiverDeclaredType, representative))
+                    .getReturnType();
+            return new MethodCall(returnType, representative, receiver, converted.getArguments());
           }
         };
-    return converter.convert(expr);
+    return converter.convert(result);
   }
 
   /**
@@ -1654,13 +1644,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
+    removeUnrelatedMethods(sameSignature, method, receiverClass, elements);
 
     // The methods in `sameSignature` that no other method in `sameSignature` overrides.
     List<ExecutableElement> notOverridden = new ArrayList<>();
     for (ExecutableElement m : sameSignature) {
       boolean overridden = false;
       for (ExecutableElement other : sameSignature) {
-        if (!other.equals(m) && elements.overrides(other, m, receiverClass)) {
+        if (!other.equals(m) && overridesIn(other, m, receiverClass, elements)) {
           overridden = true;
           break;
         }
@@ -1692,6 +1683,84 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return result;
+  }
+
+  /**
+   * Removes, from a list of methods that have the same signature as {@code method}, those that a
+   * call of {@code method} does not run and whose contracts and return types say nothing about what
+   * it runs. Only a package-private method can be unrelated to another method that has the same
+   * signature. For example, suppose that {@code p.Base} declares a package-private {@code box()},
+   * and that its subclass {@code q.Child} declares a public {@code box()}. Neither overrides the
+   * other, so a call of {@code Base.box()} on a {@code Child} runs {@code Base.box()}.
+   *
+   * @param sameSignature the methods that {@code receiverClass} and its supertypes declare and that
+   *     have the same signature as {@code method}, including {@code method}; this method
+   *     side-effects it
+   * @param method a method that a call invokes; neither static nor private
+   * @param receiverClass the class of the call's receiver
+   * @param elements the element utilities
+   */
+  private static void removeUnrelatedMethods(
+      List<ExecutableElement> sameSignature,
+      ExecutableElement method,
+      TypeElement receiverClass,
+      Elements elements) {
+    // `method` and the methods that override it, directly or transitively.  The iteration visits
+    // the elements that it adds.
+    List<ExecutableElement> overriders = new ArrayList<>();
+    overriders.add(method);
+    for (int i = 0; i < overriders.size(); i++) {
+      ExecutableElement overridden = overriders.get(i);
+      for (ExecutableElement m : sameSignature) {
+        if (!overriders.contains(m) && overridesIn(m, overridden, receiverClass, elements)) {
+          overriders.add(m);
+        }
+      }
+    }
+    // A class has only one implementation of all its public and protected methods that have a given
+    // signature.  So, if `method` or an overrider is public or protected, then all the public and
+    // protected methods are related to `method`.
+    boolean allPackagePrivate =
+        overriders.stream().allMatch(DisallowedSideEffects::isPackagePrivate);
+    sameSignature.removeIf(
+        m -> !overriders.contains(m) && (allPackagePrivate || isPackagePrivate(m)));
+  }
+
+  /**
+   * Returns true if {@code overrider} overrides {@code overridden} in {@code receiverClass} or in
+   * the class that declares {@code overrider}. {@link Elements#overrides} returns false if {@code
+   * overridden} is not a member of the given class. Therefore, using only {@code receiverClass}
+   * would miss an override of a package-private method in a superclass from another package.
+   *
+   * @param overrider a method
+   * @param overridden a method
+   * @param receiverClass a class that is a subtype of the classes that declare the two methods
+   * @param elements the element utilities
+   * @return true if {@code overrider} overrides {@code overridden}
+   */
+  private static boolean overridesIn(
+      ExecutableElement overrider,
+      ExecutableElement overridden,
+      TypeElement receiverClass,
+      Elements elements) {
+    if (elements.overrides(overrider, overridden, receiverClass)) {
+      return true;
+    }
+    TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider);
+    return overriderClass != null && elements.overrides(overrider, overridden, overriderClass);
+  }
+
+  /**
+   * Returns true if the given method is package-private.
+   *
+   * @param method a method
+   * @return true if the given method is package-private
+   */
+  private static boolean isPackagePrivate(ExecutableElement method) {
+    Set<Modifier> modifiers = method.getModifiers();
+    return !modifiers.contains(Modifier.PUBLIC)
+        && !modifiers.contains(Modifier.PROTECTED)
+        && !modifiers.contains(Modifier.PRIVATE);
   }
 
   /**
