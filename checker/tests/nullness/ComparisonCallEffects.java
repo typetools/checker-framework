@@ -631,4 +631,50 @@ public class ComparisonCallEffects {
       lookup(Array.getLength(new int[n])).toString();
     }
   }
+
+  @Pure
+  static @Nullable Object lookupString(String s) {
+    return (System.identityHashCode(s) & 1) == 0 ? "" : null;
+  }
+
+  // Each evaluation of `prefix + "x"` creates a different string.
+  void freshStringIdentity(String prefix) {
+    if (lookupString(prefix + "x") != null) {
+      // :: error: [dereference.of.nullable]
+      lookupString(prefix + "x").toString();
+    }
+    Object o;
+    if ((o = lookupString(prefix + "x")) != null) {
+      o.toString();
+      // :: error: [dereference.of.nullable]
+      lookupString(prefix + "x").toString();
+    }
+  }
+
+  static final String CONSTANT = "c";
+
+  // A constant expression denotes the same interned string at each evaluation.
+  void constantStringIdentity() {
+    if (lookupString(CONSTANT + "x") != null) {
+      lookupString(CONSTANT + "x").toString();
+    }
+  }
+
+  // The length of a fresh string depends only on its characters.
+  void freshStringLength(String prefix) {
+    if (lookup((prefix + "x").length()) != null) {
+      lookup((prefix + "x").length()).toString();
+    }
+    if (lookup((prefix + "x" + "y").length()) != null) {
+      lookup((prefix + "x" + "y").length()).toString();
+    }
+  }
+
+  // The right operand changes an operand of the concatenation in the left operand.
+  void freshStringLengthChangedOperand(int n) {
+    if (lookup(("x" + n).length()) == nonNull(n = 10)) {
+      // :: error: [dereference.of.nullable]
+      lookup(("x" + n).length()).toString();
+    }
+  }
 }
