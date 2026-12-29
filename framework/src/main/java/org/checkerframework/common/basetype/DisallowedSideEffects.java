@@ -1813,10 +1813,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     #newObjectContents}
    */
   private List<SideEffect> newObjectContentsSideEffects(
-      @Nullable ExpressionTree valueTree,
-      Tree node,
-      int call,
-      @Nullable Tree singleExecutionSite) {
+      @Nullable ExpressionTree valueTree, Tree node, int call, @Nullable Tree singleExecutionSite) {
     if (valueTree == null
         || !(TreeUtils.withoutParensOrReferenceCasts(valueTree) instanceof NewClassTree creation)) {
       return Collections.emptyList();
