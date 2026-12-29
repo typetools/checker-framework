@@ -5500,9 +5500,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * primary qualifiers are subtypes of those of {@code upperBound}. This is {@link
    * #hasNoProperSupertype}, except that the primary qualifiers of {@code type} must be those of
    * {@code upperBound} (or supertypes of them) rather than the top qualifiers. {@code upperBound}
-   * does not affect the treatment of array components and of type arguments. For example, within the
-   * upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper supertype in the
-   * Tainting Checker.
+   * does not affect the treatment of array components and of type arguments. For example, within
+   * the upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper supertype in
+   * the Tainting Checker.
    *
    * @param type a type
    * @param upperBound the declared upper bound of a type parameter whose type argument is a
