@@ -28,7 +28,7 @@ import javax.lang.model.type.TypeMirror;
    * @return true if the tree's type is {@code boolean}, or a type that unboxing conversion converts
    *     to {@code boolean}
    */
-  boolean isBoolean();
+  boolean isBooleanAfterUnboxing();
 
   /**
    * Returns the unboxed type that this wraps.
