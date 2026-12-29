@@ -309,6 +309,47 @@ public class EnclosingInstanceSeonly {
     fresh.shrink();
   }
 
+  // Every constructor of `SubNested` passes on its own enclosing instance, so the enclosing instance
+  // of the `Nested` part of the new object is the one that the `new` expression passes.
+  @SideEffectsOnly("this")
+  void callEnclosingPermissionOnNewSubclassObject() {
+    new SubNested().shrink();
+    SubNested fresh = new SubNested();
+    fresh.shrink();
+  }
+
+  @SideEffectsOnly("#1")
+  void callEnclosingPermissionOnNewSubclassObjectNotPermitted(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new SubNested().shrink();
+    SubNested fresh = new SubNested();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fresh.shrink();
+  }
+
+  @SideEffectsOnly("#1")
+  static void callEnclosingPermissionOnNewQualifiedSubclassObject(
+      EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
+    owner.new SubNested().shrink();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    other.new SubNested().shrink();
+  }
+
+  // A constructor of `ChoosesEnclosing` chooses the enclosing instance of its `Nested` part.
+  class ChoosesEnclosing extends Nested {
+    @SideEffectFree
+    ChoosesEnclosing(EnclosingInstanceSeonly owner) {
+      owner.super();
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void callEnclosingPermissionOnChosenEnclosing(EnclosingInstanceSeonly other) {
+    ChoosesEnclosing fresh = new ChoosesEnclosing(other);
+    // :: error: (purity.unknown.sideeffectsonly)
+    fresh.shrink();
+  }
+
   @SideEffectsOnly("#1")
   void callEnclosingPermissionOnNewObjectNotPermitted(int[] a) {
     // :: error: (purity.incorrect.sideeffectsonly)
