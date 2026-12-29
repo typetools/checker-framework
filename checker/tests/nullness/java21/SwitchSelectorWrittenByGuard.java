@@ -10,6 +10,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 // A case compares its label to the value that the selector expression had when it was evaluated.
 // The guard of an earlier case might have reassigned the selector expression since then.
+// (A guard can do so only by calling a method:  javac forbids an assignment in a guard to a
+// variable that is not declared in the guard.)
 public class SwitchSelectorWrittenByGuard {
 
   @Nullable String s;
@@ -24,18 +26,6 @@ public class SwitchSelectorWrittenByGuard {
     switch (this.s) {
       case null -> {}
       case String t when clear() -> {}
-      case "x" -> {
-        // :: error: [dereference.of.nullable]
-        this.s.length();
-      }
-      default -> {}
-    }
-  }
-
-  void guardAssignsField() {
-    switch (this.s) {
-      case null -> {}
-      case String t when (this.s = null) != null -> {}
       case "x" -> {
         // :: error: [dereference.of.nullable]
         this.s.length();
