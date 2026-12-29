@@ -1856,6 +1856,11 @@ public class AliasedLocalSeonly {
       new ArgumentBumper(alias);
       // :: error: (purity.incorrect.sideeffectsonly)
       bumpFirstArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(new InnerWithAlias[] {alias});
+      InnerWithAlias[] array = {this};
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(array);
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")
@@ -1863,6 +1868,7 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = this;
       bumpArgument(alias);
       new ArgumentBumper(alias);
+      bumpArray(new InnerWithAlias[] {alias});
     }
 
     // `alias` might be the object under construction, whose enclosing instance is not reached
@@ -1914,6 +1920,25 @@ public class AliasedLocalSeonly {
       bumpArgument(self());
     }
 
+    @Pure
+    InnerWithAlias choose(InnerWithAlias i) {
+      return i;
+    }
+
+    // An argument that is a conditional expression might be the object under construction, so a
+    // call might return that object.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, String s) {
+      InnerWithAlias alias = p.choose(s.isEmpty() ? this : p);
+      alias.bumpOwnCounter();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.unknown.sideeffectsonly)
+      p.choose(s.isEmpty() ? this : p).bumpEnclosing();
+      InnerWithAlias aliasOfP = p.choose(s.isEmpty() ? p : null);
+      aliasOfP.bumpEnclosing();
+    }
+
     // The type of `list()` is unrelated to the class being constructed, so the call does not return
     // the object under construction.
     @SideEffectsOnly("this")
@@ -1930,6 +1955,11 @@ public class AliasedLocalSeonly {
 
   @SideEffectsOnly("#1[0]")
   static void bumpFirstArgument(InnerWithAlias... a) {
+    a[0].bumpThroughThis();
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpArray(InnerWithAlias[] a) {
     a[0].bumpThroughThis();
   }
 
