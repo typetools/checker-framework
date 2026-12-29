@@ -197,8 +197,7 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // A class whose constructor empties the list.  The CFG represents the constructor call, but the
-  // store does not apply its side effects.  As for Clearing, the test does not check `xs`.
+  // A class whose constructor empties the list.  As for Clearing, the test does not check `xs`.
   static class Clearer {
     Clearer(List<?> l) {
       l.clear();
@@ -932,8 +931,7 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The analysis does not model the side effects of a constructor, so a constructor that is not
-  // side-effect-free might empty the list that the switch tests.
+  // A constructor that is not side-effect-free might empty the list that the switch tests.
 
   static class Clears {
     Clears(List<?> l) {

@@ -29,6 +29,12 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A constructor call discards type refinements that the constructor might
+invalidate, just as a method call does.  For example, after `new C(x)`, the
+Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
+non-null.  To retain the refinements, annotate the constructor as
+`@SideEffectFree`.
+
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
@@ -46,8 +52,9 @@ case expressions and before the `Types` argument:
 * `unrepresentedSideEffectSinceSelector`: code that might have side effects,
   and whose effects the store might not apply, can run between the evaluation
   of the selector expression and the case.  Examples are a record accessor
-  that a record pattern invokes, a `toString()` call in string conversion, and
-  an impure constructor, even though the CFG represents the constructor call.
+  that a record pattern invokes, a `toString()` call in string conversion, and,
+  conservatively, an impure constructor, even though the CFG represents the
+  constructor call.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
@@ -95,10 +102,10 @@ cast.
 
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
-`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitMarker()`, `visitObjectCreation()`, `visitReturn()`,
+`visitTernaryExpression()`, `visitTypeCast()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
@@ -237,6 +244,11 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
+
+New method `CFAbstractStore.updateForObjectCreation()` is like
+`updateForMethodCall()`, but for a constructor call.  A subclass that overrides
+`updateForMethodCall()` should probably also override
+`updateForObjectCreation()`.
 
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an

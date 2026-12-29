@@ -56,9 +56,9 @@ import org.checkerframework.javacutil.TypesUtils;
  *
  * <p>The CFG does not represent some of the calls above as method invocations, so a store does not
  * reflect their effect: the calls of record accessor methods that a deconstruction pattern makes,
- * and the call of {@code toString()} in string conversion. A store also does not apply the side
- * effects of a constructor call, including the initializers of an anonymous class, though the CFG
- * represents it. This class distinguishes such a call that might have a side effect.
+ * and the call of {@code toString()} in string conversion. This class distinguishes such a call
+ * that might have a side effect. Conservatively, it treats a constructor call, including the
+ * initializers of an anonymous class, in the same way, though the CFG represents it.
  *
  * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}. {@link
  * #nodeMightHaveSideEffects} determines which CFG node of the tree has such a side effect.
@@ -220,8 +220,8 @@ import org.checkerframework.javacutil.TypesUtils;
   @Override
   public Void visitNewClass(NewClassTree tree, Void p) {
     // An anonymous class's initializers run when it is instantiated.  The CFG represents a
-    // constructor call, but a store does not apply its side effects (see
-    // CFAbstractTransfer.visitObjectCreation), so they are unrepresented.
+    // constructor call, and a store applies its side effects if it returns normally (see
+    // CFAbstractTransfer.visitObjectCreation), but conservatively treat them as unrepresented.
     if (tree.getClassBody() != null
         || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
       mightHaveSideEffects = true;

@@ -2127,20 +2127,17 @@ public abstract class CFAbstractTransfer<
       wpi.updateFromObjectCreation(
           "<unknown from visitObjectCreation>", n, constructorElt, p.getRegularStore());
     }
+    // If `p` has a then-store and an else-store, `p.getRegularStore()` returns a new store.
+    // Therefore, the result must use `store` rather than the stores of `p`.
     S store = p.getRegularStore();
+    store.updateForObjectCreation(n);
     List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
     if (!clearedSelectorAliases.isEmpty()) {
       shareFreshRefinementsAmongAliases(clearedSelectorAliases, store);
     }
-    // TODO: This does not call `store.updateForMethodCall`, so a constructor's
-    // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
-    // If `p` has two stores, which describe an argument of the constructor, then `store` is their
-    // least upper bound, not a store of `p`.  Pass `store`, so that the result reflects the changes
-    // to it.
-    return super.visitObjectCreation(
-        n, p.containsTwoStores() ? new TransferInput<>(n, analysis, store) : p);
+    return new RegularTransferResult<>(finishValue(getValueFromFactory(n), store), store);
   }
 
   @Override
@@ -2408,11 +2405,12 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Like {@link #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}, but for an
-   * object creation. The analysis does not model the side effects of a constructor (see {@link
-   * #visitObjectCreation}), so a constructor that is not side-effect-free might change the value
-   * that any enclosing switch tests, such as by calling {@code clear()} on an argument that aliases
-   * it. Therefore, this method unrefines the stable parts and the switch temporary variable of
-   * every switch whose case label or guard contains {@code n}.
+   * object creation. A constructor that is not side-effect-free might change the value that any
+   * enclosing switch tests, such as by calling {@code clear()} on an argument that aliases it.
+   * {@link CFAbstractStore#updateForObjectCreation} does not account for such aliases if the
+   * constructor is annotated as {@code @SideEffectsOnly}. This method conservatively ignores that
+   * annotation: it unrefines the stable parts and the switch temporary variable of every switch
+   * whose case label or guard contains {@code n}.
    *
    * @param n an object creation
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
@@ -3494,12 +3492,12 @@ public abstract class CFAbstractTransfer<
    * at a side effect, even though the method might read mutable state that the side effect changes;
    * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern or a string
    * conversion, whose calls the CFG does not represent, or an object creation, whose side effects
-   * the store does not apply, then this method also clears the value of each part that those calls
-   * might change, such as a field. The analysis calls this method before it calls the transfer
-   * function for {@code node}, so that the values are cleared exactly where the side effect occurs:
-   * a fact that holds before {@code node} is available to the earlier nodes of the guard, and a
-   * fact that {@code node} or a later node establishes, such as a postcondition of a method that
-   * the guard calls, is kept.
+   * the store applies only if the constructor returns normally, then this method also clears the
+   * value of each part that those calls might change, such as a field. The analysis calls this
+   * method before it calls the transfer function for {@code node}, so that the values are cleared
+   * exactly where the side effect occurs: a fact that holds before {@code node} is available to the
+   * earlier nodes of the guard, and a fact that {@code node} or a later node establishes, such as a
+   * postcondition of a method that the guard calls, is kept.
    *
    * @param node a node that the analysis is about to analyze
    * @param input the input to the transfer function for {@code node}; not modified
@@ -3517,9 +3515,11 @@ public abstract class CFAbstractTransfer<
     }
     // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
     // the CFG does not represent, so the store does not unrefine the selector expression at them.
-    // Likewise, string conversion calls toString(), which the CFG does not represent, and the store
-    // does not apply the side effects of a constructor.  Such code might change a selector part
-    // that is not a method call, such as a field.  Of these side effects, the store reflects only
+    // Likewise, string conversion calls toString(), which the CFG does not represent.  The store
+    // applies the side effects of a constructor, but only if the constructor returns normally; the
+    // store for an exceptional successor is a copy of this method's result (see
+    // CFAbstractAnalysis.callTransferFunction).  Such code might change a selector part that is not
+    // a method call, such as a field.  Of these side effects, the store reflects on every path only
     // those of record accessors, which visitInstanceOf and visitCase apply.
     boolean storeAppliesSideEffects = node instanceof DeconstructorPatternNode;
     boolean clearModifiable =
