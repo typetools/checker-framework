@@ -2372,6 +2372,12 @@ public class MustCallConsistencyAnalyzer {
    * ignores the type. This method returns null if the store's value was recorded for the same field
    * of a different enclosing object.
    *
+   * <p>The result can include facts about a different object, which is unsound. A store has a single
+   * entry for {@code this.f} and {@code Outer.this.f}, and the entry keeps its first key when later
+   * facts are merged into it. For example, after {@code this.f.m1(); Outer.this.f.m2();}, the
+   * result for {@code this.f} includes {@code m2}. Fixing this requires stores to distinguish the
+   * two fields.
+   *
    * @param <V> the type of the values in the store
    * @param <S> the type of the store
    * @param store a store
@@ -2428,6 +2434,48 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
+   * Returns false if the {@code this} in {@code fieldExpr} is definitely not an enclosing object of
+   * {@code receiver}. That is the case if {@code receiver} is also a {@code this}, and the class of
+   * the {@code this} in {@code fieldExpr} is the same as, or is nested within, the class of {@code
+   * receiver}: no object encloses itself. For example, within class {@code Inner} that is nested in
+   * {@code Outer}, {@code Inner.this} does not enclose {@code Inner.this} or {@code Outer.this},
+   * even if {@code Inner} is a subclass of {@code Outer}.
+   *
+   * @param fieldExpr a field access, converted by {@link #fromNodeWithoutCasts}
+   * @param receiver the receiver of an invocation, converted by {@link #fromNodeWithoutCasts}
+   * @param path a path to code that contains both expressions
+   * @return false if the {@code this} in {@code fieldExpr} is definitely not an enclosing object of
+   *     {@code receiver}
+   */
+  private static boolean mightBeEnclosingObject(
+      JavaExpression fieldExpr, JavaExpression receiver, TreePath path) {
+    ThisReference fieldThis = fieldExpr.containedOfClass(ThisReference.class);
+    if (fieldThis == null || !(receiver instanceof ThisReference)) {
+      return true;
+    }
+    TypeElement fieldThisClass = TypesUtils.getTypeElement(fieldThis.getType());
+    TypeElement receiverClass = TypesUtils.getTypeElement(receiver.getType());
+    // Search outward for the class of the field's `this`.
+    boolean foundReceiverClass = false;
+    for (TreePath p = path; p != null; p = p.getParentPath()) {
+      if (p.getLeaf() instanceof ClassTree classTree) {
+        TypeElement clazz = TreeUtils.elementFromDeclaration(classTree);
+        if (clazz == null) {
+          continue;
+        }
+        if (clazz.equals(fieldThisClass)) {
+          // If the receiver's class has not been found, then it is this class or an outer class.
+          return foundReceiverClass;
+        }
+        if (clazz.equals(receiverClass)) {
+          foundReceiverClass = true;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Returns true if {@code invocation} invokes a {@code @CreatesMustCallFor} method whose target,
    * viewpoint-adapted to the invocation, is {@code field} or an object through which {@code field}
    * is accessed. In the latter case, the invoked method might assign a new value to {@code field}.
@@ -2439,6 +2487,10 @@ public class MustCallConsistencyAnalyzer {
    * such an invocation includes the methods called on the receiver before the reset, and the
    * assignment gives that type to the field. Accepting the assignment would hide a later failure to
    * satisfy the obligation that the reset creates.
+   *
+   * <p>The result is also true if the method has a postcondition, such as
+   * {@code @EnsuresCalledMethods}, about the object that it resets. The Called Methods transfer
+   * function likewise discards such a postcondition after a reset.
    *
    * @param invocation a method invocation that is the right-hand side of an assignment to {@code
    *     field}
@@ -2479,6 +2531,9 @@ public class MustCallConsistencyAnalyzer {
       boolean isOuterThis =
           targetThis != null
               && !Objects.equals(TypesUtils.getTypeElement(targetThis.getType()), declaringClass);
+      if (isOuterThis && !mightBeEnclosingObject(fieldExpr, receiver, path)) {
+        continue;
+      }
       JavaExpression adaptedTarget =
           isOuterThis
               ? ViewpointAdaptJavaExpression.viewpointAdapt(target, arguments)

@@ -1317,6 +1317,68 @@ public class PredicateImplication {
     }
   }
 
+  @EnsuresPredicate(value = "#1", predicate = "a || !b")
+  @EnsuresCalledMethodsIf(expression = "#1", result = true, methods = "b")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static boolean ensuresAOrNotBAndBIf(Req r) {
+    return true;
+  }
+
+  void predicateAndAccumulatorPostconditions(Req r) {
+    if (ensuresAOrNotBAndBIf(r)) {
+      // Both postconditions hold here, and together they imply "a".
+      requiresA(r);
+      requiresB(r);
+    } else {
+      // :: error: argument
+      requiresA(r);
+    }
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "true")
+  @EnsuresCalledMethodsIf(expression = "#1", result = true, methods = "b")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static boolean ensuresTrueAndBIf(Req r) {
+    return true;
+  }
+
+  void trivialPredicateAndAccumulatorPostconditions(@CalledMethodsPredicate("a || !b") Req r) {
+    if (ensuresTrueAndBIf(r)) {
+      requiresB(r);
+      // The predicate that holds before the call is not conjoined with "b".
+      // :: error: argument
+      requiresA(r);
+      // Methods other than b might have been called.
+      // :: error: argument
+      requiresNotZ(r);
+    }
+  }
+
+  static class FluentTrue {
+    void a() {}
+
+    // The return type says that unknown methods might have been called on the receiver.
+    @This @CalledMethodsPredicate("true") FluentTrue m(Object unused) {
+      return this;
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") FluentTrue f) {}
+
+  void reassignReceiverOfPredicateReturn(FluentTrue r, @CalledMethodsPredicate("!a") FluentTrue s) {
+    // m() is called on the original r, not on s, which r refers to after the call.
+    r.m(r = s);
+    requiresNotA(r);
+  }
+
+  void predicateReturnWithoutReassignment(
+      @CalledMethodsPredicate("!a") FluentTrue r, @CalledMethodsPredicate("!a") FluentTrue s) {
+    r.m(s);
+    requiresNotA(s);
+    // :: error: argument
+    requiresNotA(r);
+  }
+
   void callAWithContradictoryDisjunct(@CalledMethodsPredicate("(a && !a) || b") Req r) {
     r.a();
     requiresA(r);
