@@ -3069,9 +3069,13 @@ public class DependentTypesHelper {
    * array, or an access whose index is a different integral literal. For example, if {@code cube}
    * is an {@code int[][][]}, then assigning {@code cube[0][0]} does not affect {@code cube[0]}, and
    * if {@code rows} is an {@code int[][]}, then assigning {@code rows[1]} does not affect {@code
-   * rows[0].length}, but assigning {@code rows[i]} might. Unlike {@link #mightName(String,
-   * VariableElement, TreePath)}, this method treats a method call, other than one of {@code
-   * String.length()}, as reading every array element.
+   * rows[0].length}, but assigning {@code rows[i]} might. Likewise, an assignment of an instance
+   * field does not affect an access of the field through a receiver that cannot be the same object
+   * (see {@link TypesUtils#canAlias}). For example, if {@code Left} and {@code Right} are unrelated
+   * classes that inherit the field {@code arr}, then assigning {@code left.arr} does not affect
+   * {@code right.arr}. Unlike {@link #mightName(String, VariableElement, TreePath)}, this method
+   * treats a method call, other than one of {@code String.length()}, as reading every field and
+   * every array element.
    *
    * <p>{@code expression} must denote what it denotes at the assignment. That is so if it was
    * created from a part of the assignment, rather than parsed at a different location.
@@ -3097,9 +3101,14 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
-        // Any two receivers might be aliases.
+        // A static field is one variable, whatever class name qualifies it.
         if (target instanceof FieldAccess targetField
-            && fieldAccessExpr.getField().equals(targetField.getField())) {
+            && fieldAccessExpr.getField().equals(targetField.getField())
+            && (fieldAccessExpr.isStatic()
+                || TypesUtils.canAlias(
+                    fieldAccessExpr.getReceiver().getType(),
+                    targetField.getReceiver().getType(),
+                    factory.types))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
