@@ -368,7 +368,13 @@ public class OffsetEquation {
         error = term;
         return;
       }
-      addInt((int) value);
+      // An overflow would make this equation equal to one that represents a different value.
+      long sum = intValue + value;
+      if (sum < Integer.MIN_VALUE || sum > Integer.MAX_VALUE) {
+        error = term;
+        return;
+      }
+      intValue = (int) sum;
       return;
     }
     if (term.startsWith("-")) {
@@ -481,7 +487,8 @@ public class OffsetEquation {
    * its only term is {@code "(n & m - 1)"}.
    *
    * @param expressionEquation a Java expression made up of sums and differences
-   * @return an offset equation created from expressionEquation
+   * @return an offset equation created from expressionEquation. It has an error if an integer
+   *     literal, or a sum of the integer literals, is outside the range of {@code int}.
    */
   public static OffsetEquation createOffsetFromJavaExpression(String expressionEquation) {
     expressionEquation = expressionEquation.trim();
