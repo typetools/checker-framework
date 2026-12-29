@@ -87,6 +87,12 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
     // TODO: Undo this hack!
   }
 
+  @Override
+  protected void checkRecordAccessorReceiver(
+      Tree recordPattern, AnnotatedExecutableType accessorType, AnnotatedTypeMirror receiverType) {
+    // Like `checkMethodInvocability`, this does not check the receiver.
+  }
+
   /**
    * Checks method overrides, permitting the receiver permission to be narrowed as described below.
    */
