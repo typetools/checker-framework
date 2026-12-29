@@ -93,6 +93,40 @@ public class ReassignedFieldSeonly {
     nodes[0].value++;
   }
 
+  // The value of an operation on literals is known, just as that of a literal is.
+  @SideEffectsOnly("#1")
+  static void assignConstantOperationElementThenWriteThroughOtherElement(Node[] a, Node q) {
+    a[1 + 1] = q;
+    a[(3 - 1) * 2] = q;
+    a[1 << 3] = q;
+    // Shifting an `int` uses only the low-order 5 bits of the shift distance, so the index is 2.
+    a[1 << 33] = q;
+    a[3 & 1] = q;
+    a[0].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignConstantOperationElementThenWriteThroughSameElement(Node[] a, Node q) {
+    a[1 + 1] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[2].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignBitwiseAndElementThenWriteThroughSameElement(Node[] a, Node q) {
+    a[2 & 1] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
+  // The addition overflows, so the index is 0.
+  @SideEffectsOnly("#1")
+  static void assignOverflowingIndexThenWriteThroughSameElement(Node[] a, Node q) {
+    a[2147483647 + 2147483647 + 2] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
   // Stores to other elements of an array that a field holds do not change an element.
   @SideEffectsOnly({"#1", "#2"})
   static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
@@ -398,6 +432,22 @@ public class ReassignedFieldSeonly {
     p.next.next.value++;
   }
 
+  // The value of an assignment expression is the value of its right-hand side.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewAssignmentThenWrite(Node p) {
+    Node fresh;
+    p.next = (fresh = new Node());
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignExistingAssignmentThenWrite(Node p) {
+    Node existing;
+    p.next = (existing = SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
   // A conditional expression whose branches are all null assigns no object.
   @SideEffectsOnly("#1")
   static void writeThenReassignNullConditional(Node p, boolean b) {
@@ -658,6 +708,23 @@ public class ReassignedFieldSeonly {
     fillObject(p.data);
   }
 
+  // The value of the assignment expression is a new array of primitives, even though its static
+  // type is `Object`.
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveArrayAssignmentToObjectFieldThenCall(ObjectHolder p) {
+    Object tmp;
+    p.data = (tmp = new int[1]);
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignReferenceArrayAssignmentToObjectFieldThenCall(ObjectHolder p) {
+    Object tmp;
+    p.data = (tmp = new Node[] {SHARED});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
   // The copy might hold an array that existed before the call.
   @SideEffectsOnly("#1")
   static void reassignCopiedMaybeExistingArrayLocalToObjectFieldThenCall(
@@ -847,6 +914,35 @@ public class ReassignedFieldSeonly {
     p.next.next.value++;
   }
 
+  // The value of an assignment expression is the value of its right-hand side.
+  @SideEffectsOnly("#1")
+  static void assignNewAssignmentThenWriteThroughField(Node p) {
+    Node tmp;
+    Node local = (tmp = new Node());
+    p.next = local;
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignExistingAssignmentThenWriteThroughField(Node p, Node q) {
+    Node tmp;
+    Node local = (tmp = q);
+    p.next = local;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // `scratch` and `tmp` are the same array, so `scratch` holds `SHARED`.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughOtherNameThenCall(Node p) {
+    Node[] tmp;
+    Node[] scratch = (tmp = new Node[1]);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    tmp[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
   // `scratch` is a new array, but it holds `SHARED`, which existed before the call.  Therefore, the
   // checker does not treat `scratch` as fresh.
   @SideEffectsOnly("#1")
@@ -875,6 +971,57 @@ public class ReassignedFieldSeonly {
     scratch[0] = new Node();
     scratch[1] = null;
     incrementFirst(scratch);
+  }
+
+  // The same is true for a local variable that always holds a new object or null.
+  @SideEffectsOnly("#1")
+  static void assignFreshLocalElementOfFreshArrayThenCall(Node p) {
+    Node fresh = new Node();
+    Node empty = null;
+    Node emptyCopy = empty;
+    Node[] scratch = new Node[2];
+    scratch[0] = fresh;
+    scratch[1] = emptyCopy;
+    incrementFirst(scratch);
+  }
+
+  // `maybeFresh` might hold an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignReassignedLocalElementOfFreshArrayThenCall(Node p, Node q) {
+    Node maybeFresh = new Node();
+    Node[] scratch = new Node[1];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    scratch[0] = maybeFresh;
+    maybeFresh = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  @SideEffectsOnly("#1")
+  static void incrementFirstOfFirst(Node[][] a) {
+    a[0][0].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFreshArrayElementOfFreshArrayThenCall(Node p) {
+    Node[] row = new Node[1];
+    Node[][] scratch = new Node[1][];
+    scratch[0] = row;
+    row[0] = new Node();
+    incrementFirstOfFirst(scratch);
+  }
+
+  // `row` holds `SHARED`, so `scratch` reaches an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignNonFreshArrayElementOfFreshArrayThenCall(Node p) {
+    Node[] row = new Node[1];
+    Node[][] scratch = new Node[1][];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    scratch[0] = row;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirstOfFirst(scratch);
   }
 
   // A primitive value is not an object, so an array of primitives remains fresh.
@@ -931,6 +1078,14 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link(char unused) {
       this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // The value of the assignment expression is the object under construction.
+    @SideEffectsOnly("this")
+    Link(short unused) {
+      Link me;
+      this.next = (me = this);
       this.next.value = 1;
     }
 
