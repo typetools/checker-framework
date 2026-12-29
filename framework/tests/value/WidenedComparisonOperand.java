@@ -242,6 +242,15 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void compareToNarrowingCastAfterRounding(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    if (j == (double) (int) (float) i) {
+      // If `i` is 16777217, then `(int) (float) i` is 16777216, so this branch is reachable.
+      // :: error: (assignment)
+      @IntVal(42) int k = j;
+    }
+  }
+
   // The annotation of `d` is a @DoubleVal that describes its run-time value, which no conversion
   // rounded, even though it is beyond the precision of `float`.
   void longRangeLessThanExactDoubleVariable(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
@@ -426,6 +435,57 @@ public class WidenedComparisonOperand {
       @IntVal(4000000000L) int same = i;
       // :: error: (assignment)
       @IntVal(42) int wrong = i;
+    }
+  }
+
+  // An @IntRange annotation can also write negative values as unsigned numbers.  The comparison
+  // uses the run-time values, and refinement retains the way that the annotation writes them.
+
+  void unsignedIntRangeEqualsFloat(
+      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    float f = i;
+    if (i == f) {
+      @IntRange(from = 4000000001L, to = 4000000100L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void unsignedIntRangeLessThanInt(
+      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    if (i < 5) {
+      @IntRange(from = 4000000001L, to = 4000000100L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void unsignedByteRangeLessThanInt(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    if (b < 5) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteRangeRefinesInt(
+      @Unsigned @IntRange(from = 200, to = 250) byte b, @IntRange(from = -100, to = 100) int j) {
+    if (b == j) {
+      @IntRange(from = -56, to = -6) int refined = j;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = j;
+    }
+  }
+
+  void unsignedByteValueRefinesInt(
+      @Unsigned @IntVal(200) byte b, @IntRange(from = -100, to = 100) int j) {
+    if (b == j) {
+      @IntVal(-56) int refined = j;
+      // :: error: (assignment)
+      @IntVal(42) int wrongJ = j;
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrongB = b;
     }
   }
 

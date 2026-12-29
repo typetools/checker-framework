@@ -509,7 +509,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @return an annotation for the run-time values that {@code anno} permits; it is {@code anno}
    *     itself if {@code anno} already writes them that way
    */
-  private AnnotationMirror toRunTimeValues(AnnotationMirror anno, TypeKind kind) {
+  /*package-private*/ AnnotationMirror toRunTimeValues(AnnotationMirror anno, TypeKind kind) {
     if (isIntRange(anno)) {
       Range range = getRange(anno);
       if (range == null || range.isNothing()) {
