@@ -3005,7 +3005,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the binary name of the annotation interface that the input JAIF file defines, or null
    */
   private @Nullable @BinaryName String jaifMemberAnnotationBinaryName(
-      @FullyQualifiedName String owner, @Identifier String[] identifiers, int start) {
+      String owner, @Identifier String[] identifiers, int start) {
     // As in `loadClassBinaryName`, some `.` separators of `owner` might be `$` in the binary name.
     StringBuilder candidate = new StringBuilder(owner);
     int dot = candidate.length();
@@ -3223,7 +3223,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifiers a type name that has been split at its {@code .} separators
    * @return the binary name of the annotation interface that the input JAIF file defines, or null
    */
-  @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
   private @Nullable @BinaryName String jaifDeclaredMemberAnnotationBinaryName(
       Object owner, @Identifier String[] identifiers) {
     String ownerBinaryName;
