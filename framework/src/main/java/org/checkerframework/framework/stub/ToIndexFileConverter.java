@@ -2633,8 +2633,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A class file with the member type's binary name need not be that of a member type of `c`;
     // it can be that of an unrelated class, such as a top-level class whose name contains `$`, or
     // a member type of a member type of `c`, such as `c$A$B` for the identifier `A$B`.
-    @Nullable SecurityException refusedCandidate = null;
-    @Nullable LinkageError unreadableCandidate = null;
+    SecurityException refusedCandidate = null;
+    LinkageError unreadableCandidate = null;
     if (candidate != null) {
       try {
         if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
@@ -3498,7 +3498,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Class<?> declaringClass = c.getDeclaringClass();
         if (declaringClass == null) {
           // `c` is top-level, so the identifiers before index `i`, if any, name its package.
-          String pkg = String.join(".", Arrays.copyOfRange(identifiers, 0, i));
+          String pkg = String.join(".", Arrays.asList(identifiers).subList(0, i));
           return i == 0 || pkg.equals(c.getPackageName()) ? clazz : null;
         }
         c = declaringClass;
