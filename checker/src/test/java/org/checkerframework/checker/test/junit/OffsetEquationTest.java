@@ -100,6 +100,18 @@ public class OffsetEquationTest {
     }
   }
 
+  /** Tests that a sum of integer literals that is outside the range of int is an error. */
+  @Test
+  public void literalSumRange() {
+    assertParsed("n + 2147483647", "n + 2147483646 + 1");
+    assertParsed("-2147483648", "-2147483647 - 1");
+    String[] outOfRange = {"n + 2147483647 + 1", "n - 2147483647 - 2", "-2147483648 - 1"};
+    for (String expression : outOfRange) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      Assert.assertTrue(expression, eq.hasError());
+    }
+  }
+
   /** Tests that parsing the string representation of an equation yields an equal equation. */
   @Test
   public void roundTrip() {

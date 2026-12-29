@@ -12,6 +12,16 @@ public class LessThanEquivalentExpressions {
     @LessThan("m - n") int z = x;
   }
 
+  // The sum of the literals in the type of `x` is not an int.
+  void literalOverflow(long n, @LessThan("#1 + 2147483647 + 1") int x) {
+    // :: error: [assignment]
+    @LessThan("n - 2147483647 - 1") int y = x;
+  }
+
+  @NonNegative int subtractSignedTerm(int n, int m, @LessThan("#1 + -#2 + 1") int x) {
+    return n + -m - x;
+  }
+
   void leastUpperBound(
       boolean b,
       int n,

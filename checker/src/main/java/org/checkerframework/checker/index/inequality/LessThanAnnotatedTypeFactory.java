@@ -199,7 +199,18 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
     if (expressions.isEmpty()) {
       return false;
     }
-    OffsetEquation equation = OffsetEquation.createOffsetFromJavaExpression(expression);
+    return containsEquation(expressions, OffsetEquation.createOffsetFromJavaExpression(expression));
+  }
+
+  /**
+   * Returns true if some element of {@code expressions} is equal to {@code equation}, when parsed
+   * as an {@link OffsetEquation}. Returns false if {@code equation} has an error.
+   *
+   * @param expressions a list of Java expressions
+   * @param equation an offset equation
+   * @return true if some element of {@code expressions} is equal to {@code equation}
+   */
+  private static boolean containsEquation(List<String> expressions, OffsetEquation equation) {
     if (equation.hasError()) {
       return false;
     }
@@ -325,11 +336,10 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
     if (containsExpression(expressions, right)) {
       return true;
     }
-    // `left < right + 1` implies `left <= right`.
+    // `left < right + 1` implies `left <= right`.  This holds even if adding 1 overflows the int
+    // part of the equation, because then `left` is less than a value that is less than `right`.
     OffsetEquation rightEquation = OffsetEquation.createOffsetFromJavaExpression(right);
-    return !rightEquation.hasError()
-        && containsExpression(
-            expressions, rightEquation.copyAdd('+', OffsetEquation.ONE).toString());
+    return containsEquation(expressions, rightEquation.copyAdd('+', OffsetEquation.ONE));
   }
 
   /**
