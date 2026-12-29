@@ -598,17 +598,27 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
   /**
    * Returns the Java type that {@code tree} writes for {@code type}. That is {@code type} itself,
-   * except for a class instance creation with a class body, as {@code new Outer<String>.Inner()
-   * {}}: its type is an anonymous class, but it writes the type of its identifier, {@code
-   * Outer<String>.Inner}.
+   * except for the anonymous class that a class instance creation with a class body declares, as
+   * {@code new Outer<String>.Inner() {}}: its type is an anonymous class, but it writes the type of
+   * its identifier, {@code Outer<String>.Inner}.
+   *
+   * <p>The validator also scans other types, such as the type of the implicit receiver, with the
+   * tree of a class instance creation. The tree does not write them, so this method returns {@code
+   * type} itself for them.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
    * @return the Java type that {@code tree} writes for {@code type}
    */
   private static TypeMirror writtenType(AnnotatedDeclaredType type, Tree tree) {
-    if (tree instanceof NewClassTree newClassTree && newClassTree.getClassBody() != null) {
-      return TreeUtils.typeOf(newClassTree.getIdentifier());
+    if (tree instanceof NewClassTree newClassTree) {
+      ClassTree classBody = newClassTree.getClassBody();
+      if (classBody != null) {
+        TypeElement anonymousClass = TreeUtils.elementFromDeclaration(classBody);
+        if (type.getUnderlyingType().asElement().equals(anonymousClass)) {
+          return TreeUtils.typeOf(newClassTree.getIdentifier());
+        }
+      }
     }
     return type.getUnderlyingType();
   }
