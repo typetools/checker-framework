@@ -1,6 +1,6 @@
 // A call to a method that side-effects what a method call returns discards the refinement of
-// whatever the called method might return: anything that the called method's receiver or
-// arguments reach.
+// whatever the called method might return: anything that the called method's receiver, its
+// arguments, or a static field reach.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Deterministic;
@@ -73,6 +73,27 @@ public class SideEffectsOnlyMethodCallResult {
       getShared().content = null;
     }
 
+    static Box global = new Box();
+
+    @Pure
+    Box getGlobal() {
+      return global;
+    }
+
+    @SideEffectsOnly("this.getGlobal()")
+    void clearGlobal() {
+      getGlobal().content = null;
+    }
+
+    // `getGlobal()` returns `global`, which neither its receiver nor its arguments reach.
+    void staticFieldResult() {
+      if (global.content != null) {
+        clearGlobal();
+        // :: error: (dereference.of.nullable)
+        global.content.toString();
+      }
+    }
+
     // `get()` returns `box`.
     void backingField() {
       box.content = new Object();
@@ -111,6 +132,17 @@ public class SideEffectsOnlyMethodCallResult {
   }
 
   static class Caller {
+    static int index = 0;
+
+    // Reading the `int` field `index` dereferences no object, so clearing whatever
+    // `h.getGlobal()` returns cannot change `values[index]`.
+    void primitiveStaticFieldIndex(Holder h, @Nullable Object[] values) {
+      if (values[index] != null) {
+        h.clearGlobal();
+        values[index].toString();
+      }
+    }
+
     // The receiver of the static method `identity` is a class name, which reaches no object, so
     // clearing whatever `Util.identity(b)` returns cannot change `Util.name`.
     void staticCallReceiver(Box b) {

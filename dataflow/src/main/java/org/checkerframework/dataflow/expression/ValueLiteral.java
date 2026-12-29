@@ -166,7 +166,8 @@ public class ValueLiteral extends JavaExpression {
   public String toString() {
     if (value == null) {
       // A null literal whose type is not the null type comes from a cast, such as `(Box) null`.
-      // Printing the cast keeps an argument from being ambiguous among overloads.
+      // Printing the cast distinguishes, for example, the calls `map((String) null)` and
+      // `map((Object) null)`, which might invoke different overloads.
       return isCastNull() ? "(" + type + ") null" : "null";
     } else if (TypesUtils.isString(type)) {
       return "\"" + StringsP.escapeJava((String) value) + "\"";

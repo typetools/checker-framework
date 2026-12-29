@@ -237,6 +237,11 @@ public class CallResultSideEffects {
     first(boxes).content = null;
   }
 
+  @SideEffectsOnly("CallResultSideEffects.getShared()")
+  void modifiesStaticCallResultListed() {
+    getShared().content = null;
+  }
+
   @Pure
   Box lookupAll(String... keys) {
     return box;
