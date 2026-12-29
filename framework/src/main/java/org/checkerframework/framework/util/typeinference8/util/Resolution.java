@@ -160,15 +160,16 @@ public final class Resolution {
   /**
    * Returns {@code vars} and the variables on which they depend, for the purpose of {@link
    * #resolveIgnoredAnnotations}. That includes the variables in {@code dependencies}, and also,
-   * transitively, the variables that the origins of their proper lower bounds, of their EQUAL
-   * bounds that ignore annotations, and of their instantiations contain (see {@link
-   * #lowerBoundOriginVariables} and {@link #instantiationOriginVariables}). A bound that is a
-   * proper type has no inference variables, so {@code dependencies} omits the variables of its
-   * origin; but their instantiations determine the annotations at its ignored positions, so {@link
-   * #resolveIgnoredAnnotations} must repair those instantiations too. The result omits a variable
-   * that only the origin of some other bound contains, such as an upper bound, because {@link
-   * #resolveIgnoredAnnotations} reads no other bound. This method does not add the origin
-   * dependencies to {@code dependencies}, which resolution of the Java types uses.
+   * transitively, the variables contained by the origins of their proper lower bounds, by their
+   * EQUAL bounds that ignore annotations, and by their instantiations (see {@link
+   * #lowerBoundOriginVariables} and {@link #instantiationOriginVariables}).
+   *
+   * <p>A bound that is a proper type has no inference variables, so {@code dependencies} omits the
+   * variables of its origin; but their instantiations determine the annotations at its ignored
+   * positions, so {@link #resolveIgnoredAnnotations} must repair those instantiations too. The
+   * result omits a variable that only the origin of some other bound contains, such as an upper
+   * bound, because {@link #resolveIgnoredAnnotations} reads no other bound. This method does not
+   * add the origin dependencies to {@code dependencies}, which resolution of the Java types uses.
    *
    * @param vars a list of variables
    * @param dependencies the dependencies between {@code vars} and other variables
@@ -192,11 +193,11 @@ public final class Resolution {
   }
 
   /**
-   * Returns the variables that the origins (see {@link AbstractType#getOriginInferenceVariables})
-   * of the proper lower bounds of {@code var}, and of its EQUAL bounds that ignore annotations,
-   * contain. {@link #resolveIgnoredAnnotations} computes the replacement for the instantiation of
-   * {@code var} from those bounds, so the instantiations of these variables determine the
-   * annotations at the ignored positions of the replacement.
+   * Returns the variables contained by the origins (see {@link
+   * AbstractType#getOriginInferenceVariables}) by the proper lower bounds of {@code var}, and by
+   * its EQUAL bounds that ignore annotations. {@link #resolveIgnoredAnnotations} computes the
+   * replacement for the instantiation of {@code var} from those bounds, so the instantiations of
+   * these variables determine the annotations at the ignored positions of the replacement.
    *
    * @param var a variable
    * @return the variables that the origins of the lower bounds of {@code var} contain
@@ -210,11 +211,11 @@ public final class Resolution {
   }
 
   /**
-   * Returns the variables that the origin (see {@link AbstractType#getOriginInferenceVariables}) of
-   * the instantiation of {@code var} contains, or the empty collection if {@code var} has no
-   * instantiation. Applying instantiations to a type whose origin contains {@code var} reads the
-   * instantiation of {@code var}, so the instantiations of these variables determine the
-   * annotations at the ignored positions of the result.
+   * Returns the variables contained by the origin (see {@link
+   * AbstractType#getOriginInferenceVariables}) of the instantiation of {@code var}, or the empty
+   * collection if {@code var} has no instantiation. Applying instantiations to a type whose origin
+   * contains {@code var} reads the instantiation of {@code var}, so the instantiations of these
+   * variables determine the annotations at the ignored positions of the result.
    *
    * @param var a variable
    * @return the variables that the origin of the instantiation of {@code var} contains
