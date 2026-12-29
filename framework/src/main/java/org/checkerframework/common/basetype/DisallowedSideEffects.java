@@ -6,7 +6,6 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CaseTree;
-import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -17,7 +16,6 @@ import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
-import com.sun.source.tree.IfTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
@@ -32,7 +30,6 @@ import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
-import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WhileLoopTree;
@@ -68,7 +65,6 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.UnionType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -274,8 +270,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.checker = checker;
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
-    LocalAssignmentScanner localAssignments =
-        new LocalAssignmentScanner(thisType, checker.getProcessingEnvironment().getTypeUtils());
+    LocalAssignmentScanner localAssignments = new LocalAssignmentScanner(thisType);
     for (Tree tree : checkedCode) {
       localAssignments.scan(tree, null);
     }
@@ -6012,7 +6007,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * #mentionedLocals(Tree, boolean)}) is included, as {@code a} is for {@code this.saved = a[0]}.
      * A store into the contents of a formal parameter's object, as in {@code p[0] = a}, is recorded
      * in {@link #storeAliasPairs} instead, because a formal parameter is treated as a local
-     * variable; see {@link #localVariable}.
+     * variable; see {@link #localVariable}. A {@code throw} statement is treated as such a store;
+     * see {@link #visitThrow}.
      */
     final Set<VariableElement> escaped = new HashSet<>(2);
 
@@ -6096,12 +6092,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * view = identity(a);} (see {@link #addOpaqueSources}); if the first is a pattern binding and
      * the second is mentioned in the tested expression, as in {@code x instanceof Node[] row},
      * unless the tested expression reads from the contents of local variables' objects (see {@link
-     * #projectionPairs}); if the first is the variable of an enhanced {@code for} loop over an
+     * #projectionPairs}); and if the first is the variable of an enhanced {@code for} loop over an
      * array initializer that mentions the second, as in {@code for (Node[] row : new Node[][] {a})}
-     * (see {@link #recordElementSources}); and if the first is a {@code catch} parameter and the
-     * second is mentioned in the operand of a {@code throw} statement (see {@link #visitThrow}).
-     * {@link DisallowedSideEffects#localsWithNonFreshContents} treats them like a local variable
-     * that is assigned another's value.
+     * (see {@link #recordElementSources}). {@link DisallowedSideEffects#localsWithNonFreshContents}
+     * treats them like a local variable that is assigned another's value.
      */
     final List<IPair<VariableElement, VariableElement>> opaqueAliasPairs = new ArrayList<>(2);
 
@@ -6112,32 +6106,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private final ArrayDeque<ExpressionTree> patternTargets = new ArrayDeque<>(1);
 
-    /**
-     * For each {@code try} statement whose resources or block is being scanned, innermost first,
-     * the parameters of its {@code catch} clauses, in order; see {@link #visitThrow}. This omits
-     * each {@code try} statement that encloses a {@code try} statement whose {@code finally} block
-     * {@linkplain #cannotCompleteNormally cannot complete normally}, while that inner statement's
-     * resources, block, or {@code catch} clauses are being scanned: no value thrown there reaches
-     * the outer statement's {@code catch} clauses.
-     */
-    private final ArrayDeque<List<VariableElement>> enclosingCatchParameters = new ArrayDeque<>(1);
-
     /** The type of {@code this} in the code being checked: the class that contains it. */
     private final TypeMirror thisType;
-
-    /** The type utilities. */
-    private final Types types;
 
     /**
      * Creates a LocalAssignmentScanner.
      *
      * @param thisType the type of {@code this} in the code being checked: the class that contains
      *     it
-     * @param types the type utilities
      */
-    LocalAssignmentScanner(TypeMirror thisType, Types types) {
+    LocalAssignmentScanner(TypeMirror thisType) {
       this.thisType = thisType;
-      this.types = types;
     }
 
     /**
@@ -6413,208 +6392,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     @Override
-    public Void visitTry(TryTree node, Void aVoid) {
-      // See `visitThrow`.  The `catch` clauses of this statement can catch only a value that is
-      // thrown while its resources are initialized or its block runs.
-      List<VariableElement> handlers = new ArrayList<>(node.getCatches().size());
-      for (CatchTree catchTree : node.getCatches()) {
-        VariableElement catchParameter =
-            localVariable(TreeUtils.elementFromDeclaration(catchTree.getParameter()));
-        if (catchParameter != null) {
-          handlers.add(catchParameter);
-        }
-      }
-      // A `finally` block that cannot complete normally discards any value that the resources, the
-      // block, or a `catch` clause throws, so no `catch` clause of an enclosing `try` statement can
-      // catch that value.
-      BlockTree finallyBlock = node.getFinallyBlock();
-      List<List<VariableElement>> outerCatchParameters = null;
-      if (finallyBlock != null && cannotCompleteNormally(finallyBlock)) {
-        outerCatchParameters = new ArrayList<>(enclosingCatchParameters);
-        enclosingCatchParameters.clear();
-      }
-      try {
-        enclosingCatchParameters.push(handlers);
-        try {
-          scan(node.getResources(), aVoid);
-          scan(node.getBlock(), aVoid);
-        } finally {
-          enclosingCatchParameters.pop();
-        }
-        scan(node.getCatches(), aVoid);
-      } finally {
-        if (outerCatchParameters != null) {
-          enclosingCatchParameters.addAll(outerCatchParameters);
-        }
-      }
-      scan(finallyBlock, aVoid);
-      return null;
-    }
-
-    /**
-     * Returns true if the given block surely cannot complete normally, because its last statement
-     * surely cannot complete normally: it is a {@code throw}, {@code return}, {@code break}, {@code
-     * continue}, or {@code yield} statement, a block whose last statement is one, or an {@code if}
-     * statement with an {@code else} branch, both of whose branches are one. Returns false for
-     * every other block, even one that cannot complete normally for another reason, such as an
-     * infinite loop.
-     *
-     * @param block a block
-     * @return true if the block surely cannot complete normally
-     */
-    private static boolean cannotCompleteNormally(BlockTree block) {
-      List<? extends StatementTree> statements = block.getStatements();
-      if (statements.isEmpty()) {
-        return false;
-      }
-      return cannotCompleteNormally(statements.get(statements.size() - 1));
-    }
-
-    /**
-     * Returns true if the given statement surely cannot complete normally, in the sense of {@link
-     * #cannotCompleteNormally(BlockTree)}.
-     *
-     * @param statement a statement
-     * @return true if the statement surely cannot complete normally
-     */
-    private static boolean cannotCompleteNormally(StatementTree statement) {
-      return switch (statement.getKind()) {
-        case THROW, RETURN, BREAK, CONTINUE, YIELD -> true;
-        case BLOCK -> cannotCompleteNormally((BlockTree) statement);
-        case IF -> {
-          IfTree ifTree = (IfTree) statement;
-          StatementTree elseStatement = ifTree.getElseStatement();
-          yield elseStatement != null
-              && cannotCompleteNormally(ifTree.getThenStatement())
-              && cannotCompleteNormally(elseStatement);
-        }
-        default -> false;
-      };
-    }
-
-    @Override
     public Void visitThrow(ThrowTree node, Void aVoid) {
       // The thrown value might be caught by a `catch` clause in the code being checked, and so be
       // held by its parameter, as `ex` might hold `a`'s object in
-      // `try { throw a; } catch (E ex) { this.saved = ex; }`.  The thrown value is linked to the
-      // parameter of each `catch` clause of an enclosing `try` statement that might catch it,
-      // from the innermost outward, until a clause that surely catches it.  A value that a callee
-      // throws is not linked, just as a callee is not treated as aliasing its operands.  A value
-      // that a `catch` clause rethrows, as in `throw ex`, is linked by that `throw` statement.
-      // Each alternative of a conditional or `switch` expression is linked separately, according to
-      // its own type, as if it were thrown by a separate `throw` statement.
-      // The thrown expression is scanned first, as in `visitVariable`.
+      // `try { throw a; } catch (E ex) { ex.child = n; }`.  The analysis does not determine which
+      // `catch` clause catches the value, but treats the `throw` statement as storing the value
+      // into pre-existing state.  A `catch` parameter is never fresh, so each store through it is
+      // in `untrackedStores`.
       super.visitThrow(node, aVoid);
-      for (ThrownAlternative alternative : thrownAlternatives(node.getExpression())) {
-        linkThrownValue(alternative);
-      }
+      escaped.addAll(mentionedLocals(node.getExpression()));
       return null;
-    }
-
-    /**
-     * An expression that a thrown expression might evaluate to, and the erased type that the thrown
-     * value is known to have.
-     *
-     * @param value the expression, without parentheses and casts
-     * @param type the erased type of the thrown value: the type of {@code value}, or the type of an
-     *     enclosing cast if that is more specific, as {@code CellException} is in {@code throw
-     *     (CellException) a;} where {@code a} has type {@code RuntimeException}
-     */
-    private record ThrownAlternative(ExpressionTree value, TypeMirror type) {}
-
-    /**
-     * Returns the expressions that the given thrown expression might evaluate to: for a conditional
-     * expression, those of both branches; for a {@code switch} expression, those of its {@linkplain
-     * #switchResults results}; and otherwise the expression itself. Parentheses and casts are
-     * removed, but the type of a cast still constrains the thrown value: a value that is not of
-     * that type is not thrown, because the cast throws a {@code ClassCastException} instead. The
-     * {@code null} literal is omitted: throwing {@code null} throws a new {@code
-     * NullPointerException}.
-     *
-     * @param thrown a thrown expression
-     * @return the expressions that {@code thrown} might evaluate to
-     */
-    private List<ThrownAlternative> thrownAlternatives(ExpressionTree thrown) {
-      ExpressionTree t = TreeUtils.withoutParens(thrown);
-      if (t instanceof TypeCastTree cast) {
-        TypeMirror castType = types.erasure(TreeUtils.typeOf(cast));
-        List<ThrownAlternative> result = new ArrayList<>(1);
-        for (ThrownAlternative alternative : thrownAlternatives(cast.getExpression())) {
-          // A value that is thrown is of both types, so the more specific one is used.
-          result.add(
-              types.isSubtype(alternative.type(), castType)
-                  ? alternative
-                  : new ThrownAlternative(alternative.value(), castType));
-        }
-        return result;
-      } else if (t instanceof ConditionalExpressionTree conditional) {
-        List<ThrownAlternative> result = new ArrayList<>(2);
-        result.addAll(thrownAlternatives(conditional.getTrueExpression()));
-        result.addAll(thrownAlternatives(conditional.getFalseExpression()));
-        return result;
-      } else if (t instanceof SwitchExpressionTree switchExpression) {
-        List<ThrownAlternative> result = new ArrayList<>(2);
-        for (ExpressionTree switchResult : switchResults(switchExpression)) {
-          result.addAll(thrownAlternatives(switchResult));
-        }
-        return result;
-      } else if (t.getKind() == Tree.Kind.NULL_LITERAL) {
-        return Collections.emptyList();
-      } else {
-        return List.of(new ThrownAlternative(t, types.erasure(TreeUtils.typeOf(t))));
-      }
-    }
-
-    /**
-     * Links the given thrown value to the parameter of each {@code catch} clause that might catch
-     * it, as described in {@link #visitThrow}.
-     *
-     * @param alternative a value that a {@code throw} statement throws, and its type
-     */
-    private void linkThrownValue(ThrownAlternative alternative) {
-      ExpressionTree exception = alternative.value();
-      TypeMirror thrownType = alternative.type();
-      outer:
-      for (List<VariableElement> handlers : enclosingCatchParameters) {
-        for (VariableElement catchParameter : handlers) {
-          boolean surelyCaught = false;
-          boolean mightBeCaught = false;
-          TypeMirror catchType = catchParameter.asType();
-          List<? extends TypeMirror> caughtTypes =
-              catchType instanceof UnionType unionType
-                  ? unionType.getAlternatives()
-                  : List.of(catchType);
-          for (TypeMirror caughtType : caughtTypes) {
-            TypeMirror erasedCaughtType = types.erasure(caughtType);
-            if (types.isSubtype(thrownType, erasedCaughtType)) {
-              surelyCaught = true;
-              mightBeCaught = true;
-            } else if (types.isSubtype(erasedCaughtType, thrownType)) {
-              // The run-time class of the thrown value might be a subclass of the caught type.
-              mightBeCaught = true;
-            }
-          }
-          if (mightBeCaught) {
-            recordCaughtValue(catchParameter, exception);
-          }
-          if (surelyCaught) {
-            break outer;
-          }
-        }
-      }
-    }
-
-    /**
-     * Records that the given {@code catch} parameter might hold the given thrown value, as if it
-     * were assigned it, but without adding the value to {@link #assignedValues}: the parameter
-     * might also hold an exception that came from elsewhere.
-     *
-     * @param catchParameter a {@code catch} parameter
-     * @param thrown the expression that a throw statement throws
-     */
-    private void recordCaughtValue(VariableElement catchParameter, ExpressionTree thrown) {
-      recordValueSources(catchParameter, thrown);
-      recordInitialContents(catchParameter, thrown);
     }
 
     @Override
@@ -7499,8 +7286,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * {@code a}, so that a later store through it, as in {@code p[0] = n;}, changes {@code a}'s
      * object. The assignment does not publish {@code a}'s object: no caller can observe the
      * parameter. Likewise, a {@code catch} parameter's initial value, the caught exception, is
-     * unknown, though it might be a value that the code being checked throws; see {@link
-     * #visitThrow}.
+     * unknown; see {@link #visitThrow}.
      *
      * @param element an element, or null
      * @return the element if it is a local variable, otherwise null
