@@ -76,6 +76,76 @@ public class PurityTryWithResources {
         FreeResource r3 = new FreeResource()) {}
   }
 
+  // If a resource's type inherits `close()` from unrelated interfaces, then the method that runs
+  // overrides each declaration, so it is side-effect-free if any of the declarations is.
+
+  interface PlainCloseable extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  interface OtherPlainCloseable extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  interface FreeCloseable extends AutoCloseable {
+    @Override
+    @SideEffectFree
+    void close();
+  }
+
+  interface PlainAndFree extends PlainCloseable, FreeCloseable {}
+
+  /** Overrides {@code FreeCloseable.close()}, and thus inherits its purity. */
+  interface FreeSubCloseable extends FreeCloseable {
+    @Override
+    void close();
+  }
+
+  @SideEffectFree
+  <T extends PlainCloseable & FreeCloseable> void plainAndFreeExpression(T r) {
+    try (r) {}
+  }
+
+  @SideEffectFree
+  <T extends PlainCloseable & FreeCloseable> void plainAndFreeVariable(T r) {
+    try (T alias = r) {}
+  }
+
+  @SideEffectFree
+  <T extends FreeCloseable & PlainCloseable> void freeAndPlainExpression(T r) {
+    try (r) {}
+  }
+
+  @SideEffectFree
+  <T extends FreeCloseable & PlainCloseable> void freeAndPlainVariable(T r) {
+    try (T alias = r) {}
+  }
+
+  @SideEffectFree
+  void inheritsPlainAndFree(PlainAndFree r) {
+    try (r) {}
+  }
+
+  @SideEffectFree
+  <T extends PlainCloseable & FreeSubCloseable> void plainAndFreeSub(T r) {
+    try (r) {}
+  }
+
+  @SideEffectFree
+  <T extends PlainCloseable & OtherPlainCloseable> void plainAndPlain(T r) {
+    // :: error: [purity.call]
+    try (r) {}
+  }
+
+  // A method of a class takes precedence over a method of an interface.
+  @SideEffectFree
+  <T extends ImpureResource & FreeCloseable> void impureClassAndFree(T r) {
+    // :: error: [purity.call]
+    try (r) {}
+  }
+
   // `close()` returns no value, so calling it does not make a method nondeterministic.
   @Deterministic
   int deterministic(ImpureResource r) {
