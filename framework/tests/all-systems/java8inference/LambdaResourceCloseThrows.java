@@ -12,6 +12,8 @@ public class LambdaResourceCloseThrows {
 
   interface Wrapper<E extends Exception> {
     E get();
+
+    void set(E e);
   }
 
   static <T, E extends Exception> Wrapper<E> wrap(ThrowingSupplier<T, E> supplier) {
@@ -173,6 +175,47 @@ public class LambdaResourceCloseThrows {
                   }
                 })
             .get();
+  }
+
+  interface ThrowsTypeArgument2<E extends Exception> extends AutoCloseable {
+    @Override
+    @SuppressWarnings("lock:override.receiver") // True positive.
+    void close() throws E;
+  }
+
+  interface Both<E extends Exception> extends ThrowsTypeArgument<E>, ThrowsTypeArgument2<E> {}
+
+  // Both of the inherited declarations of `close()` throw the same captured type variable.
+  static void closeThrowsWildcard(Both<? extends IOException> r) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (r) {
+                    return "";
+                  }
+                })
+            .get();
+  }
+
+  interface UncheckedOverride<E extends Exception> extends ThrowsTypeArgument<E> {
+    @Override
+    @SuppressWarnings({
+      "unchecked", // The throws clause requires unchecked conversion.
+      "lock:override.receiver" // True positive.
+    })
+    void close() throws Exception;
+  }
+
+  // The throws clause of the overridden declaration of `close()` is irrelevant.
+  static void closeThrowsMoreThanOverridden(UncheckedOverride<IOException> r) {
+    // This call is legal only if `E` is inferred to be `Exception` rather than `IOException`.
+    wrap(
+            () -> {
+              try (r) {
+                return "";
+              }
+            })
+        .set(new Exception());
   }
 
   // Both of the inherited declarations of `close()` permit `OtherException`.

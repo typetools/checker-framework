@@ -16,17 +16,22 @@ import java.util.Iterator;
 import java.util.List;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.plumelib.util.CollectionsP;
 
 /** Util for checked exception constraints. */
 public final class CheckedExceptionsUtil {
@@ -180,15 +185,19 @@ public final class CheckedExceptionsUtil {
       if (closeMethod == null) {
         throw new BugInCF("no close method for %s of type %s", resource, resourceType);
       }
-      AnnotatedTypeMirror annotatedResourceType = context.typeFactory.getAnnotatedType(resource);
+      // Capture only once, because each capture creates distinct type variables. Thrown types that
+      // mention type variables from different captures would be unrelated.
+      AnnotatedTypeMirror annotatedResourceType =
+          captureReceiver(context.typeFactory.getAnnotatedType(resource));
       List<? extends AnnotatedTypeMirror> thrownTypes =
           thrownTypesAsMemberOf(annotatedResourceType, closeMethod);
       if (closeMethod.getModifiers().contains(Modifier.ABSTRACT)) {
-        // Intersecting with the throws clause of an overridden method has no effect, because an
-        // overrider's throws clause permits no more than that of the method it overrides.
-        for (ExecutableElement otherMethod :
-            ElementUtils.getNoArgumentMethods(resourceType, "close", context.env)) {
-          if (!otherMethod.equals(closeMethod)) {
+        List<ExecutableElement> closeMethods =
+            ElementUtils.getNoArgumentMethods(resourceType, "close", context.env);
+        for (ExecutableElement otherMethod : closeMethods) {
+          // Ignore overridden methods. An overridden method's throws clause can be narrower than
+          // its overrider's, because an override may be unchecked (JLS 8.4.8.3).
+          if (!otherMethod.equals(closeMethod) && !isOverriddenByAny(otherMethod, closeMethods)) {
             thrownTypes =
                 intersectThrownTypes(
                     thrownTypes, thrownTypesAsMemberOf(annotatedResourceType, otherMethod));
@@ -201,6 +210,48 @@ public final class CheckedExceptionsUtil {
           result.add(new ThrownCheckedException(thrownJavaType, thrownType));
         }
       }
+    }
+
+    /**
+     * Returns a type that has the same members as {@code receiverType} and to which capture
+     * conversion has been applied. If {@code receiverType} is a type variable, the result is its
+     * captured upper bound. If it is an intersection type, each of its bounds is captured.
+     *
+     * @param receiverType the type of a receiver
+     * @return the captured type of the receiver
+     */
+    private AnnotatedTypeMirror captureReceiver(AnnotatedTypeMirror receiverType) {
+      AnnotatedTypeMirror type = receiverType;
+      while (type instanceof AnnotatedTypeVariable typeVariable) {
+        type = typeVariable.getUpperBound();
+      }
+      if (type instanceof AnnotatedIntersectionType intersection) {
+        AnnotatedIntersectionType result = intersection.shallowCopy();
+        result.setBounds(
+            CollectionsP.mapList(
+                (AnnotatedTypeMirror bound) -> context.typeFactory.applyCaptureConversion(bound),
+                intersection.getBounds()));
+        return result;
+      }
+      return context.typeFactory.applyCaptureConversion(type);
+    }
+
+    /**
+     * Returns true if some element of {@code candidates} overrides {@code method}.
+     *
+     * @param method a method
+     * @param candidates the potential overriders
+     * @return true if some element of {@code candidates} overrides {@code method}
+     */
+    private boolean isOverriddenByAny(
+        ExecutableElement method, List<ExecutableElement> candidates) {
+      Elements elements = context.env.getElementUtils();
+      for (ExecutableElement candidate : candidates) {
+        if (elements.overrides(candidate, method, (TypeElement) candidate.getEnclosingElement())) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
