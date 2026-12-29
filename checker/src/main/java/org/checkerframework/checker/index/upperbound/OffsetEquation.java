@@ -153,7 +153,8 @@ public class OffsetEquation {
       if (terms.isEmpty()) {
         terms += intValue;
       } else {
-        terms += " " + op + " " + Math.abs(intValue);
+        // The cast is needed because the absolute value of Integer.MIN_VALUE is not an int.
+        terms += " " + op + " " + Math.abs((long) intValue);
       }
     }
     return terms;
@@ -335,6 +336,8 @@ public class OffsetEquation {
    *   <li>If {@code term} is an integer literal, this method changes the int value of this
    *       equation. If the value of the literal (with the operator applied) is outside the range of
    *       {@code int}, then this equation gets an error.
+   *   <li>If {@code term} starts with {@code ++} or {@code --}, then this equation gets an error.
+   *       For example, {@code "--y"} is a decrement, which is different from {@code "- -y"}.
    *   <li>If {@code term} starts with a sign, this method combines the sign with {@code operator}.
    *       For example, adding {@code "-y"} is the same as subtracting {@code "y"}. This makes an
    *       equation equal to the result of parsing its string representation, in which any added
@@ -375,6 +378,10 @@ public class OffsetEquation {
         return;
       }
       intValue = (int) sum;
+      return;
+    }
+    if (term.startsWith("++") || term.startsWith("--")) {
+      error = term;
       return;
     }
     if (term.startsWith("-")) {
@@ -488,7 +495,8 @@ public class OffsetEquation {
    *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation. It has an error if an integer
-   *     literal, or a sum of the integer literals, is outside the range of {@code int}.
+   *     literal, or a sum of the integer literals, is outside the range of {@code int}, or if a
+   *     term starts with a prefix increment or decrement operator.
    */
   public static OffsetEquation createOffsetFromJavaExpression(String expressionEquation) {
     expressionEquation = expressionEquation.trim();

@@ -71,6 +71,12 @@ public class LessThanEquivalentExpressions {
     @LessThan("a + b & c") int z = x;
   }
 
+  // `--n` is a decrement, not a double negation.
+  void decrement(int n, @LessThan("--#1") int x) {
+    // :: error: [assignment]
+    @LessThan("n") int y = x;
+  }
+
   void cast(int n, int m, @LessThan("#1 + #2") int x, @LessThan("#1 & #2") int y) {
     @LessThan("n + m") int x1 = (@LessThan("n + m") int) x;
     @LessThan("n + m") int x2 = (@LessThan("m + n") int) x;
