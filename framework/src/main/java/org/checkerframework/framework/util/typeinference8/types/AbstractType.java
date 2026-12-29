@@ -433,10 +433,12 @@ public abstract class AbstractType {
    * annotated type. If both are array types, the component type of the result is computed in the
    * same way from their component types: for example, if {@code superArg} is {@code
    * Pair<B, @Nullable String>[]} and {@code viewArg} is {@code Pair<@NonNull U, @NonNull
-   * String>[]}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}. Otherwise, if
-   * {@code superArg} is not a declared type with the same class and the same number of type
-   * arguments as {@code viewArg} (for example, if it is a use of an inference variable or a
-   * wildcard), then the result is {@code viewArg}'s annotated type.
+   * String>[]}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}. If {@code
+   * superArg} is a wildcard, the result is usually a wildcard whose bound is computed in the same
+   * way; see {@link #replaceInferencePositionsInWildcard}. Otherwise, if {@code superArg} is not a
+   * declared type with the same class and the same number of type arguments as {@code viewArg} (for
+   * example, if it is a use of an inference variable), then the result is {@code viewArg}'s
+   * annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -483,7 +485,73 @@ public abstract class AbstractType {
         return result;
       }
     }
+    if (superArg.getTypeKind() == TypeKind.WILDCARD) {
+      return replaceInferencePositionsInWildcard(superArg, viewArg);
+    }
     return viewArg.getAnnotatedType();
+  }
+
+  /**
+   * Implements {@link #replaceInferencePositions} for a wildcard. Returns {@code superArg} with its
+   * bound's inference positions replaced by those of {@code viewArg}, or by those of the
+   * corresponding bound of {@code viewArg} if {@code viewArg} is a wildcard. For example, if {@code
+   * superArg} is {@code ? extends Pair<B, @Nullable String>} for an inference variable B and {@code
+   * viewArg} is {@code Pair<@NonNull U, @NonNull String>}, then the result is {@code ? extends
+   * Pair<@NonNull U, @Nullable String>}.
+   *
+   * <p>The bound of {@code superArg} and {@code viewArg} can be of different classes: {@code ?
+   * extends Pair<B, C>} can contain a subclass of {@code Pair}, and {@code ? super Pair<B, C>} can
+   * contain a superclass of {@code Pair}. So this method first views the subtype as the class of
+   * the supertype, as the reduction of the containment constraint does.
+   *
+   * <p>If the bound of {@code superArg} is a use of an inference variable, or if {@code viewArg}
+   * has no corresponding bound, then the result is {@code viewArg}'s annotated type.
+   *
+   * @param superArg a wildcard type argument of a parameterized type, which is not a proper type
+   * @param viewArg the corresponding type argument of a view of a type as the class of that
+   *     parameterized type
+   * @return {@code superArg} with the positions in its bound that contain inference variables
+   *     replaced by those of {@code viewArg}
+   */
+  private static AnnotatedTypeMirror replaceInferencePositionsInWildcard(
+      AbstractType superArg, AbstractType viewArg) {
+    boolean isLowerBounded = superArg.isLowerBoundedWildcard();
+    AbstractType superBound =
+        isLowerBounded ? superArg.getWildcardLowerBound() : superArg.getWildcardUpperBound();
+    AbstractType viewBound;
+    if (viewArg.getTypeKind() != TypeKind.WILDCARD) {
+      viewBound = viewArg;
+    } else if (viewArg.isLowerBoundedWildcard() != isLowerBounded) {
+      return viewArg.getAnnotatedType();
+    } else {
+      viewBound =
+          isLowerBounded ? viewArg.getWildcardLowerBound() : viewArg.getWildcardUpperBound();
+    }
+    if (superBound.isUseOfVariable()) {
+      return viewArg.getAnnotatedType();
+    }
+
+    // View the subtype as the class of the supertype, so that their type arguments correspond.
+    if (isLowerBounded) {
+      if (viewBound.getTypeKind() == TypeKind.DECLARED) {
+        superBound = superBound.asSuper(viewBound.getJavaType());
+      }
+    } else if (superBound.getTypeKind() == TypeKind.DECLARED) {
+      viewBound = viewBound.asSuper(superBound.getJavaType());
+    }
+    if (superBound == null || viewBound == null) {
+      return viewArg.getAnnotatedType();
+    }
+
+    AnnotatedWildcardType result = (AnnotatedWildcardType) superArg.getAnnotatedType().deepCopy();
+    // Copy the bound, because setting a wildcard's bound can change the bound's annotations.
+    AnnotatedTypeMirror newBound = replaceInferencePositions(superBound, viewBound).deepCopy();
+    if (isLowerBounded) {
+      result.setSuperBound(newBound);
+    } else {
+      result.setExtendsBound(newBound);
+    }
+    return result;
   }
 
   /**
