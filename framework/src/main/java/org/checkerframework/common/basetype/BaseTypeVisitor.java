@@ -4069,6 +4069,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       because it writes the variable later.
    *   <li>No loop that encloses the leaf of {@code path} and that is in the scope of the variable
    *       assigns the variable, because the assignment might be executed in an earlier iteration.
+   *   <li>No lambda expression that is in the scope of the variable encloses the leaf of {@code
+   *       path}, because the lambda body might run after a later assignment to the variable.
    * </ul>
    *
    * @param declTree the declaration of {@code varElt}
@@ -4097,6 +4099,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     if (initializer != null && inInitializer) {
+      if (initializer instanceof LambdaExpressionTree) {
+        // The lambda body runs only after the initializer completes.
+        return false;
+      }
       // The variable has no value within its own initializer, until an assignment within the
       // initializer gives it one, as in `@IndexFor("a") int i = f(i = 0, a = c);`.
       scope = initializer;
@@ -4138,9 +4144,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // The assignments in the scope of the variable that enclose the leaf of `path` and that
     // complete after it.
     List<Tree> enclosingAssignments = new ArrayList<>();
-    // True if a lambda expression in the scope of the variable encloses `p`.  Its body might run
-    // after an assignment that encloses the lambda expression.
-    boolean inLambda = false;
     // The child of `scope` that contains the leaf of `path`.
     Tree scopeChild = null;
     for (TreePath p = path; p != null && p.getLeaf() != scope; p = p.getParentPath()) {
@@ -4151,8 +4154,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           || leaf instanceof DoWhileLoopTree) {
         enclosingLoops.add(leaf);
       } else if (leaf instanceof LambdaExpressionTree) {
-        inLambda = true;
-      } else if (leaf instanceof AssignmentTree && !inLambda) {
+        // The lambda body might run after a later assignment to the variable, or after the
+        // variable's initializer completes.
+        return false;
+      } else if (leaf instanceof AssignmentTree) {
         enclosingAssignments.add(leaf);
       }
       scopeChild = leaf;

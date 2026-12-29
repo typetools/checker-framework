@@ -263,6 +263,41 @@ public class Reassignment {
     @IndexFor("this.f") int i = firstIndex(i = this.fIndex, this.f = c);
   }
 
+  // `i` has no value when the lambda expression is created, but it has one when the body runs.
+  void lambdaCreatedBeforeLocalIsAssigned(int[] c) {
+    @IndexFor("this.f") int i;
+    Runnable r =
+        () -> {
+          // :: error: [reassignment.invalidates.type]
+          this.f = c;
+        };
+    i = this.fIndex;
+    r.run();
+  }
+
+  // The lambda expression is in the initializer of `i`, but its body might run after the
+  // initializer completes.
+  void lambdaInOwnInitializer(int[] c) {
+    @IndexFor("this.f") int i =
+        firstIndex(
+            this.fIndex,
+            (Runnable)
+                () -> {
+                  // :: error: [reassignment.invalidates.type]
+                  this.f = c;
+                });
+  }
+
+  // `i` is declared within the lambda body, so it has no value at the reassignment.
+  void unassignedLocalDeclaredWithinLambda(int[] c) {
+    Runnable r =
+        () -> {
+          @IndexFor("this.f") int i;
+          this.f = c;
+          i = this.fIndex;
+        };
+  }
+
   // Reassigning an array to a new array whose length is `i` does not restore the fact that `i` is
   // less than the length of the old array.
   void newArrayDimension(int[] a, int i) {
