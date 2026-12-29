@@ -60,6 +60,18 @@ an empty set if the guard cannot have a side effect, and null if the nodes are
 unknown because a side effect might occur at no node of the CFG; in that case,
 a transfer function must account for the side effects before the guard runs.
 
+New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
+information that code with arbitrary side effects might invalidate, for code
+that no CFG node represents.  `CFAbstractTransfer.visitInstanceOf()` calls it
+for an `instanceof` whose record pattern invokes a record accessor that is not
+side-effect-free.  A subclass of `CFAbstractStore` that overrides
+`updateForMethodCall()` to remove or keep additional information should
+override `updateForUnknownSideEffect()` in the same way, as
+`InitializationStore` and `LockStore` do.  New method
+`CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns true if such
+an accessor might change the operand of an `instanceof`; then a transfer
+function should not refine the operand from a successful match.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
