@@ -58,4 +58,38 @@ public class SideEffectsOnlyArrayElementAlias {
       a[i].toString();
     }
   }
+
+  // A fresh array is not `a`.
+  void freshArray(@Nullable String[] a) {
+    if (a[0] != null) {
+      clearFirst(new @Nullable String[1]);
+      a[0].toString();
+      clearFirst(new @Nullable String[] {a[0]});
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirstOfFirstRow(@Nullable String[][] rows) {
+    rows[0][0] = null;
+  }
+
+  @SideEffectsOnly("#1[0][0]")
+  static void clearFirstElementOfFirstRow(@Nullable String[][] rows) {
+    rows[0][0] = null;
+  }
+
+  // The fresh array holds `b`, which might be `a`.
+  void arrayInFreshArray(@Nullable String[] a, @Nullable String[] b) {
+    if (a[0] != null) {
+      clearFirstOfFirstRow(new @Nullable String[][] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+    if (a[0] != null) {
+      clearFirstElementOfFirstRow(new @Nullable String[][] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
 }
