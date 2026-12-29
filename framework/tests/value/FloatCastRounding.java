@@ -1,5 +1,6 @@
 import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.IntVal;
 
 // A cast from an integral type to float or double rounds a value whose magnitude exceeds 2^24 or
 // 2^53, so the range of the result can differ from the range of the operand.
@@ -97,18 +98,18 @@ public class FloatCastRounding {
   }
 
   void narrowingCastAfterRounding(@IntRange(from = 16777217, to = 16777300) int i) {
-    // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
+    // If `i` is 16777217, then `(float) i` is 16777216f and `(int) (float) i` is 16777216.
     // :: error: (assignment)
-    @IntRange(from = 1, to = 84) byte b1 = (byte) (float) i;
-    @IntRange(from = 0, to = 84) byte b2 = (byte) (float) i;
+    @IntRange(from = 16777217, to = 16777300) int i1 = (int) (float) i;
+    @IntRange(from = 16777216, to = 16777300) int i2 = (int) (float) i;
   }
 
   void compareToNarrowingCastAfterRounding(
-      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
-    if (j == (double) (byte) (float) i) {
-      // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    if (j == (double) (int) (float) i) {
+      // If `i` is 16777217, then `(int) (float) i` is 16777216, so this branch is reachable.
       // :: error: (assignment)
-      @IntRange(from = 1, to = 84) int k = j;
+      @IntVal(42) int k = j;
     }
   }
 
