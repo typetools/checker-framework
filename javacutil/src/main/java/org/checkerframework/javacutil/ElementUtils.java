@@ -1127,6 +1127,14 @@ public final class ElementUtils {
    * IOException]}, and if both declare {@code throws RuntimeException, IllegalStateException}, then
    * the result is {@code [RuntimeException, IllegalStateException]}.
    *
+   * <p>Also unlike javac, if several methods are merged, the result covers each checked exception
+   * type that is in the intersection of the erasures of their throws clauses, as members of the
+   * receiver's type. For example, suppose that {@code R<E extends Exception, F extends Exception>}
+   * inherits {@code void close() throws E} and {@code void close() throws F}. If the receiver's
+   * type is {@code R<?, ?>}, then javac computes an empty intersection, because the two captured
+   * type variables are unrelated. But both might denote {@code IOException}, so the result is
+   * {@code [Exception]}.
+   *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
    * RuntimeException} for {@code E} at a call {@code r.read()}.
@@ -1170,12 +1178,10 @@ public final class ElementUtils {
     // not a subtype of some type in the other throws clause, even if the two types can denote the
     // same exception class at run time.  For example, if the receiver's type is `R<?, ?>`, where
     // `R<E extends Exception, F extends Exception>` inherits `void close() throws E` and
-    // `void close() throws F`, then the two captured type variables are unrelated, and the result
-    // contains no checked exception.  That is unsound, because an implementation of
-    // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
-    // permits such a call where no handler for `IOException` exists.  A client that needs a bound
-    // on the exceptions that the call might throw at run time can use
-    // getRuntimeThrownTypesBoundOfNoArgumentCall.
+    // `void close() throws F`, then the two captured type variables are unrelated, and
+    // `thrownTypes` contains no checked exception.  javac permits such a call where no handler for
+    // `IOException` exists, but an implementation of `R<IOException, IOException>` can throw
+    // `IOException`.  The code after the loop adds the types that javac drops for that reason.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
@@ -1220,6 +1226,26 @@ public final class ElementUtils {
         result.add(t);
       }
     }
+    // Two unrelated type variables, or a type variable and a class, can denote the same exception
+    // class at run time if their erasures are related.  So, unlike javac, retain each checked type
+    // in the intersection of the erased throws clauses, unless the result already covers it.  This
+    // adds nothing if no throws clause contains a type variable, because an exception class is not
+    // generic and so is its own erasure.
+    com.sun.tools.javac.util.List<Type> erasedIntersection =
+        javacTypes.erasure(allThrownTypes.get(0));
+    for (com.sun.tools.javac.util.List<Type> clause :
+        allThrownTypes.subList(1, allThrownTypes.size())) {
+      erasedIntersection =
+          intersectThrownTypes(erasedIntersection, javacTypes.erasure(clause), javacTypes);
+    }
+    com.sun.tools.javac.util.List<Type> erasedResult =
+        javacTypes.erasure(com.sun.tools.javac.util.List.from(result));
+    for (Type t : erasedIntersection) {
+      if (!isUncheckedException(t, symtab, javacTypes)
+          && !isSubtypeOfAny(t, erasedResult, javacTypes)) {
+        addIfAbsent(t, result, javacTypes);
+      }
+    }
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
         if (isUncheckedException(t, symtab, javacTypes)) {
@@ -1248,18 +1274,16 @@ public final class ElementUtils {
   /**
    * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
    * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
-   * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
-   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
+   * {@link #getThrownTypesOfNoArgumentCall}, which trusts the throws clauses as members of {@code
+   * receiverType}, the result does not depend on the type arguments of {@code receiverType}. Each
    * type variable in a declared throws clause is replaced by its erasure, because the method that
-   * runs might throw any subtype of that erasure. For example, the type variables of a captured
-   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
-   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
-   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
-   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
-   * not permit. If the receiver's type inherits several abstract methods with the same signature,
-   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
-   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
-   * result is empty.
+   * runs might throw any subtype of that erasure. For example, an override that javac accepts with
+   * an unchecked warning, such as {@code close() throws IOException} in {@code class Impl<E extends
+   * Exception> implements R<E>}, might throw an exception that the substituted throws clause, such
+   * as {@code Other} for a receiver of type {@code R<Other>}, does not permit. If the receiver's
+   * type inherits several abstract methods with the same signature, the result is the intersection
+   * of their erased throws clauses: if the receiver's type inherits {@code void close() throws
+   * IOException} and {@code void close() throws SQLException}, the result is empty.
    *
    * <p>The erasure is necessary even if no method can override the invoked method, because the
    * method or the class that declares it is final. For example, if a final class {@code R<E extends
@@ -1295,7 +1319,8 @@ public final class ElementUtils {
 
   /**
    * Returns the exception types that the implicit {@code close()} call of a try-with-resources
-   * statement may throw, for a resource of the given type, as javac's Flow computes them.
+   * statement may throw, for a resource of the given type, as javac's Flow computes them, except
+   * for the differences from javac that {@link #getThrownTypesOfNoArgumentCall} describes.
    *
    * <p>This is the result of {@link #getThrownTypesOfNoArgumentCall}, unless the resource's type is
    * an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
