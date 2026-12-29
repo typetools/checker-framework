@@ -1,6 +1,5 @@
 // The must-call obligation of one array initializer is not discarded because another initializer
-// has
-// a type, such as String, that never has an obligation.  The order of the initializers is
+// has a type, such as String, that never has an obligation.  The order of the initializers is
 // irrelevant.
 
 import org.checkerframework.checker.mustcall.qual.*;
