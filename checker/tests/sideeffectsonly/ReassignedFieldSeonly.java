@@ -1567,10 +1567,10 @@ public class ReassignedFieldSeonly {
         this.next.value++;
       }
 
-      // Permission to modify `this` is not permission to modify `OuterBase.this`.
+      // A method may modify an enclosing instance through `this`, so permission to modify `this`
+      // is permission to modify `OuterBase.this`.
       @SideEffectsOnly("this")
       void assignOuterWithOnlyThisPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
         OuterBase.this.next = null;
       }
 

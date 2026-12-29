@@ -1348,7 +1348,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
         if (canonicalExpr.syntacticEquals(seOnlyExpression)
-            && !haveIncompatibleThisRoots(canonicalExpr, seOnlyExpression)
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           isListedTarget = true;
           break;
@@ -1372,10 +1371,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!isListedTarget) {
       boolean reachedThroughListed = false;
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        // `ThisReference.syntacticEquals` ignores types, so `containsAsReceiver` does not
-        // distinguish `Outer.this` from `this`.
+        // `ThisReference.syntacticEquals` ignores types, so `@SideEffectsOnly("this")` covers an
+        // enclosing instance such as `Outer.this`, which is reached through `this`.
         if (modified.containsAsReceiver(provider, seOnlyExpression)
-            && !haveIncompatibleThisRoots(modified, seOnlyExpression)
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           reachedThroughListed = true;
           break;
