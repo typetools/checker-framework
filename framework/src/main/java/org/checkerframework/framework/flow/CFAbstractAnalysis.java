@@ -22,6 +22,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -322,7 +323,12 @@ public abstract class CFAbstractAnalysis<
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
           } else {
-            exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
+            // At a call that passes several arguments to a varargs formal parameter, an element of
+            // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that
+            // modifies the element modifies the argument.
+            exprJe =
+                ArrayAccess.resolveInitializers(
+                    atDeclaration.atMethodInvocation(methodInvocationNode));
           }
 
           if (exprJe.containsUnknown()) {

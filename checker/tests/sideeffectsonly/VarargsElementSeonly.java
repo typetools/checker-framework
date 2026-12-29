@@ -1,0 +1,61 @@
+// At a call that passes several arguments to a varargs formal parameter, an element of the
+// parameter, such as `#1[0]`, is the corresponding argument.
+
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+public class VarargsElementSeonly {
+
+  static class Cell {
+    int val;
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void bumpFirst(Cell... cells) {
+    cells[0].val++;
+  }
+
+  @SideEffectsOnly("#2[1]")
+  static void bumpSecond(int i, Cell... cells) {
+    cells[1].val++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void permitted(Cell c, Cell other) {
+    bumpFirst(c);
+    bumpFirst(c, other);
+    bumpSecond(0, other, c);
+    bumpFirst(new Cell[] {c, other});
+  }
+
+  @SideEffectsOnly("#1")
+  static void notPermitted(Cell c, Cell other) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    bumpFirst(other);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    bumpFirst(other, c);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    bumpSecond(0, c, other);
+  }
+
+  // The call passes an existing array rather than creating one.
+  @SideEffectsOnly("#1")
+  static void passesArray(Cell[] cells, Cell[] others) {
+    bumpFirst(cells);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    bumpFirst(others);
+  }
+
+  static class Holder {
+    @SideEffectsOnly("#1[0]")
+    Holder(Cell... cells) {
+      cells[0].val++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void constructorCall(Cell c, Cell other) {
+    new Holder(c, other);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Holder(other, c);
+  }
+}
