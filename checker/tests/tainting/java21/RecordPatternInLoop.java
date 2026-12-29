@@ -10,6 +10,7 @@
 // https://github.com/typetools/checker-framework/issues/602
 
 import java.util.List;
+import java.util.function.Function;
 import org.checkerframework.checker.tainting.qual.PolyTainted;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
@@ -90,6 +91,70 @@ public class RecordPatternInLoop {
         @Untainted String z = copy2.get(0);
       }
       h = t;
+    }
+  }
+
+  record Rows(List<List<String>> l) {
+    @SuppressWarnings("tainting") // the field's type is not @PolyTainted
+    public @PolyTainted List<@PolyTainted List<@PolyTainted String>> l(@PolyTainted Rows this) {
+      return l;
+    }
+  }
+
+  static <A, B> B applyToElement(List<A> l, Function<? super A, ? extends B> f) {
+    throw new Error();
+  }
+
+  // The type of the lambda parameter `row` depends on the type of `l`.  The types of `row`
+  // and of `row.get(0)` must not be cached from the first iteration.
+  void lambdaParameter(@Untainted Rows u, @Tainted Rows t, boolean b) {
+    Rows h = u;
+    while (b) {
+      if (h instanceof Rows(var l)) {
+        var y = applyToElement(l, row -> row.get(0));
+        // :: error: [assignment]
+        @Untainted String z = y;
+        l.stream()
+            .map(row -> row.get(0))
+            .forEach(s -> {
+              // :: error: [assignment]
+              @Untainted String w = s;
+            });
+      }
+      h = t;
+    }
+  }
+
+  // The type of `row` depends on the type of `l`, and the lambda's body uses `row` in the
+  // initializer of a `var` variable and in a nested lambda.
+  void lambdaParameterUsedInBody(@Untainted Rows u, @Tainted Rows t, boolean b) {
+    Rows h = u;
+    while (b) {
+      if (h instanceof Rows(var l)) {
+        var y =
+            applyToElement(
+                l,
+                row -> {
+                  var copy = row;
+                  return copy.get(0);
+                });
+        // :: error: [assignment]
+        @Untainted String z = y;
+        var y2 = applyToElement(l, row -> applyToElement(row, s -> s));
+        // :: error: [assignment]
+        @Untainted String z2 = y2;
+      }
+      h = t;
+    }
+  }
+
+  // The type of `row` is the same in every iteration.
+  void lambdaParameterUntainted(@Untainted Rows u, boolean b) {
+    while (b) {
+      if (u instanceof Rows(var l)) {
+        var y = applyToElement(l, row -> row.get(0));
+        @Untainted String z = y;
+      }
     }
   }
 

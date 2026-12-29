@@ -593,7 +593,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * #hasTypeDependingOnBindingVariableWithoutExplicitType(Tree)}. It is shared across dependency
    * checks, so that each check need not walk again a chain of declarations that an earlier check
    * walked. A false value is stored only if it was determined without encountering an unresolved
-   * symbol, because such a symbol might be attributed later. Cleared when the root changes.
+   * symbol, because such a symbol might be attributed later, and only if the result of the whole
+   * check was false; see {@link #saveDependencyResults}. Cleared when the root changes.
    */
   private final Map<Tree, Boolean> bindingVariableDependencyCache = new HashMap<>();
 
@@ -2064,7 +2065,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // value that its record pattern is matched against, which can change as dataflow analysis
     // iterates.  `inferRecordPatternType` caches the result of inference for the record pattern.
     // The same holds for a variable declared using `var` whose initializer uses such a binding
-    // variable, such as `copy` in `var copy = l;`.
+    // variable, such as `copy` in `var copy = l;`, and for an implicitly typed lambda parameter
+    // whose type depends on such a binding variable, such as `row` in
+    // `l.stream().map(row -> row.get(0))`.
     boolean cacheResult =
         shouldCache && !hasTypeDependingOnBindingVariableWithoutExplicitType(tree);
     if (cacheResult && fromMemberTreeCache.containsKey(tree)) {
@@ -2120,6 +2123,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     ElementKind kind = elt.getKind();
     return (kind == ElementKind.BINDING_VARIABLE
             || kind == ElementKind.LOCAL_VARIABLE
+            || kind == ElementKind.PARAMETER
             || kind == ElementKind.RESOURCE_VARIABLE)
         && hasTypeDependingOnBindingVariableWithoutExplicitType(declarationFromElement(elt), memo);
   }
@@ -2139,7 +2143,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
     DependencyMemo memo = new DependencyMemo();
     boolean result = containsUseOfBindingVariableWithoutExplicitType(tree, memo);
-    saveDependencyResults(memo);
+    saveDependencyResults(memo, result);
     return result;
   }
 
@@ -2156,38 +2160,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private boolean containsUseOfBindingVariableWithoutExplicitType(
       ExpressionTree tree, DependencyMemo memo) {
-    // Avoid scanning every expression in the common case that the compilation unit declares no
-    // binding variable without an explicit type.
-    if (root != null) {
-      Boolean rootHasOne = rootHasBindingVariableWithoutExplicitType;
-      if (rootHasOne == null) {
-        Boolean scanResult =
-            new TreeScanner<Boolean, Void>() {
-              @Override
-              public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
-                return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
-              }
-
-              // This test does not use `isBindingVariableWithoutExplicitType`, which needs the
-              // element of the binding variable.  When a compilation unit has several top-level
-              // classes, javac might attribute a later class only after the Checker Framework has
-              // checked an earlier one, and the result of this scan is reused for the later class.
-              @Override
-              public Boolean visitBindingPattern(BindingPatternTree node, Void p) {
-                VariableTree variable = node.getVariable();
-                // Before attribution, the type tree of a binding variable declared using `var` is
-                // null.
-                return variable.getType() == null
-                    || TreeUtils.isVariableTreeDeclaredUsingVar(variable)
-                    || Boolean.TRUE.equals(super.visitBindingPattern(node, p));
-              }
-            }.scan(root, null);
-        rootHasOne = Boolean.TRUE.equals(scanResult);
-        rootHasBindingVariableWithoutExplicitType = rootHasOne;
-      }
-      if (!rootHasOne) {
-        return false;
-      }
+    if (!rootMightHaveBindingVariableWithoutExplicitType()) {
+      return false;
     }
     Boolean result =
         new TreeScanner<Boolean, Void>() {
@@ -2205,11 +2179,57 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns false if {@link #root} declares no binding variable without an explicit type. Clients
+   * use this method to avoid scanning every expression in that common case.
+   *
+   * @return true if {@link #root} declares a binding variable without an explicit type, or if
+   *     {@link #root} is null
+   */
+  private boolean rootMightHaveBindingVariableWithoutExplicitType() {
+    if (root == null) {
+      return true;
+    }
+    if (rootHasBindingVariableWithoutExplicitType == null) {
+      Boolean scanResult =
+          new TreeScanner<Boolean, Void>() {
+            @Override
+            public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+              return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+            }
+
+            // This test does not use `isBindingVariableWithoutExplicitType`, which needs the
+            // element of the binding variable.  When a compilation unit has several top-level
+            // classes, javac might attribute a later class only after the Checker Framework has
+            // checked an earlier one, and the result of this scan is reused for the later class.
+            @Override
+            public Boolean visitBindingPattern(BindingPatternTree node, Void p) {
+              VariableTree variable = node.getVariable();
+              // Before attribution, the type tree of a binding variable declared using `var` is
+              // null.
+              return variable.getType() == null
+                  || TreeUtils.isVariableTreeDeclaredUsingVar(variable)
+                  || Boolean.TRUE.equals(super.visitBindingPattern(node, p));
+            }
+          }.scan(root, null);
+      rootHasBindingVariableWithoutExplicitType = Boolean.TRUE.equals(scanResult);
+    }
+    return rootHasBindingVariableWithoutExplicitType;
+  }
+
+  /**
    * Returns true if {@code tree} declares a variable whose type depends on a binding variable that
-   * is declared without an explicit type: either such a binding variable itself, or a variable
-   * declared using {@code var} whose initializer uses such a variable, such as {@code copy} in
-   * {@code var copy = l;} where {@code l} is declared by {@code o instanceof Box(var l)}. The type
-   * of such a variable can change as dataflow analysis iterates, so its type is not cached.
+   * is declared without an explicit type. Such a variable is one of:
+   *
+   * <ul>
+   *   <li>such a binding variable itself, such as {@code l} in {@code o instanceof Box(var l)};
+   *   <li>a variable declared using {@code var} whose initializer uses such a variable, such as
+   *       {@code copy} in {@code var copy = l;}; or
+   *   <li>an implicitly typed lambda parameter, if an expression that contains the lambda uses such
+   *       a variable, such as {@code row} in {@code l.stream().map(row -> row.get(0))}.
+   * </ul>
+   *
+   * The type of such a variable can change as dataflow analysis iterates, so its type is not
+   * cached.
    *
    * @param tree a declaration, or null
    * @return true if the type of the variable that {@code tree} declares depends on a binding
@@ -2219,7 +2239,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(@Nullable Tree tree) {
     DependencyMemo memo = new DependencyMemo();
     boolean result = hasTypeDependingOnBindingVariableWithoutExplicitType(tree, memo);
-    saveDependencyResults(memo);
+    saveDependencyResults(memo, result);
     return result;
   }
 
@@ -2230,7 +2250,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private static final class DependencyMemo {
     /**
      * Mapping from a declaration examined during the current check to whether the type of the
-     * variable that it declares depends on a binding variable without an explicit type.
+     * variable that it declares depends on a binding variable without an explicit type. The value
+     * is false while the check is examining the declaration.
      */
     final Map<Tree, Boolean> results = new HashMap<>();
 
@@ -2247,12 +2268,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Stores the results of a completed top-level dependency check in {@link
    * #bindingVariableDependencyCache}, for reuse by later checks. If the check encountered an
-   * unresolved symbol, stores only the true results.
+   * unresolved symbol or its result is true, stores only the true results.
+   *
+   * <p>If the result of the check is true, then a false result for a declaration might be wrong,
+   * because dependencies can be cyclic: the type of a lambda parameter depends on an expression
+   * that contains the lambda, whose body can use the parameter. If the result of the check is
+   * false, then no declaration that the check examined depends on a binding variable without an
+   * explicit type.
    *
    * @param memo the results of a completed top-level dependency check
+   * @param checkResult the result of the top-level dependency check
    */
-  private void saveDependencyResults(DependencyMemo memo) {
-    if (!memo.sawUnresolvedSymbol) {
+  private void saveDependencyResults(DependencyMemo memo, boolean checkResult) {
+    if (!checkResult && !memo.sawUnresolvedSymbol) {
       bindingVariableDependencyCache.putAll(memo.results);
       return;
     }
@@ -2296,16 +2324,62 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         && TreeUtils.elementFromDeclaration(variableTree) == null) {
       memo.sawUnresolvedSymbol = true;
     }
-    // A `var` variable cannot refer to itself in its initializer, so this recursion terminates.
+    // Terminate the recursion if the type of the variable depends on itself, as when the body of a
+    // lambda uses the lambda's parameter.
+    memo.results.put(tree, false);
     boolean result =
         isBindingVariableWithoutExplicitType(tree)
             || (tree instanceof VariableTree variableTree
                 && variableTree.getInitializer() != null
                 && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
                 && containsUseOfBindingVariableWithoutExplicitType(
-                    variableTree.getInitializer(), memo));
+                    variableTree.getInitializer(), memo))
+            || isLambdaParameterDependingOnBindingVariable(tree, memo);
     memo.results.put(tree, result);
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} declares an implicitly typed lambda parameter and an expression
+   * that contains the lambda uses a variable whose type depends on a binding variable that is
+   * declared without an explicit type. The type of the parameter comes from the target type of the
+   * lambda, which type argument inference can compute from any part of such an expression.
+   *
+   * @param tree a declaration
+   * @param memo the results for declarations that have already been examined during the current
+   *     top-level dependency check; this method may add entries to it
+   * @return true if {@code tree} declares an implicitly typed lambda parameter whose type might
+   *     depend on a binding variable without an explicit type
+   */
+  private boolean isLambdaParameterDependingOnBindingVariable(Tree tree, DependencyMemo memo) {
+    if (!(tree instanceof VariableTree variableTree)
+        || !rootMightHaveBindingVariableWithoutExplicitType()) {
+      return false;
+    }
+    VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
+    if (elt == null || elt.getKind() != ElementKind.PARAMETER) {
+      return false;
+    }
+    TreePath path = getPath(tree);
+    if (path == null
+        || !(path.getParentPath().getLeaf() instanceof LambdaExpressionTree lambda)
+        || !TreeUtils.isImplicitlyTypedLambda(lambda)) {
+      return false;
+    }
+    // The outermost expression that contains the lambda, within the innermost method or class.
+    // This includes each enclosing lambda, because the target type of a lambda that an enclosing
+    // lambda returns depends on the target type of the enclosing lambda.
+    ExpressionTree outermost = lambda;
+    for (TreePath p = path.getParentPath(); p != null; p = p.getParentPath()) {
+      Tree leaf = p.getLeaf();
+      if (leaf instanceof MethodTree || TreeUtils.isClassTree(leaf)) {
+        break;
+      }
+      if (leaf instanceof ExpressionTree expression) {
+        outermost = expression;
+      }
+    }
+    return containsUseOfBindingVariableWithoutExplicitType(outermost, memo);
   }
 
   /**
