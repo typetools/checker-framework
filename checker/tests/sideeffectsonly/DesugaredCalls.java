@@ -847,6 +847,40 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same, but the two return types differ only in their type arguments.  `boxCell()` returns a
+  // raw `Cell` in one contract, so `this.boxCell().value()` is a `WideBox`.  It returns a
+  // `Cell<NarrowBox>` in the other, as the one implementation of `boxCell()` does.
+  interface Cell<T extends WideBox> {
+    @Pure
+    T value();
+  }
+
+  interface RawCellObjectNext extends Iterator<Object> {
+    @Pure
+    @SuppressWarnings("rawtypes")
+    Cell boxCell();
+
+    @Override
+    @SideEffectsOnly("this.boxCell().value().holder()")
+    Object next();
+  }
+
+  interface NarrowCellStringNext {
+    @Pure
+    Cell<NarrowBox> boxCell();
+
+    @SideEffectsOnly("this.boxCell().value().holder()")
+    String next();
+  }
+
+  interface RawAndNarrowCellNext extends RawCellObjectNext, NarrowCellStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawAndParameterizedNestedCalls(Source<RawAndNarrowCellNext> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // A contract that can be parsed but cannot be used causes no error if another contract shows that
   // the call has no visible side effect.  `BackedNext.next()`'s contract cannot be adapted to the
   // iterator, but the method that runs also obeys `SideEffectFreeObjectNext.next()`'s contract,
