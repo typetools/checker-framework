@@ -60,6 +60,11 @@ reporting, it must call the three-argument
 two-argument method calls the three-argument one, so calling it from an
 override of the three-argument method recurses infinitely.
 
+New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
+specific declaration of the method that a no-argument call invokes, whereas
+`ElementUtils.resolveNoArgumentCall()` returns just one.  They differ when the
+receiver's type inherits the method from unrelated interfaces.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.

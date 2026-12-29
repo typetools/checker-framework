@@ -717,20 +717,40 @@ public final class PurityChecker {
     public Void visitTry(TryTree tree, Void ignore) {
       if (!assumeSideEffectFree) {
         for (Tree resource : tree.getResources()) {
-          ExecutableElement closeMethod =
-              env == null
-                  ? null
-                  : ElementUtils.resolveNoArgumentCall(TreeUtils.typeOf(resource), "close", env);
-          if (closeMethod == null
-              || !(PurityUtils.isSideEffectFree(annoProvider, closeMethod)
-                  || (resource instanceof ExpressionTree resourceExpr
-                      && functionalParameterCallPurity(resourceExpr, closeMethod)
-                          .contains(PurityKind.SIDE_EFFECT_FREE)))) {
+          if (!isCloseSideEffectFree(resource)) {
             purityResult.addNotSEFreeReason(resource, "call");
           }
         }
       }
       return super.visitTry(tree, ignore);
+    }
+
+    /**
+     * Returns true if the implicit call to {@code close()} on the given resource is known to be
+     * side-effect-free.
+     *
+     * <p>If the resource's type inherits {@code close()} from multiple unrelated interfaces, as an
+     * intersection type can, then the method that runs overrides each of those declarations. So it
+     * is side-effect-free if any of them is.
+     *
+     * @param resource a resource of a try-with-resources statement
+     * @return true if closing {@code resource} is known to be side-effect-free
+     */
+    private boolean isCloseSideEffectFree(Tree resource) {
+      if (env == null) {
+        // The `close()` method cannot be determined.
+        return false;
+      }
+      for (ExecutableElement closeMethod :
+          ElementUtils.mostSpecificNoArgumentMethods(TreeUtils.typeOf(resource), "close", env)) {
+        if (PurityUtils.isSideEffectFree(annoProvider, closeMethod)
+            || (resource instanceof ExpressionTree resourceExpr
+                && functionalParameterCallPurity(resourceExpr, closeMethod)
+                    .contains(PurityKind.SIDE_EFFECT_FREE))) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
