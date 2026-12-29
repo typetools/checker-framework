@@ -1783,15 +1783,28 @@ public class ValueTransfer extends CFTransfer {
       // integer that was converted to the `float`.  `roundToType` returns its argument for a
       // non-floating-point type.
       // True if the stored annotation is a range that is too wide to enumerate and that might
-      // contain integers that were not rounded to the type of `je`.
+      // contain integers that were not rounded to the type of `je`, and `anno` is not a range.
       boolean storedWideRange = false;
       if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         if (!AnnotationUtils.areSame(roundedAnno, currentAnno)) {
           if (AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
-            // The stored annotation is a range too wide to enumerate.  It remains sound, so
-            // `insertValue` may keep it, unless the greatest lower bound below is more precise.
-            storedWideRange = true;
+            // The stored annotation is a range too wide to enumerate.
+            if (atypeFactory.isIntRange(anno)) {
+              // Intersect `anno` with the stored range after rounding its bounds.  If rounding
+              // changes a bound, then discard the stored range, because `insertValue` would keep it
+              // if it is narrower than the greatest lower bound below.  The stored range might
+              // exclude a run-time value:  if it is [16777217, 16777300] for a `float`, then the
+              // `float` might be 16777216f.
+              roundedAnno = atypeFactory.roundToFloatingPoint(currentAnno, je.getType());
+              if (!AnnotationUtils.areSame(roundedAnno, currentAnno)) {
+                store.clearValue(je);
+              }
+            } else {
+              // `insertValue` may keep the stored range, unless the greatest lower bound below is
+              // more precise.
+              storedWideRange = true;
+            }
           } else {
             // The stored annotation is for unrounded integers, so it might be incomparable to the
             // greatest lower bound below, in which case `insertValue` would keep the stored
