@@ -4214,7 +4214,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (alias == null || alias.copyElements) {
       return null;
     }
-    return alias.canonical;
+    AnnotationMirror result = alias.canonical;
+    if (isSupportedQualifier(result)) {
+      result = qualHierarchy.canonicalize(result);
+    }
+    return result;
   }
 
   /**
