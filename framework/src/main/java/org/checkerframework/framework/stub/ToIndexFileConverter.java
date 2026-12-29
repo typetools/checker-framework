@@ -1554,32 +1554,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param name a type name as written in Java source, not necessarily fully qualified, such as
    *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param identifiers {@code name}, split at its {@code .} separators
-   * @return the binary name of the class that {@code name} denotes, or null if it is not found or
-   *     cannot be determined
-   */
-  private @Nullable @BinaryName String classBinaryName(
-      Node node,
-      @Nullable Object declaration,
-      @FullyQualifiedName String name,
-      @Identifier String[] identifiers) {
-    try {
-      return classBinaryNameOrThrow(node, declaration, name, identifiers);
-    } catch (UndeterminedNameException e) {
-      return null;
-    }
-  }
-
-  /**
-   * Returns the binary name of the class that a type name denotes at a given node of the stub file.
-   * A type that the stub file declares shadows an import and a type on the classpath.
-   *
-   * @param node a node in the stub file's AST, where {@code name} is written
-   * @param declaration the type that the first element of {@code identifiers} denotes, as {@link
-   *     #enclosingDeclaration} returns it, {@link UndeterminedMemberType#INSTANCE} if that cannot
-   *     be determined, or null if it denotes no type in scope; not a type parameter
-   * @param name a type name as written in Java source, not necessarily fully qualified, such as
-   *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
-   * @param identifiers {@code name}, split at its {@code .} separators
    * @return the binary name of the class that {@code name} denotes, or null if it is not found
    * @throws UndeterminedNameException if the type that {@code name} denotes, or whether it denotes
    *     one, cannot be determined
