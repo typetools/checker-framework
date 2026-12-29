@@ -1885,9 +1885,9 @@ public abstract class CFAbstractTransfer<
     written.locals.clear();
     written.fields.clear();
     written.arrayElements.clear();
-    // `valueMayChange` returns true for some expressions, such as array creations, even if there
+    // `contentsMayChange` returns true for some expressions, such as array creations, even if there
     // are no writes.
-    return written.mayWriteHeap() && written.valueMayChange(expr, false);
+    return written.mayWriteHeap() && written.contentsMayChange(expr, false);
   }
 
   /**
@@ -3554,11 +3554,15 @@ public abstract class CFAbstractTransfer<
      * initializer, or the index changes (see {@link #freshArrayContentsMayChange}), unless the
      * element is a subarray that the creation allocates. A string concatenation with an operand
      * whose string conversion calls {@code toString()} on a possibly mutable object, as in {@code
-     * "p" + box}, changes like a method call. A change to the abstract value of a receiver, index,
-     * argument, or operand does not matter (see {@link #valueMayChange}). If side effects unrefine
-     * aliases (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to
-     * any field or array element also changes every expression whose abstract value other code can
-     * modify (see {@link JavaExpression#isModifiableByOtherCode}).
+     * "p" + box}, changes like a method call. Each evaluation of a string concatenation that is not
+     * a constant expression creates a different string, so a use that might depend on the string's
+     * identity, such as {@code id("p" + i)}, always changes, but {@code "p" + i} itself and {@code
+     * ("p" + i).length()} change only if {@code i} does (see {@link #contentsMayChange}). A change
+     * to the abstract value of a receiver, index, argument, or operand does not matter (see {@link
+     * #valueMayChange}). If side effects unrefine aliases (see {@link
+     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
+     * element also changes every expression whose abstract value other code can modify (see {@link
+     * JavaExpression#isModifiableByOtherCode}).
      *
      * @param expr an expression
      * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes (if it is
@@ -3581,7 +3585,7 @@ public abstract class CFAbstractTransfer<
         // writes, so its abstract value is the one that was stored.
         return true;
       }
-      return valueMayChange(expr, ignoreOwnLocation);
+      return contentsMayChange(expr, ignoreOwnLocation);
     }
 
     /**
@@ -3595,22 +3599,89 @@ public abstract class CFAbstractTransfer<
      */
     boolean operandMayChange(JavaExpression expr) {
       if (expr instanceof MethodCall mc) {
-        if (valueMayChange(mc.getReceiver(), false)) {
-          return true;
-        }
-        for (JavaExpression arg : mc.getArguments()) {
-          if (valueMayChange(arg, false)) {
-            return true;
-          }
-        }
-        return false;
+        return receiverOrArgumentMayChange(mc);
       } else if (expr instanceof UnaryOperation uo) {
         return valueMayChange(uo.getOperand(), false);
       } else if (expr instanceof BinaryOperation bo) {
-        return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+        return binaryOperandMayChange(bo);
       } else {
         return false;
       }
+    }
+
+    /**
+     * Returns true if writing these locations might change the receiver or an argument of the given
+     * method call. If the method's result depends only on the contents of its receiver and
+     * arguments (see {@link #dependsOnlyOnOperands}), ignores which string a string concatenation
+     * creates.
+     *
+     * @param mc a method call
+     * @return true if writing these locations might change the receiver or an argument of {@code
+     *     mc}
+     */
+    private boolean receiverOrArgumentMayChange(MethodCall mc) {
+      boolean contentsOnly = dependsOnlyOnOperands(mc);
+      JavaExpression receiver = mc.getReceiver();
+      if (contentsOnly ? contentsMayChange(receiver, false) : valueMayChange(receiver, false)) {
+        return true;
+      }
+      for (JavaExpression arg : mc.getArguments()) {
+        if (contentsOnly ? contentsMayChange(arg, false) : valueMayChange(arg, false)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if writing these locations might change an operand of the given binary
+     * operation. If the operation is a string concatenation, ignores which string is created by an
+     * operand that is itself a string concatenation, because only the characters of that string
+     * matter.
+     *
+     * @param bo a binary operation
+     * @return true if writing these locations might change an operand of {@code bo}
+     */
+    private boolean binaryOperandMayChange(BinaryOperation bo) {
+      return isStringConcatenation(bo)
+          ? contentsMayChange(bo.getLeft(), false) || contentsMayChange(bo.getRight(), false)
+          : valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+    }
+
+    /**
+     * Returns true if the given binary operation is a string concatenation.
+     *
+     * @param bo a binary operation
+     * @return true if {@code bo} is a string concatenation
+     */
+    private static boolean isStringConcatenation(BinaryOperation bo) {
+      return bo.getOperationKind() == Tree.Kind.PLUS && TypesUtils.isString(bo.getType());
+    }
+
+    /**
+     * Returns true if writing these locations might change the value of {@code expr}, as for {@link
+     * #valueMayChange}, except that if {@code expr} is a string concatenation, this method
+     * considers only the characters of the string, not which string the concatenation creates. For
+     * example, {@code ("x" + i).length()} depends only on the characters of {@code "x" + i}.
+     *
+     * @param expr an expression
+     * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes does not
+     *     matter; see {@link #mayChange}
+     * @return true if evaluating {@code expr} after writing these locations might yield a different
+     *     value (for a string concatenation, different characters) than evaluating it before
+     */
+    boolean contentsMayChange(JavaExpression expr, boolean ignoreOwnLocation) {
+      if (!(expr instanceof BinaryOperation bo && isStringConcatenation(bo))) {
+        return valueMayChange(expr, ignoreOwnLocation);
+      }
+      if ((toStringMayReadHeap(bo.getLeft().getType())
+              || toStringMayReadHeap(bo.getRight().getType()))
+          && mayWriteHeap()) {
+        // The string conversion of an operand calls its `toString()` method, whose result might
+        // depend on any field or array element, as for a method call.
+        return true;
+      }
+      return binaryOperandMayChange(bo);
     }
 
     /**
@@ -3671,15 +3742,7 @@ public abstract class CFAbstractTransfer<
         if (!dependsOnlyOnOperands(mc) && mayWriteHeap()) {
           return true;
         }
-        if (valueMayChange(mc.getReceiver(), false)) {
-          return true;
-        }
-        for (JavaExpression arg : mc.getArguments()) {
-          if (valueMayChange(arg, false)) {
-            return true;
-          }
-        }
-        return false;
+        return receiverOrArgumentMayChange(mc);
       } else if (expr instanceof ArrayCreation) {
         // Each evaluation creates a fresh array, which is a different object than the array that
         // any other evaluation creates, even though `ArrayCreation.equals` compares array creations
@@ -3689,16 +3752,13 @@ public abstract class CFAbstractTransfer<
       } else if (expr instanceof UnaryOperation uo) {
         return valueMayChange(uo.getOperand(), false);
       } else if (expr instanceof BinaryOperation bo) {
-        if (bo.getOperationKind() == Tree.Kind.PLUS
-            && TypesUtils.isString(bo.getType())
-            && (toStringMayReadHeap(bo.getLeft().getType())
-                || toStringMayReadHeap(bo.getRight().getType()))
-            && mayWriteHeap()) {
-          // The string conversion of an operand calls its `toString()` method, whose result might
-          // depend on any field or array element, as for a method call.
-          return true;
+        if (isStringConcatenation(bo)) {
+          // Each evaluation of a string concatenation creates a fresh string, as for an array
+          // creation, unless the concatenation is a constant expression, whose value is interned.
+          // `contentsMayChange` handles uses that depend only on the characters of the string.
+          return !(bo.getType() instanceof Type type && type.constValue() != null);
         }
-        return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+        return binaryOperandMayChange(bo);
       } else {
         // An Unknown might be changed.
         return !(expr instanceof ClassName
