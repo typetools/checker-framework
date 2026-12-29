@@ -29,7 +29,6 @@ import org.checkerframework.checker.signature.qual.Identifier;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.StaticallyExecutable;
-import org.checkerframework.common.value.util.NumberUtils;
 import org.checkerframework.common.value.util.Range;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
@@ -260,10 +259,8 @@ class ValueTreeAnnotator extends TreeAnnotator {
   @Override
   public Void visitTypeCast(TypeCastTree tree, AnnotatedTypeMirror atm) {
     if (handledByValueChecker(atm)) {
-      AnnotationMirror oldAnno =
-          atypeFactory
-              .getAnnotatedType(tree.getExpression())
-              .getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
+      AnnotatedTypeMirror exprType = atypeFactory.getAnnotatedType(tree.getExpression());
+      AnnotationMirror oldAnno = exprType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
       if (oldAnno == null) {
         return null;
       }
@@ -278,30 +275,9 @@ class ValueTreeAnnotator extends TreeAnnotator {
           AnnotationUtils.containsSameByName(
               annos, "org.checkerframework.checker.signedness.qual.Unsigned");
 
-      TypeMirror newType = atm.getUnderlyingType();
-      AnnotationMirror newAnno;
-
-      if (TypesUtils.isString(newType) || newType.getKind() == TypeKind.ARRAY) {
-        // Strings and arrays do not allow conversions
-        newAnno = oldAnno;
-      } else if (atypeFactory.isIntRange(oldAnno)
-          && atypeFactory.getRange(oldAnno).isWiderThan(ValueAnnotatedTypeFactory.MAX_VALUES)) {
-        Class<?> newClass = TypesUtils.getClassFromType(newType);
-        if (newClass == String.class) {
-          newAnno = atypeFactory.UNKNOWNVAL;
-        } else if (newClass == Boolean.class || newClass == boolean.class) {
-          throw new UnsupportedOperationException(
-              "ValueAnnotatedTypeFactory: can't convert int to boolean");
-        } else {
-          newAnno =
-              atypeFactory.createIntRangeAnnotation(
-                  NumberUtils.castRange(newType, atypeFactory.getRange(oldAnno)));
-        }
-      } else {
-        List<?> values =
-            ValueCheckerUtils.getValuesCastedToType(oldAnno, newType, isUnsigned, atypeFactory);
-        newAnno = atypeFactory.createResultingAnnotation(atm.getUnderlyingType(), values);
-      }
+      AnnotationMirror newAnno =
+          atypeFactory.getCastResultAnnotation(
+              oldAnno, exprType.getUnderlyingType(), atm.getUnderlyingType(), isUnsigned);
       atm.addMissingAnnotations(Collections.singleton(newAnno));
     } else if (atm.getKind() == TypeKind.ARRAY) {
       if (tree.getExpression().getKind() == Tree.Kind.NULL_LITERAL) {
