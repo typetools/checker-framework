@@ -254,18 +254,21 @@ public class ArrayElementLiteralIndex {
 
   static class Base {
     int[] arr = new int[0];
-    static int[] shared = new int[0];
   }
 
   static final class Left extends Base {}
 
   static final class Right extends Base {}
 
-  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.
+  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.  The second
+  // test
+  // establishes the bound of `h.arr.length` again, because assigning `arr` discards it.
   void selectorReadsFieldOfNonAliasingReceiver(Left[] boxes, Right h, int[] b) {
     if (h.arr.length < boxes.length) {
       boxes[h.arr.length].arr = b;
-      int @SameLen("b") [] c = boxes[h.arr.length].arr;
+      if (h.arr.length < boxes.length) {
+        int @SameLen("b") [] c = boxes[h.arr.length].arr;
+      }
     }
   }
 
