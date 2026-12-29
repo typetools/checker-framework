@@ -435,11 +435,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>It is also the case when {@code expr} contains a method call through which {@code
    * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
    *
-   * <p>This method is unsound for two array accesses that might denote the same element without
-   * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
-   * of {@code a[i]} survives a call to a {@code @SideEffectsOnly("a[0]")} method even when {@code
-   * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
-   * same, unless the two index expressions are known to differ.
+   * <p>It is also the case when {@code seOnlyExpr} is an array access and {@code expr} contains an
+   * access of an array element that might be the same element; see {@link
+   * #containsAliasedArrayAccess}. For example, after a call to a method that is annotated as
+   * {@code @SideEffectsOnly("#1[0]")} with argument {@code a}, the refinement of {@code a[i]} is
+   * discarded because {@code i} might be 0.
    *
    * <p>It is also the case when {@code seOnlyExpr} is a class name and {@code expr} contains an
    * access of a static field that the class declares, through any qualifier; see {@link
@@ -484,6 +484,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsStaticFieldOfClass(expr, seOnlyExpr)
         || containsAliasedFieldAccess(analysis, expr, seOnlyExpr)
+        || containsAliasedArrayAccess(analysis, expr, seOnlyExpr)
         || containsAccessOfAlias(analysis, expr, seOnlyExpr)
         || callMayChangeValue(analysis, expr, seOnlyExpr);
   }
@@ -688,6 +689,54 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
     }.scan(expr, null);
     return found[0];
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is an array access and {@code expr} contains, as a
+   * subexpression, an array access that might denote the same element: the two arrays might be the
+   * same object, as {@link CFAbstractAnalysis#canAlias} determines, and the two indices are not
+   * different literals.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code expr} contains an access of an array element that might be the one that
+   *     {@code seOnlyExpr} accesses
+   */
+  private static boolean containsAliasedArrayAccess(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof ArrayAccess seOnlyArrayAccess)) {
+      return false;
+    }
+    JavaExpression seOnlyArray = seOnlyArrayAccess.getArray();
+    JavaExpression seOnlyIndex = seOnlyArrayAccess.getIndex();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (!areDifferentIntLiterals(arrayAccess.getIndex(), seOnlyIndex)
+            && analysis.canAlias(arrayAccess.getArray(), seOnlyArray)) {
+          found[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if the given expressions are {@code int} literals with different values.
+   *
+   * @param index1 an array index
+   * @param index2 an array index
+   * @return true if the given expressions are {@code int} literals with different values
+   */
+  private static boolean areDifferentIntLiterals(JavaExpression index1, JavaExpression index2) {
+    return index1 instanceof ValueLiteral literal1
+        && index2 instanceof ValueLiteral literal2
+        && literal1.getValue() instanceof Integer value1
+        && literal2.getValue() instanceof Integer value2
+        && !value1.equals(value2);
   }
 
   /**
@@ -1529,14 +1578,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
    * precise in every case, and removing the whole value is simpler.
    *
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @param replacement returns a supertype of its argument that does not name {@code variable}, or
    *     null to remove the value
    */
   public void removeValuesThatMightName(
-      VariableElement variable,
+      @Nullable VariableElement variable,
       @Nullable TreePath path,
       Function<? super V, ? extends @Nullable V> replacement) {
     Function<V, @Nullable V> newValue =
