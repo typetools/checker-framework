@@ -1,12 +1,14 @@
 package org.checkerframework.checker.index.samelen;
 
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
@@ -126,7 +128,11 @@ public class SameLenTransfer extends CFTransfer {
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
-                  Arrays.asList(targetRec, otherRec), Arrays.asList(UNKNOWN, lengthNodeAnnotation));
+                  Arrays.asList(targetRec, otherRec),
+                  Arrays.asList(
+                      UNKNOWN, lengthNodeAnnotation == null ? UNKNOWN : lengthNodeAnnotation));
+          combinedSameLen =
+              removeNamesOfOldValue(combinedSameLen, targetRec, otherRec, lengthNode, node);
 
           propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
           return result;
@@ -150,11 +156,133 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
+      combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, exprNode, node);
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
 
     return result;
+  }
+
+  /**
+   * Returns a copy of {@code sameLenAnno}, which describes the values before the assignment {@code
+   * node}, without the expressions that might not denote the same sequences after the assignment.
+   * For example, after {@code m = x}, where {@code x} is {@code @SameLen("m[0]")}, the result does
+   * not contain "m[0]", because after the assignment "m[0]" denotes an element of the new value of
+   * {@code m}. The expressions are:
+   *
+   * <ul>
+   *   <li>{@code target}, which denotes the new value. It is removed only if it is not
+   *       deterministic and side-effect-free (see {@link DependentTypesHelper#isPureThroughout}).
+   *       The caller has already determined that {@code node} does not change which variable it
+   *       denotes (see {@link DependentTypesHelper#mightChangeSelector}).
+   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If it
+   *       is a variable access, it is kept even if it names the variable that {@code node} assigns,
+   *       if the assignment does not change which variable {@code source} denotes. For example,
+   *       after {@code h1.arr = new int[h2.arr.length]}, {@code h2.arr} denotes either an unchanged
+   *       array (if {@code h1} and {@code h2} differ) or the new array (if they are the same), and
+   *       both have the same length as the new array. Any other {@code source}, such as a method
+   *       call {@code choose(h.arr)}, is removed if it might name the variable that {@code node}
+   *       assigns, because its value might depend on that variable.
+   *   <li>Any other expression, such as one from an annotation. It is removed if it might name the
+   *       variable that {@code node} assigns.
+   * </ul>
+   *
+   * <p>Also removed is each expression other than {@code target} that might name a variable that
+   * {@code rhs} reassigns: the expression was evaluated, or the annotation that contains it was
+   * computed, before the reassignment. For example, in {@code out = new int[box.rows[(box =
+   * other).index].length]} or {@code out = box.rows[(box = other).index]}, where {@code index} is a
+   * static field, {@code rhs} reads {@code box.rows} before it reassigns {@code box}, but {@code
+   * source} is "box.rows[Box.index]", because a Java expression omits the qualifier of a static
+   * field.
+   *
+   * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it
+   * removes no expression.
+   *
+   * @param sameLenAnno a {@code @SameLen} annotation that describes the values before {@code node}
+   * @param target the left-hand side of {@code node}
+   * @param source the right-hand side of {@code node}, or the receiver of the length access in its
+   *     dimension, as {@code a} in {@code b = new int[a.length]}
+   * @param rhs the right-hand side of {@code node}, or the dimension of the array creation that is
+   *     the right-hand side of {@code node}
+   * @param node an assignment
+   * @return a copy of {@code sameLenAnno} without the expressions that might not denote the same
+   *     sequences after {@code node}
+   */
+  private AnnotationMirror removeNamesOfOldValue(
+      AnnotationMirror sameLenAnno,
+      JavaExpression target,
+      JavaExpression source,
+      Node rhs,
+      AssignmentNode node) {
+    if (isSelfAssignment(target, node.getTarget(), node.getExpression())) {
+      return sameLenAnno;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    Predicate<String> namesVariable = expr -> mightNameVariableAssignedBy(expr, node);
+    Predicate<String> namesVariableAssignedInRhs =
+        expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, rhs);
+    String targetString = target.toString();
+    String sourceString = source.toString();
+    // Only a variable access keeps the length of the sequence that the assignment might replace.  A
+    // method call, for example, might return a sequence of a different length when the assignment
+    // changes its argument.
+    boolean sourceIsVariableAccess =
+        source instanceof LocalVariable
+            || source instanceof FieldAccess
+            || source instanceof ArrayAccess;
+    boolean keepSource =
+        dependentTypesHelper.isPureThroughout(source)
+            && (sourceIsVariableAccess
+                ? !IndexUtil.selectorMightName(source, namesVariable)
+                : !namesVariable.test(sourceString))
+            && !namesVariableAssignedInRhs.test(sourceString);
+    List<String> exprs =
+        AnnotationUtils.getElementValueArray(
+            sameLenAnno, atypeFactory.sameLenValueElement, String.class);
+    List<String> result = new ArrayList<>(exprs.size());
+    for (String expr : exprs) {
+      boolean keep;
+      if (expr.equals(targetString)) {
+        keep = dependentTypesHelper.isPureThroughout(target);
+      } else if (keepSource && expr.equals(sourceString)) {
+        keep = true;
+      } else {
+        keep = !namesVariable.test(expr) && !namesVariableAssignedInRhs.test(expr);
+      }
+      if (keep) {
+        result.add(expr);
+      }
+    }
+    if (result.size() == exprs.size()) {
+      return sameLenAnno;
+    }
+    // Removing elements preserves the alphabetical order that createSameLen requires.
+    return atypeFactory.createSameLen(result);
+  }
+
+  /**
+   * Returns true if {@code expr} might name the variable or array element that {@code assignment}
+   * assigns. Ignores the assignments within the right-hand side of {@code assignment}.
+   *
+   * @param expr a Java expression
+   * @param assignment an assignment
+   * @return true if {@code expr} might name the variable or array element that {@code assignment}
+   *     assigns
+   */
+  private boolean mightNameVariableAssignedBy(String expr, AssignmentNode assignment) {
+    JavaExpression target = JavaExpression.fromNode(assignment.getTarget());
+    if (!(target instanceof LocalVariable
+        || target instanceof FieldAccess
+        || target instanceof ArrayAccess)) {
+      return false;
+    }
+    Tree targetTree = assignment.getTarget().getTree();
+    TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    // The assigned variable is null for an array element.
+    return atypeFactory
+        .getDependentTypesHelper()
+        .mightName(expr, IndexUtil.assignedVariable(target), targetPath);
   }
 
   /**

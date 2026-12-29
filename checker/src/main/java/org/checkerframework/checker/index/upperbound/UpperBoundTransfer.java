@@ -15,6 +15,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
+import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.Subsequence;
 import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -199,7 +200,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // For an array-element target, the test above handles the assignment itself.
       Predicate<String> selectorNamesTarget =
           arrayExpr instanceof ArrayAccess ? expression -> false : namesTarget;
-      if (selectorMightName(
+      if (IndexUtil.selectorMightName(
           arrayExpr,
           selectorNamesTarget
               .or(namesAssignedInDims)
@@ -297,20 +298,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if {@code test} is true of an expression that selects which variable {@code
-   * target} denotes: the receiver of a field access, or the array or the index of an array access.
-   *
-   * @param target the Java expression for the left-hand side of an assignment
-   * @param test a test of Java expressions
-   * @return true if {@code test} is true of an expression that selects which variable {@code
-   *     target} denotes
-   */
-  private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
-    return DependentTypesHelper.selectors(target).stream()
-        .anyMatch(selector -> test.test(selector.toString()));
-  }
-
-  /**
    * A variable that an assignment assigns (null for an array element), and the location of the
    * assignment.
    *
@@ -369,10 +356,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return expression -> false;
     }
     // null for an array element
-    VariableElement variable =
-        targetExpr instanceof LocalVariable localVariable
-            ? localVariable.getElement()
-            : targetExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    VariableElement variable = IndexUtil.assignedVariable(targetExpr);
     Tree targetTree = target.getTree();
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();

@@ -12,6 +12,7 @@ import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
+import org.checkerframework.dataflow.qual.Pure;
 
 public class Reassignment {
 
@@ -45,6 +46,55 @@ public class Reassignment {
       f = c;
       // :: error: [array.access.unsafe.high.range]
       f[i] = 0;
+    }
+  }
+
+  // After `m = x`, the `@SameLen("m[0]")` type of `x` is about the old `m[0]`, not the new one.
+  void sameLenNamesElementOfReassigned(int @MinLen(1) [][] m, int @MinLen(1) [][] x) {
+    if (x.length == m[0].length) {
+      m = x;
+      // :: error: [assignment]
+      int @SameLen("x") [] r = m[0];
+    }
+  }
+
+  // After `cube[0] = x`, the `@SameLen("cube[0][0]")` type of `x` is about the old `cube[0][0]`.
+  void sameLenNamesElementOfReassignedElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][] x) {
+    if (x.length == cube[0][0].length) {
+      cube[0] = x;
+      // :: error: [assignment]
+      int @SameLen("x") [] r = cube[0][0];
+    }
+  }
+
+  // The same, where the right-hand side is a new array.
+  void sameLenNamesElementOfNewArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][] x) {
+    if (x.length == cube[0][0].length) {
+      cube[0] = new int[x.length][];
+      // :: error: [assignment]
+      int @SameLen("x") [] r = cube[0][0];
+    }
+  }
+
+  // The index of the right-hand side reads `rows[0]`, which the assignment assigns, so afterward
+  // `rows[rows[0][0]]` might denote a different element than the one that was read.
+  void assignmentChangesIndexOfRightHandSide(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows) {
+    rows[0] = rows[rows[0][0]];
+    // :: error: [assignment]
+    int @SameLen("rows[0]") [] r = rows[rows[0][0]];
+  }
+
+  // The same, where the expression is in the type of the right-hand side.
+  void assignmentChangesIndexInTypeOfRightHandSide(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] c) {
+    if (c.length == rows[rows[0][0]].length) {
+      rows[0] = c;
+      // :: error: [assignment]
+      int @SameLen("c") [] r = rows[rows[0][0]];
     }
   }
 
@@ -1089,6 +1139,21 @@ public class Reassignment {
     }
   }
 
+  // `rows[1]` denotes the same array before and after the assignment.
+  void assignmentKeepsElementOnRightHandSide(int @MinLen(2) [][] rows) {
+    rows[0] = rows[1];
+    int @SameLen("rows[0]") [] r = rows[1];
+  }
+
+  // Assigning `cube[0][0]` does not change `other[0]`, because the types of their elements differ.
+  void assignmentKeepsUnrelatedElementInType(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int @MinLen(1) [][][] other, int[] x) {
+    if (x.length == other[0].length) {
+      cube[0][0] = x;
+      int @SameLen("cube[0][0]") [][] r = other[0];
+    }
+  }
+
   // The assignment does not change `cube[0]`, so the fact about `cube[0][0]` is established.
   void assignmentToStableNestedArrayElement(
       int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming) {
@@ -1438,6 +1503,32 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a = a;
       a[i] = 0;
+    }
+  }
+
+  // After `a = new int[n]`, `n` equals the length of `a`, whatever it was less than before.
+  void newArrayOfRefinedDimension(int[] a, int n) {
+    if (n >= 0 && n < a.length) {
+      a = new int[n];
+      // :: error: [array.access.unsafe.high]
+      a[n] = 0;
+    }
+  }
+
+  // An operand of the dimension is refined only by the length of the new array.
+  void newArrayOfRefinedDimensionOperand(int[] a, int n) {
+    if (n >= 0 && n + 5 < a.length) {
+      a = new int[n + 1];
+      // :: error: [array.access.unsafe.high]
+      a[n + 4] = 0;
+    }
+  }
+
+  // The dimension of a new array is still refined.
+  void newArrayRefinesDimension(int[] a, int n) {
+    if (n >= 0) {
+      a = new int[n + 1];
+      a[n] = 0;
     }
   }
 
@@ -1946,6 +2037,72 @@ public class Reassignment {
     }
   }
 
+  // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
+  // but afterward `boxes[holder.arr.length]` denotes `boxes[1]`, so the assignment must not give
+  // `boxes[holder.arr.length].arr` the same length as `x`.
+  void fieldWriteChangesItsOwnSelectorSameLen(Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
+    if (holder.arr.length == 0) {
+      boxes[holder.arr.length].arr = x;
+      // The assignment discards the refinement of `holder.arr.length` as well.
+      // :: error: [array.access.unsafe.high]
+      // :: error: [assignment]
+      int @SameLen("x") [] y = boxes[holder.arr.length].arr;
+    }
+  }
+
+  // If `h1` and `h2` are different objects, then the assignment does not change `h2.arr`; if they
+  // are the same object, then afterward `h2.arr` is the new array.  Either way, `h1.arr` has the
+  // same length as `h2.arr`.
+  void newArrayOfFieldLengthKeepsSameLen(Holder h1, Holder h2) {
+    h1.arr = new int[h2.arr.length];
+    int @SameLen("h2.arr") [] y = h1.arr;
+  }
+
+  static class RowBox {
+    int @MinLen(1) [][] rows = new int[1][0];
+
+    static @IntRange(from = 0, to = 0) int index = 0;
+  }
+
+  // The dimension reads `box.rows` before it reassigns `box`, so afterward
+  // `box.rows[RowBox.index]` might denote a different row than the one whose length the new array
+  // has.  A Java expression omits the qualifier `(box = other)` of the static field `index`.
+  void newArrayLengthSourceReassignsItsReceiver(RowBox box, RowBox other) {
+    int[] out = new int[box.rows[(box = other).index].length];
+    // :: error: [assignment]
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  // The right-hand side reads `box.rows` before it reassigns `box`, so afterward
+  // "box.rows[RowBox.index]" might not name the array that `out` is.
+  void assignmentSourceReassignsItsReceiver(RowBox box, RowBox other) {
+    int[] out = box.rows[(box = other).index];
+    // :: error: [assignment]
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  void assignmentSourceKeepsSameLen(RowBox box) {
+    int[] out = box.rows[RowBox.index];
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  static int[] two = new int[2];
+
+  static int[] empty = new int[0];
+
+  @Pure
+  static int[] chooseByLength(int[] x) {
+    return x.length == 1 ? two : empty;
+  }
+
+  // The assignment changes the argument of the method call, which therefore might return an array
+  // of a different length afterward.
+  void newArrayLengthOfMethodCallOnAssignedField(Holder h) {
+    h.arr = new int[chooseByLength(h.arr).length];
+    // :: error: [assignment]
+    int @SameLen("chooseByLength(h.arr)") [] y = h.arr;
+  }
+
   static class OuterWithLength {
     int end = 0;
 
@@ -2265,5 +2422,33 @@ public class Reassignment {
       alias.length = 1;
     }
     r.run();
+  }
+
+  int @SameLen("#2") [] sameLenAsSecond(int x, int[] y) {
+    throw new RuntimeException();
+  }
+
+  // The assignment writes `h.arr` after its right-hand side does, and nothing reassigns `h`, so
+  // afterward `h.arr` has the same length as `x`.
+  void finalAssignmentOverwritesFieldWriteInRhs(Holder h, int[] other, int[] x) {
+    h.arr = sameLenAsSecond((h.arr = other).length, x);
+    int @SameLen("h.arr") [] proof = x;
+  }
+
+  // The right-hand side reassigns `h` after the target `h.arr` was evaluated, so afterward `h.arr`
+  // denotes a field of a different object.
+  void rhsReassignsReceiverOfTarget(Holder h, Holder other, int[] x) {
+    h.arr = sameLenAsSecond(positiveOfObject(h = other), x);
+    // :: error: [assignment]
+    int @SameLen("h.arr") [] proof = x;
+  }
+
+  // The target's index reads `box.n` before it reassigns `box`, so afterward
+  // `rows[box.n + Box.width]` might denote a different element than the one that was assigned.
+  void targetReassignsItsOwnSelectorSameLen(
+      int @MinLen(21) [][] rows, Box box, Box other, int[] x) {
+    rows[box.n + (box = other).width] = x;
+    // :: error: [assignment]
+    int @SameLen("rows[box.n + Box.width]") [] proof = x;
   }
 }

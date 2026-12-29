@@ -4,10 +4,16 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.expression.FieldAccess;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -39,5 +45,40 @@ public final class IndexUtil {
     }
 
     return null;
+  }
+
+  /**
+   * Returns the variable that an assignment to {@code target} assigns: the local variable
+   * (including a formal parameter) or the field. Returns null if {@code target} is neither, as for
+   * an array element.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return the variable that an assignment to {@code target} assigns, or null
+   */
+  public static @Nullable VariableElement assignedVariable(JavaExpression target) {
+    if (target instanceof LocalVariable localVariable) {
+      return localVariable.getElement();
+    } else if (target instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getField();
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns true if {@code test} is true of an expression that selects which variable {@code
+   * target} denotes: the receiver of a field access, or the array or the index of an array access.
+   * For example, the assignment {@code boxes[holder.f.length].f = x} might change the variable that
+   * its target denotes, if {@code holder} is {@code boxes[0]}: {@code test} is true of {@code
+   * boxes[holder.f.length]} if it is true of expressions that might name the field {@code f}.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @param test a test of Java expressions
+   * @return true if {@code test} is true of an expression that selects which variable {@code
+   *     target} denotes
+   */
+  public static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
+    return DependentTypesHelper.selectors(target).stream()
+        .anyMatch(selector -> test.test(selector.toString()));
   }
 }
