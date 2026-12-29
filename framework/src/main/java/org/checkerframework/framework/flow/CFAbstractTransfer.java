@@ -11,7 +11,6 @@ import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
-import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -3591,7 +3590,7 @@ public abstract class CFAbstractTransfer<
      */
     void addOwnWrites(Tree tree) {
       if (tree instanceof AssignmentTree assignmentTree) {
-        if (!assignsOwnValue(assignmentTree)) {
+        if (!analysis.getTypeFactory().getDependentTypesHelper().isSelfAssignment(assignmentTree)) {
           add(assignmentTree.getVariable());
         }
       } else if (tree instanceof CompoundAssignmentTree compoundAssignmentTree) {
@@ -3627,29 +3626,6 @@ public abstract class CFAbstractTransfer<
           addResourceClose(resource);
         }
       }
-    }
-
-    /**
-     * Returns true if the given assignment is a self-assignment, such as {@code m = m}, that does
-     * not change the value of its target. This is the same test that {@link
-     * DependentTypesHelper#assignsVariableThat} uses (see {@link
-     * DependentTypesHelper#isSelfAssignment}).
-     *
-     * @param tree an assignment
-     * @return true if {@code tree} does not change the value of its target
-     */
-    private boolean assignsOwnValue(AssignmentTree tree) {
-      // A cast, which might change the value, is neither an identifier nor a member select.
-      ExpressionTree rhs = TreeUtils.withoutParens(tree.getExpression());
-      return (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
-          && analysis
-              .getTypeFactory()
-              .getDependentTypesHelper()
-              .isSelfAssignment(
-                  tree.getVariable(),
-                  rhs,
-                  JavaExpression.fromTree(tree.getVariable()),
-                  JavaExpression.fromTree(rhs));
     }
 
     /**
@@ -4150,6 +4126,36 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
+     * Returns true if {@code expr} is a compile-time constant expression, such as {@code PREFIX +
+     * "x"} where {@code PREFIX} is a static final field that is initialized to a string literal.
+     * Examines the operands of {@code expr}, because the type of an expression that was parsed from
+     * a string, such as an element of an annotation, does not indicate that it is a constant.
+     *
+     * @param expr an expression
+     * @return true if {@code expr} is a compile-time constant expression
+     */
+    private static boolean isConstantExpression(JavaExpression expr) {
+      if (expr.getType() instanceof Type type && type.constValue() != null) {
+        return true;
+      } else if (expr instanceof ValueLiteral) {
+        // The null literal is not a constant expression.
+        return expr.getType().getKind() != TypeKind.NULL;
+      } else if (expr instanceof LocalVariable localVariable) {
+        return localVariable.getElement().getConstantValue() != null;
+      } else if (expr instanceof FieldAccess fa) {
+        // An access of an instance field through a receiver, such as `this.f`, is not a constant
+        // expression.
+        return fa.isStatic() && fa.getField().getConstantValue() != null;
+      } else if (expr instanceof UnaryOperation uo) {
+        return isConstantExpression(uo.getOperand());
+      } else if (expr instanceof BinaryOperation bo) {
+        return isConstantExpression(bo.getLeft()) && isConstantExpression(bo.getRight());
+      } else {
+        return false;
+      }
+    }
+
+    /**
      * Returns true if writing these locations might change the value of {@code expr}, as for {@link
      * #valueMayChange}, except that if {@code expr} is a string concatenation, this method
      * considers only the characters of the string, not which string the concatenation creates. For
@@ -4251,7 +4257,7 @@ public abstract class CFAbstractTransfer<
           // Each evaluation of a string concatenation creates a fresh string, as for an array
           // creation, unless the concatenation is a constant expression, whose value is interned.
           // `contentsMayChange` handles uses that depend only on the characters of the string.
-          return !(bo.getType() instanceof Type type && type.constValue() != null);
+          return !isConstantExpression(bo);
         }
         return binaryOperandMayChange(bo);
       } else {

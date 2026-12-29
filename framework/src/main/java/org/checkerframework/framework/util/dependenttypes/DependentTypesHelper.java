@@ -1626,7 +1626,7 @@ public class DependentTypesHelper {
    * @param assignmentTree an assignment
    * @return true if the assignment does not change the value of its target
    */
-  private boolean isSelfAssignment(AssignmentTree assignmentTree) {
+  public boolean isSelfAssignment(AssignmentTree assignmentTree) {
     // A cast, as in `end = (int) end`, might change the value, and it is neither an identifier, a
     // member select, nor an array access.  JavaExpression.fromTree represents a cast within a
     // receiver or an index, as in `holders[(short) x].arr`, by an Unknown, which is syntactically
