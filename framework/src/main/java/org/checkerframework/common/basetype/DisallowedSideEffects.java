@@ -1278,7 +1278,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             denoted, thisType, objectUnderConstructionAliases.keySet(), checker.getTypeUtils())) {
       // The argument might be the object under construction, as in `Inner alias = this;
       // edit(alias);` or `edit(self())`, or might be an array that holds it.  If the argument might
-      // also be another object, the enclosing instances of that object need no separate check:  they
+      // also be another object, the enclosing instances of that object need no separate check:
+      // they
       // are reached through the expression that permits modification of that object.
       denoted = new ThisReference(thisType);
     }
