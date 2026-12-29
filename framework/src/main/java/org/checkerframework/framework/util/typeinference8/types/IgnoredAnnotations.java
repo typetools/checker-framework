@@ -2186,15 +2186,23 @@ final class IgnoredAnnotations {
    * Gives {@code target} the annotations of the sources of {@code copies}, in the hierarchy of
    * {@code top}. The result does not depend on the order of {@code copies}.
    *
-   * <p>A wildcard and its bound both correspond to the same position (see {@link
-   * #allCorrespondingPositionsMatch}), so {@code target} can get two copies from the same source:
-   * one from the wildcard and one from its bound. Then the wildcard's direction is used, so the
-   * bound does not become a requirement that the annotation equal that of the bound.
+   * <p>{@code target} can get several copies from the same source, if both types use a type
+   * parameter more than once. For example, given {@code class Wrap<X> implements Parent<Pair<?
+   * super X, X>>} and {@code class Repeat<S> extends Pair<S, S>}, the type arguments of {@code
+   * Wrap<T>} and {@code Parent<? super Repeat<@A String>>} correspond twice: {@code T} must be
+   * below {@code @A} and must equal it. If the directions of the copies from a source differ, then
+   * the annotation must equal that of the source: either some direction is {@link Direction#EQUAL},
+   * or the annotation must be both above and below that of the source.
    *
    * <p>In a hierarchy in which every copy is from the same source, {@code target} gets its primary
-   * annotation as by {@link #copyPrimaryAnnotationInHierarchy}. Otherwise, the annotations that are
-   * copied are combined so that {@code target} satisfies every source, if possible, according to
-   * its {@link Direction}:
+   * annotation as by {@link #copyPrimaryAnnotationInHierarchy}. The same is true if one source is a
+   * use of the same type variable as {@code target}, has no primary annotation, and satisfies every
+   * other source (see {@link #unannotatedSourceSatisfyingAll}); for example, if the copies are from
+   * {@code T} and {@code T}, or from {@code T} and {@code ? extends @Nullable T}, then {@code
+   * target} becomes {@code T}, which is not the same type as {@code @Nullable T}, even if the upper
+   * bound of {@code T} is {@code @Nullable}. Otherwise, the annotations that are copied are
+   * combined so that {@code target} satisfies every source, if possible, according to its {@link
+   * Direction}:
    *
    * <ul>
    *   <li>the bound of a wildcard with a lower bound requires the annotation to be above that of
@@ -2220,12 +2228,12 @@ final class IgnoredAnnotations {
    */
   private static boolean combineCopies(
       AnnotatedTypeMirror target, List<Copy> copies, AnnotationMirror top, QualifierHierarchy qh) {
-    // The direction of each source.  A wildcard's direction overrides the EQUAL direction of a
-    // copy from its bound.
+    // The direction of each source.  If the copies from one source have different directions, then
+    // together they require equality.
     IdentityHashMap<AnnotatedTypeMirror, Direction> sources = new IdentityHashMap<>();
     for (Copy copy : copies) {
       if (copy.hierarchies().contains(top)) {
-        sources.merge(copy.source(), copy.direction(), (d1, d2) -> d1 == Direction.EQUAL ? d2 : d1);
+        sources.merge(copy.source(), copy.direction(), (d1, d2) -> d1 == d2 ? d1 : Direction.EQUAL);
       }
     }
     if (sources.isEmpty()) {
@@ -2233,6 +2241,11 @@ final class IgnoredAnnotations {
     }
     if (sources.size() == 1) {
       copyPrimaryAnnotationInHierarchy(sources.keySet().iterator().next(), target, top);
+      return true;
+    }
+    AnnotatedTypeMirror unannotated = unannotatedSourceSatisfyingAll(target, sources, top, qh);
+    if (unannotated != null) {
+      copyPrimaryAnnotationInHierarchy(unannotated, target, top);
       return true;
     }
     AnnotationMirror lower = null;
@@ -2256,6 +2269,80 @@ final class IgnoredAnnotations {
       target.replaceAnnotation(upper);
     }
     return true;
+  }
+
+  /**
+   * Returns a source that is a use of the same type variable as {@code target}, that has no primary
+   * annotation in the hierarchy of {@code top}, and that relates to every other source in that
+   * source's direction; or null if there is none. All such sources are the same in the hierarchy of
+   * {@code top}, so the result does not depend on the order of {@code sources}.
+   *
+   * @param target an ignored position
+   * @param sources a map from each source of a copy into {@code target} to its direction
+   * @param top the top annotation of the hierarchy in which to compare annotations
+   * @param qh the qualifier hierarchy
+   * @return a source without a primary annotation that satisfies every source, or null
+   */
+  private static @Nullable AnnotatedTypeMirror unannotatedSourceSatisfyingAll(
+      AnnotatedTypeMirror target,
+      Map<AnnotatedTypeMirror, Direction> sources,
+      AnnotationMirror top,
+      QualifierHierarchy qh) {
+    if (!(target instanceof AnnotatedTypeVariable targetTV)) {
+      return null;
+    }
+    AnnotatedTypeVariable result = null;
+    for (AnnotatedTypeMirror source : sources.keySet()) {
+      if (isUnannotatedUse(source, targetTV, top)) {
+        result = (AnnotatedTypeVariable) source;
+        break;
+      }
+    }
+    if (result == null) {
+      return null;
+    }
+    AnnotationMirror upper = result.getUpperBound().getAnnotationInHierarchy(top);
+    AnnotationMirror lower = result.getLowerBound().getAnnotationInHierarchy(top);
+    if (upper == null || lower == null) {
+      return null;
+    }
+    for (Map.Entry<AnnotatedTypeMirror, Direction> entry : sources.entrySet()) {
+      AnnotatedTypeMirror source = entry.getKey();
+      if (isUnannotatedUse(source, targetTV, top)) {
+        // `source` is the same as `result`, which satisfies every direction.
+        continue;
+      }
+      AnnotationMirror anno = source.getAnnotationInHierarchy(top);
+      if (anno == null) {
+        continue;
+      }
+      Direction direction = entry.getValue();
+      if ((direction != Direction.BELOW && !qh.isSubtypeQualifiersOnly(anno, lower))
+          || (direction != Direction.ABOVE && !qh.isSubtypeQualifiersOnly(upper, anno))) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} is a use of the same type variable as {@code typeVariable} and has
+   * no primary annotation in the hierarchy of {@code top}.
+   *
+   * @param type a type
+   * @param typeVariable a type variable
+   * @param top the top annotation of a hierarchy
+   * @return true if {@code type} is a use of the same type variable as {@code typeVariable} and has
+   *     no primary annotation in the hierarchy of {@code top}
+   */
+  private static boolean isUnannotatedUse(
+      AnnotatedTypeMirror type, AnnotatedTypeVariable typeVariable, AnnotationMirror top) {
+    return type instanceof AnnotatedTypeVariable typeTV
+        && typeTV
+            .getUnderlyingType()
+            .asElement()
+            .equals(typeVariable.getUnderlyingType().asElement())
+        && type.getPrimaryAnnotationInHierarchy(top) == null;
   }
 
   /** A test of a pair of corresponding positions; see {@link #allCorrespondingPositionsMatch}. */
@@ -3775,12 +3862,14 @@ final class IgnoredAnnotations {
    * same position is matched against that part of {@code projected2}. Where a part of {@code
    * pattern2} is a declared type or an array type that uses a type parameter of {@code args2}, its
    * primary annotations are its own too, and its type arguments or component type are matched in
-   * the same way. Otherwise, the part of {@code arg1} is matched against that part of {@code
-   * pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A> implements
-   * Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the
-   * types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super Mixed<Integer>>},
-   * {@code @A String} corresponds to the {@code @NonNull String} of the declaration of {@code
-   * Mixed}.
+   * the same way. Where a part of {@code pattern2} is a wildcard that uses a type parameter of
+   * {@code args2}, and the part of {@code arg1} is a wildcard of the same kind, their bounds are
+   * matched in the same way. Otherwise, the part of {@code arg1} is matched against that part of
+   * {@code pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A>
+   * implements Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull
+   * String>>}, in the types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super
+   * Mixed<Integer>>}, {@code @A String} corresponds to the {@code @NonNull String} of the
+   * declaration of {@code Mixed}.
    *
    * @param pattern2 a type written in terms of the type parameters of {@code args2}
    * @param arg1 the part of a type argument for a type parameter of {@code args1} that corresponds
@@ -3836,6 +3925,33 @@ final class IgnoredAnnotations {
               test,
               visitedWildcards,
               types);
+    }
+    if (pattern2.getKind() == TypeKind.WILDCARD
+        && arg1 instanceof AnnotatedWildcardType argWT
+        && projected2 instanceof AnnotatedWildcardType projectedWT) {
+      WildcardType patternWT = (WildcardType) pattern2;
+      TypeMirror patternSuper = patternWT.getSuperBound();
+      // At most one of the bounds is non-null, and the bound that #boundOf returns corresponds to
+      // it.  `pattern2` uses a type parameter, so it has a bound.
+      TypeMirror patternBound = patternSuper != null ? patternSuper : patternWT.getExtendsBound();
+      AnnotatedTypeMirror argBound = boundOf(argWT);
+      if (patternBound != null
+          && (patternSuper != null) == (argWT.getSuperBound().getKind() != TypeKind.NULL)
+          && (patternBound.getKind() != TypeKind.DECLARED
+              || types.isSameType(
+                  types.erasure(patternBound), types.erasure(argBound.getUnderlyingType())))) {
+        // The type hierarchy compares two wildcards that it compares for equality by comparing
+        // their bounds for equality.
+        return mixedPatternMatches(
+            patternBound,
+            argBound,
+            boundOf(projectedWT),
+            args1,
+            args2,
+            test,
+            visitedWildcards,
+            types);
+      }
     }
     if (pattern2.getKind() != TypeKind.DECLARED
         || !(arg1 instanceof AnnotatedDeclaredType argDT)

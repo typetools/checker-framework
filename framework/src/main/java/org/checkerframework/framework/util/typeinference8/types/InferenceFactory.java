@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
@@ -64,6 +65,7 @@ import org.checkerframework.framework.util.typeinference8.util.Java8InferenceCon
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
@@ -222,7 +224,10 @@ public class InferenceFactory {
         return new ProperType(castType, this.context);
       }
       case VARIABLE -> {
-        AnnotatedTypeMirror variableAtm = assignedToVariable(factory, contextTree);
+        AnnotatedTypeMirror variableAtm =
+            context.useLocalVariableDefault
+                ? factory.getAnnotatedTypeLhs(contextTree)
+                : assignedToVariable(factory, contextTree);
         return new ProperType(variableAtm, this.context);
       }
       case METHOD_INVOCATION -> {
@@ -299,6 +304,35 @@ public class InferenceFactory {
         }
       }
     }
+  }
+
+  /**
+   * Returns true if the expression for which type arguments are being inferred is the initializer
+   * of a local variable whose type is a type variable, and the local-variable default changes the
+   * type of the local variable. For example, for {@code U local = m();} in the Nullness Checker,
+   * the type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
+   *
+   * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
+   * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
+   * inference fails without the default, then it should be tried again with the default. For
+   * example, for {@code <T> T pick(T a, T b)} and {@code U u}, inference for {@code U local =
+   * pick(u, null);} succeeds only with the default.
+   *
+   * @return true if the local-variable default changes the target type
+   */
+  public boolean localVariableDefaultChangesTargetType() {
+    if (!(context.typeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> factory)) {
+      return false;
+    }
+    Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
+    if (!(contextTree instanceof VariableTree)) {
+      return false;
+    }
+    AnnotatedTypeMirror withoutDefault = assignedToVariable(factory, contextTree);
+    return withoutDefault.getKind() == TypeKind.TYPEVAR
+        && !AnnotationUtils.areSame(
+            withoutDefault.getPrimaryAnnotations(),
+            factory.getAnnotatedTypeLhs(contextTree).getPrimaryAnnotations());
   }
 
   /**
