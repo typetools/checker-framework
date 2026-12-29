@@ -495,15 +495,13 @@ public class Typing extends TypeConstraint {
    *       upper bound of that variable.
    * </ul>
    *
+   * <p>This method does the same for corresponding component types of the component types, at each
+   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
+   * constraint.
+   *
    * <p>This method adds no bound from a component type that ignores annotations. It adds no
    * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
    * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
-   *
-   * <p>This method does the same for corresponding component types of the component types, at each
-   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
-   * constraint: for example, if the origin of {@code S} is {@code B[][]}, then it adds the
-   * qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}. It does
-   * not descend into a component type whose annotations are ignored.
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -517,55 +515,56 @@ public class Typing extends TypeConstraint {
     if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return;
     }
-    // The type hierarchy compares the component types of the arrays for equality, and so, for a
-    // multidimensional array, every pair of corresponding component types.  So walk the
-    // corresponding dimensions of S, T, and their origins, such as the use of a variable B in an
-    // origin `B[][]`.
-    AbstractType s = S;
-    AbstractType t = T;
-    AbstractType sOrigin = S.getOrigin();
-    AbstractType tOrigin = T.getOrigin();
-    while (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
-      AbstractType sComponentType = s.getComponentType();
-      AbstractType tComponentType = t.getComponentType();
-      if (sComponentType == null || tComponentType == null) {
-        return;
-      }
-      AbstractType sOriginComponent =
-          sOrigin == null || sOrigin.getTypeKind() != TypeKind.ARRAY
-              ? null
-              : sOrigin.getComponentType();
-      if (sOriginComponent != null
-          && sOriginComponent.isUseOfVariable()
-          && !tComponentType.ignoreAnnotations) {
-        ((UseOfVariable) sOriginComponent)
-            .addQualifierBoundInUnannotatedHierarchies(
-                BoundKind.LOWER,
-                AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
-      }
-      AbstractType tOriginComponent =
-          tOrigin == null || tOrigin.getTypeKind() != TypeKind.ARRAY
-              ? null
-              : tOrigin.getComponentType();
-      if (tOriginComponent != null
-          && tOriginComponent.isUseOfVariable()
-          && !sComponentType.ignoreAnnotations) {
-        ((UseOfVariable) tOriginComponent)
-            .addQualifierBoundInUnannotatedHierarchies(
-                BoundKind.UPPER,
-                AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
-      }
-      // Do not descend into a component type whose annotations are ignored.
-      if (sComponentType.ignoreAnnotations
-          || tComponentType.ignoreAnnotations
-          || !sComponentType.isProper()
-          || !tComponentType.isProper()) {
-        return;
-      }
-      s = sComponentType;
-      t = tComponentType;
-      sOrigin = sOriginComponent != null ? sOriginComponent : sComponentType.getOrigin();
-      tOrigin = tOriginComponent != null ? tOriginComponent : tComponentType.getOrigin();
+    addQualifierBoundsOfIgnoredComponents(S, T);
+  }
+
+  /**
+   * If {@code sub} and {@code sup} are proper array types, adds the qualifier bounds described in
+   * {@link #addQualifierBoundsOfIgnoredComponents(Java8InferenceContext)} for {@code sub} and
+   * {@code sup}, and then, if their component types are array types, for those component types,
+   * recursively. The type hierarchy compares the component types of two arrays for equality, so it
+   * compares their nested component types for equality too, and a use of a variable such as the
+   * {@code B} in {@code B[][]} is the component type of an origin only at the innermost level.
+   *
+   * <p>This method does not descend into a component type whose annotations are ignored.
+   *
+   * @param sub the subtype; a proper type
+   * @param sup the supertype; a proper type
+   */
+  private static void addQualifierBoundsOfIgnoredComponents(AbstractType sub, AbstractType sup) {
+    if (sub.getTypeKind() != TypeKind.ARRAY || sup.getTypeKind() != TypeKind.ARRAY) {
+      return;
+    }
+    AbstractType sComponentType = sub.getComponentType();
+    AbstractType tComponentType = sup.getComponentType();
+    if (sComponentType == null || tComponentType == null) {
+      return;
+    }
+    AbstractType sOrigin = sub.getOrigin();
+    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
+    if (sOriginComponent != null
+        && sOriginComponent.isUseOfVariable()
+        && !tComponentType.ignoreAnnotations) {
+      ((UseOfVariable) sOriginComponent)
+          .addQualifierBoundInUnannotatedHierarchies(
+              BoundKind.LOWER,
+              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+    }
+    AbstractType tOrigin = sup.getOrigin();
+    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
+    if (tOriginComponent != null
+        && tOriginComponent.isUseOfVariable()
+        && !sComponentType.ignoreAnnotations) {
+      ((UseOfVariable) tOriginComponent)
+          .addQualifierBoundInUnannotatedHierarchies(
+              BoundKind.UPPER,
+              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    }
+    if (!sComponentType.ignoreAnnotations
+        && !tComponentType.ignoreAnnotations
+        && sComponentType.isProper()
+        && tComponentType.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(sComponentType, tComponentType);
     }
   }
 
