@@ -6819,10 +6819,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * of a type variable whose primary qualifiers are the top qualifiers, such as {@code @Tainted S},
    * has no proper supertype if no instantiation of the type variable has a type argument that can
    * be widened (see {@link #hasInstantiationsWithNoWiderTypeArguments}), as for {@code S extends
-   * String}. A covariant type argument must itself have no proper supertype. As {@link
-   * TypeHierarchy#isSubtype} does, this method ignores the type arguments of {@code
-   * java.lang.Class}. For example, {@code @Tainted String} has no proper supertype in the Tainting
-   * Checker, but {@code @Untainted String} does.
+   * String}. A covariant type argument must itself have no proper supertype within the declared
+   * upper bound of its type parameter. As {@link TypeHierarchy#isSubtype} does, this method ignores
+   * the type arguments of {@code java.lang.Class}. For example, {@code @Tainted String} has no
+   * proper supertype in the Tainting Checker, but {@code @Untainted String} does.
    *
    * @param type a type
    * @return true if {@code type} has no proper supertype that has the same Java type
@@ -6835,10 +6835,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Returns true if {@code type} has no proper supertype that has the same Java type and whose
    * primary qualifiers are subtypes of those of {@code upperBound}. This is {@link
    * #hasNoProperSupertype}, except that the primary qualifiers of {@code type} must be those of
-   * {@code upperBound} (or supertypes of them) rather than the top qualifiers. The qualifiers of
-   * array components and of type arguments must still have no proper supertype at all. For example,
-   * within the upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper
-   * supertype in the Tainting Checker.
+   * {@code upperBound} (or supertypes of them) rather than the top qualifiers. {@code upperBound}
+   * does not affect the treatment of array components and of type arguments. For example, within the
+   * upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper supertype in the
+   * Tainting Checker.
    *
    * @param type a type
    * @param upperBound the declared upper bound of a type parameter whose type argument is a
@@ -6848,16 +6848,52 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean hasNoProperSupertypeWithin(
       AnnotatedTypeMirror type, @Nullable AnnotatedTypeMirror upperBound) {
+    return hasNoProperSupertypeWithin(type, upperBound, new ProperSupertypeSearch());
+  }
+
+  /** The state of a search by {@link BaseTypeVisitor#hasNoProperSupertypeWithin}. */
+  private static final class ProperSupertypeSearch {
+    /** The state of the searches for proper subtypes that this search performs. */
+    final ProperSubtypeSearch subtypeSearch = new ProperSubtypeSearch();
+
+    /**
+     * The elements of the type variables for which {@link
+     * BaseTypeVisitor#hasInstantiationsWithNoWiderTypeArguments} has returned true. Without this
+     * cache, the work can grow exponentially; see {@link
+     * ProperSubtypeSearch#withFixedTypeArguments}. A false result need not be cached, because it
+     * makes the result of the whole search false.
+     */
+    final Set<Element> withNoWiderTypeArguments = new HashSet<>();
+
+    /** Creates a new ProperSupertypeSearch. */
+    ProperSupertypeSearch() {}
+  }
+
+  /**
+   * Implements {@link #hasNoProperSupertypeWithin(AnnotatedTypeMirror, AnnotatedTypeMirror)}.
+   *
+   * @param type a type
+   * @param upperBound the declared upper bound of a type parameter whose type argument is a
+   *     supertype of {@code type}, or null to use the top qualifiers
+   * @param search the state of the search
+   * @return true if {@code type} has no proper supertype that has the same Java type and is within
+   *     {@code upperBound}
+   */
+  private boolean hasNoProperSupertypeWithin(
+      AnnotatedTypeMirror type,
+      @Nullable AnnotatedTypeMirror upperBound,
+      ProperSupertypeSearch search) {
     switch (type.getKind()) {
       case ARRAY -> {
         // With invariant array components, every supertype has the same components.
         if (!typeHierarchy.hasInvariantArrayComponents()
-            && !hasNoProperSupertype(((AnnotatedArrayType) type).getComponentType())) {
+            && !hasNoProperSupertypeWithin(
+                ((AnnotatedArrayType) type).getComponentType(), null, search)) {
           return false;
         }
       }
       case DECLARED -> {
-        if (!typeArgumentsHaveNoProperSupertype((AnnotatedDeclaredType) type)) {
+        if (!typeArgumentsHaveNoProperSupertype((AnnotatedDeclaredType) type, search)) {
           return false;
         }
       }
@@ -6866,7 +6902,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // for `S` instantiated by `Box<@Untainted String>`: if Box is covariant, then `@Tainted
         // Box<@Untainted String>` has the proper supertype `@Tainted Box<@Tainted String>`.
         // The loop below checks the primary qualifiers; it returns false if there are none.
-        if (!hasInstantiationsWithNoWiderTypeArguments((AnnotatedTypeVariable) type)) {
+        if (!hasInstantiationsWithNoWiderTypeArguments((AnnotatedTypeVariable) type, search)) {
           return false;
         }
       }
@@ -6897,13 +6933,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if no type argument within {@code type}, including a type argument of an enclosing
    * type, can be replaced to yield a proper supertype of {@code type}, as defined by {@link
-   * #hasNoProperSupertype}. The primary qualifiers of {@code type} are not examined.
+   * #hasNoProperSupertype}. The primary qualifiers of {@code type} are not examined. The declared
+   * upper bound of a type parameter can exclude the proper supertypes of a type argument, as for
+   * the type argument {@code @Untainted String} of {@code @Covariant(0) interface Box<E
+   * extends @Untainted Object>}.
    *
    * @param type a declared type
+   * @param search the state of the search by {@link #hasNoProperSupertypeWithin}
    * @return true if no type argument within {@code type} can be replaced to yield a proper
    *     supertype of {@code type}
    */
-  private boolean typeArgumentsHaveNoProperSupertype(AnnotatedDeclaredType type) {
+  private boolean typeArgumentsHaveNoProperSupertype(
+      AnnotatedDeclaredType type, ProperSupertypeSearch search) {
     if (TypesUtils.isClass(type.getUnderlyingType())) {
       // TypeHierarchy#isSubtype ignores the type arguments of Class.
       return true;
@@ -6913,11 +6954,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         return false;
       }
       List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
       List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
       for (int i = 0; i < typeArgs.size(); i++) {
         AnnotatedTypeMirror typeArg = typeArgs.get(i);
         if (typeArg.getKind() == TypeKind.WILDCARD
-            || (covariantIndexes.contains(i) && !hasNoProperSupertype(typeArg))) {
+            || (covariantIndexes.contains(i)
+                && !hasNoProperSupertypeWithin(
+                    typeArg,
+                    i < typeParameters.size() ? declaredUpperBound(typeParameters.get(i)) : null,
+                    search))) {
           return false;
         }
       }
@@ -6934,18 +6981,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code Object}, nor for {@code CovCell<@Untainted String>}, where {@code final class
    * CovCell<T>} is declared {@link org.checkerframework.framework.qual.Covariant}.
    *
+   * <p>A true result is reused for the rest of the search; see {@link
+   * ProperSupertypeSearch#withNoWiderTypeArguments}. The result does not depend on the primary
+   * qualifiers of {@code typeVar}.
+   *
    * @param typeVar a type variable
+   * @param search the state of the search by {@link #hasNoProperSupertypeWithin}
    * @return true if no type that can instantiate {@code typeVar} has a type argument that can be
    *     replaced to yield a proper supertype
    */
-  private boolean hasInstantiationsWithNoWiderTypeArguments(AnnotatedTypeVariable typeVar) {
+  private boolean hasInstantiationsWithNoWiderTypeArguments(
+      AnnotatedTypeVariable typeVar, ProperSupertypeSearch search) {
+    Element typeVarElement = typeVar.getUnderlyingType().asElement();
+    if (search.withNoWiderTypeArguments.contains(typeVarElement)) {
+      return true;
+    }
     // The first test returns false for a type variable that is reached again within its own bound,
     // as for `X extends Node<X>`, so the second test terminates.
-    if (!hasInstantiationsWithFixedTypeArguments(typeVar, new ProperSubtypeSearch())) {
+    if (!hasInstantiationsWithFixedTypeArguments(typeVar, search.subtypeSearch)) {
       return false;
     }
     AnnotatedDeclaredType finalBound = finalUpperBound(typeVar);
-    return finalBound != null && typeArgumentsHaveNoProperSupertype(finalBound);
+    if (finalBound != null && typeArgumentsHaveNoProperSupertype(finalBound, search)) {
+      search.withNoWiderTypeArguments.add(typeVarElement);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -7738,6 +7799,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return null;
     }
     return ((AnnotatedTypeVariable) declaredType).getLowerBound().getPrimaryAnnotations();
+  }
+
+  /**
+   * Returns the declared upper bound of {@code typeParameter}, as for {@code @Untainted Object} in
+   * {@code class Box<T extends @Untainted Object>}.
+   *
+   * @param typeParameter the element of a type parameter
+   * @return the declared upper bound of {@code typeParameter}, or null if it is unknown
+   */
+  private @Nullable AnnotatedTypeMirror declaredUpperBound(Element typeParameter) {
+    AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(typeParameter);
+    if (declaredType.getKind() != TypeKind.TYPEVAR) {
+      return null;
+    }
+    return ((AnnotatedTypeVariable) declaredType).getUpperBound();
   }
 
   /**
