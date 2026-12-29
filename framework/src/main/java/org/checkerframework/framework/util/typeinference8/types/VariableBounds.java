@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.TypeElement;
@@ -81,6 +82,22 @@ public class VariableBounds {
   public final EnumMap<BoundKind, Set<AbstractQualifier>> qualifierBounds =
       new EnumMap<>(BoundKind.class);
 
+  /**
+   * The bounds, by kind, that {@link #applyInstantiationsToBounds} has removed from {@link #bounds}
+   * because it replaced them by the result of applying instantiations to them. Each of them
+   * contains an inference variable.
+   *
+   * <p>Such a bound has already been incorporated, so if it is added again, {@link #addBound} does
+   * not treat it as a new bound. Otherwise, incorporation might not terminate. For example, suppose
+   * that each two of the instantiated variables A, B, and C are equal. The bounds {@code A = B} and
+   * {@code A = C} imply the constraint {@code B = C}, whose reduction gives B the bound {@code B =
+   * C}. That bound and {@code B = A} imply {@code C = A}, and so forth. {@link
+   * #applyInstantiationsToBounds} replaces each such bound by a proper type, so {@link #bounds}
+   * does not show that the bound was ever added.
+   */
+  private final EnumMap<BoundKind, Set<AbstractType>> replacedBounds =
+      new EnumMap<>(BoundKind.class);
+
   /** Constraints implied by complementary pairs of bounds found during incorporation. */
   public final ConstraintSet constraints = new ConstraintSet();
 
@@ -123,6 +140,10 @@ public class VariableBounds {
     qualifierBounds.put(BoundKind.EQUAL, new LinkedHashSet<>());
     qualifierBounds.put(BoundKind.UPPER, new LinkedHashSet<>());
     qualifierBounds.put(BoundKind.LOWER, new LinkedHashSet<>());
+
+    replacedBounds.put(BoundKind.EQUAL, new HashSet<>());
+    replacedBounds.put(BoundKind.UPPER, new HashSet<>());
+    replacedBounds.put(BoundKind.LOWER, new HashSet<>());
   }
 
   /**
@@ -195,6 +216,10 @@ public class VariableBounds {
     for (BoundKind kind : BoundKind.values()) {
       qualifierBounds.put(kind, new LinkedHashSet<>(getOfKind(savedQualifierBounds, kind)));
     }
+    // The bounds that resulted from incorporating the replaced bounds have been discarded.
+    for (Set<AbstractType> replaced : replacedBounds.values()) {
+      replaced.clear();
+    }
   }
 
   /**
@@ -228,7 +253,7 @@ public class VariableBounds {
    *
    * @return a number that changes whenever the current instantiation of this variable changes
    */
-  public int getInstantiationChanges() {
+  int getInstantiationChanges() {
     return instantiationChanges;
   }
 
@@ -279,6 +304,12 @@ public class VariableBounds {
    * Adds {@code otherType} as a bound against this variable. A proper {@code EQUAL} bound is boxed
    * before it is added.
    *
+   * <p>If {@code otherType} is a bound that applying instantiations has replaced (see {@link
+   * #replacedBounds}), then this method does not add it. If it is a use of a variable, then this
+   * method does give that variable the qualifier bounds that this variable's qualifier bounds
+   * imply, because this variable might have gotten qualifier bounds since {@code otherType} was
+   * replaced.
+   *
    * @param parent the constraint whose reduction created this bound, or null if no constraint did
    * @param kind the kind of bound
    * @param otherType the bound type
@@ -295,6 +326,10 @@ public class VariableBounds {
       // instantiation, so that recomputing the instantiation from the bounds, as restore() does,
       // yields a reference type.
       boundType = ((ProperType) otherType).boxType();
+    }
+    if (getOfKind(replacedBounds, kind).contains(boundType)) {
+      addQualifierBoundsToBoundVariable(kind, boundType);
+      return false;
     }
     if (getBoundsOfKind(kind).add(boundType)) {
       if (kind == BoundKind.EQUAL && boundType.isProper()) {
@@ -436,6 +471,17 @@ public class VariableBounds {
         }
       }
     }
+    addQualifierBoundsToBoundVariable(kind, boundType);
+  }
+
+  /**
+   * If {@code boundType} is a use of a variable, and its annotations are not ignored, then gives
+   * that variable the qualifier bounds that this variable's qualifier bounds imply.
+   *
+   * @param kind the kind of bound
+   * @param boundType the type of a bound on this variable
+   */
+  private void addQualifierBoundsToBoundVariable(BoundKind kind, AbstractType boundType) {
     if (boundType.isUseOfVariable() && !boundType.ignoreAnnotations) {
       // This variable's qualifier bounds imply qualifier bounds on `boundVar`.  Which ones is
       // determined by the direction of the bound relating the two variables.  This is the same
@@ -482,11 +528,11 @@ public class VariableBounds {
   /**
    * Adds constraints from complementary bounds.
    *
-   * <p>A bound that is a use of another variable relates the qualifiers of the two variables only
-   * if the use's primary annotations are that variable's (see {@link
-   * UseOfVariable#hasVariableQualifiers}). For example, a use that ignores annotations relates only
-   * the Java types of the two variables, so this variable's qualifier bounds imply nothing about
-   * the other variable.
+   * <p>The qualifier bounds are copied to each variable that a bound of this variable is a use of,
+   * but only in the hierarchies in which that use has no primary annotation; see {@link
+   * UseOfVariable#addQualifierBound}. A use that ignores annotations relates only the Java types of
+   * the two variables, so this variable's qualifier bounds imply nothing about the other variable,
+   * and none are copied.
    *
    * @param kind kind of bound
    * @param s qualifiers
@@ -495,47 +541,40 @@ public class VariableBounds {
       BoundKind kind, Set<? extends AbstractQualifier> s) {
     // Copy bound to equal variables
     for (AbstractType t : getBoundsOfKind(BoundKind.EQUAL)) {
-      VariableBounds otherBounds = boundsOfVariableWithQualifiers(t);
-      if (otherBounds != null) {
-        otherBounds.getQualifierBoundsOfKind(kind).addAll(s);
-      }
+      copyQualifierBound(t, kind, s);
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.UPPER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.LOWER)) {
-        VariableBounds otherBounds = boundsOfVariableWithQualifiers(t);
-        if (otherBounds != null) {
-          otherBounds.getQualifierBoundsOfKind(BoundKind.UPPER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.UPPER, s);
       }
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.LOWER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.UPPER)) {
-        VariableBounds otherBounds = boundsOfVariableWithQualifiers(t);
-        if (otherBounds != null) {
-          otherBounds.getQualifierBoundsOfKind(BoundKind.LOWER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.LOWER, s);
       }
     }
   }
 
   /**
-   * Returns the bounds of the variable that {@code type} is a use of, if {@code type} is a use of a
-   * variable whose primary annotations are the variable's (see {@link
-   * UseOfVariable#hasVariableQualifiers}); otherwise, returns null.
+   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind
+   * {@code kind} the elements of {@code qualifiers} that are in hierarchies in which the use has no
+   * primary annotation. A primary annotation determines the qualifier of the use in its own
+   * hierarchy, so a qualifier in that hierarchy says nothing about the variable. Adds nothing if
+   * the use ignores annotations; see {@link UseOfVariable#inUnannotatedHierarchies}.
    *
-   * @param type a bound of this variable
-   * @return the bounds of the variable that {@code type} is a use of, or null
+   * @param bound a bound of this variable
+   * @param kind the kind of qualifier bound to add to the variable that {@code bound} is a use of
+   * @param qualifiers the qualifiers to add
    */
-  private static @Nullable VariableBounds boundsOfVariableWithQualifiers(AbstractType type) {
-    if (type.isUseOfVariable()) {
-      UseOfVariable use = (UseOfVariable) type;
-      if (use.hasVariableQualifiers()) {
-        return use.getVariable().getBounds();
-      }
+  private static void copyQualifierBound(
+      AbstractType bound, BoundKind kind, Set<? extends AbstractQualifier> qualifiers) {
+    if (bound.isUseOfVariable()) {
+      UseOfVariable use = (UseOfVariable) bound;
+      VariableBounds otherBounds = use.getVariable().getBounds();
+      otherBounds.getQualifierBoundsOfKind(kind).addAll(use.inUnannotatedHierarchies(qualifiers));
     }
-    return null;
   }
 
   /**
@@ -864,7 +903,8 @@ public class VariableBounds {
     // instantiations to the bounds below may replace it.  This is the result of applying
     // instantiations to that bound, or null if the bound is unchanged.
     AbstractType refreshedInstantiation = null;
-    for (Set<AbstractType> boundList : bounds.values()) {
+    for (Map.Entry<BoundKind, Set<AbstractType>> entry : bounds.entrySet()) {
+      Set<AbstractType> boundList = entry.getValue();
       if (boundList.isEmpty()) {
         // Most variables have no bound of most kinds, and iterating a LinkedHashSet allocates.
         continue;
@@ -882,6 +922,9 @@ public class VariableBounds {
             refreshedInstantiation = newBound;
           }
           boundListChanged = true;
+          if (!bound.isProper()) {
+            getOfKind(replacedBounds, entry.getKey()).add(bound);
+          }
           if (!boundList.contains(newBound)) {
             changed = true;
           }

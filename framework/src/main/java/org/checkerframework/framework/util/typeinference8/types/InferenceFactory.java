@@ -315,8 +315,8 @@ public class InferenceFactory {
    * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
    * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
    * inference fails without the default, then it should be tried again with the default. For
-   * example, for {@code <T> T pick(T a, T b)} and {@code U u}, inference for {@code U local =
-   * pick(u, null);} succeeds only with the default.
+   * example, for {@code <T> T id(T t)} and {@code @Nullable U nble}, inference for {@code U local =
+   * id(nble);} succeeds only with the default.
    *
    * @return true if the local-variable default changes the target type
    */
@@ -1192,6 +1192,21 @@ public class InferenceFactory {
   }
 
   /**
+   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
+   * IgnoredAnnotations#asSuper}), or {@code type} itself if there is none. If {@code type} has an
+   * origin (see {@link ProperType#getOrigin}), then the supertype is computed from it (see {@link
+   * ProperType#asSuper}), so it has the ignored positions of {@code type} that it contains.
+   *
+   * @param type a proper type
+   * @param superType a type; need not be a supertype of {@code type}
+   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
+   */
+  private ProperType asSuperIfProper(ProperType type, TypeMirror superType) {
+    AbstractType asSuper = IgnoredAnnotations.asSuper(type, superType, context.modelTypes);
+    return asSuper instanceof ProperType properAsSuper ? properAsSuper : type;
+  }
+
+  /**
    * Returns {@code type} brought up to date with the current instantiations: if it has an origin
    * (see {@link ProperType#getOrigin}), the result of {@link AbstractType#applyInstantiations} on
    * it, and otherwise {@code type} itself.
@@ -1262,7 +1277,16 @@ public class InferenceFactory {
       lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
     }
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
-    ProperType withOrigin = withOriginOfEither(a, b, lubTM, lubATM, ignoreAnnotations);
+    if (a.getOrigin() == null && b.getOrigin() == null) {
+      // Neither input has an origin, so neither projected input has one, and the result has none.
+      return new ProperType(lubATM, context, ignoreAnnotations);
+    }
+    // The candidates for the origin of the result are the inputs projected to the class of the
+    // result, so that, for example, the lub `Parent<String>` of `Left<String>` and `Right<String>`
+    // keeps the ignored positions that both inputs have in `Parent<String>`.
+    ProperType withOrigin =
+        withOriginOfEither(
+            asSuperIfProper(a, lubTM), asSuperIfProper(b, lubTM), lubTM, lubATM, ignoreAnnotations);
     return withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
   }
 
@@ -1282,12 +1306,16 @@ public class InferenceFactory {
    * <p>TODO: The result still depends on the instantiations of only one input. When those that
    * ignore annotations are replaced (see Resolution#resolveIgnoredAnnotations), a position that is
    * an ignored position of both inputs gets the new instantiation from the preferred input only.
-   * The same happens when any instantiation that the origin of the preferred input depends on
-   * changes, even one that does not contribute to that position: the result is then out of date, so
-   * {@link ProperType#applyInstantiations} and the parts of the result (see {@code
-   * ProperType#partFromOrigin}) are computed from that origin again, and the position loses the
-   * combined annotations, which come from neither input alone. Fixing this requires an origin that
-   * combines the ignored positions of several inputs.
+   * This holds whether the inputs are of the class of the result or, as in {@link #lub(ProperType,
+   * ProperType)}, are projected to it from different classes: for example, the least upper bound of
+   * {@code Left<A>} and {@code Right<B>}, which is of class {@code Parent}, can keep the origin of
+   * {@code Left<A>} viewed as {@code Parent} only, so refreshing it later ignores a change to the
+   * instantiation of {@code B}. The same happens when any instantiation that the origin of the
+   * preferred input depends on changes, even one that does not contribute to that position: the
+   * result is then out of date, so {@link ProperType#applyInstantiations} and the parts of the
+   * result (see {@code ProperType#partFromOrigin}) are computed from that origin again, and the
+   * position loses the combined annotations, which come from neither input alone. Fixing this
+   * requires an origin that combines the ignored positions of several inputs.
    *
    * @param a an input to a least upper bound or greatest lower bound computation
    * @param b the other input to that computation
@@ -1402,7 +1430,8 @@ public class InferenceFactory {
         IgnoredAnnotations.replaceIgnoredForEquality(
             properInput.withAnnotatedType(inputWithResultPrimaries, false),
             new ProperType(result, context),
-            qh);
+            qh,
+            context.modelTypes);
     // Compare the type arguments of enclosing types too, which the type hierarchy does not.
     // Otherwise, an origin could be kept that, when instantiations are applied again, would replace
     // the annotations of those type arguments of the result by those of `input`.
@@ -1474,21 +1503,13 @@ public class InferenceFactory {
 
     // The annotations of an ignored position put no constraint on the result, so they are replaced
     // by those at the corresponding position of the other type; see
-    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.
-    //
-    // TODO: Nothing is replaced if `a` and `b` are of different classes, such as `Child<T>` and
-    // `Parent<T>`.  AnnotatedTypes#annotatedGLB then takes all but the primary annotations from the
-    // narrower one, so an ignored position of the narrower one keeps its annotations, even where
-    // the corresponding position of the other one has annotations that are not ignored, and the
-    // result keeps that position ignored (see
-    // IgnoredAnnotations#ignoredPositionsCorrespondToIgnored).  For example, the greatest lower
-    // bound of `Child<A>` and `Parent<@Nullable String>`, where `Child<T> extends Parent<T>` and
-    // the instantiation of A ignores annotations, should have `@Nullable String` as its type
-    // argument, but it has the instantiation's.  The ignored positions of the narrower one should
-    // get the annotations of the corresponding positions of the other one viewed as the narrower
-    // one's supertype.  That requires matching the positions of the two types in their common
-    // supertype (`Parent`) and mapping each back to the corresponding position of `Child`, through
-    // the type parameters of `Child`.
+    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.  This matters even if `a` and `b` are of
+    // different classes, one a subclass of the other, such as `ArrayList<T>` and
+    // `List<@NonNull String>`: AnnotatedTypes#annotatedGLB takes all but the primary annotations
+    // from the subclass type only (here `ArrayList<T>`), so an ignored position of that one would
+    // otherwise discard the corresponding annotations of the other, and the result would not be a
+    // subtype of the other.  Then, because that position is no longer ignored, #withOriginOf does
+    // not keep the origin of `a`.  Nothing is replaced if the classes are unrelated.
     ReplacedTypes combined =
         IgnoredAnnotations.replaceIgnoredForLubOrGlb(
             a, b, glb, true, typeFactory.getQualifierHierarchy(), context.modelTypes);
@@ -1557,11 +1578,10 @@ public class InferenceFactory {
    *   <li>exactly one of {@code a} and {@code b} has an origin,
    *   <li>the other one mentions none of the type variables of the inference variables of that
    *       origin,
-   *   <li>no ignored position of the one that has an origin corresponds to a position of the other
-   *       one whose annotations are not ignored (see {@link
-   *       IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to each bound of {@code
-   *       javaType}, of {@code a}, and of {@code b}, where a type that is not an intersection type
-   *       is its own only bound), and
+   *   <li>each ignored position of the one that has an origin is ignored in the result too (see
+   *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to {@code
+   *       javaType} and to each bound of {@code a} and of {@code b}, where a type that is not an
+   *       intersection type is its own only bound), and
    *   <li>the bounds of that greatest lower bound correspond one-to-one, in order and by erasure,
    *       to those of {@code atm}.
    * </ul>
@@ -1620,22 +1640,24 @@ public class InferenceFactory {
         inputOrigin.getMap().getTypeVariables(), other.getJavaType())) {
       return null;
     }
-    // As in #withOriginOf: applying instantiations to the origin overwrites the annotations at each
-    // ignored position of `inputWithOrigin`.  So the result gets no origin if one of those
-    // positions corresponds to a position of `other` whose annotations are not ignored; otherwise,
-    // refreshing the result would discard the annotations of `other` there.
+    // As in #withOriginOf, the origin is kept only if each ignored position of the input that has
+    // it is ignored in the result too.  Otherwise, IgnoredAnnotations#replaceIgnoredForLubOrGlb
+    // gave such a position the annotations of the other input, which are not ignored; keeping the
+    // origin would make later comparisons ignore them, and applying instantiations again would
+    // overwrite them.
     //
-    // Compare the positions at the bounds of the inputs as well as at those of `javaType`:  the
-    // Java greatest lower bound drops a bound of an input that another bound is a subtype of, such
-    // as `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
+    // Compare the positions at the bounds of the inputs as well as at `javaType`:  the Java
+    // greatest lower bound drops a bound of an input that another bound is a subtype of, such as
+    // `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
     // the corresponding positions of the bound that is kept.
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
-    List<TypeMirror> boundsToCompare = new ArrayList<>(((IntersectionType) javaType).getBounds());
-    addIntersectionBounds(inputWithOrigin.getJavaType(), boundsToCompare);
-    addIntersectionBounds(other.getJavaType(), boundsToCompare);
-    for (TypeMirror bound : boundsToCompare) {
+    List<TypeMirror> typesToCompare = new ArrayList<>();
+    typesToCompare.add(javaType);
+    addIntersectionBounds(inputWithOrigin.getJavaType(), typesToCompare);
+    addIntersectionBounds(other.getJavaType(), typesToCompare);
+    for (TypeMirror typeToCompare : typesToCompare) {
       if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
-          inputWithOrigin, other, bound, qh, context.modelTypes)) {
+          inputWithOrigin, other, typeToCompare, qh, context.modelTypes)) {
         return null;
       }
     }
