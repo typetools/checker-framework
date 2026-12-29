@@ -73,6 +73,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -94,6 +95,7 @@ import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
@@ -378,6 +380,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The ClassCastException type. */
   protected final TypeMirror classCastExceptionType;
 
+  /** The Error type. */
+  protected final TypeMirror errorType;
+
   /** The Iterable type (erased). */
   protected final TypeMirror iterableType;
 
@@ -401,6 +406,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** The String type. */
   protected final TypeMirror stringType;
+
+  /** The Throwable type. */
+  protected final TypeMirror throwableType;
 
   /**
    * Supertypes of all unchecked exceptions. The size is 2 and the contents are {@code
@@ -471,6 +479,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     arrayIndexOutOfBoundsExceptionType = getTypeMirror(ArrayIndexOutOfBoundsException.class);
     assertionErrorType = getTypeMirror(AssertionError.class);
     classCastExceptionType = getTypeMirror(ClassCastException.class);
+    errorType = getTypeMirror(Error.class);
     iterableType = types.erasure(getTypeMirror(Iterable.class));
     negativeArraySizeExceptionType = getTypeMirror(NegativeArraySizeException.class);
     nullPointerExceptionType = getTypeMirror(NullPointerException.class);
@@ -479,10 +488,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     classFormatErrorType = maybeGetTypeMirror(ClassFormatError.class);
     noClassDefFoundErrorType = maybeGetTypeMirror(NoClassDefFoundError.class);
     stringType = getTypeMirror(String.class);
+    throwableType = getTypeMirror(Throwable.class);
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
-    uncheckedExceptionTypes.add(getTypeMirror(Error.class));
+    uncheckedExceptionTypes.add(errorType);
     newArrayExceptionTypes = new ArraySet<>(2);
     newArrayExceptionTypes.add(negativeArraySizeExceptionType);
     if (outOfMemoryErrorType != null) {
@@ -2740,6 +2750,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           finallyLabel,
           exceptionalFinallyFrame,
           () -> scan(finallyBlock, p),
+          primaryExceptionTypes -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
           oldYieldTargetLC,
@@ -2844,7 +2855,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        () -> addCloseCallForResource(resourceDeclarationTree, throwsClauseOfClose, p),
+        () ->
+            addCloseCallForResource(
+                resourceDeclarationTree, throwsClauseOfClose, Collections.emptySet(), p),
+        primaryExceptionTypes ->
+            addSuppressingCloseCallForResource(
+                resourceDeclarationTree, primaryExceptionTypes, throwsClauseOfClose, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
         oldYieldTargetLC,
@@ -2863,22 +2879,71 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     resource
    * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
    *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
+   *     close} terminates execution (see {@link #implicitCallTerminatesExecution}), these types
+   *     label exceptional edges of the call, in addition to the types of the exceptions that the
+   *     call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()});
+   *     otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
-      Tree resourceDeclarationTree, List<? extends TypeMirror> throwsClauseOfClose, Void p) {
-    // The receiver of close() is a use of the resource variable or field.
-    Tree receiverTree;
-    Node receiverNode;
+      Tree resourceDeclarationTree,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes,
+      Void p) {
+    Node receiverNode = addCloseReceiver(resourceDeclarationTree, p);
+    addCloseCallForResource(
+        resourceDeclarationTree, receiverNode, throwsClauseOfClose, suppressingExceptionTypes);
+  }
+
+  /**
+   * Adds the receiver of a synthetic {@code close} call to the CFG: a use of the resource variable,
+   * or the resource expression. Unlike a try-with-resources statement, which evaluates a resource
+   * expression only once, the CFG evaluates it again for each {@code close} call.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param p the value to pass to calls to {@code scan}
+   * @return the node for the receiver of {@code close}
+   */
+  private Node addCloseReceiver(Tree resourceDeclarationTree, Void p) {
     if (resourceDeclarationTree instanceof VariableTree variableTree) {
-      receiverTree = treeBuilder.buildVariableUse(variableTree);
+      Tree receiverTree = treeBuilder.buildVariableUse(variableTree);
       handleArtificialTree(receiverTree);
-      receiverNode = new LocalVariableNode(receiverTree);
+      Node receiverNode = new LocalVariableNode(receiverTree);
       receiverNode.setInSource(false);
       extendWithNode(receiverNode);
+      return receiverNode;
     } else {
-      receiverTree = resourceDeclarationTree;
-      receiverNode = scan(resourceDeclarationTree, p);
+      return scan(resourceDeclarationTree, p);
+    }
+  }
+
+  /**
+   * Adds a synthetic {@code close} call on the given receiver to the CFG, as {@link
+   * #addCloseCallForResource(Tree, List, Set, Void)} does.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param receiverNode the receiver of {@code close}, which {@link #addCloseReceiver} returned
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none
+   */
+  private void addCloseCallForResource(
+      Tree resourceDeclarationTree,
+      Node receiverNode,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes) {
+    // The receiver of close() is a use of the resource variable or field.
+    Tree receiverTree =
+        resourceDeclarationTree instanceof VariableTree
+            ? receiverNode.getTree()
+            : resourceDeclarationTree;
+    if (receiverTree == null) {
+      throw new BugInCF("no tree for receiver %s of close", receiverNode);
     }
 
     MemberSelectTree closeSelect =
@@ -2931,13 +2996,94 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
     // requires handling every exception that the close() of any of its AutoCloseable components
     // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
-    // all of them.
+    // all of them.  The suppressing exception types label edges only if close() terminates
+    // execution (see addSuppressingCloseCallForResource).
     extendWithImplicitMethodInvocationNode(
-        closeCallNode, (ExpressionTree) receiverTree, throwsClauseOfClose);
+        closeCallNode,
+        (ExpressionTree) receiverTree,
+        throwsClauseOfClose,
+        suppressingExceptionTypes);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
     }
+  }
+
+  /**
+   * Adds a synthetic {@code close} call to the CFG, as {@link #addCloseCallForResource} does, for
+   * the path on which an exception (the primary exception) reached the synthetic finally block of a
+   * try-with-resources statement. On that path, the statement suppresses any exception that {@code
+   * close} throws, by calling {@code addSuppressed} on the primary exception, and then it rethrows
+   * the primary exception (JLS 14.20.3.1). So every exceptional successor of the {@code close} call
+   * is an {@link AddSuppressedMarkerNode}, which models the call to {@code addSuppressed}. Like any
+   * method call, that node might throw {@code Error}; otherwise it reaches the rethrow of the
+   * primary exception.
+   *
+   * <p>If {@code close} terminates execution, the possible types of the primary exception label
+   * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
+   * exceptions that {@code close} might throw. So an analysis that ignores some exception types
+   * follows those edges, with the exceptional store of the call, whenever it follows the rethrow of
+   * the primary exception -- even if it ignores every exception that {@code close} might throw.
+   * Otherwise, the analysis would consider the rethrow of the primary exception unreachable. If
+   * {@code close} does not terminate execution, the rethrow is reachable from the normal successor
+   * of the call, and the call has no such extra edges. Such edges would carry the exceptional store
+   * of the call, which lacks the normal postconditions of {@code close}, to the rethrow, even if
+   * {@code close} might throw only exceptions that the analysis ignores.
+   *
+   * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
+   * control flows along the edge when {@code close} throws an exception of any type. So the call
+   * records these labels (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}). An
+   * analysis must not apply, on those edges, a fact that holds only when {@code close} throws an
+   * exception of a particular type, such as an exceptional postcondition of {@code close}. The
+   * normal successor of the call, if any, is unaffected.
+   *
+   * <p>If {@code close} terminates execution, the call has no normal successor, but its exceptional
+   * successors still reach the rethrow of the primary exception. That models termination by
+   * throwing an exception. (If {@code close} terminates execution by exiting the JVM, the primary
+   * exception does not propagate, but the CFG conservatively permits it to.)
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param primaryExceptionTypes the possible types of the primary exception; the primary exception
+   *     is an instance of one of them
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param p the value to pass to calls to {@code scan}
+   */
+  private void addSuppressingCloseCallForResource(
+      Tree resourceDeclarationTree,
+      Set<TypeMirror> primaryExceptionTypes,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Void p) {
+    // The statement evaluates a resource expression only once, before the try block, so the
+    // statement does not suppress an exception from that evaluation.  The CFG evaluates the
+    // expression again for the close call (see addCloseReceiver); an exception from that
+    // evaluation goes to the enclosing handlers, not to the suppression handler.
+    Node receiverNode = addCloseReceiver(resourceDeclarationTree, p);
+    Label suppressedLabel = new Label();
+    tryStack.pushFrame(
+        new TryCatchFrame(
+            types,
+            Collections.singletonList(
+                new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
+    addCloseCallForResource(
+        resourceDeclarationTree, receiverNode, throwsClauseOfClose, primaryExceptionTypes);
+    tryStack.popFrame();
+    Label afterSuppressionLabel = new Label();
+    extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
+
+    // The catch block calls addSuppressed on the primary exception.
+    addLabelForNextNode(suppressedLabel);
+    MarkerNode addSuppressedNode =
+        new AddSuppressedMarkerNode(
+            resourceDeclarationTree,
+            "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
+            env.getTypeUtils());
+    // Like any method, addSuppressed might throw an Error, such as an OutOfMemoryError when it
+    // allocates the list of suppressed exceptions.
+    extendWithNodeWithException(addSuppressedNode, errorType);
+
+    addLabelForNextNode(afterSuppressionLabel);
   }
 
   /**
@@ -2992,7 +3138,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
    *     blocks reach; its labels are the entries of the finally-block copies for when the try block
    *     or a catch block throws an exception
-   * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block
+   * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
+   *     path except the ones on which an exception reaches the finally block
+   * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
+   *     for the paths on which an exception reaches the finally block; its argument is the types of
+   *     the exceptions that reach the copy of the finally block and that the copy rethrows
    * @param oldReturnTargetLC the return target label cell of the code that encloses the try
    *     statement. This method assigns it to {@link #returnTargetLC} before it generates any copy
    *     of the finally block, and the copy for a return jumps to its label at the end.
@@ -3021,6 +3171,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Label finallyLabel,
       TryFinallyFrame exceptionalFinallyFrame,
       Runnable finallyBlockCFGGenerator,
+      Consumer<Set<TypeMirror>> exceptionalFinallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
       @Nullable LabelCell oldYieldTargetLC,
@@ -3120,7 +3271,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                   + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
 
-      finallyBlockCFGGenerator.run();
+      exceptionalFinallyBlockCFGGenerator.accept(group.types());
 
       NodeWithExceptionsHolder throwing =
           extendWithNodeWithExceptions(
@@ -3671,7 +3822,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private void extendWithMethodInvocationNode(MethodInvocationNode node) {
     ExecutableElement method = node.getTarget().getMethod();
-    extendWithInvocationNode(node, method, method.getThrownTypes());
+    extendWithInvocationNode(node, method, method.getThrownTypes(), Collections.emptySet());
   }
 
   /**
@@ -3697,7 +3848,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
-    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes);
+    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes, Collections.emptySet());
   }
 
   /**
@@ -3708,14 +3859,25 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param node an invocation that the CFG inserts
    * @param receiverTree the receiver of the invocation
    * @param thrownTypes the exception types that the invocation is declared to throw
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the invocation throws, or the empty set if there is none. If the invocation
+   *     terminates execution, these types label exceptional edges of {@code node}, in addition to
+   *     the types of the exceptions that the invocation might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
    */
   private void extendWithImplicitMethodInvocationNode(
       MethodInvocationNode node,
       ExpressionTree receiverTree,
-      List<? extends TypeMirror> thrownTypes) {
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> suppressingExceptionTypes) {
     ExecutableElement method = node.getTarget().getMethod();
-    ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
-    if (implicitCallTerminatesExecution(node, receiverTree)) {
+    boolean terminatesExecution = implicitCallTerminatesExecution(node, receiverTree);
+    Set<TypeMirror> extraExceptionTypes =
+        terminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
+    node.setSuppressingExceptionTypes(extraExceptionTypes);
+    ExtendedNode extendedNode =
+        extendWithInvocationNode(node, method, thrownTypes, extraExceptionTypes);
+    if (terminatesExecution) {
       extendedNode.setTerminatesExecution(true);
     }
   }
@@ -3757,16 +3919,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
    *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
+   * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
+   *     the types of the exceptions that the invocation might throw
    * @return the extended node that contains {@code node}
    */
   private ExtendedNode extendWithInvocationNode(
-      Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
+      Node node,
+      ExecutableElement executable,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> extraExceptionTypes) {
     Set<TypeMirror> thrownSet =
-        ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
+        ArraySet.newArraySetOrLinkedHashSet(
+            thrownTypes.size() + uncheckedExceptionTypes.size() + extraExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
     thrownSet.addAll(thrownTypes);
     // Add types to account for unchecked exceptions
     thrownSet.addAll(uncheckedExceptionTypes);
+    // Add the extra types that label exceptional edges.
+    thrownSet.addAll(extraExceptionTypes);
 
     ExtendedNode extendedNode = extendWithNodeWithExceptions(node, thrownSet);
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
@@ -3815,7 +3985,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor, constructor.getThrownTypes());
+    extendWithInvocationNode(
+        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
 
     return node;
   }

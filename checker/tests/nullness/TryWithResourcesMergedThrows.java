@@ -157,6 +157,27 @@ public class TryWithResourcesMergedThrows {
     o.toString();
   }
 
+  void mightThrowIOException() throws IOException {}
+
+  void terminatingClosePrimaryException() {
+    @Nullable Object o = null;
+    // The initializer is non-null, so close() is called.
+    try (TerminatesAutoCloseable r =
+        new TerminatesAutoCloseable() {
+          @Override
+          public void close() {
+            throw new Error();
+          }
+        }) {
+      mightThrowIOException();
+    } catch (IOException e) {
+      // This is reachable:  the exception that close() throws is suppressed, and the IOException
+      // is rethrown.
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
   void terminatingCloseNullable(@Nullable TerminatesAutoCloseable t) {
     @Nullable Object o = null;
     try (TerminatesAutoCloseable r = t) {}
