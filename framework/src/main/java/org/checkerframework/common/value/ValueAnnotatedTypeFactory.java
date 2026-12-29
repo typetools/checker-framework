@@ -1008,15 +1008,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return UNKNOWNVAL;
     }
     exprAnno = saturateToInt(exprAnno, exprType, castType);
-    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
-    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-    if (exprKind != null
-        && castKind != null
-        && TypeKindUtils.isIntegral(exprKind)
-        && TypeKindUtils.isFloatingPoint(castKind)) {
-      exprAnno =
-          toRunTimeValues(convertSpecialIntRangeToStandardIntRange(exprAnno, exprKind), exprKind);
-    }
+    exprAnno = toRunTimeValuesIfCastToFloatingPoint(exprAnno, exprType, castType);
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
@@ -1033,6 +1025,30 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
     }
+  }
+
+  /**
+   * Returns an annotation that writes each value that {@code exprAnno} permits as the run-time
+   * value (see {@link #toRunTimeValues}), if a cast from {@code exprType} to {@code castType}
+   * converts an integer to {@code float} or {@code double}; otherwise returns {@code exprAnno}.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param exprType the type of the value that the cast converts
+   * @param castType the type that the cast converts the value to
+   * @return an annotation for the run-time values that {@code exprAnno} permits, or {@code
+   *     exprAnno} if the cast does not convert an integer to a floating-point type
+   */
+  private AnnotationMirror toRunTimeValuesIfCastToFloatingPoint(
+      AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (exprKind == null
+        || castKind == null
+        || !TypeKindUtils.isIntegral(exprKind)
+        || !TypeKindUtils.isFloatingPoint(castKind)) {
+      return exprAnno;
+    }
+    return toRunTimeValues(convertSpecialIntRangeToStandardIntRange(exprAnno, exprKind), exprKind);
   }
 
   /**
