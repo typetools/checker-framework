@@ -390,6 +390,16 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * T} in that enclosing type would lack {@code @Nullable} and would receive default annotations
    * instead, so subtyping would find {@code Outer<T>.Inner} incompatible with itself.
    *
+   * <p>TODO: This method does not handle annotations that are written in an {@code extends} or
+   * {@code implements} clause. Within the body of {@code class Child extends Parent<@Nullable
+   * String>}, where {@code Inner} is a member of {@code Parent}, the enclosing type of {@code
+   * Inner} should be {@code Parent<@Nullable String>}, but it is {@code Parent<String>}, whose type
+   * argument receives a default annotation. Therefore, subtyping finds {@code Inner} incompatible
+   * with {@code Parent<@Nullable String>.Inner}. A fix must also change the types of methods, which
+   * {@link TypeFromMemberVisitor#visitMethod} obtains from elements rather than from type trees;
+   * otherwise, a field of type {@code Inner} would be incompatible with a method return type or
+   * formal parameter type {@code Inner} in the same class.
+   *
    * @param type a type that a tree denotes without writing its enclosing type
    * @param f a type factory
    */
