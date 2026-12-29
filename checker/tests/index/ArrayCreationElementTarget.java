@@ -1,3 +1,4 @@
+import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -19,6 +20,32 @@ public class ArrayCreationElementTarget {
       rows[0] = new int[k];
       // :: error: (assignment)
       @LTLengthOf("alias[0]") int bad = k;
+    }
+  }
+
+  // Assigning `rows[0]` does not change `rows[1]`.
+  void distinctRowFact(int[][] rows, @NonNegative int k) {
+    if (rows.length > 1 && k < rows[1].length) {
+      rows[0] = new int[k];
+      @LTEqLengthOf("rows[0]") int ok = k;
+      @LTLengthOf("rows[1]") int ok2 = k;
+    }
+  }
+
+  void distinctRowOperandFact(int[][] rows, @NonNegative int k, @NonNegative int m) {
+    if (rows.length > 1 && k < rows[1].length) {
+      rows[0] = new int[k + m];
+      @LTEqLengthOf("rows[0]") int ok = k;
+      @LTLengthOf("rows[1]") int ok2 = k;
+    }
+  }
+
+  // `i` might be 1.
+  void unknownRowFact(int[][] rows, @IndexFor("#1") int i, @NonNegative int k) {
+    if (rows.length > 1 && k < rows[1].length) {
+      rows[i] = new int[k];
+      // :: error: (assignment)
+      @LTLengthOf("rows[1]") int bad = k;
     }
   }
 

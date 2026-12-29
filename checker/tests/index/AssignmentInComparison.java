@@ -369,6 +369,57 @@ public class AssignmentInComparison {
     }
   }
 
+  // The return type of `shrink` describes the array that `shrink` assigned to `this.arr`.
+  void declaredReturnBoundAfterOwnWrite(int[] c, @NonNegative int i) {
+    int j;
+    if (shrink(c) > (j = i)) {
+      @LTLengthOf("this.arr") int x = j;
+    }
+  }
+
+  void declaredReturnBoundChangedByOtherOperand(int[] c, @NonNegative int i) {
+    int j;
+    if (shrink(c) > (j = i + resetArr(c))) {
+      // `resetArr` reassigns `this.arr` after `shrink` returns.
+      // :: error: [assignment]
+      @LTLengthOf("this.arr") int x = j;
+    }
+  }
+
+  @LTEqLengthOf("#1") int lenThenReset(int[] array) {
+    arr = new int[0];
+    return array.length;
+  }
+
+  void ownWriteReassignsArgument(@NonNegative int i) {
+    int j;
+    if (lenThenReset(this.arr) > (j = i)) {
+      // The call reassigns `this.arr` after reading it as an argument.
+      // :: error: [assignment]
+      @LTLengthOf("this.arr") int x = j;
+    }
+  }
+
+  static @LTLengthOf(value = "#1", offset = "#2") int minusOffset(int[] array, int z, int unused) {
+    return array.length - z - 1;
+  }
+
+  static void laterArgumentIncrementsOffset(int[] a, int z, int i) {
+    int j;
+    if (minusOffset(a, z, z++) >= (j = i)) {
+      // The bound is about the value of `z` before the increment.
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "z") int x = j;
+    }
+  }
+
+  static void laterArgumentKeepsOffset(int[] a, int z, int i) {
+    int j;
+    if (minusOffset(a, z, 0) >= (j = i)) {
+      @LTLengthOf(value = "a", offset = "z") int x = j;
+    }
+  }
+
   void sequenceOfNotEqualUnchanged(int[] a, @LTLengthOf(value = "#1", offset = "-1") int i) {
     if (a.length != i) {
       @LTLengthOf("a") int x = i;

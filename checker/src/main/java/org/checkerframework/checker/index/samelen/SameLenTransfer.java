@@ -1,6 +1,8 @@
 package org.checkerframework.checker.index.samelen;
 
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
@@ -21,9 +23,13 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.ClassNameNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.SuperNode;
+import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -359,9 +365,63 @@ public class SameLenTransfer extends CFTransfer {
     for (Node part : parts) {
       AnnotationMirror anno = annoWhenComparisonCompletes(part);
       if (anno != null) {
-        annos.add(withoutExpressionsAssignedIn(anno, ownOperand, otherOperand));
+        annos.add(
+            withoutExpressionsAssignedIn(
+                anno, expressionsRelatedByCall(part), ownOperand, otherOperand));
       }
     }
+  }
+
+  /**
+   * Returns the expressions in the declared {@code @SameLen} return type of the method that {@code
+   * node} calls, if they describe the state when the call completes. For example, if {@code
+   * reset()} has the return type {@code @SameLen("this.slot")}, then its result has the length of
+   * the {@code slot} that exists after the call, even if the call reassigns {@code slot}.
+   *
+   * <p>The result is empty if the call has arguments or if its receiver is not a local variable,
+   * {@code this}, {@code super}, or a class name. Then viewpoint adaptation might replace a formal
+   * parameter or {@code this} in the return type by an expression whose value an argument or the
+   * call itself changes, so the adapted expression might not describe the result.
+   *
+   * @param node a node
+   * @return the expressions that have the length of the result of the call {@code node} when the
+   *     call completes, or an empty list if {@code node} is not a call or none are known
+   */
+  private List<String> expressionsRelatedByCall(Node node) {
+    if (!(node instanceof MethodInvocationNode invocation)
+        || !invocation.getArguments().isEmpty()) {
+      return Collections.emptyList();
+    }
+    MethodInvocationTree invocationTree = invocation.getTree();
+    if (invocationTree == null) {
+      return Collections.emptyList();
+    }
+    Node receiver = invocation.getTarget().getReceiver();
+    if (!(receiver instanceof LocalVariableNode
+        || receiver instanceof ThisNode
+        || receiver instanceof SuperNode
+        || receiver instanceof ClassNameNode)) {
+      return Collections.emptyList();
+    }
+    // Use the declared type, not the type of the call:  dataflow might have refined the latter by a
+    // relation that held before the call.  A polymorphic return type is about the receiver before
+    // the call.
+    if (!atypeFactory
+        .getAnnotatedType(invocation.getTarget().getMethod())
+        .getReturnType()
+        .hasPrimaryAnnotation(SameLen.class)) {
+      return Collections.emptyList();
+    }
+    AnnotationMirror returnAnno =
+        atypeFactory
+            .methodFromUse(invocationTree)
+            .executableType()
+            .getReturnType()
+            .getPrimaryAnnotation(SameLen.class);
+    return returnAnno == null
+        ? Collections.emptyList()
+        : AnnotationUtils.getElementValueArray(
+            returnAnno, atypeFactory.sameLenValueElement, String.class);
   }
 
   /**
@@ -440,10 +500,15 @@ public class SameLenTransfer extends CFTransfer {
    * {@code anno} itself if it is not a {@code @SameLen} annotation.
    *
    * @param anno an annotation from the SameLen hierarchy
+   * @param relatedByCall expressions to keep even if a call in {@code operands} might change them,
+   *     because {@code anno} relates them to the result of that call (see {@link
+   *     #expressionsRelatedByCall}). The caller has already removed from {@code anno} each
+   *     expression that code after that call might change.
    * @param operands the operands of an equality operator
    * @return {@code anno} without each expression whose value {@code operands} might change
    */
-  private AnnotationMirror withoutExpressionsAssignedIn(AnnotationMirror anno, Node... operands) {
+  private AnnotationMirror withoutExpressionsAssignedIn(
+      AnnotationMirror anno, List<String> relatedByCall, Node... operands) {
     if (!atypeFactory.areSameByClass(anno, SameLen.class)) {
       return anno;
     }
@@ -453,7 +518,7 @@ public class SameLenTransfer extends CFTransfer {
     List<String> kept = new ArrayList<>(expressions.size());
     for (String expr : expressions) {
       if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)
-          && !mightBeChangedByCallIn(expr, operands)) {
+          && (relatedByCall.contains(expr) || !mightBeChangedByCallIn(expr, operands))) {
         kept.add(expr);
       }
     }
@@ -474,7 +539,8 @@ public class SameLenTransfer extends CFTransfer {
    * @return true if a call in one of {@code operands} might change the value of {@code expression}
    */
   private boolean mightBeChangedByCallIn(String expression, Node... operands) {
-    TreePath path = atypeFactory.getPath(operands[0].getTree());
+    Tree operandTree = operands[0].getTree();
+    TreePath path = operandTree == null ? null : atypeFactory.getPath(operandTree);
     if (path == null) {
       // The expression cannot be parsed, so be conservative.
       return true;
@@ -585,8 +651,8 @@ public class SameLenTransfer extends CFTransfer {
       TransferResult<CFValue, CFStore> result,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     // If result is a Regular transfer, then the elseStore is a copy of the then store, that is
     // created when getElseStore is called.  So do that before refining any values.

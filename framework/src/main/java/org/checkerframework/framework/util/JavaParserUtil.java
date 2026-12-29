@@ -6,6 +6,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
+import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.EnumConstantDeclaration;
@@ -1272,7 +1273,8 @@ public final class JavaParserUtil {
   /**
    * Side-effects {@code node} by removing all annotations from anywhere inside its subtree, except
    * an annotation that is an element of an array initializer, such as {@code @B} in
-   * {@code @A({@B})}.
+   * {@code @A({@B})}, or that is the default value of an annotation member, such as {@code @B} in
+   * {@code B value() default @B;}.
    *
    * @param node a JavaParser Node
    */
@@ -1292,6 +1294,18 @@ public final class JavaParserUtil {
         if (child instanceof AnnotationExpr) {
           node.remove(child);
         }
+      }
+    }
+
+    @Override
+    public void visit(AnnotationMemberDeclaration node, Void p) {
+      if (node.getDefaultValue().orElse(null) instanceof AnnotationExpr) {
+        // The default value, such as `@B` in `B value() default @B;`, is a value rather than a
+        // modifier, so do not remove it or anything within it.
+        node.getAnnotations().clear();
+        node.getType().accept(this, p);
+      } else {
+        super.visit(node, p);
       }
     }
 

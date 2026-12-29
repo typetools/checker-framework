@@ -315,6 +315,12 @@ public abstract class CFAbstractAnalysis<
    * <em>less</em> than it was declared to. The parse error itself is reported at the call site in
    * addition to at the declaration, since the callee's declaration might not be under compilation.
    *
+   * <p>The result omits an expression that the call cannot side-effect: one that the annotation
+   * lists as a value rather than as a location, such as {@code #1}, if the call passes a primitive,
+   * an immutable object such as a {@code String}, or a class literal for it. For example, the
+   * result is empty for a call {@code touch(holder.name)} to a method that is annotated as
+   * {@code @SideEffectsOnly("#1")}, if {@code name} is a {@code String}.
+   *
    * <p>The result is cached, because dataflow calls this once per iteration per call site and
    * parsing an expression is not cheap. Clients should not side-effect the returned value, which is
    * aliased to internal state.
@@ -471,9 +477,18 @@ public abstract class CFAbstractAnalysis<
               // annotation that names the class itself does.
               continue;
             }
+            boolean listsLocation =
+                atDeclaration instanceof FieldAccess || atDeclaration instanceof ArrayAccess;
+            if (!listsLocation
+                && !(exprJe instanceof ClassName)
+                && CFAbstractTransfer.isImmutableWithSubtypes(exprJe.getType())) {
+              // The annotation lists a value, such as `#1`, and the call passes a primitive or an
+              // immutable object, such as the String `holder.name`, for it.  The call cannot modify
+              // that value, and it does not reassign the location that holds it.
+              continue;
+            }
             if ((exprJe instanceof FieldAccess || exprJe instanceof ArrayAccess)
-                && !(atDeclaration instanceof FieldAccess
-                    || atDeclaration instanceof ArrayAccess)) {
+                && !listsLocation) {
               // The annotation lists an object, such as `#1` or `this`, that the call passes as a
               // field or an array element, such as `holder.box`.  The call might modify that
               // object, but it does not reassign the location that holds it.

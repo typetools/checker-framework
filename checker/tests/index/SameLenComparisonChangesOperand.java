@@ -281,4 +281,31 @@ public class SameLenComparisonChangesOperand {
       }
     }
   }
+
+  @SideEffectsOnly("this.slot")
+  int @SameLen("this.slot") [] resetAndReturnSlot() {
+    slot = new int[3];
+    return slot;
+  }
+
+  // The return type of the call describes `slot` after the call reassigns it.
+  void callRelatesResultToReassignedField(int[] peer) {
+    if (resetAndReturnSlot().length == peer.length) {
+      int @SameLen("this.slot") [] checked = peer;
+    }
+  }
+
+  void callRelatesResultToReassignedFieldReversed(int[] peer) {
+    if (peer.length == this.resetAndReturnSlot().length) {
+      int @SameLen("this.slot") [] checked = peer;
+    }
+  }
+
+  // The second call reassigns `slot` after the first call returns.
+  void laterCallReassignsRelatedField(int[] peer) {
+    if (resetAndReturnSlot().length == (peer = resetOnlySlot()).length) {
+      // :: error: (assignment)
+      int @SameLen("this.slot") [] checked = peer;
+    }
+  }
 }
