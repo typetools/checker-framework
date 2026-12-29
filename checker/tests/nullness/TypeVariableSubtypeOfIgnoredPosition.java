@@ -438,6 +438,57 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takePairIHolder2Extends(nullableU, h);
   }
 
+  interface NullableUNonNullStringPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @NonNull String>, @NonNull String> {}
+
+  interface NullableUNonNullStringSubPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<SubPair<@Nullable U, @NonNull String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> B getPairExtends(
+      IHolder2<? extends Pair<B, @Nullable String>, @NonNull String> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object> B getPairSuper(
+      IHolder2<? super Pair<B, @Nullable String>, @NonNull String> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object> B getSubPairSuper(
+      IHolder2<? super SubPair<B, @Nullable String>, @NonNull String> h) {
+    throw new Error();
+  }
+
+  // The bound of the wildcard contains the inference variable B, but its type argument @Nullable
+  // String is fixed.  Only the second component, NonNullUNullableStringPairIHolder2<U>, agrees with
+  // that fixed type argument, so inference views H through it, which makes B @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullStringPairIHolder2<U> & NonNullUNullableStringPairIHolder2<U>>
+      void testIntersectionAgreeingWildcardBound(H h) {
+    @NonNull U u1 = getPairExtends(h);
+    @NonNull U u2 = getPairSuper(h);
+    @NonNull U u3 = getSubPairSuper(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullableUNonNullStringPairIHolder2<U>>
+      void testIntersectionAgreeingWildcardBoundReversed(H h) {
+    @NonNull U u1 = getPairExtends(h);
+    @NonNull U u2 = getPairSuper(h);
+    @NonNull U u3 = getSubPairSuper(h);
+  }
+
+  // As above, but the type argument of each component is a subtype of the wildcard's bound that is
+  // of a different class.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullStringSubPairIHolder2<U> & NonNullUSubPairIHolder2<U>>
+      void testIntersectionAgreeingWildcardBoundSubclass(H h) {
+    @NonNull U u = getPairExtends(h);
+  }
+
   interface NullablePairIHolder2Copy<U extends @Nullable Object>
       extends IHolder2<Pair<@Nullable U, @Nullable String>, @NonNull String> {}
 
