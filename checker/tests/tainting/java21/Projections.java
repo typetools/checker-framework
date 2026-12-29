@@ -16,6 +16,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
+import org.checkerframework.framework.qual.DefaultQualifier;
+import org.checkerframework.framework.qual.TypeUseLocation;
 
 public class Projections {
 
@@ -309,6 +311,37 @@ public class Projections {
       List<? super @Untainted String> ok = x;
       // :: error: [assignment]
       List<? super @Tainted String> bad = x;
+    }
+  }
+
+  /**
+   * The type of the component is {@code List<@Untainted Object>}, and the Java type of {@code x} is
+   * {@code List<? super String>}. The erasures of the lower bounds differ, but a client can store
+   * only an {@code @Untainted String} in the list, whatever the default qualifier of a lower bound
+   * is.
+   */
+  @DefaultQualifier(value = Tainted.class, locations = TypeUseLocation.LOWER_BOUND)
+  static void lowerBoundWithOtherErasure(
+      Supplier<List<@Untainted Object>> s, @Untainted String u, @Tainted String t) {
+    if (s instanceof Box<? extends List<? super String>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+    }
+  }
+
+  /**
+   * An {@code ArrayList<@Tainted String>} is not a {@code List<@Untainted String>}, so a client
+   * cannot store one in the matched list.
+   */
+  static void lowerBoundWithOtherTypeArgument(
+      Supplier<List<List<@Untainted String>>> s,
+      ArrayList<@Untainted String> u,
+      ArrayList<@Tainted String> t) {
+    if (s instanceof Box<? extends List<? super ArrayList<String>>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
     }
   }
 }

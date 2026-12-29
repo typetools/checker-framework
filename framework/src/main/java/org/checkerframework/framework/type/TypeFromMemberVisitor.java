@@ -385,10 +385,9 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Replaces the qualifiers of the lower-bounded wildcard {@code javacWildcard} by those of {@code
    * projectedTypeArg}, which it contains, without changing the Java type of {@code javacWildcard}.
    * The lower bound of {@code javacWildcard} gets the qualifiers of the lower bound of {@code
-   * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard), or keeps
-   * its default qualifiers if the two lower bounds have different erasures (see {@link
-   * #copyQualifiersToLowerBound}). If {@code projectedTypeArg} is a wildcard, the upper bound of
-   * {@code javacWildcard} gets the qualifiers of its upper bound; otherwise, the upper bound of
+   * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard); see
+   * {@link #copyQualifiersToLowerBound}. If {@code projectedTypeArg} is a wildcard, the upper bound
+   * of {@code javacWildcard} gets the qualifiers of its upper bound; otherwise, the upper bound of
    * {@code javacWildcard} keeps its default qualifiers, so that {@code javacWildcard} contains
    * every type argument that its Java type contains and whose qualifiers are within those bounds.
    *
@@ -469,16 +468,20 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Java type of {@code javacLowerBound} is a subtype of that of {@code projectedLowerBound}. If
    * their erasures differ, as for {@code Object} and {@code String} when {@code List<Object>} is
    * matched against {@code List<? super String>}, {@link #copyQualifiers} cannot copy the
-   * qualifiers, so {@code javacLowerBound} keeps its default qualifiers. The wildcard then keeps
-   * its Java shape, so that a client can assign to the binding variable every value that its Java
-   * type permits.
+   * qualifiers, so {@code javacLowerBound} gets only the primary qualifiers of {@code
+   * projectedLowerBound}. The wildcard then keeps its Java shape, so that a client can assign to
+   * the binding variable every value that its Java type permits.
+   *
+   * <p>A client can store a value of type {@code javacLowerBound} in the matched container, so the
+   * primary qualifiers do not suffice if {@code javacLowerBound} with those qualifiers is not a
+   * subtype of {@code projectedLowerBound}. For example, {@code ArrayList<@Tainted String>} is not
+   * a subtype of {@code List<@Untainted String>}. Then this method returns false.
    *
    * @param projectedLowerBound a lower bound whose qualifiers to copy
    * @param javacLowerBound the lower bound into which to copy the qualifiers; side-effected by this
    *     method
    * @param f the annotated type factory
-   * @return true if this method copied the qualifiers or left the default qualifiers, false if it
-   *     does not handle the two types
+   * @return true if this method copied the qualifiers, false if it does not handle the two types
    */
   private static boolean copyQualifiersToLowerBound(
       AnnotatedTypeMirror projectedLowerBound,
@@ -488,8 +491,11 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     TypeMirror javacJavaType = javacLowerBound.getUnderlyingType();
     if ((javacLowerBound.getKind() == TypeKind.DECLARED
             || javacLowerBound.getKind() == TypeKind.ARRAY)
+        && (projectedLowerBound.getKind() == TypeKind.DECLARED
+            || projectedLowerBound.getKind() == TypeKind.ARRAY)
         && !TypesUtils.isErasedSameType(projectedJavaType, javacJavaType, f.types)) {
-      return true;
+      javacLowerBound.replaceAnnotations(projectedLowerBound.getPrimaryAnnotations());
+      return f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound);
     }
     return copyQualifiers(projectedLowerBound, javacLowerBound, f);
   }
