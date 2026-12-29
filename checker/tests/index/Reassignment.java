@@ -1384,8 +1384,8 @@ public class Reassignment {
     a = c;
   }
 
-  // The refined type of `i` is a bound for `d`, which has the same length as `c`.  Only the declared
-  // type of `i` is a bound for `b`.
+  // The refined type of `i` is a bound for `d`, which has the same length as `c`.  Only the
+  // declared type of `i` is a bound for `b`.
   void sameLenRefinedAndDeclared(
       int @MinLen(2) [] a,
       int @MinLen(2) [] b,
