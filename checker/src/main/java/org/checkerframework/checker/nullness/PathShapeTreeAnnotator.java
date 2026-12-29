@@ -1,7 +1,6 @@
 package org.checkerframework.checker.nullness;
 
 import com.sun.source.tree.ExpressionTree;
-import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import java.util.ArrayList;
@@ -20,11 +19,6 @@ import org.checkerframework.javacutil.TypesUtils;
  * Implements the type rules of the Path Shape Checker that depend on the types of the receiver and
  * arguments of a method or constructor invocation, or on the values of compile-time constants.
  * These rules map one qualifier to a different one, so they cannot be expressed as annotations.
- *
- * <p>This class also refines the covariant type arguments of each use of an effectively final local
- * variable, from the type of the variable's initializer, as described in {@link
- * PathShapeAnnotatedTypeFactory#refineFromInitializer}. For example, given {@code Stream<Path> s =
- * Files.list(dir)}, the type of each use of {@code s} is {@code Stream<@HasName Path>}.
  *
  * @checker_framework.manual #path-shape-checker Path Shape Checker
  */
@@ -175,12 +169,6 @@ public class PathShapeTreeAnnotator extends TreeAnnotator {
       }
     }
     return super.visitNewClass(tree, type);
-  }
-
-  @Override
-  public Void visitIdentifier(IdentifierTree tree, AnnotatedTypeMirror type) {
-    factory.refineFromInitializer(TreeUtils.elementFromUse(tree), type);
-    return super.visitIdentifier(tree, type);
   }
 
   // ///////////////////////////////////////////////////////////////////////////

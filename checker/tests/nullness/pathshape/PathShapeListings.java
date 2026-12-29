@@ -111,16 +111,17 @@ public class PathShapeListings {
 
   void takeList(List<Path> l) {}
 
-  // An effectively final local variable takes the covariant type arguments of its initializer.
+  // A local variable takes the type arguments of its initializer only if it is declared with `var`.
   void localVariables(Path d) throws IOException {
     try (Stream<Path> s = Files.list(d.resolve("a"))) {
+      // :: error: (dereference.of.nullable)
       s.forEach(p -> p.getParent().toString());
     }
     Stream<Path> s2 = Files.list(d);
+    // :: error: (assignment)
     @HasName Path p2 = s2.findFirst().get();
     // :: error: (assignment)
     @HasParent Path p3 = Files.list(d).findFirst().get();
-    // The type argument of List is invariant, so it is not refined.
     List<Path> l = Files.list(d.resolve("a")).toList();
     // :: error: (dereference.of.nullable)
     l.get(0).getParent().toString();
@@ -130,15 +131,14 @@ public class PathShapeListings {
     l2.get(0).getParent().toString();
   }
 
-  // Each local variable is refined from the refined type of the previous one.
   void chain(Path d) throws IOException {
     Stream<Path> a = Files.list(d.resolve("a"));
     Stream<Path> b = a.filter(p -> true);
     Stream<Path> c = b.sorted();
+    // :: error: (dereference.of.nullable)
     c.forEach(p -> p.getParent().toString());
   }
 
-  // The initializer is re-examined on each iteration of a loop.
   void loop(boolean b) throws IOException {
     Path d = Path.of("a");
     while (b) {
@@ -149,12 +149,11 @@ public class PathShapeListings {
     }
   }
 
-  // Optional.orElse takes an argument whose type is the type argument.  These are false positives.
+  // Optional.orElse takes an argument whose type is the type argument.  This is a false positive.
   Path orElse(Path dir) throws IOException {
     // :: error: (argument)
     Path p1 = Files.list(dir).findFirst().orElse(dir);
     Optional<Path> first = Files.list(dir).findFirst();
-    // :: error: (argument)
     Path p2 = first.orElse(dir);
     return ((Optional<Path>) Files.list(dir).findFirst()).orElse(dir);
   }
@@ -187,6 +186,7 @@ public class PathShapeListings {
       takeList(s.toList());
       List<Path> l = s.toList();
       Collection<Path> c = s.toList();
+      // :: error: (assignment)
       List<@HasName Path> named = s.toList();
       // :: error: (assignment)
       List<@HasParent Path> parents = s.toList();
