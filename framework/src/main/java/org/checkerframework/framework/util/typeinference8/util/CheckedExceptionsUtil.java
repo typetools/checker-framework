@@ -11,6 +11,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.tree.JCTree.JCTry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -19,18 +20,25 @@ import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.CollectionsP;
 
 /** Util for checked exception constraints. */
 public final class CheckedExceptionsUtil {
@@ -44,9 +52,9 @@ public final class CheckedExceptionsUtil {
    * lambda body can throw; for a method reference, they are the checked exceptions in the throws
    * clause of the compile-time declaration.
    *
-   * <p>For an exception thrown by a method invocation, {@code javaType} is the exception type as
-   * declared by the invoked method, whereas {@code annotatedType} is the exception type of the
-   * invocation, in which the method's type variables have been substituted.
+   * <p>For an exception thrown by an explicit method invocation, {@code javaType} is the exception
+   * type as declared by the invoked method, whereas {@code annotatedType} is the exception type of
+   * the invocation, in which the method's type variables have been substituted.
    *
    * @param javaType the exception type
    * @param annotatedType the exception type, with annotations
@@ -147,7 +155,14 @@ public final class CheckedExceptionsUtil {
     }
 
     @Override
-    public List<ThrownCheckedException> visitTry(TryTree node, Void aVoid) {
+    public @Nullable List<ThrownCheckedException> visitTry(TryTree node, Void aVoid) {
+      List<ThrownCheckedException> finallyResults = scan(node.getFinallyBlock(), aVoid);
+      // javac's flow analysis, which runs before any checker does, sets this field.
+      if (node.getFinallyBlock() != null && !((JCTry) node).finallyCanCompleteNormally) {
+        // The `finally` block discards every exception thrown by the rest of the statement.
+        return finallyResults;
+      }
+
       List<ThrownCheckedException> results = scan(node.getBlock(), aVoid);
       if (results == null) {
         results = new ArrayList<>();
@@ -156,7 +171,7 @@ public final class CheckedExceptionsUtil {
       // calls to `close()`, so collect those before removing the caught exceptions.
       results.addAll(nullToEmptyList(scan(node.getResources(), aVoid)));
       for (Tree resource : node.getResources()) {
-        addCloseExceptions(resource, results);
+        addCheckedExceptionsOfClose(resource, results);
       }
 
       for (CatchTree catchTree : node.getCatches()) {
@@ -173,41 +188,9 @@ public final class CheckedExceptionsUtil {
       }
       // The catch clauses do not catch exceptions thrown by the catch blocks or the finally block.
       results.addAll(nullToEmptyList(scan(node.getCatches(), aVoid)));
-      results.addAll(nullToEmptyList(scan(node.getFinallyBlock(), aVoid)));
+      results.addAll(nullToEmptyList(finallyResults));
 
       return results;
-    }
-
-    /**
-     * Adds to {@code result} each checked exception that the implicit call to {@code close()} on a
-     * resource can throw.
-     *
-     * @param resource a resource of a try-with-resources statement: a variable declaration or an
-     *     expression
-     * @param result the list to add to; side-effected by this method
-     */
-    private void addCloseExceptions(Tree resource, List<ThrownCheckedException> result) {
-      ExecutableElement closeMethod =
-          ElementUtils.resolveNoArgumentCall(TreeUtils.typeOf(resource), "close", context.env);
-      if (closeMethod == null) {
-        // Conservatively assume that the call can throw any Exception.
-        TypeMirror exceptionType =
-            TypesUtils.typeFromClass(
-                Exception.class, context.modelTypes, context.env.getElementUtils());
-        AnnotatedTypeMirror annotatedExceptionType =
-            AnnotatedTypeMirror.createType(exceptionType, context.typeFactory, false);
-        context.typeFactory.addDefaultAnnotations(annotatedExceptionType);
-        result.add(new ThrownCheckedException(exceptionType, annotatedExceptionType));
-        return;
-      }
-      // Capture, because the type of a variable declaration might have wildcard type arguments.
-      AnnotatedTypeMirror resourceType =
-          context.typeFactory.applyCaptureConversion(
-              context.typeFactory.getAnnotatedType(resource));
-      AnnotatedExecutableType closeType =
-          AnnotatedTypes.asMemberOf(
-              context.modelTypes, context.typeFactory, resourceType, closeMethod);
-      addCheckedExceptions(closeMethod.getThrownTypes(), closeType, result);
     }
 
     /**
@@ -250,6 +233,153 @@ public final class CheckedExceptionsUtil {
           }
         }
       }
+    }
+
+    /**
+     * Adds to {@code result} each checked exception that the implicit call to {@code close()} on
+     * {@code resource} can throw.
+     *
+     * <p>If the resource's type inherits multiple abstract declarations of {@code close()}, then
+     * the call can throw only the exceptions that all of their throws clauses permit (JLS
+     * 15.12.2.5).
+     *
+     * @param resource a resource of a try-with-resources statement: a variable declaration or an
+     *     expression
+     * @param result the list to add to; side-effected by this method
+     */
+    private void addCheckedExceptionsOfClose(Tree resource, List<ThrownCheckedException> result) {
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
+      ExecutableElement closeMethod =
+          ElementUtils.resolveNoArgumentCall(resourceType, "close", context.env);
+      if (closeMethod == null) {
+        throw new BugInCF("no close method for %s of type %s", resource, resourceType);
+      }
+      // Capture only once, because each capture creates distinct type variables. Thrown types that
+      // mention type variables from different captures would be unrelated.
+      AnnotatedTypeMirror annotatedResourceType =
+          captureReceiver(context.typeFactory.getAnnotatedType(resource));
+      List<? extends AnnotatedTypeMirror> thrownTypes =
+          thrownTypesAsMemberOf(annotatedResourceType, closeMethod);
+      if (closeMethod.getModifiers().contains(Modifier.ABSTRACT)) {
+        List<ExecutableElement> closeMethods =
+            ElementUtils.getNoArgumentMethods(resourceType, "close", context.env);
+        for (ExecutableElement otherMethod : closeMethods) {
+          // Ignore overridden methods. An overridden method's throws clause can be narrower than
+          // its overrider's, because an override may be unchecked (JLS 8.4.8.3).
+          if (!otherMethod.equals(closeMethod) && !isOverriddenByAny(otherMethod, closeMethods)) {
+            thrownTypes =
+                intersectThrownTypes(
+                    thrownTypes, thrownTypesAsMemberOf(annotatedResourceType, otherMethod));
+          }
+        }
+      }
+      for (AnnotatedTypeMirror thrownType : thrownTypes) {
+        TypeMirror thrownJavaType = thrownType.getUnderlyingType();
+        if (isCheckedException(thrownJavaType, context)) {
+          result.add(new ThrownCheckedException(thrownJavaType, thrownType));
+        }
+      }
+    }
+
+    /**
+     * Returns a type that has the same members as {@code receiverType} and to which capture
+     * conversion has been applied. If {@code receiverType} is a type variable, the result is its
+     * captured upper bound. If it is an intersection type, each of its bounds is captured.
+     *
+     * @param receiverType the type of a receiver
+     * @return the captured type of the receiver
+     */
+    private AnnotatedTypeMirror captureReceiver(AnnotatedTypeMirror receiverType) {
+      AnnotatedTypeMirror type = receiverType;
+      while (type instanceof AnnotatedTypeVariable typeVariable) {
+        type = typeVariable.getUpperBound();
+      }
+      if (type instanceof AnnotatedIntersectionType intersection) {
+        AnnotatedIntersectionType result = intersection.shallowCopy();
+        result.setBounds(
+            CollectionsP.mapList(
+                (AnnotatedTypeMirror bound) -> context.typeFactory.applyCaptureConversion(bound),
+                intersection.getBounds()));
+        return result;
+      }
+      return context.typeFactory.applyCaptureConversion(type);
+    }
+
+    /**
+     * Returns true if some element of {@code candidates} overrides {@code method}.
+     *
+     * @param method a method
+     * @param candidates the potential overriders
+     * @return true if some element of {@code candidates} overrides {@code method}
+     */
+    private boolean isOverriddenByAny(
+        ExecutableElement method, List<ExecutableElement> candidates) {
+      Elements elements = context.env.getElementUtils();
+      for (ExecutableElement candidate : candidates) {
+        if (elements.overrides(candidate, method, (TypeElement) candidate.getEnclosingElement())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns the thrown types of {@code method}, viewed as a member of {@code receiverType}.
+     *
+     * @param receiverType the type of the receiver
+     * @param method a method that is a member of {@code receiverType}
+     * @return the thrown types of {@code method} as a member of {@code receiverType}
+     */
+    private List<? extends AnnotatedTypeMirror> thrownTypesAsMemberOf(
+        AnnotatedTypeMirror receiverType, ExecutableElement method) {
+      return AnnotatedTypes.asMemberOf(
+              context.modelTypes, context.typeFactory, receiverType, method)
+          .getThrownTypes();
+    }
+
+    /**
+     * Returns the intersection of two throws clauses: each type in one of them that is a subtype of
+     * some type in the other. If a type is in both, the result contains it as it appears in {@code
+     * thrownTypes1}.
+     *
+     * @param thrownTypes1 the types in a throws clause
+     * @param thrownTypes2 the types in another throws clause
+     * @return the intersection of the two throws clauses
+     */
+    private List<AnnotatedTypeMirror> intersectThrownTypes(
+        List<? extends AnnotatedTypeMirror> thrownTypes1,
+        List<? extends AnnotatedTypeMirror> thrownTypes2) {
+      List<AnnotatedTypeMirror> result = new ArrayList<>();
+      for (AnnotatedTypeMirror thrownType : thrownTypes1) {
+        if (isSubtypeOfAny(thrownType, thrownTypes2)) {
+          result.add(thrownType);
+        }
+      }
+      for (AnnotatedTypeMirror thrownType : thrownTypes2) {
+        if (isSubtypeOfAny(thrownType, thrownTypes1) && !isSubtypeOfAny(thrownType, result)) {
+          result.add(thrownType);
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Returns true if the underlying type of {@code type} is a subtype of that of some element of
+     * {@code supertypes}.
+     *
+     * @param type a type
+     * @param supertypes the potential supertypes
+     * @return true if {@code type} is a subtype of some element of {@code supertypes}
+     */
+    private boolean isSubtypeOfAny(
+        AnnotatedTypeMirror type, List<? extends AnnotatedTypeMirror> supertypes) {
+      Types types = context.env.getTypeUtils();
+      for (AnnotatedTypeMirror supertype : supertypes) {
+        if (types.isSubtype(type.getUnderlyingType(), supertype.getUnderlyingType())) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
