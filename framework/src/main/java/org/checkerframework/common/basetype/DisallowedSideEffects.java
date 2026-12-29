@@ -2855,10 +2855,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instance, which the {@code new} expression determines; see {@link
    * #enclosingInstanceAtCreation}. For example, if {@code Inner.bumpOuter()} is annotated
    * {@code @SideEffectsOnly("Outer.this")}, then in the code of {@code Outer}, {@code new
-   * Inner().bumpOuter()} may modify {@code this}. This holds only if the new object's class is the
-   * callee's class. If it is a subclass, then a constructor chose the enclosing instance of the
-   * callee's part of the object. The result is null as well if {@code atDeclaration} also mentions
-   * the receiver itself, as {@code this.pick(Outer.this)} does.
+   * Inner().bumpOuter()} may modify {@code this}. If the new object's class is a subclass of the
+   * callee's class, then a constructor chose the enclosing instance of the callee's part of the
+   * object. It is known only if that part {@linkplain #partHasSameEnclosingInstances has the same
+   * enclosing instances} as the object itself; otherwise the result is null. The result is null as
+   * well if {@code atDeclaration} also mentions the receiver itself, as {@code
+   * this.pick(Outer.this)} does.
    *
    * <p>An enclosing instance that the {@code new} expression also {@linkplain
    * #isEnclosingInstanceCreatedAt creates} is omitted from the result, but its own enclosing
@@ -2888,7 +2890,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (NewClassTree creation : creations) {
       TypeMirror createdType = TreeUtils.typeOf(creation);
       UnaryOperator<JavaExpression> enclosingInstance = null;
-      if (isSameClass(createdType, calleeThisType)) {
+      if (partHasSameEnclosingInstances(createdType, calleeThisType)
+          && !mentionsOwnThis(atDeclaration, calleeThisType)) {
         if (atDeclaration instanceof ThisReference thisReference
             && isEnclosingInstanceCreatedAt(thisReference, creation, createdType)) {
           // The enclosing instance is new too, as in `(new Outer()).new Inner()`.  Its own
@@ -2902,7 +2905,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           result.addAll(farther);
           continue;
         }
-        enclosingInstance = enclosingInstanceAtCreation(atDeclaration, creation, calleeThisType);
+        enclosingInstance = enclosingInstanceAtCreation(atDeclaration, creation, createdType);
       }
       boolean stable = true;
       if (enclosingInstance != null && onlyThis) {
@@ -2936,6 +2939,44 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.addAll(enclosing);
     }
     return result;
+  }
+
+  /**
+   * Returns true if the {@code partType} part of an object of class {@code createdType} is known to
+   * have the same enclosing instances as the object itself: the classes are the same, or every
+   * constructor of {@code createdType}, and of each class between the two, {@linkplain
+   * #passesOwnEnclosingInstance passes on} the enclosing instance.
+   *
+   * @param createdType the type of an object
+   * @param partType the type of a superclass of {@code createdType}, or {@code createdType} itself
+   * @return true if the {@code partType} part of the object is known to have the same enclosing
+   *     instances as the object itself
+   */
+  private boolean partHasSameEnclosingInstances(TypeMirror createdType, TypeMirror partType) {
+    TypeElement createdClass = TypesUtils.getTypeElement(createdType);
+    TypeElement partClass = TypesUtils.getTypeElement(partType);
+    return createdClass != null
+        && partClass != null
+        && mostDerivedClassWithSameEnclosingInstances(
+                partClass, createdClass, checker.getTypeFactory())
+            .equals(createdClass);
+  }
+
+  /**
+   * Returns true if the given expression contains a reference to {@code this} itself, as opposed to
+   * an enclosing instance such as {@code Outer.this}.
+   *
+   * @param expr an expression
+   * @param exprThisType the type of {@code this} in {@code expr}
+   * @return true if {@code expr} contains a reference to {@code this} itself
+   */
+  private static boolean mentionsOwnThis(JavaExpression expr, TypeMirror exprThisType) {
+    for (ThisReference thisReference : thisReferences(expr)) {
+      if (!isPossiblyEnclosingInstance(thisReference.getType(), exprThisType)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
