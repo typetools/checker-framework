@@ -60,6 +60,7 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -71,6 +72,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -204,7 +206,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The local variables that always hold {@code null} or an object that the method being checked
-   * created. Modifying such an object is not a side effect that is visible to the caller.
+   * created. Modifying such an object is not a side effect that is visible to the caller. A local
+   * variable that holds an array to whose elements the method assigns other objects is absent; see
+   * {@link #freshLocals(LocalAssignmentScanner, Set)}.
    */
   protected final Set<VariableElement> freshLocals;
 
@@ -323,12 +327,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && constructorSuperclass.getQualifiedName().contentEquals("java.lang.Object")
             && !localAssignments.thisMightEscape;
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
-    // A local variable that always holds `null` also always holds `null` or an object that the code
-    // being checked created.  `freshLocals` does not find it if it is assigned a copy of another
-    // such local variable, as in `Node empty = null; Node copy = empty;`.
-    Set<VariableElement> freshOrNullLocals = freshLocals(localAssignments);
-    freshOrNullLocals.addAll(nullOnlyLocals);
-    this.freshLocals = freshOrNullLocals;
+    this.freshLocals = freshLocals(localAssignments, nullOnlyLocals);
     Set<VariableElement> primitiveArrayLocals =
         localsAssignedOnly(localAssignments, DisallowedSideEffects::isNewPrimitiveArrayOrNull);
 
@@ -1412,7 +1411,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // `modified` denotes, so an assignment to `modified` itself is irrelevant.
     boolean isImmutable =
         TypesUtils.isImmutableTypeInJdk(modified.getType())
-            || TypesUtils.isImmutableTypeInJdk(instantiatedType(modified));
+            || TypesUtils.isImmutableTypeInJdk(TypesUtils.upperBound(instantiatedType(modified)));
     for (Store store : candidateStores(nonFreshStoreIndex, modified, isImmutable)) {
       if (!store.site().equals(singleExecutionSite)
           && mightDenoteReceiverWithin(store.target(), modified, isImmutable)) {
@@ -1458,12 +1457,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * b.value} is {@code String}. By contrast, if {@code b.value} came from a {@link SideEffectsOnly}
    * annotation, then {@link JavaExpression#getType} returns the field's declared type, {@code T}.
    *
+   * <p>A receiver whose type is a type variable has the members of its upper bound. For example,
+   * the result for {@code b.value} is also {@code String} if {@code b} has type {@code B}, where
+   * {@code B extends Box<String>}. The result can itself be a type variable or a wildcard.
+   *
    * @param expr an expression
    * @return the type of {@code expr}, in terms of the type arguments of its receivers
    */
   private TypeMirror instantiatedType(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-      TypeMirror receiverType = instantiatedType(fieldAccess.getReceiver());
+      TypeMirror receiverType = TypesUtils.upperBound(instantiatedType(fieldAccess.getReceiver()));
       VariableElement field = fieldAccess.getField();
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
       Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
@@ -1643,8 +1646,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * checked created, or, within a constructor, to the object under construction. That is, {@code
    * tree} is such an expression in the sense of {@link #isFreshOrNull}, or it denotes the object
    * under construction, possibly within parentheses and reference casts, or it is a conditional
-   * expression of reference type each of whose branches is such an expression. An example is {@code
-   * (b ? this : null)} within a constructor.
+   * expression of reference type each of whose branches is such an expression, or it is an
+   * assignment expression of reference type whose right-hand side is such an expression. Examples
+   * are {@code (b ? this : null)} within a constructor, and {@code (x = new Node())}.
    *
    * @param tree an expression tree
    * @param unqualifiedThisIsOwn true if an unqualified {@code this} in {@code tree} denotes the
@@ -1679,6 +1683,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               unqualifiedThisIsOwn,
               constructedClass,
               freshLocals);
+    }
+    // The value of an assignment expression of primitive type is not an object; boxing it might
+    // yield a cached object.
+    if (t instanceof AssignmentTree assignment
+        && !TreeUtils.typeOf(assignment).getKind().isPrimitive()) {
+      return isFreshOrNullOrUnderConstruction(
+          assignment.getExpression(), unqualifiedThisIsOwn, constructedClass, freshLocals);
     }
     return isFreshOrNull(t, freshLocals);
   }
@@ -2223,7 +2234,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // not in the type that it has at the call.  For example, if a field has type `T`, then
           // the type argument at the call might be a class that hides a field of the bound of `T`.
           TypeMirror qualifierType =
-              qualifierChain == null ? null : declaredTypeOfChain(qualifierChain);
+              qualifierChain == null
+                  ? null
+                  : declaredTypeOfChain(qualifierChain, receiver, declaringClass);
           if (qualifierType != null && qualifierType.getKind() == TypeKind.DECLARED) {
             qualifierClass = TypesUtils.getTypeElement(qualifierType);
           }
@@ -2259,27 +2272,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       fieldReceiver = new ClassName(fieldClass.asType());
     }
-    return new FieldAccess(fieldReceiver, typeAsMemberOf(field, fieldReceiver), field);
+    return new FieldAccess(fieldReceiver, typeAsMemberOf(field, fieldReceiver.getType()), field);
   }
 
   /**
-   * Returns the type of the given field when it is accessed through the given receiver. For
-   * example, if a class {@code Holder<T>} declares {@code T item}, then the type of {@code item}
-   * accessed through a {@code Holder<Node>} is {@code Node}.
+   * Returns the type of the given field when it is accessed through a receiver of the given type.
+   * For example, if a class {@code Holder<T>} declares {@code T item}, then the type of {@code
+   * item} accessed through a {@code Holder<Node>} is {@code Node}.
    *
    * @param field a field
-   * @param receiver the receiver of an access of {@code field}
-   * @return the type of {@code field}, as a member of the type of {@code receiver}; or the declared
-   *     type of {@code field}, if the type of {@code receiver} is not known to have the field
+   * @param type the type of the receiver of an access of {@code field}
+   * @return the type of {@code field}, as a member of {@code type}; or the declared type of {@code
+   *     field}, if {@code type} is not known to have the field
    */
-  private TypeMirror typeAsMemberOf(VariableElement field, JavaExpression receiver) {
+  private TypeMirror typeAsMemberOf(VariableElement field, TypeMirror type) {
     TypeMirror declaredType = field.asType();
     TypeElement fieldClass = ElementUtils.enclosingTypeElement(field);
     if (fieldClass == null || ElementUtils.isStatic(field)) {
       return declaredType;
     }
     Types types = checker.getTypeUtils();
-    TypeMirror receiverType = TypesUtils.upperBound(receiver.getType());
+    TypeMirror receiverType = TypesUtils.upperBound(type);
     if (receiverType.getKind() != TypeKind.DECLARED
         || !types.isSubtype(types.erasure(receiverType), types.erasure(fieldClass.asType()))) {
       return declaredType;
@@ -2290,18 +2303,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the type that the given result of {@link #fieldChain} has within the class of the
-   * method that contains it: the declared type of the last field, or of an element of it. Unlike
-   * {@link JavaExpression#getType}, the result is not adapted to the receiver of the call, so it
-   * can be a type variable.
+   * method that contains it: the type of the last field, or of an element of it, as a member of the
+   * type that its receiver has within that class. For example, if a class {@code Generic<T>}
+   * declares {@code T item}, then within a class that extends {@code Generic<Node>}, the type of
+   * {@code this.item} is {@code Node}. Unlike {@link JavaExpression#getType}, the result is not
+   * adapted to the receiver of the call, so it can be a type variable.
    *
-   * @param chain a field access, or an access of an element of a field
+   * @param chain a result of {@link #fieldChain}
+   * @param receiver the receiver of the call, which stands for the method's {@code this} within
+   *     {@code chain}
+   * @param declaringClass the class that declares the method
    * @return the type that {@code chain} has within the method's class, or null if it is not known
    */
-  private static @Nullable TypeMirror declaredTypeOfChain(JavaExpression chain) {
-    if (chain instanceof FieldAccess fieldAccess) {
-      return fieldAccess.getField().asType();
+  @SuppressWarnings("interning:not.interned") // tests for the object that `fieldChain` was passed
+  private @Nullable TypeMirror declaredTypeOfChain(
+      JavaExpression chain, JavaExpression receiver, TypeElement declaringClass) {
+    if (chain == receiver) {
+      return declaringClass.asType();
+    } else if (chain instanceof FieldAccess fieldAccess) {
+      VariableElement field = fieldAccess.getField();
+      if (fieldAccess.isStatic()) {
+        return field.asType();
+      }
+      TypeMirror receiverType =
+          declaredTypeOfChain(fieldAccess.getReceiver(), receiver, declaringClass);
+      return receiverType == null ? null : typeAsMemberOf(field, receiverType);
     } else if (chain instanceof ArrayAccess arrayAccess) {
-      TypeMirror arrayType = declaredTypeOfChain(arrayAccess.getArray());
+      TypeMirror arrayType = declaredTypeOfChain(arrayAccess.getArray(), receiver, declaringClass);
       return arrayType != null && arrayType.getKind() == TypeKind.ARRAY
           ? ((ArrayType) arrayType).getComponentType()
           : null;
@@ -2699,12 +2727,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the value of the given expression, if it is an integral literal.
+   * Returns the value of the given expression, if it is an integral literal or an arithmetic,
+   * bitwise, or shift operation on such expressions, such as {@code 1 + 1}. This method does not
+   * look up the value of a constant variable.
    *
    * @param expr an expression
-   * @return the value of {@code expr} if it is an integral literal, otherwise null
+   * @return the value of {@code expr} if it is an integral literal or an operation on integral
+   *     literals, otherwise null
    */
   private static @Nullable Long integralLiteralValue(JavaExpression expr) {
+    if (expr instanceof UnaryOperation || expr instanceof BinaryOperation) {
+      Long result =
+          expr instanceof UnaryOperation unary
+              ? unaryOperationValue(unary)
+              : binaryOperationValue((BinaryOperation) expr);
+      if (result == null) {
+        return null;
+      }
+      return switch (expr.getType().getKind()) {
+        // Arithmetic on `int`s wraps around.
+        case INT -> (long) result.intValue();
+        case LONG -> result;
+        default -> null;
+      };
+    }
     if (!(expr instanceof ValueLiteral literal)) {
       return null;
     }
@@ -2719,6 +2765,61 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Returns the value of the given unary operation, if its operand has a value in the sense of
+   * {@link #integralLiteralValue}. The result is not wrapped around to fit the operation's type.
+   *
+   * @param unary a unary operation
+   * @return the value of {@code unary}, or null if it is not known
+   */
+  private static @Nullable Long unaryOperationValue(UnaryOperation unary) {
+    Long operand = integralLiteralValue(unary.getOperand());
+    if (operand == null) {
+      return null;
+    }
+    return switch (unary.getOperationKind()) {
+      case UNARY_PLUS -> operand;
+      case UNARY_MINUS -> -operand;
+      case BITWISE_COMPLEMENT -> ~operand;
+      default -> null;
+    };
+  }
+
+  /**
+   * Returns the value of the given binary operation, if its operands have values in the sense of
+   * {@link #integralLiteralValue}. The result is not wrapped around to fit the operation's type.
+   *
+   * @param binary a binary operation
+   * @return the value of {@code binary}, or null if it is not known
+   */
+  private static @Nullable Long binaryOperationValue(BinaryOperation binary) {
+    Long leftValue = integralLiteralValue(binary.getLeft());
+    Long rightValue = integralLiteralValue(binary.getRight());
+    if (leftValue == null || rightValue == null) {
+      return null;
+    }
+    long left = leftValue;
+    long right = rightValue;
+    // Shifting an `int` differs from shifting a `long`:  it uses fewer bits of the shift distance,
+    // and `>>>` shifts in zeros at a different position.
+    boolean isInt = binary.getType().getKind() == TypeKind.INT;
+    return switch (binary.getOperationKind()) {
+      case PLUS -> left + right;
+      case MINUS -> left - right;
+      case MULTIPLY -> left * right;
+      // Division by zero throws an exception rather than yielding a value.
+      case DIVIDE -> right == 0 ? null : Long.valueOf(left / right);
+      case REMAINDER -> right == 0 ? null : Long.valueOf(left % right);
+      case AND -> left & right;
+      case OR -> left | right;
+      case XOR -> left ^ right;
+      case LEFT_SHIFT -> isInt ? (int) left << right : left << right;
+      case RIGHT_SHIFT -> isInt ? (int) left >> right : left >> right;
+      case UNSIGNED_RIGHT_SHIFT -> isInt ? (int) left >>> right : left >>> right;
+      default -> null;
+    };
   }
 
   /**
@@ -3203,7 +3304,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the local variables that always hold {@code null} or an object that the given code
    * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
-   * {@code null}}.
+   * {@code null}}, and those in {@code nullOnlyLocals}. An example of the latter is {@code copy}
+   * after {@code Node empty = null; Node copy = empty;}.
+   *
+   * <p>A local variable that holds an array is not in the result if the code assigns to an element
+   * of the array a non-primitive value that is not {@linkplain #isFreshOrNull fresh or {@code
+   * null}}, given the local variables in the result, as in {@code a[0] = p}. A callee that modifies
+   * the array might also modify the object that the element holds, which might have existed before
+   * the call.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -3211,11 +3319,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code s} fresh. (That is of no consequence for a String, which cannot be modified.)
    *
    * @param localAssignments the assignments to local variables in the code being checked
+   * @param nullOnlyLocals the local variables that always hold {@code null}
    * @return the local variables that always hold {@code null} or an object that the code being
    *     checked created
    */
-  private static Set<VariableElement> freshLocals(LocalAssignmentScanner localAssignments) {
-    Set<VariableElement> result = new HashSet<>(2);
+  private static Set<VariableElement> freshLocals(
+      LocalAssignmentScanner localAssignments, Set<VariableElement> nullOnlyLocals) {
+    Set<VariableElement> result = new HashSet<>(nullOnlyLocals);
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
@@ -3233,6 +3343,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         result.add(local);
       }
     }
+    // Compute a greatest fixed point.  Removing a local variable from the result can make an array
+    // to whose element it is assigned no longer fresh.
+    boolean changed = true;
+    while (changed) {
+      changed =
+          result.removeIf(local -> {
+            if (nullOnlyLocals.contains(local)) {
+              return false;
+            }
+            for (ExpressionTree value :
+                localAssignments.elementAssignedValues.getOrDefault(
+                    local, Collections.emptyList())) {
+              if (!isFreshOrNull(value, result)) {
+                return true;
+              }
+            }
+            return false;
+          });
+    }
     return result;
   }
 
@@ -3240,13 +3369,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if the given expression evaluates to {@code null} or to an object that the
    * expression itself creates. That is, the expression is a {@code new} expression or the {@code
    * null} literal, possibly within parentheses and reference casts, or it is a conditional
-   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
-   * null)}.
+   * expression each of whose branches is such an expression, or it is an assignment expression
+   * whose right-hand side is such an expression. Examples are {@code (b ? new Node() : null)} and
+   * {@code (x = new Node())}.
    *
    * <p>This method does not look through a cast that involves a primitive type. For example, {@code
    * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
    * Integer} that existed before the call. Likewise, this method does not look through a
-   * conditional expression of primitive type.
+   * conditional or assignment expression of primitive type.
+   *
+   * <p>This method returns false for an assignment expression whose value is an array of
+   * references, such as {@code (x = new Node[1])}. The variable {@code x} is another name for the
+   * array, and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment
+   * to an element of the array through another name.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -3281,6 +3416,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
             && isFreshOrNull(conditional.getTrueExpression(), freshLocals)
             && isFreshOrNull(conditional.getFalseExpression(), freshLocals);
+      }
+      case ASSIGNMENT -> {
+        ExpressionTree value = ((AssignmentTree) t).getExpression();
+        TypeMirror valueType = TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value));
+        // As for a conditional expression, boxing the result of an assignment expression of
+        // primitive type might yield a cached object.
+        yield !TreeUtils.typeOf(t).getKind().isPrimitive()
+            && (valueType.getKind() != TypeKind.ARRAY || isPrimitiveArray(valueType))
+            && isFreshOrNull(value, freshLocals);
       }
       default -> false;
     };
@@ -3333,7 +3477,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the given local variables. That is, the expression is a {@code new} expression for an array of
    * primitives, the {@code null} literal, or one of the given local variables, possibly within
    * parentheses and reference casts, or it is a conditional expression of reference type each of
-   * whose branches is such an expression.
+   * whose branches is such an expression, or it is an assignment expression of reference type whose
+   * right-hand side is such an expression.
    *
    * @param tree an expression tree
    * @param primitiveArrayLocals local variables that always hold {@code null} or an array of
@@ -3356,6 +3501,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
             && isNewPrimitiveArrayOrNull(conditional.getTrueExpression(), primitiveArrayLocals)
             && isNewPrimitiveArrayOrNull(conditional.getFalseExpression(), primitiveArrayLocals);
+      }
+      case ASSIGNMENT -> {
+        AssignmentTree assignment = (AssignmentTree) t;
+        yield !TreeUtils.typeOf(assignment).getKind().isPrimitive()
+            && isNewPrimitiveArrayOrNull(assignment.getExpression(), primitiveArrayLocals);
       }
       default -> false;
     };
@@ -3431,6 +3581,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * absent.
      */
     final Map<VariableElement, List<ExpressionTree>> assignedValues = new HashMap<>(2);
+
+    /**
+     * The non-primitive values assigned to the elements of the array that each local variable
+     * holds, as in {@code a[0] = v}. A local variable with no such assignment is absent.
+     */
+    final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
 
     /**
      * The local variables that are assigned a value that is not recorded in {@link
@@ -3651,10 +3807,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
+      ExpressionTree target = node.getVariable();
       ExpressionTree value = node.getExpression();
-      record(assignedVariable(node.getVariable()), value);
-      if (!isFieldOfNestedObject(node.getVariable())) {
-        recordNonLocalAssignment(expressionFromTree(node.getVariable()), value, node);
+      Element assigned = assignedVariable(target);
+      record(assigned, value);
+      // A primitive value is not an object, so storing it in an array does not make an existing
+      // object reachable from the array.
+      if (assigned == null && !TreeUtils.typeOf(target).getKind().isPrimitive()) {
+        // For an array access such as `a[0]`, `elementFromTree` returns the element for `a`.
+        VariableElement array = localVariable(TreeUtils.elementFromTree(target));
+        if (array != null) {
+          elementAssignedValues.computeIfAbsent(array, k -> new ArrayList<>(1)).add(value);
+        }
+      }
+      if (!isFieldOfNestedObject(target)) {
+        recordNonLocalAssignment(expressionFromTree(target), value, node);
       }
       return super.visitAssignment(node, aVoid);
     }

@@ -101,10 +101,7 @@ public class UnaryOperation extends JavaExpression {
     if (!(je instanceof UnaryOperation other)) {
       return false;
     }
-    // The types can differ even if the operands are equal; see `BinaryOperation.syntacticEquals`.
-    return operationKind == other.getOperationKind()
-        && getType().getKind() == other.getType().getKind()
-        && operand.syntacticEquals(other.operand);
+    return operationKind == other.getOperationKind() && operand.syntacticEquals(other.operand);
   }
 
   @Override

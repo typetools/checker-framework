@@ -54,6 +54,35 @@ public class UnattributedGetterSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getItemNext().value++;
   }
+
+  // The getter returns `h.item.next`, where `item` is inherited from a generic superclass.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughInheritedGenericGetter(UnattributedGenericChild h) {
+    h.value++;
+    h.getItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughInheritedGenericGetter(UnattributedGenericChild h) {
+    h.item = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getItemNext().value++;
+  }
+
+  // The getter returns `h.box.item.next`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughGenericFieldGetter(UnattributedGenericChild h) {
+    h.value++;
+    h.getBoxItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughGenericFieldGetter(
+      UnattributedGenericChild h, UnattributedGeneric<UnattributedNode> other) {
+    h.box = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getBoxItemNext().value++;
+  }
 }
 
 class UnattributedNode {
@@ -96,4 +125,23 @@ final class UnattributedHolder {
 
 class UnattributedTable {
   int index;
+}
+
+class UnattributedGeneric<T> {
+  T item;
+}
+
+final class UnattributedGenericChild extends UnattributedGeneric<UnattributedNode> {
+  int value;
+  UnattributedGeneric<UnattributedNode> box;
+
+  @Pure
+  UnattributedNode getItemNext() {
+    return item.next;
+  }
+
+  @Pure
+  UnattributedNode getBoxItemNext() {
+    return box.item.next;
+  }
 }

@@ -39,6 +39,14 @@ public class ReassignedParameterSeonly {
     p.next.value++;
   }
 
+  // The annotation names the second parameter as an array index.
+  @SideEffectsOnly("#1[#2]")
+  // :: error: (purity.reassigned.sideeffectsonly)
+  static void editElementAtReassignedIndex(Node[] a, int i) {
+    i = 5;
+    a[i] = null;
+  }
+
   // A native method has no body, so it cannot reassign its parameter.
   @SideEffectsOnly("#1")
   static native void editNative(Node p);
