@@ -84,16 +84,19 @@ public class RecordPatternTypeInference {
 
   /**
    * The result of inferring the type of a record pattern: the matched type, why inference failed
-   * (if it did), and the types of the record components as members of the inferred type.
+   * (if it did), the inferred type, and the types of the record components as members of the
+   * inferred type.
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @param failure why inference failed, or null if it did not fail
    * @param impossibleMatch true if the record pattern is nested and no value of {@code matchedType}
    *     can match it, so its accessors are never invoked; see {@link #createImpossibleMatchResult}
-   * @param patternType the inferred type of the record pattern, which is the receiver type of each
-   *     implicit accessor call; if inference failed or {@code impossibleMatch} is true, the Java
-   *     type of the record pattern with default annotations, except that its primary qualifiers are
-   *     those of {@code matchedType}, limited to the qualifier upper bound of the record class
+   * @param patternType the inferred parameterization of the record class, before upward projection;
+   *     if inference failed or {@code impossibleMatch} is true, the Java type of the record pattern
+   *     with default annotations. In any case, its primary qualifiers are those of {@code
+   *     matchedType}, limited to the qualifier upper bound of the record class. It is the type of
+   *     the receiver of each accessor invocation that the record pattern performs, before capture
+   *     conversion.
    * @param componentTypes the types of the record components as members of {@code patternType},
    *     before upward projection, in declaration order
    */
