@@ -399,12 +399,12 @@ public final class CheckedExceptionsUtil {
         }
       } else {
         Types types = context.env.getTypeUtils();
-        // If the declared type is a type variable of the invoked method, then the catch clause might
+        // If the declared type is a type variable of the invoked method, then the catch clause
+        // might
         // catch the type argument even though it does not catch every instantiation.
-        thrownExceptions.removeIf(
-            thrown ->
-                types.isAssignable(thrown.javaType(), type)
-                    || types.isAssignable(thrown.annotatedType().getUnderlyingType(), type));
+        thrownExceptions.removeIf(thrown ->
+            types.isAssignable(thrown.javaType(), type)
+                || types.isAssignable(thrown.annotatedType().getUnderlyingType(), type));
       }
     }
 

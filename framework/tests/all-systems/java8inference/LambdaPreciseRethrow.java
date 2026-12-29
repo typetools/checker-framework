@@ -209,14 +209,15 @@ public class LambdaPreciseRethrow {
    * IOException.
    */
   static void rethrowReassignedNotNarrowed(boolean b) throws Exception {
-    boundedBy(() -> {
-          try {
-            return mightThrow();
-          } catch (Exception e) {
-            e = new Exception();
-            throw e;
-          }
-        })
+    boundedBy(
+            () -> {
+              try {
+                return mightThrow();
+              } catch (Exception e) {
+                e = new Exception();
+                throw e;
+              }
+            })
         .callBounded(() -> {
           if (b) {
             throw new Exception();
@@ -265,23 +266,25 @@ public class LambdaPreciseRethrow {
 
   /** Inference crashes if the IOException that `close()` can throw is omitted. */
   static void rethrowCloseException() throws IOException {
-    boundedBy(() -> {
-          try (Resource r = new Resource()) {
-            return mightThrowFileNotFound();
-          } catch (Exception e) {
-            throw e;
-          }
-        })
+    boundedBy(
+            () -> {
+              try (Resource r = new Resource()) {
+                return mightThrowFileNotFound();
+              } catch (Exception e) {
+                throw e;
+              }
+            })
         .callBounded(() -> mightThrow());
   }
 
   /** Like {@link #rethrowCloseException}, but no catch clause catches the exception. */
   static void uncaughtCloseException() throws IOException {
-    boundedBy(() -> {
-          try (Resource r = new Resource()) {
-            return mightThrowFileNotFound();
-          }
-        })
+    boundedBy(
+            () -> {
+              try (Resource r = new Resource()) {
+                return mightThrowFileNotFound();
+              }
+            })
         .callBounded(() -> mightThrow());
   }
 
