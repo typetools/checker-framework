@@ -756,6 +756,13 @@ public class ReassignedFieldSeonly {
     incrementFirst(scratch);
   }
 
+  // A primitive value is not an object, so an array of primitives remains fresh.
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveElementOfFreshArray(Node p, int i) {
+    int[] counts = new int[1];
+    counts[0] = i;
+  }
+
   @SideEffectsOnly("#1")
   static void compoundAssignElementOfFreshArray(Node p) {
     int[] counts = new int[1];
