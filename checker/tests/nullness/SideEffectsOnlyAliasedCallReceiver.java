@@ -86,6 +86,16 @@ public class SideEffectsOnlyAliasedCallReceiver {
     Box[] boxes = new Box[] {new Box()};
 
     @Pure
+    Box getInner() {
+      return inner;
+    }
+
+    @Pure
+    static Box innerOf(Outer o) {
+      return o.inner;
+    }
+
+    @Pure
     @Nullable Object getInnerItem() {
       return inner.item;
     }
@@ -106,6 +116,24 @@ public class SideEffectsOnlyAliasedCallReceiver {
     }
   }
 
+  // As above, but the call receives the result of a method call.
+  void callOnAliasedReceiver(Outer a, Outer c) {
+    if (a.getInnerItem() != null) {
+      clear(c.getInner());
+      // :: error: [dereference.of.nullable]
+      a.getInnerItem().toString();
+    }
+  }
+
+  // As above, but `c` is an argument of the method call.
+  void callWithAliasedArgument(Outer a, Outer c) {
+    if (a.getInnerItem() != null) {
+      clear(Outer.innerOf(c));
+      // :: error: [dereference.of.nullable]
+      a.getInnerItem().toString();
+    }
+  }
+
   // As above, but the call receives an element of an array that a field of `c` holds.
   void elementOfFieldOfAliasedReceiver(Outer a, Outer c) {
     if (a.getElementItem() != null) {
@@ -119,6 +147,10 @@ public class SideEffectsOnlyAliasedCallReceiver {
   void fieldOfUnrelatedReceiver(Other o, Outer c) {
     if (o.get() != null) {
       clear(c.inner);
+      o.get().toString();
+      clear(c.getInner());
+      o.get().toString();
+      clear(Outer.innerOf(c));
       o.get().toString();
     }
   }
