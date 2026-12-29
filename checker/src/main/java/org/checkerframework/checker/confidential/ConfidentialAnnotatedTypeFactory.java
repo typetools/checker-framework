@@ -1,6 +1,7 @@
 package org.checkerframework.checker.confidential;
 
 import com.sun.source.tree.MethodInvocationTree;
+import java.util.Collections;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -19,7 +20,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
-import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreeUtils;
 
 /** Annotated type factory for the Confidential Checker. */
@@ -38,7 +38,7 @@ public class ConfidentialAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   protected final AnnotationMirror BOTTOM_CONFIDENTIAL;
 
   /** A singleton set containing the {@code @}{@link NonConfidential} annotation mirror. */
-  private final AnnotationMirrorSet setOfNonConfidential;
+  private final Set<AnnotationMirror> setOfNonConfidential;
 
   /** The Object.toString method. */
   private final ExecutableElement objectToString =
@@ -52,13 +52,11 @@ public class ConfidentialAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   @SuppressWarnings("this-escape")
   public ConfidentialAnnotatedTypeFactory(BaseTypeChecker checker) {
     super(checker);
-    this.NONCONFIDENTIAL = AnnotationBuilder.fromClass(getElementUtils(), NonConfidential.class);
-    this.CONFIDENTIAL = AnnotationBuilder.fromClass(getElementUtils(), Confidential.class);
-    this.UNKNOWN_CONFIDENTIAL =
-        AnnotationBuilder.fromClass(getElementUtils(), UnknownConfidential.class);
-    this.BOTTOM_CONFIDENTIAL =
-        AnnotationBuilder.fromClass(getElementUtils(), BottomConfidential.class);
-    this.setOfNonConfidential = AnnotationMirrorSet.singleton(NONCONFIDENTIAL);
+    this.NONCONFIDENTIAL = AnnotationBuilder.fromClass(elements, NonConfidential.class);
+    this.CONFIDENTIAL = AnnotationBuilder.fromClass(elements, Confidential.class);
+    this.UNKNOWN_CONFIDENTIAL = AnnotationBuilder.fromClass(elements, UnknownConfidential.class);
+    this.BOTTOM_CONFIDENTIAL = AnnotationBuilder.fromClass(elements, BottomConfidential.class);
+    this.setOfNonConfidential = Collections.singleton(NONCONFIDENTIAL);
     postInit();
   }
 
