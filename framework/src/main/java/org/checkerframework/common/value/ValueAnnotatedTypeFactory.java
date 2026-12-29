@@ -989,6 +989,11 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * does not have type {@code castType}, such as {@code (Integer) o} where {@code o} is a
    * {@code @StringVal("a") Object}.
    *
+   * <p>A cast of an integer to {@code float} or {@code double} converts the run-time value, even if
+   * the annotation writes a negative value as an unsigned number. For example, if {@code exprAnno}
+   * is {@code @IntVal(200)}, {@code exprType} is {@code byte}, and {@code castType} is {@code
+   * double}, the result is {@code @DoubleVal(-56)}.
+   *
    * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
@@ -1003,6 +1008,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return UNKNOWNVAL;
     }
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    exprAnno = toRunTimeValuesIfCastToFloatingPoint(exprAnno, exprType, castType);
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
@@ -1054,6 +1060,30 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     } else {
       return NumberUtils.castRange(castType, range);
     }
+  }
+
+  /**
+   * Returns an annotation that writes each value that {@code exprAnno} permits as the run-time
+   * value (see {@link #toRunTimeValues}), if a cast from {@code exprType} to {@code castType}
+   * converts an integer to {@code float} or {@code double}; otherwise returns {@code exprAnno}.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param exprType the type of the value that the cast converts
+   * @param castType the type that the cast converts the value to
+   * @return an annotation for the run-time values that {@code exprAnno} permits, or {@code
+   *     exprAnno} if the cast does not convert an integer to a floating-point type
+   */
+  private AnnotationMirror toRunTimeValuesIfCastToFloatingPoint(
+      AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (exprKind == null
+        || castKind == null
+        || !TypeKindUtils.isIntegral(exprKind)
+        || !TypeKindUtils.isFloatingPoint(castKind)) {
+      return exprAnno;
+    }
+    return toRunTimeValues(convertSpecialIntRangeToStandardIntRange(exprAnno, exprKind), exprKind);
   }
 
   /**
