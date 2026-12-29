@@ -9,6 +9,7 @@
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.TerminatesExecution;
 
@@ -163,6 +164,29 @@ public class RecordPatternAccessorPrecondition {
     switch (o) {
       case R(var v) -> {}
       default -> {}
+    }
+  }
+
+  record RequiresThis(String value) {
+    @Override
+    @Pure
+    @RequiresNonNull("this")
+    public String value() {
+      return value;
+    }
+  }
+
+  record NullableComponent(@Nullable RequiresThis inner) {}
+
+  // A record pattern does not match null, so the receiver of the accessor is non-null even if the
+  // matched expression is nullable.
+  void matchedReceiver(@Nullable RequiresThis r, @Nullable Object o) {
+    if (r instanceof RequiresThis(var v)) {}
+    if (o instanceof RequiresThis(var v)) {}
+    if (o instanceof NullableComponent(RequiresThis(var v))) {}
+    switch (r) {
+      case null -> {}
+      case RequiresThis(var v) -> {}
     }
   }
 }
