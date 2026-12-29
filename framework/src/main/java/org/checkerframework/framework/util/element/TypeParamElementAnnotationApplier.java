@@ -134,7 +134,23 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
       }
     }
 
-    if (componentAnnos.isEmpty() || typeParam.getUpperBound() instanceof AnnotatedTypeVariable) {
+    if (typeParam.getUpperBound() instanceof AnnotatedTypeVariable shared
+        && !upperBoundAnnos.isEmpty()) {
+      // The bounds of `shared` can contain `shared` itself, as in `C extends Box<C>, B extends
+      // @Nullable C`.  The annotations apply only to the upper bound of `typeParam`, so annotate a
+      // new object.  Its bounds are not set until after it is annotated.
+      AnnotatedTypeVariable separate = createUseWithoutBounds(shared);
+      separate.addAnnotations(shared.getPrimaryAnnotations());
+      typeParam.setUpperBound(separate);
+      inProgress.add(typeParam);
+      try {
+        applyAnnotations(componentAnnos, lowerBoundAnnos, upperBoundAnnos);
+        setBounds(separate, shared);
+      } finally {
+        inProgress.remove(typeParam);
+      }
+    } else if (componentAnnos.isEmpty()
+        || typeParam.getUpperBound() instanceof AnnotatedTypeVariable) {
       applyAnnotations(componentAnnos, lowerBoundAnnos, upperBoundAnnos);
     } else {
       IdentityHashMap<AnnotatedTypeVariable, AnnotatedTypeVariable> separateToShared =

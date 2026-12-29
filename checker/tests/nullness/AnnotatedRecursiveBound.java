@@ -51,4 +51,25 @@ public class AnnotatedRecursiveBound {
       this.a.get().toString();
     }
   }
+
+  // The `@Nullable` on `C` in the bound of `B` does not apply to the use of `C` in `Box<C>`.  The
+  // types of `this.a` and `this.b` come from the class's element.
+  static class NullableRecursiveTypeVariableBound<
+      C extends Box<C>, B extends @Nullable C, A extends Box<@Initialized B>> {
+    A a;
+    B b;
+
+    NullableRecursiveTypeVariableBound(A a, B b) {
+      this.a = a;
+      this.b = b;
+    }
+
+    void fromElement() {
+      // The dereferenced expression is nullable, but the result of the last call is not.
+      // :: error: (dereference.of.nullable)
+      C c1 = this.a.get().get();
+      // :: error: (dereference.of.nullable)
+      C c2 = this.b.get();
+    }
+  }
 }
