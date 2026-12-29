@@ -3174,10 +3174,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * #throwsClauseOfClose}, which gives the labels of the exceptional edges of the {@code close}
    * call, the result accounts for exceptions that the method that runs might throw even though the
    * substituted {@code throws} clause does not permit them. For example, if the resource has type
-   * {@code R<?, ?>}, where {@code R<E extends Exception, F extends Exception>} inherits {@code void
-   * close() throws E} and {@code void close() throws F}, then {@link #throwsClauseOfClose} is empty
-   * but the result is {@code [Exception]}. The result is used to decide whether {@code close} might
-   * throw the primary exception itself.
+   * {@code R<OtherException>}, where {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, then {@link #throwsClauseOfClose} is {@code [OtherException]} but the result is
+   * {@code [Exception]}, because javac permits, with an unchecked warning, an override that throws
+   * another exception. The result is used to decide whether {@code close} might throw the primary
+   * exception itself.
    *
    * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
    * the {@code close} method that runs overrides the {@code close} method of each bound, so it can
