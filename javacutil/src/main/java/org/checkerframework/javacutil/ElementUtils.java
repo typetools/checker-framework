@@ -1069,6 +1069,12 @@ public final class ElementUtils {
    * Every method that the call dispatches to at run time overrides each of them, so it obeys the
    * specification of each of them. Otherwise, the result has one element.
    *
+   * <p>That a method obeys the specification of each method that it overrides is an assumption, as
+   * it is for an explicit call. It can be violated if a class inherits an implementation from a
+   * superclass that does not implement an interface that the class implements: the implementation
+   * overrides the interface's method only in the class, where no declaration is checked against the
+   * interface's specification.
+   *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
    * type as members of {@code receiverType}. A caller that reads declaration annotations must not
@@ -1085,185 +1091,6 @@ public final class ElementUtils {
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
     return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
-  }
-
-  /**
-   * Returns the exception types in the {@code throws} clause of the method that a call {@code
-   * receiver.methodName()} invokes, where the method is resolved as {@link #resolveNoArgumentCall}
-   * does. Each {@code throws} clause is viewed as a member of {@code receiverType}, so a type
-   * variable of the declaring class is replaced by the receiver's type argument for it. If the call
-   * has one declaration, the result is that declaration's {@code throws} clause. If {@link
-   * #resolveNoArgumentCallDeclarations} returns several declarations, then the result is the
-   * intersection of their {@code throws} clauses, as javac computes it (JLS 15.12.2.5): an
-   * exception type is in the result if it is a subtype of a type in the {@code throws} clause of
-   * every declaration. Before the intersection, each {@code throws} clause is adapted to that of
-   * the declaration that javac's Types.mergeAbstracts chooses, as javac does: it is erased if that
-   * declaration is not generic but some declaration is, and its method type parameters are replaced
-   * by those of that declaration if both are generic. javac's choice might differ from {@link
-   * #resolveNoArgumentCall}'s result, which prefers a declaration that is not generic, and the
-   * adaptation, and therefore the intersection, depends on which declaration it is adapted to. So
-   * the result might differ from the {@code throws} clause of {@link #resolveNoArgumentCall}'s
-   * result.
-   *
-   * @param receiverType the type of the receiver expression
-   * @param methodName the name of the method
-   * @param env the processing environment
-   * @return the exception types that the call is declared to throw, or the empty list if {@link
-   *     #resolveNoArgumentCall} returns null
-   */
-  public static List<? extends TypeMirror> resolveNoArgumentCallThrownTypes(
-      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
-    if (candidates == null) {
-      return Collections.emptyList();
-    }
-    com.sun.tools.javac.code.Types javacTypes =
-        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
-    Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
-    Type site = javacTypes.capture(upperBound);
-    if (candidates.size() == 1) {
-      return Collections.unmodifiableList(
-          javacTypes.memberType(site, candidates.get(0)).getThrownTypes());
-    }
-    // Intersect the throws clauses relative to the declaration that javac chooses, which might not
-    // be the one that resolveNoArgumentCall chooses.
-    MethodSymbol javacChoice = mergeAbstracts(candidates, upperBound, javacTypes, false);
-    if (javacChoice == null) {
-      return Collections.emptyList();
-    }
-    // Adapt each other declaration's throws clause to javac's choice, as javac's
-    // Types.mergeAbstracts does:  if javac's choice is generic, substitute its type parameters for
-    // the other's; otherwise, if any declaration is generic, erase the other's.
-    boolean anyGeneric = false;
-    for (MethodSymbol method : candidates) {
-      if (method.type.hasTag(TypeTag.FORALL)) {
-        anyGeneric = true;
-        break;
-      }
-    }
-    Type javacChoiceType = javacTypes.memberType(site, javacChoice);
-    List<Type> result = javacChoiceType.getThrownTypes();
-    for (MethodSymbol method : candidates) {
-      if (method.equals(javacChoice)) {
-        continue;
-      }
-      Type methodType = javacTypes.memberType(site, method);
-      com.sun.tools.javac.util.List<Type> thrown = methodType.getThrownTypes();
-      if (javacChoiceType.hasTag(TypeTag.FORALL)) {
-        if (methodType.hasTag(TypeTag.FORALL)) {
-          thrown =
-              javacTypes.subst(
-                  thrown, methodType.getTypeArguments(), javacChoiceType.getTypeArguments());
-        }
-      } else if (anyGeneric) {
-        thrown = javacTypes.erasure(thrown);
-      }
-      result = intersectThrownTypes(result, thrown, javacTypes);
-    }
-    return Collections.unmodifiableList(result);
-  }
-
-  /**
-   * Returns the exception types that the implicit {@code close()} call of a try-with-resources
-   * statement may throw, for a resource of the given type, as javac's Flow computes them.
-   *
-   * <p>This is the result of {@link #resolveNoArgumentCallThrownTypes}, unless the resource's type
-   * is an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
-   * javac resolves {@code close()} separately on each component of the intersection type that is a
-   * subtype of {@link AutoCloseable}, and the call may throw every exception that any of those
-   * resolutions permits. For example, if the interface {@code A} extends {@link AutoCloseable} and
-   * declares {@code close() throws IOException}, and the interface {@code C} extends {@link
-   * AutoCloseable} and declares {@code close() throws FileNotFoundException}, then the result
-   * contains {@code IOException}, though {@link #resolveNoArgumentCallThrownTypes} returns the
-   * intersection of the two {@code throws} clauses, {@code FileNotFoundException}. A type variable
-   * is not an intersection type, even if its bound is, so for a type variable the result is that of
-   * {@link #resolveNoArgumentCallThrownTypes}.
-   *
-   * @param resourceType the type of a resource of a try-with-resources statement
-   * @param env the processing environment
-   * @return the exception types that the implicit {@code close()} call is declared to throw
-   */
-  public static List<? extends TypeMirror> resolveTryWithResourcesCloseThrownTypes(
-      TypeMirror resourceType, ProcessingEnvironment env) {
-    Type type = (Type) resourceType;
-    if (!type.isCompound()) {
-      return resolveNoArgumentCallThrownTypes(resourceType, "close", env);
-    }
-    com.sun.tools.javac.code.Types javacTypes =
-        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
-    TypeElement autoCloseable = env.getElementUtils().getTypeElement("java.lang.AutoCloseable");
-    assert autoCloseable != null : "@AssumeAssertion(nullness): AutoCloseable is in java.base";
-    List<Type> result = new ArrayList<>();
-    // As in javac's Flow.visitTry, the components are the superclass and the interfaces.
-    for (Type component : javacTypes.interfaces(type).prepend(javacTypes.supertype(type))) {
-      if (javacTypes.asSuper(component, (Symbol) autoCloseable) != null) {
-        for (TypeMirror thrown : resolveNoArgumentCallThrownTypes(component, "close", env)) {
-          addThrownType((Type) thrown, result, javacTypes);
-        }
-      }
-    }
-    return Collections.unmodifiableList(result);
-  }
-
-  /**
-   * Returns the intersection of two {@code throws} clauses, as javac's Check.intersect does: the
-   * types in either list that are subtypes of some type in the other list, omitting any type that
-   * is a subtype of another type in the result.
-   *
-   * @param thrown1 the exception types of a {@code throws} clause
-   * @param thrown2 the exception types of a {@code throws} clause
-   * @param javacTypes the javac type utilities
-   * @return the exception types that both {@code throws} clauses permit
-   */
-  private static List<Type> intersectThrownTypes(
-      List<Type> thrown1, List<Type> thrown2, com.sun.tools.javac.code.Types javacTypes) {
-    List<Type> result = new ArrayList<>();
-    for (Type t : thrown1) {
-      if (isSubtypeOfAny(t, thrown2, javacTypes)) {
-        addThrownType(t, result, javacTypes);
-      }
-    }
-    for (Type t : thrown2) {
-      if (isSubtypeOfAny(t, thrown1, javacTypes)) {
-        addThrownType(t, result, javacTypes);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Adds {@code t} to {@code thrown} unless it is a subtype of a type in {@code thrown}, and
-   * removes from {@code thrown} the types that are subtypes of {@code t}.
-   *
-   * @param t an exception type
-   * @param thrown exception types, none of which is a subtype of another; side-effected
-   * @param javacTypes the javac type utilities
-   */
-  private static void addThrownType(
-      Type t, List<Type> thrown, com.sun.tools.javac.code.Types javacTypes) {
-    if (isSubtypeOfAny(t, thrown, javacTypes)) {
-      return;
-    }
-    thrown.removeIf(other -> javacTypes.isSubtype(other, t));
-    thrown.add(t);
-  }
-
-  /**
-   * Returns true if {@code t} is a subtype of some type in {@code types}.
-   *
-   * @param t a type
-   * @param types a list of types
-   * @param javacTypes the javac type utilities
-   * @return true if {@code t} is a subtype of some type in {@code types}
-   */
-  private static boolean isSubtypeOfAny(
-      Type t, List<Type> types, com.sun.tools.javac.code.Types javacTypes) {
-    for (Type other : types) {
-      if (javacTypes.isSubtype(t, other)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
@@ -1286,7 +1113,7 @@ public final class ElementUtils {
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
-    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, true);
+    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes);
     if (merged == null) {
       return null;
     }
@@ -1511,26 +1338,21 @@ public final class ElementUtils {
    * return-type-substitutable for every other method. Thus, of two abstract methods with the same
    * return type, the result is the one that javac found later.
    *
-   * <p>If {@code preferNonGeneric} is true, then, unlike javac, this method considers the methods
-   * that are not generic before those that are. So, if a generic and a non-generic method both
-   * qualify, the result is the non-generic one, even if javac chooses the generic one. Whether the
-   * result is null does not depend on {@code preferNonGeneric}.
+   * <p>Unlike javac, this method considers the methods that are not generic before those that are.
+   * So, if a generic and a non-generic method both qualify, the result is the non-generic one, even
+   * if javac chooses the generic one. The result is null if and only if javac reports the call as
+   * ambiguous.
    *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
-   * @param preferNonGeneric if true, prefer a method that is not generic; if false, choose the
-   *     method that javac chooses
    * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
    *     as ambiguous
    */
   private static @Nullable MethodSymbol mergeAbstracts(
-      List<MethodSymbol> ambiguous,
-      Type site,
-      com.sun.tools.javac.code.Types javacTypes,
-      boolean preferNonGeneric) {
+      List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
     for (MethodSymbol method : ambiguous) {
       if (!isAbstract(method)) {
         // javac reports an ambiguity error.
@@ -1545,12 +1367,10 @@ public final class ElementUtils {
     List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
     Collections.reverse(inOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // If requested, prefer one that is not generic:  the desugared call that uses the result has
-    // no type arguments, and inferring them would require a path to the call, which does not
-    // exist.  The sort is stable, so it otherwise keeps javac's order.
-    if (preferNonGeneric) {
-      inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
-    }
+    // Prefer one that is not generic:  the desugared call that uses the result has no type
+    // arguments, and inferring them would require a path to the call, which does not exist.  The
+    // sort is stable, so it otherwise keeps javac's order.
+    inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
     List<Type> methodTypes = new ArrayList<>(inOrder.size());
     for (MethodSymbol method : inOrder) {
       methodTypes.add(javacTypes.memberType(capturedSite, method));

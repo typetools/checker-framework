@@ -265,6 +265,65 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `TokenIterator.next()` is permitted to modify the value of `this.token()`, where `this` is the
+  // new iterator.  That value is a `String`, which is immutable, so the call modifies nothing.
+  interface TokenIterator extends Iterator<Object> {
+    @Pure
+    String token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverTokenIterator(Source<TokenIterator> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, but `next()` is permitted to modify a mutable value, which might have existed before
+  // the loop.
+  interface BufferIterator extends Iterator<Object> {
+    @Pure
+    List<Object> buffer();
+
+    @Override
+    @SideEffectsOnly("this.buffer()")
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBufferIterator(Source<BufferIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A class declares the `next()` whose contract permits modifying only an immutable value.  The
+  // method that runs obeys that contract, so the contract of `BufferNext.next()` does not matter.
+  abstract static class TokenIteratorBase implements Iterator<Object> {
+    @Pure
+    abstract String token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    public abstract Object next();
+  }
+
+  interface BufferNext {
+    @Pure
+    List<Object> buffer();
+
+    @SideEffectsOnly("this.buffer()")
+    Object next();
+  }
+
+  abstract static class TokenAndBufferIterator extends TokenIteratorBase implements BufferNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverTokenAndBufferIterator(Source<TokenAndBufferIterator> r) {
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
