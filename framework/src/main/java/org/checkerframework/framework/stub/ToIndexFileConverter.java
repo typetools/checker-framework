@@ -3061,7 +3061,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Class<?> declaringClass = c.getDeclaringClass();
         if (declaringClass == null) {
           // `c` is top-level, so the identifiers before index `i`, if any, name its package.
-          String pkg = String.join(".", Arrays.copyOfRange(identifiers, 0, i));
+          String pkg = String.join(".", Arrays.asList(identifiers).subList(0, i));
           return i == 0 || pkg.equals(c.getPackageName()) ? clazz : null;
         }
         c = declaringClass;
