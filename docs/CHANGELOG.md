@@ -12,7 +12,8 @@ field, or an array element is discarded when the variable is reassigned.
 Because two arrays might be aliases and two indices might be equal, assigning an
 array element, as in `arrs[0] = c`, discards a refined type that names any
 element of an array that might be the same array, such as
-`@LTLengthOf("arrs[0]")`.  For example, within the `then` branch of
+`@LTLengthOf("arrs[i]")`, unless the two indices are different integral literals,
+as in `@LTLengthOf("arrs[1]")`.  For example, within the `then` branch of
 `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
 `a = c`, that refinement is discarded.  Whether a fact that does not name
 `a` is kept depends on the checker.  The Upper Bound Checker keeps it: if the
