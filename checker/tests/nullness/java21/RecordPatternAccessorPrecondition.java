@@ -9,6 +9,8 @@
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.TerminatesExecution;
 
 public class RecordPatternAccessorPrecondition {
 
@@ -41,6 +43,126 @@ public class RecordPatternAccessorPrecondition {
       if (o instanceof R(var v)) {
         v.toString();
       }
+    }
+  }
+
+  record ClearingFirst(int reset, String value) {
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+
+    @Override
+    @RequiresNonNull("RecordPatternAccessorPrecondition.state")
+    public String value() {
+      return state;
+    }
+  }
+
+  // The record pattern invokes `reset()`, which is not side-effect-free, before `value()`.
+  void invalidatedByEarlierAccessor(Object o, ClearingFirst c) {
+    if (state != null) {
+      c.reset();
+      // :: error: [contracts.precondition]
+      c.value();
+    }
+    if (state != null) {
+      // :: error: [contracts.precondition]
+      if (o instanceof ClearingFirst(var a, var b)) {}
+    }
+  }
+
+  record ClearingLast(String value, int reset) {
+    @Override
+    @SideEffectFree
+    @RequiresNonNull("RecordPatternAccessorPrecondition.state")
+    public String value() {
+      return state;
+    }
+
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+  }
+
+  // The record pattern invokes `value()` before `reset()`.
+  void notInvalidatedByLaterAccessor(Object o) {
+    if (state != null) {
+      if (o instanceof ClearingLast(var a, var b)) {}
+    }
+  }
+
+  record ClearingOuter(R inner) {
+    @Override
+    public R inner() {
+      state = null;
+      return inner;
+    }
+  }
+
+  record PlainOuter(R inner) {}
+
+  record ClearingSibling(R first, int reset) {
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+  }
+
+  record PlainPair(Object first, R second) {}
+
+  record Clearing(int reset) {
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+  }
+
+  void nested(Object o) {
+    if (state != null) {
+      // :: error: [contracts.precondition]
+      if (o instanceof ClearingOuter(R(var v))) {}
+    }
+    if (state != null) {
+      // The accessor `inner()` is generated, so it is side-effect-free.
+      if (o instanceof PlainOuter(R(var v))) {}
+    }
+    if (state != null) {
+      // The record pattern might invoke `reset()` before it matches the nested record pattern.
+      // :: error: [contracts.precondition]
+      if (o instanceof ClearingSibling(R(var v), var r)) {}
+    }
+    if (state != null) {
+      // :: error: [contracts.precondition]
+      if (o instanceof PlainPair(Clearing(var c), R(var v))) {}
+    }
+    if (state != null) {
+      if (o instanceof PlainPair(var c, R(var v))) {}
+    }
+  }
+
+  @TerminatesExecution
+  static void stop() {
+    throw new Error();
+  }
+
+  // Unreachable code is not checked, as for an explicit invocation.
+  void unreachable(Object o, R r) {
+    stop();
+    r.value();
+    if (o instanceof R(var v)) {}
+  }
+
+  void unreachableSwitch(Object o) {
+    stop();
+    switch (o) {
+      case R(var v) -> {}
+      default -> {}
     }
   }
 }
