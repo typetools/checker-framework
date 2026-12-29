@@ -1164,10 +1164,14 @@ public abstract class CFAbstractTransfer<
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
       return new ConditionalTransferResult<>(
-          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+          finishValue(value, thenStore, elseStore),
+          thenStore,
+          elseStore,
+          in.getExceptionalStores());
     } else {
       S store = in.getRegularStore();
-      return new RegularTransferResult<>(finishValue(value, store), store);
+      return new RegularTransferResult<>(
+          finishValue(value, store), store, in.getExceptionalStores());
     }
   }
 
@@ -2266,6 +2270,17 @@ public abstract class CFAbstractTransfer<
               resValue);
     }
 
+    // Create the exceptional stores before `store` is updated with facts that hold only if the
+    // method returns normally, such as its postconditions and the value of the method call.
+    S exceptionalStore = store.copy();
+    if (!analysis.atypeFactory.isSideEffectFree(method)) {
+      // The method might have side effects before it throws an exception.  The method call has no
+      // value on the exceptional paths.
+      exceptionalStore.updateForMethodCall(n, null);
+      unrefineSwitchSelectorAliases(n, exceptionalStore);
+    }
+    Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, exceptionalStore);
+
     store.updateForMethodCall(n, unadaptedValue);
     List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
 
@@ -2284,7 +2299,28 @@ public abstract class CFAbstractTransfer<
     }
 
     return new ConditionalTransferResult<>(
-        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore, exceptionalStores);
+  }
+
+  /**
+   * Returns a store for each exceptional path out of the block that contains {@code node}.
+   *
+   * @param node a method invocation
+   * @param store the store that holds if {@code node} throws an exception
+   * @return a map from each exception type that {@code node} might throw to a copy of {@code
+   *     store}. The keys are those of {@link ExceptionBlock#getExceptionalSuccessors()}.
+   */
+  private Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S store) {
+    if (!(node.getBlock() instanceof ExceptionBlock block)) {
+      // This can happen in some weird (buggy?) cases:
+      // see https://github.com/typetools/checker-framework/issues/3585
+      return Collections.emptyMap();
+    }
+    Map<TypeMirror, S> result = new LinkedHashMap<>();
+    for (TypeMirror exceptionType : block.getExceptionalSuccessors().keySet()) {
+      result.put(exceptionType, store.copy());
+    }
+    return result;
   }
 
   /**
@@ -2474,8 +2510,7 @@ public abstract class CFAbstractTransfer<
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
           // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
-          // regarded
-          // as an alias of every object.  Its branches represent it.
+          // regarded as an alias of every object.  Its branches represent it.
           collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
           collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
           break;
@@ -2647,21 +2682,19 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * If {@code node} is a method call or an object creation in a case label or a guard of a switch,
-   * removes from {@code store}, the store for an exceptional successor of {@code node}, the
-   * refinements of the switch selector aliases that the call might have made stale before it threw
-   * the exception. See {@link #unrefineSwitchSelectorAliases(MethodInvocationNode,
-   * CFAbstractStore)} and {@link #unrefineSwitchSelectorAliases(ObjectCreationNode,
-   * CFAbstractStore)}. The store for the normal successor already lacks them.
+   * If {@code node} is an object creation in a case label or a guard of a switch, removes from
+   * {@code store}, the store for an exceptional successor of {@code node}, the refinements of the
+   * switch selector aliases that the constructor might have made stale before it threw the
+   * exception. See {@link #unrefineSwitchSelectorAliases(ObjectCreationNode, CFAbstractStore)}. The
+   * store for the normal successor already lacks them. This method does nothing for a method call,
+   * because {@link #visitMethodInvocation} creates the stores for its exceptional successors.
    *
    * @param node a node
    * @param store the store for an exceptional successor of {@code node}; side-effected by this
    *     method
    */
   /*package-private*/ void unrefineSwitchSelectorAliasesForException(Node node, S store) {
-    if (node instanceof MethodInvocationNode invocation) {
-      unrefineSwitchSelectorAliases(invocation, store);
-    } else if (node instanceof ObjectCreationNode creation) {
+    if (node instanceof ObjectCreationNode creation) {
       unrefineSwitchSelectorAliases(creation, store);
     }
   }
@@ -4000,8 +4033,8 @@ public abstract class CFAbstractTransfer<
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
    * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value, or null
-   * @param value2 another abstract value, or null
+   * @param value1 an abstract value, or null if no information is available
+   * @param value2 another abstract value, or null if no information is available
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
    *     value1}; null if both parameters are null
    */
