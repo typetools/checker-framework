@@ -6281,11 +6281,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the inferred annotated type of the record pattern {@code recordPattern}. It is the
-   * receiver type of each accessor that the record pattern invokes implicitly.
+   * Returns the type of the record pattern {@code recordPattern}, before upward projection: the
+   * type of the receiver of each accessor invocation that {@code recordPattern} performs, before
+   * capture conversion. Its primary qualifiers are those of the type of the values that are matched
+   * against {@code recordPattern}, limited to the qualifier upper bound of the record class.
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
-   * @return the inferred annotated type of {@code recordPattern}
+   * @return the type of {@code recordPattern}, before upward projection
    */
   public AnnotatedDeclaredType getRecordPatternType(Tree recordPattern) {
     TreePath path = getPath(recordPattern);
