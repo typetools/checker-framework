@@ -56,7 +56,6 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
-import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -157,7 +156,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * @param analysis the analysis for this transfer function
    */
-  public UpperBoundTransfer(CFAnalysis analysis) {
+  public UpperBoundTransfer(UpperBoundAnalysis analysis) {
     super(analysis);
     atypeFactory = (UpperBoundAnnotatedTypeFactory) analysis.getTypeFactory();
     intTM = atypeFactory.types.getPrimitiveType(TypeKind.INT);
@@ -434,6 +433,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression might be 67108872.0f, though its type is {@code @LTLengthOf("a")}. Likewise, looks
    * through the arguments of a call to {@code Math.min}, whose type the Upper Bound Checker
    * computes from the types of its arguments, as for {@code Math.min((float) n, 67108872.0)}.
+   * Likewise, looks through the arguments of a call to a method whose declared return type is
+   * {@code @PolyUpperBound}, because the call might have the type of an argument.
    *
    * @param value a value
    * @return true if the bound of {@code value} might describe a value from before rounding to a
@@ -460,12 +461,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // Boxing or unboxing a `double` does not change it, and the result has the bound of the
         // value, as `Double boxed = (double) (float) n` does.
         node = boxedOrUnboxedValue(invocation);
-      } else if (node instanceof MethodInvocationNode invocation && isMathMinCall(invocation)) {
+      } else if (node instanceof MethodInvocationNode invocation
+          && (isMathMinCall(invocation) || hasPolymorphicReturnType(invocation))) {
         // The Upper Bound Checker gives a call to `Math.min` a type that it computes from the
         // types of the arguments.  It discards the bound of an argument that the call's own
         // conversion might round, but not of an argument that was rounded earlier, as `(float) n`
-        // is in the `double` call `Math.min((float) n, 67108872.0)`.  (A `float` call is handled
-        // above, by `isUnroundedFloat`.)
+        // is in the `double` call `Math.min((float) n, 67108872.0)`.  Likewise, the type of a call
+        // to a method whose return type is `@PolyUpperBound` comes from the types of the
+        // arguments.  (A `float` call is handled above, by `isUnroundedFloat`.)
         for (Node argument : invocation.getArguments()) {
           if (boundOfValueMightPrecedeRounding(argument)) {
             return true;
@@ -487,6 +490,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private boolean isMathMinCall(MethodInvocationNode invocation) {
     MethodInvocationTree invocationTree = invocation.getTree();
     return invocationTree != null && atypeFactory.isMathMin(invocationTree);
+  }
+
+  /**
+   * Returns true if the given method invocation calls a method whose declared return type is
+   * polymorphic, as in {@code @PolyUpperBound double id(@PolyUpperBound double d)}. The type of
+   * such a call might be the type of an argument.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} calls a method whose declared return type is polymorphic
+   */
+  private boolean hasPolymorphicReturnType(MethodInvocationNode invocation) {
+    return atypeFactory
+        .getAnnotatedType(invocation.getTarget().getMethod())
+        .getReturnType()
+        .hasPrimaryAnnotation(atypeFactory.POLY);
   }
 
   /**
@@ -589,10 +607,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           }
           return true;
         } else {
-          return !atypeFactory
-              .getAnnotatedType(invocation.getTarget().getMethod())
-              .getReturnType()
-              .hasPrimaryAnnotation(atypeFactory.POLY);
+          return !hasPolymorphicReturnType(invocation);
         }
       } else {
         // The type of a `float` literal, such as `10f`, describes the literal's value, which the

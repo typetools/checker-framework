@@ -559,6 +559,40 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  @PolyUpperBound double polyDouble(@PolyUpperBound double d) {
+    return d;
+  }
+
+  // The inner call converts `n` to `float`, which might round it up, but the result of each call
+  // has the type of `n`.  If `n` is 67108870, and `i` and `a.length` are 67108871, then the
+  // comparison is true, but `i` is not less than `a.length`.
+  void polymorphicDoubleResultOfRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyDouble(polyFloat(n));
+    // :: error: (assignment)
+    @LTLengthOf("a") int dCopy = (int) d;
+    double copy;
+    if (polyDouble(polyFloat(n)) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) copy;
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    if (polyDouble(polyFloat(n)) >= (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) copy;
+    }
+  }
+
+  // Converting `n` to `double` does not round it, so the bound of the call holds for its value.
+  void polymorphicDoubleResultOfInt(int @MinLen(1) [] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyDouble(n);
+    @LTLengthOf("a") int dCopy = (int) d;
+    double copy;
+    if (polyDouble(n) > (copy = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   // The inner conditional expression, of type `float`, rounds `n`, though its type is the type of
   // `n`.  If `n` is 67108870 and `i` and `a.length` are 67108871, then with both flags true, the
   // comparison is true, but `copy` is not less than `a.length`.
