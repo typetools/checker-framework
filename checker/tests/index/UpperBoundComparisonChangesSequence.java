@@ -297,4 +297,32 @@ public class UpperBoundComparisonChangesSequence {
       @LTLengthOf("this.a") int x = j;
     }
   }
+
+  // The second argument of `Math.min` reassigns `this.a`, so the bound from the first argument does
+  // not hold after the comparison.
+  void mathMinArgumentChanged(@NonNegative int i) {
+    int j;
+    if (Math.min(this.a.length, replaceAndReturnTwo()) > (j = i)) {
+      // :: error: (array.access.unsafe.high.range)
+      int x = this.a[j];
+      // :: error: (array.access.unsafe.high.range)
+      int y = this.a[i];
+    }
+  }
+
+  void mathMinArgumentUnchanged(@NonNegative int i, int k) {
+    int j;
+    if (Math.min(this.a.length, k) > (j = i)) {
+      int x = this.a[j];
+      int y = this.a[i];
+    }
+  }
+
+  // The first argument reassigns `this.a` before the evaluation of the second argument, whose bound
+  // is about the new array.
+  void mathMinSecondArgumentBound(@NonNegative int i) {
+    if (Math.min(replaceAndReturnTwo(), this.a.length) > i) {
+      int x = this.a[i];
+    }
+  }
 }

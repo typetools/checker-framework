@@ -1680,6 +1680,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * call reassigns {@code other.values}. The declared qualifier of any other method's return type
    * also holds when the call completes.
    *
+   * <p>Also looks through a call to {@code Math.min} to its first argument. The type factory
+   * computes the qualifier of such a call from the qualifiers of both arguments, and the second
+   * argument might change an expression that the qualifier of the first argument contains, as in
+   * {@code Math.min(this.a.length, reset())} where {@code reset()} reassigns {@code this.a}.
+   *
    * <p>Also looks through a boxing or unboxing conversion, whose value and qualifier are those of
    * the converted value.
    *
@@ -1693,6 +1698,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = unboxing.getTarget().getReceiver();
       } else if (node instanceof MethodInvocationNode boxing && boxing.isBoxing()) {
         node = boxing.getArgument(0);
+      } else if (node instanceof MethodInvocationNode mathMin && isMathMinCall(mathMin)) {
+        node = mathMin.getArgument(0);
       } else if (node instanceof MethodInvocationNode invocation
           && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
