@@ -4754,6 +4754,9 @@ public abstract class CFAbstractTransfer<
    * that contains a method call, such as {@code a[f(b[0])]}, because evaluating {@code f(null)}
    * might yield the index of a different element.
    *
+   * <p>A self-assignment, such as {@code p.next.next = p.next.next}, changes no value (see {@link
+   * #isSelfAssignment}), so this method returns false for it.
+   *
    * @param assignment an assignment
    * @return true if the write that {@code assignment} performs might change the location that its
    *     target denotes
@@ -4764,6 +4767,9 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
+    if (isSelfAssignment(lhsExpr, lhs, assignment.getExpression())) {
+      return false;
+    }
     WrittenLocations written =
         new WrittenLocations(
             lhsExpr.containsOfClass(MethodCall.class)

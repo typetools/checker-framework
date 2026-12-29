@@ -316,6 +316,14 @@ public class AssignmentInComparison {
     }
   }
 
+  // A self-assignment changes no value, even if `p.next` is `p`.
+  static void ownWriteOfSelfAssignmentKeepsTarget(AssignmentInComparison p) {
+    if (p.next != null && p.next.next != null) {
+      p.next.next = p.next.next;
+      p.next.next.toString();
+    }
+  }
+
   // The assignment does not change its receiver `p`.
   static void ownWriteKeepsPlainTarget(AssignmentInComparison p, AssignmentInComparison v) {
     p.next = v;

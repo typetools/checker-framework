@@ -42,13 +42,16 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
 assignment node.  If you override it, update your override to the new
-signature.  The old signature is deprecated and final, so an override of it
-does not compile; `visitAssignment` does not call it.  An override that calls
-`super.processCommonAssignment` keeps the default store update, which accounts
-for an assignment that changes the location that its target denotes.  An
-override that updates the store itself, such as by calling
-`store.updateForAssignment` or by discarding the assigned value, must account
-for that too (see `rhsMayRelocateTarget()`).  New method
+signature, and pass the assignment node in each call to
+`super.processCommonAssignment`.  The old signature is deprecated and final, so
+an override of it does not compile; `visitAssignment` does not call it.  A call
+to the old signature compiles, but it does not account for an assignment that
+changes the location that its target denotes.  An override that calls
+`super.processCommonAssignment` with the assignment node keeps the default
+store update, which accounts for such an assignment.  An override that updates
+the store itself, such as by calling `store.updateForAssignment` or by
+discarding the assigned value, must account for that too (see
+`rhsMayRelocateTarget()`).  New method
 `CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
 assignment's right-hand side, or the write that the assignment performs, might
 change the location that its target denotes, as in `n.next = (n = o)`.
