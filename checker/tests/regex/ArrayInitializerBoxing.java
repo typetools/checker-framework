@@ -35,6 +35,18 @@ public class ArrayInitializerBoxing {
     @Regex Object o = os[0];
   }
 
+  void objectLast(@Regex StringBuilder regex, Object obj) {
+    var os = new Object[] {regex, obj};
+    // :: error: [assignment]
+    @Regex CharSequence cs = (CharSequence) os[1];
+  }
+
+  void objectFirst(@Regex StringBuilder regex, Object obj) {
+    var os = new Object[] {obj, regex};
+    // :: error: [assignment]
+    @Regex CharSequence cs = (CharSequence) os[0];
+  }
+
   void onlyRelevant() {
     var os = new Object[] {"a", "b"};
     @Regex Object o = os[0];

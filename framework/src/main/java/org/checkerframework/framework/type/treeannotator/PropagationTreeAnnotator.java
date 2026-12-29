@@ -13,6 +13,9 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.code.Types;
+import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +34,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiv
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
@@ -153,12 +157,14 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
 
       // If the component type is relevant, then every initializer contributes to the join, because
       // a read of any element yields a value of a relevant type.  If the component type is
-      // irrelevant, such as `Appendable` for the Regex Checker, then an initializer of irrelevant
-      // type contributes only if every initializer has an irrelevant type.  Otherwise, its
-      // qualifier, which is usually top, would hide those of the relevant initializers.
+      // irrelevant, such as `Appendable` for the Regex Checker, then an initializer that cannot
+      // hold a relevant value contributes only if no initializer can hold one.  Otherwise, its
+      // qualifier, which is usually top, would hide those of the other initializers.  An
+      // initializer of irrelevant type that can hold a relevant value does contribute:  an
+      // `Appendable` might be a `StringBuilder` that is not a regular expression.
       if (!isRelevant(componentTM)
-          && initTypes.stream().anyMatch(t -> isRelevant(t.getUnderlyingType()))) {
-        initTypes.removeIf(t -> !isRelevant(t.getUnderlyingType()));
+          && initTypes.stream().anyMatch(t -> canHoldRelevantValue(t.getUnderlyingType()))) {
+        initTypes.removeIf(t -> !canHoldRelevantValue(t.getUnderlyingType()));
       }
       prev = lubPerHierarchy(initTypes, componentTM);
     } else {
@@ -268,6 +274,42 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   private boolean isRelevant(TypeMirror tm) {
     return !(atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf)
         || gatf.isRelevant(tm);
+  }
+
+  /**
+   * Returns true if an expression of type {@code tm} might evaluate to a value of a relevant type.
+   *
+   * <p>This is true if {@code tm} is relevant or can be cast to a relevant type. For example,
+   * {@code Appendable} is irrelevant to the Regex Checker, but its subtype {@code StringBuilder} is
+   * relevant.
+   *
+   * @param tm a type
+   * @return true if an expression of type {@code tm} might evaluate to a value of a relevant type
+   */
+  private boolean canHoldRelevantValue(TypeMirror tm) {
+    if (isRelevant(tm)) {
+      return true;
+    }
+    // `tm` is irrelevant, so the type factory defines relevance.
+    GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
+        (GenericAnnotatedTypeFactory<?, ?, ?, ?>) atypeFactory;
+    if (gatf.arrayTypesAreRelevant()
+        && (TypesUtils.isDeclaredOfName(tm, "java.lang.Cloneable")
+            || TypesUtils.isDeclaredOfName(tm, "java.io.Serializable"))) {
+      // Other than Object, these are the only non-array supertypes of an array type (JLS 4.10.3).
+      return true;
+    }
+    if (gatf.relevantJavaTypes == null) {
+      return false;
+    }
+    Types javacTypes =
+        Types.instance(InternalUtils.getJavacContext(atypeFactory.getProcessingEnv()));
+    for (TypeMirror relevantJavaType : gatf.relevantJavaTypes) {
+      if (javacTypes.isCastable((Type) tm, (Type) relevantJavaType, new Warner())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
