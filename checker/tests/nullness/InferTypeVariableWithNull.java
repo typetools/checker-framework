@@ -28,13 +28,18 @@ public class InferTypeVariableWithNull {
     pick(null, nn);
     @Nullable U a = pick(u, null);
     @Nullable U b = pick(null, nn);
-    // T = @Nullable U, and the type of the local variable c defaults to @Nullable U.
+    // The target type of inference is first the type of `c` without the local-variable default (see
+    // InferenceFactory#assignedToVariable).  `@Nullable U` is not a subtype of it, so inference is
+    // tried again with the default, under which the type of `c` is `@Nullable U`.
     U c = pick(u, null);
+    // :: error: (dereference.of.nullable)
+    c.toString();
+    U c2 = pick(pick(u, null), u);
     // :: error: (assignment)
     @NonNull U d = pick(nn, null);
 
-    // Inference succeeds for `g` and `j`: inference does not check an instantiation that ignores
-    // annotations against the target type.
+    // Unlike for `c`, inference succeeds for `g` and `j` without the local-variable default:
+    // inference does not check an instantiation that ignores annotations against the target type.
     @Nullable U e = pickNN(nn, null);
     U g = pickNN(nn, null);
     // :: error: (dereference.of.nullable)

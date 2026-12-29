@@ -317,12 +317,12 @@ public abstract class AbstractType {
    * annotation, the view's corresponding type argument, if it is a proper type, is compatible with
    * that variable's current proper bounds, and likewise for each such use nested in a type
    * argument, such as the use of B in {@code Pair<B, @Nullable String>}, in the bound of a
-   * wildcard, such as {@code ? extends B}, or in an enclosing type, such as {@code
-   * Outer<B>.Inner}; see {@link #isConsistentWithVariableBounds}. The reduction of the constraint
-   * makes that type argument an equal, lower, or upper bound of the variable, so a view that is not
-   * consistent would make inference fail. For the same reason, if {@code superType} uses a variable
-   * more than once, as in {@code IHolder2<B, B>}, then the bounds that the view gives that variable
-   * must also be compatible with one another.
+   * wildcard, such as {@code ? extends B}, or in an enclosing type, such as {@code Outer<B>.Inner};
+   * see {@link #isConsistentWithVariableBounds}. The reduction of the constraint makes that type
+   * argument an equal, lower, or upper bound of the variable, so a view that is not consistent
+   * would make inference fail. For the same reason, if {@code superType} uses a variable more than
+   * once, as in {@code IHolder2<B, B>}, then the bounds that the view gives that variable must also
+   * be compatible with one another.
    *
    * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
    * subtype of {@code superType} with each type argument, at any depth, that is not a proper type
@@ -352,9 +352,9 @@ public abstract class AbstractType {
    * reduced after the other constraints in its constraint set.
    *
    * <p>TODO: If more than one constraint is deferred, then the choice for the one that is reduced
-   * first does not take into account the bounds that the others add. So the result can depend on the
-   * order of the constraints, and inference can fail even though some combination of choices would
-   * succeed. For example, suppose that the views of {@code H} are {@code IHolder2<@NonNull
+   * first does not take into account the bounds that the others add. So the result can depend on
+   * the order of the constraints, and inference can fail even though some combination of choices
+   * would succeed. For example, suppose that the views of {@code H} are {@code IHolder2<@NonNull
    * U, @NonNull U>} and {@code IHolder2<@Nullable U, @Nullable U>}, and those of {@code K} are
    * {@code IHolder2<@Nullable U, @Nullable U>} and {@code IHolder2<@NonNull U, @Nullable U>}. If
    * {@code H <: IHolder2<B, C>} is reduced before {@code K <: IHolder2<B, C>}, then the first view

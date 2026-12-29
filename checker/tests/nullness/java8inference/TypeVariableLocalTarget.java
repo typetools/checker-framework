@@ -1,7 +1,8 @@
 // Test case for type argument inference whose target type is a local variable whose type is a type
 // variable.  The target type that inference uses lacks the local variable default, @Nullable (see
 // InferenceFactory#assignedToVariable), so inference with the target type fails.  But the check of
-// the initialization uses the default, so the initialization is legal and no error is expected.
+// the initialization uses the default, so the initialization is legal and no error is expected:
+// inference is tried again with the default applied to the target type.
 
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -19,8 +20,8 @@ public class TypeVariableLocalTarget<T extends @Nullable Object> {
   }
 
   void local(@Nullable T nullable) {
-    // Inference with the target type fails on both of these lines.  If inference were not retried
-    // without the target type, then both would report a spurious "type.arguments.not.inferred".
+    // Inference with the target type that lacks the default fails on both of these lines.  If
+    // inference were not retried, then both would report a spurious "type.arguments.not.inferred".
     T t = id(nullable);
     T t2 = id(id(nullable));
     // :: error: [assignment]

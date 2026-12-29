@@ -138,13 +138,14 @@ public class InvocationTypeInference {
   protected final boolean useTargetType;
 
   /**
-   * Creates an inference problem that uses the target type of the expression.
+   * Creates an inference problem that uses the target type of the expression, without applying the
+   * local-variable default to it.
    *
    * @param factory the annotated type factory to use
    * @param pathToExpression path to the expression for which inference is performed
    */
   public InvocationTypeInference(AnnotatedTypeFactory factory, TreePath pathToExpression) {
-    this(factory, pathToExpression, true);
+    this(factory, pathToExpression, true, false);
   }
 
   /**
@@ -154,6 +155,8 @@ public class InvocationTypeInference {
    * @param pathToExpression path to the expression for which inference is performed
    * @param useTargetType if false, ignore the target type of the expression for which inference is
    *     performed
+   * @param useLocalVariableDefault whether to apply the local-variable default to the target type;
+   *     see {@link Java8InferenceContext#useLocalVariableDefault}
    */
   @SuppressWarnings({
     "nullness:argument", // Java8InferenceContext doesn't use "this" during construction
@@ -161,9 +164,13 @@ public class InvocationTypeInference {
     "this-escape"
   })
   public InvocationTypeInference(
-      AnnotatedTypeFactory factory, TreePath pathToExpression, boolean useTargetType) {
+      AnnotatedTypeFactory factory,
+      TreePath pathToExpression,
+      boolean useTargetType,
+      boolean useLocalVariableDefault) {
     this.checker = factory.getChecker();
-    this.context = new Java8InferenceContext(factory, pathToExpression, this);
+    this.context =
+        new Java8InferenceContext(factory, pathToExpression, this, useLocalVariableDefault);
     this.inferenceExpression = pathToExpression.getLeaf();
     this.useTargetType = useTargetType;
   }
@@ -273,8 +280,8 @@ public class InvocationTypeInference {
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2">JLS
    * 18.5.2</a>.
    *
-   * <p>This method does not record the types of implicitly typed lambda parameters; the caller
-   * calls {@link #recordLambdaParameterTypes()} if it uses the result.
+   * <p>This method does not record the types of implicitly typed lambda parameters on the type
+   * factory. A caller that uses the result should then call {@link #recordLambdaParameterTypes()}.
    *
    * @param invocation invocation which needs inference
    * @param executableType type of the method invocation
