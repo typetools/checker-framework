@@ -12,6 +12,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
@@ -1515,6 +1516,26 @@ public class ValueTransfer extends CFTransfer {
       CFStore elseStore,
       boolean isLoopCondition) {
 
+    // The comparison uses run-time values.  If an annotation writes a negative value as an unsigned
+    // number, then the comparison refines only the other operand, because the greatest lower bound
+    // of a range of run-time values and the stored annotation might be bottom.
+    boolean refineLeft = true;
+    TypeKind leftKind =
+        TypeKindUtils.primitiveOrBoxedToTypeKind(
+            numericType(JavaExpression.fromNode(leftNode).getType()));
+    if (writesAsUnsigned(leftKind, leftAnno)) {
+      refineLeft = false;
+      leftAnno = atypeFactory.toRunTimeValues(leftAnno, leftKind);
+    }
+    boolean refineRight = true;
+    TypeKind rightKind =
+        TypeKindUtils.primitiveOrBoxedToTypeKind(
+            numericType(JavaExpression.fromNode(rightNode).getType()));
+    if (writesAsUnsigned(rightKind, rightAnno)) {
+      refineRight = false;
+      rightAnno = atypeFactory.toRunTimeValues(rightAnno, rightKind);
+    }
+
     // Convert @IntVal into a range.
     Range leftRange = getIntRangeFromAnnotation(leftNode, leftAnno);
     Range rightRange = getIntRangeFromAnnotation(rightNode, rightAnno);
@@ -1619,16 +1640,20 @@ public class ValueTransfer extends CFTransfer {
       default -> throw new TypeSystemError("ValueTransfer: unsupported operation: " + op);
     }
 
-    if (rightIsLoopBoundLiteral) {
-      // Replace current annotation in store, don't LUB.
-      AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
-      thenStore.replaceValue(leftJe, thenLeftAnno);
-    } else {
-      createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
+    if (refineLeft) {
+      if (rightIsLoopBoundLiteral) {
+        // Replace current annotation in store, don't LUB.
+        AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
+        thenStore.replaceValue(leftJe, thenLeftAnno);
+      } else {
+        createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
+      }
+      createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode, leftAnno);
     }
-    createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode, rightAnno);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode, leftAnno);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode, rightAnno);
+    if (refineRight) {
+      createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode, rightAnno);
+      createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode, rightAnno);
+    }
 
     // TODO: Refine the type of the comparison.
     return null;
@@ -1701,36 +1726,29 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if {@code node} converts an integer to a floating-point type and the annotation of
-   * the integer might write a negative value as the unsigned number with the same bits. For
-   * example, the annotation of a {@code byte} whose run-time value is -56 might be
-   * {@code @IntVal(200)}. The annotation of the converted value contains the run-time value (see
-   * {@link ValueAnnotatedTypeFactory#getWidenedAnnotations}).
+   * Returns true if {@code kind} is integral and {@code anno} contains a value that {@code kind}
+   * cannot represent. Such an annotation writes a negative value as the unsigned number with the
+   * same bits. For example, the annotation of a {@code byte} whose run-time value is -56 might be
+   * {@code @IntVal(200)}.
    *
-   * @param node a widening conversion
-   * @return true if {@code node} converts an integer to a floating-point type and the annotation of
-   *     the integer contains a value that the type of the integer cannot represent
+   * @param kind the primitive kind of the type of an expression, or null if that type is neither a
+   *     primitive type nor a boxed type
+   * @param anno the Value Checker annotation of the expression, or null if it is unknown
+   * @return true if {@code kind} is integral and {@code anno} contains a value that {@code kind}
+   *     cannot represent
    */
-  private boolean mightWriteAsUnsigned(WideningConversionNode node) {
-    Node operand = node.getOperand();
-    TypeKind operandKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
-    if (operandKind == null
-        || !TypeKindUtils.isIntegral(operandKind)
-        || !TypesUtils.isFloatingPoint(node.getType())) {
-      return false;
-    }
-    AnnotationMirror operandAnno = storedAnnotation(operand);
-    if (operandAnno == null) {
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  private boolean writesAsUnsigned(@Nullable TypeKind kind, @Nullable AnnotationMirror anno) {
+    if (anno == null || kind == null || !TypeKindUtils.isIntegral(kind)) {
       return false;
     }
     Range range =
-        atypeFactory.getRange(
-            atypeFactory.convertSpecialIntRangeToStandardIntRange(operandAnno, operandKind));
+        atypeFactory.getRange(atypeFactory.convertSpecialIntRangeToStandardIntRange(anno, kind));
     if (range == null || range.isNothing()) {
       return false;
     }
     // A bound of Long.MIN_VALUE or Long.MAX_VALUE is the absence of a bound, not a value.
-    Range everything = Range.create(operandKind);
+    Range everything = Range.create(kind);
     return (range.from < everything.from && range.from != Long.MIN_VALUE)
         || (range.to > everything.to && range.to != Long.MAX_VALUE);
   }
@@ -1793,7 +1811,11 @@ public class ValueTransfer extends CFTransfer {
     for (Node internal : splitAssignments(node)) {
       if (node instanceof AssignmentNode
           && internal instanceof WideningConversionNode widening
-          && (mightRound(widening) || mightWriteAsUnsigned(widening))) {
+          && (mightRound(widening)
+              || (TypesUtils.isFloatingPoint(widening.getType())
+                  && writesAsUnsigned(
+                      TypeKindUtils.primitiveOrBoxedToTypeKind(widening.getOperand().getType()),
+                      storedAnnotation(widening.getOperand()))))) {
         // `node` is an assignment, and `anno` describes values of its type.  `internal` is the
         // conversion of the assignment's right-hand side to that type, which might round it, as
         // `f = i` converts `i` to `float`.  If `i` is 16777217, then `f` is 16777216f, so `anno`
