@@ -3881,11 +3881,38 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     AnnotatedTypeMirror exprTypeWidened = atypeFactory.getWidenedType(exprType, castType);
+    if (castType.getKind().isPrimitive() && !exprTypeWidened.getKind().isPrimitive()) {
+      // `getWidenedType` does not unbox a type such as `Boolean` or `Object`.
+      exprTypeWidened = unboxForCast(exprTypeWidened, castType.getUnderlyingType());
+    }
     return qualHierarchy.isSubtypeShallow(
         exprTypeWidened.getAnnotations(),
         exprTypeWidened.getUnderlyingType(),
         castAnnos,
         newCastTM);
+  }
+
+  /**
+   * Returns the type of the value that results from unboxing a value of type {@code exprType} in a
+   * cast to {@code primitiveTM}. If unboxing conversion does not apply to {@code exprType}, as in
+   * {@code (int) anObject}, then the value unboxes directly to {@code primitiveTM} (JLS 5.5).
+   *
+   * @param exprType the non-primitive type of the expression being cast; is not side-effected
+   * @param primitiveTM the primitive type that the expression is cast to
+   * @return the type of the unboxed value
+   */
+  private AnnotatedTypeMirror unboxForCast(AnnotatedTypeMirror exprType, TypeMirror primitiveTM) {
+    if (TypesUtils.isUnboxable(exprType.getUnderlyingType(), types)) {
+      return atypeFactory.applyUnboxing(exprType);
+    }
+    AnnotatedTypeMirror unboxed = AnnotatedTypeMirror.createType(primitiveTM, atypeFactory, false);
+    unboxed.addAnnotations(
+        atypeFactory.getUnboxedAnnotations(exprType.getAnnotations(), primitiveTM.getKind()));
+    if (unboxed.getPrimaryAnnotations().size() < qualHierarchy.getTopAnnotations().size()) {
+      // `getUnboxedAnnotations` omitted some hierarchy.
+      atypeFactory.addDefaultAnnotations(unboxed);
+    }
+    return unboxed;
   }
 
   /**
