@@ -99,7 +99,9 @@ public class IndexFileSpecification {
       // name is ambiguous (it maps to null) or is the name of an annotation
       // in the unnamed package, and thus should always be qualified.
       for (String key : defKeys) {
-        int ix = Math.max(key.lastIndexOf('.'), key.lastIndexOf('$'));
+        // As in `IndexFileParser.addDef` and `Insertion.removePackage`, a short name is a name
+        // without its package, such as `Outer$A` for `p.Outer$A`.
+        int ix = key.lastIndexOf('.');
         if (ix >= 0) {
           String name = key.substring(ix + 1);
           // containsKey() would give wrong result here
