@@ -5249,6 +5249,82 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A top-level type of the stub file whose name contains {@code $}, such as {@code Outer$Base}, is
+   * not the type {@code Outer.Base} that a static import imports from. As a control, it is the type
+   * {@code Outer$Base} that a static import imports from.
+   */
+  @Test
+  public void testStubTopLevelDollarTypeIsNotStaticImportOwner() throws Exception {
+    for (String imported : new String[] {"*", "String"}) {
+      for (String owner : new String[] {"Outer.Base", "Outer$Base"}) {
+        String jaif =
+            convert(
+                "package r;",
+                "import static p." + owner + "." + imported + ";",
+                "class C {",
+                "  void m(String x) {}",
+                "}",
+                "package p;",
+                "public class Outer {}",
+                "public class Outer$Base {",
+                "  public static class String {}",
+                "}");
+        assertMethod(
+            jaif,
+            "C",
+            owner.equals("Outer$Base") ? "m(Lp/Outer$Base$String;)V" : "m(Ljava/lang/String;)V");
+      }
+    }
+  }
+
+  /**
+   * A static import does not import a member type that is not accessible to the import, even if the
+   * member type cannot be loaded, because the class file of the class that declares the member type
+   * records its access flags. As a control, whether the import makes available an accessible member
+   * type that cannot be loaded is undetermined.
+   */
+  @Test
+  public void testStaticImportOfInaccessibleUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inaccessiblestaticunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner {"
+              + " private static class String {}"
+              + " static class Integer {}"
+              + " public static class Long {} }",
+          "Owner");
+      for (String[] imports :
+          new String[][] {
+            {"import static " + pkg + ".Owner.*;"},
+            {
+              "import static " + pkg + ".Owner.String;",
+              "import static " + pkg + ".Owner.Integer;",
+              "import static " + pkg + ".Owner.Long;"
+            }
+          }) {
+        String jaif =
+            convert(
+                "package p;",
+                String.join(System.lineSeparator(), imports),
+                "class C {",
+                "  void m(String x) {}",
+                "  void n(Integer x) {}",
+                "  void o(Long x) {}",
+                "}");
+        assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+        assertMethod(jaif, "C", "n(Ljava/lang/Integer;)V");
+        assertMethodNamed(jaif, "C", "o");
+        assertNoMethod(jaif, "C", "o(Ljava/lang/Long;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An unrelated top-level class whose name contains {@code $}, such as {@code Mid$Outer}, is not
    * the type {@code Mid.Outer} that a static import imports from. So the static import does not
    * make available a member type of that class, and it does not prevent an import on demand from
