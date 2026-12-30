@@ -394,6 +394,21 @@ public class Projections {
   }
 
   /**
+   * Like {@code lowerBoundWithScopedDefault}, but the default that is in scope applies only to
+   * lower bounds.
+   */
+  @DefaultQualifier(value = Untainted.class, locations = TypeUseLocation.LOWER_BOUND)
+  static void lowerBoundWithScopedLowerBoundDefault(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<@Untainted String @Untainted []> u,
+      List<? super String[]> explicit) {
+    explicit = u;
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x = u;
+    }
+  }
+
+  /**
    * The component type of the lower bound gets the default qualifier that is in scope, as it does
    * for a variable whose type is written explicitly.
    */

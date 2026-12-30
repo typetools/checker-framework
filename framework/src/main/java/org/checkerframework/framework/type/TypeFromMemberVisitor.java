@@ -353,6 +353,14 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       AnnotatedWildcardType javacWildcard,
       VariableElement bindingVariable,
       AnnotatedTypeFactory f) {
+    // Compute the defaults for the whole wildcard, so that a default whose location is a lower
+    // bound applies to the types nested in the lower bound.  Use a copy because the defaults for
+    // the upper bound can depend on the type parameter that the wildcard instantiates, which is
+    // not known here; the upper bound is defaulted later, as part of the binding variable's type.
+    AnnotatedWildcardType defaultedWildcard = javacWildcard.deepCopy();
+    f.addDefaultAnnotations(defaultedWildcard, bindingVariable);
+    f.replaceAnnotations(defaultedWildcard.getSuperBound(), javacWildcard.getSuperBound());
+
     if (projectedTypeArg.getKind() != TypeKind.WILDCARD) {
       return copyQualifiersToLowerBound(
           projectedTypeArg, javacWildcard.getSuperBound(), bindingVariable, f);
@@ -377,7 +385,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * their erasures differ, as for {@code Object} and {@code String} when {@code List<Object>} is
    * matched against {@code List<? super String>}, {@link #copyQualifiers} cannot copy the
    * qualifiers, so {@code javacLowerBound} gets the primary qualifiers of {@code
-   * projectedLowerBound}, and each type nested in {@code javacLowerBound} gets its default
+   * projectedLowerBound}, and each type nested in {@code javacLowerBound} keeps its default
    * qualifiers. The wildcard then keeps its Java shape, so that a client can assign to the binding
    * variable every value that its Java type permits.
    *
@@ -390,8 +398,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * List<@Untainted String>}.
    *
    * @param projectedLowerBound a lower bound whose qualifiers to copy
-   * @param javacLowerBound the lower bound into which to copy the qualifiers; side-effected by this
-   *     method
+   * @param javacLowerBound the lower bound into which to copy the qualifiers; it must already have
+   *     its default qualifiers; side-effected by this method
    * @param bindingVariable the binding variable whose type is being computed; its declaration
    *     determines which default qualifiers apply
    * @param f the annotated type factory
@@ -411,9 +419,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
         && !TypesUtils.isErasedSameType(projectedJavaType, javacJavaType, f.types)) {
       javacLowerBound.replaceAnnotations(projectedLowerBound.getPrimaryAnnotations());
       // `isSubtype` requires that every nested type, such as an array component type or a type
-      // argument, has qualifiers.  Side-effect `javacLowerBound` rather than a copy, so that the
-      // binding variable's type contains the qualifiers that `isSubtype` tests.
-      f.addDefaultAnnotations(javacLowerBound, bindingVariable);
+      // argument, has qualifiers.  The caller has already added the default qualifiers.
       if (f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound)) {
         return true;
       }
