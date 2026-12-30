@@ -1325,9 +1325,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * identifiers} names. A fully qualified name does not indicate which of its identifiers name
    * packages and which name enclosing types, so this method tries each possibility, starting with
    * the one that has the fewest enclosing types, as {@link #loadClassBinaryName} does. It skips a
-   * definition if a class file contradicts the nesting that the definition's binary name suggests,
-   * as {@link #isPossibleMemberChain} determines, such as that of a top-level annotation interface
-   * {@code q.Outer$A} for the name {@code q.Outer.A}.
+   * definition if the stub file or a class file contradicts the nesting that the definition's binary
+   * name suggests, as {@link #stubContradictsMemberChain} and {@link #isPossibleMemberChain}
+   * determine, such as that of a top-level annotation interface {@code q.Outer$A} for the name
+   * {@code q.Outer.A}.
    *
    * @param identifiers the fully qualified name of a type, split at its {@code .} separators
    * @param maxStart the index of the first element of {@code identifiers} that is known to name a
@@ -1345,7 +1346,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           start == identifiers.length
               ? outermost
               : memberBinaryNameGuess(outermost, identifiers, start);
-      if (isJaifDefined(binaryName) && isPossibleMemberChain(outermost, identifiers, start)) {
+      if (isJaifDefined(binaryName)
+          && !stubContradictsMemberChain(outermost, identifiers, start)
+          && isPossibleMemberChain(outermost, identifiers, start)) {
         return annotationDefs.get(binaryName);
       }
     }

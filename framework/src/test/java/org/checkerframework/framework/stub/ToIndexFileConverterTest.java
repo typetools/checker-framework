@@ -8322,6 +8322,33 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A static import does not use the definition, in the input JAIF file, of a top-level annotation
+   * interface {@code q.Outer$A} that the stub file declares, because it is not a member of {@code
+   * q.Outer}.
+   */
+  @Test
+  public void testStaticImportDoesNotUseDefinitionOfTopLevelStubAnnotation() throws Exception {
+    String[] importDecls = {"import static q.Outer.A;", "import static q.Outer.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Outer {}",
+              "public @interface Outer$A {}",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the field", f.lookup("A"));
+      Assert.assertNull(importDecl + ": @A was recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
    * A static import makes available a member annotation interface that the input JAIF file defines
    * as a member of a loadable class.
    */
