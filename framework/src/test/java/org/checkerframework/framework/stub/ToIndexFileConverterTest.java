@@ -3688,6 +3688,53 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A name whose binary name is a guess, because the stub class {@code A} has no member type {@code
+   * Missing}, does not denote a member type of an unrelated top-level class {@code A$Missing}, even
+   * though the simple name of that member type is the last identifier of the name. The converter
+   * records {@code @A.Missing.N} as a declaration annotation, and {@code D}, which extends {@code
+   * A.Missing.Base}, does not inherit {@code Marker}.
+   */
+  @Test
+  public void testGuessedMemberOfUnrelatedTopLevelClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.guessedownerchain";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class A$Missing {"
+              + " @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface N {}"
+              + " static class Base { static class Marker {} } }",
+          "A$Missing",
+          "A$Missing$N",
+          "A$Missing$Base",
+          "A$Missing$Base$Marker");
+      AScene scene = new AScene();
+      String jaif =
+          convert(
+              scene,
+              "package " + pkg + ";",
+              "class A {}",
+              "class C {",
+              "  void m(@A.Missing.N String s) {}",
+              "}",
+              "class D extends A.Missing.Base {",
+              "  void m(Marker x) {}",
+              "}");
+      AField param =
+          scene.classes.get(pkg + ".C").methods.get("m(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull(
+          "@A.Missing.N was not recorded on the parameter", param.lookup("A.Missing.N"));
+      Assert.assertNull("@A.Missing.N was recorded on the type", param.type.lookup("A.Missing.N"));
+      assertNoMethod(jaif, "D", "m(L" + pkg.replace('.', '/') + "/A$Missing$Base$Marker;)V");
+      Assert.assertTrue(jaif, jaif.contains("class D:"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An import on demand that makes available a qualified name whose last identifier names a member
    * type that cannot be loaded determines the type that the name denotes, so a later import on
    * demand does not supply it. The stub class {@code A} extends the stub class {@code Base}, which

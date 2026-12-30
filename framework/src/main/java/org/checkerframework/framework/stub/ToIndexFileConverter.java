@@ -1077,7 +1077,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // declaration annotation.
       annoClass = null;
     }
-    if (annoClass != null && isKnownNotSimpleName(annoClass, identifiers[identifiers.length - 1])) {
+    if (annoClass != null
+        && (isKnownNotSimpleName(annoClass, identifiers[identifiers.length - 1])
+            || isKnownWrongGuess(resolved))) {
       // `binaryName` is a guess, made after an identifier for which no member type is known, and
       // `annoClass` is an unrelated class that has that binary name.  The targets of the annotation
       // interface that `name` denotes are unknown, so the caller treats the annotation as a
@@ -2882,8 +2884,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     cannot be determined. If a name continues past a member type that cannot be loaded, then
    *     class files show which type it denotes, as for {@link #unloadableMemberChainPrefix}; if
    *     that type can be loaded, then this is false.
+   * @param guessedIdentifiers if {@code binaryName} is a guess that {@link #memberBinaryNameGuess}
+   *     made, the identifiers that it appended, each preceded by {@code $}; otherwise empty
    */
-  private record MemberName(@BinaryName String binaryName, boolean unloadable) {}
+  private record MemberName(
+      @BinaryName String binaryName,
+      boolean unloadable,
+      List<@Identifier String> guessedIdentifiers) {
+
+    /**
+     * Creates a MemberName whose binary name is not a guess that {@link #memberBinaryNameGuess}
+     * made.
+     *
+     * @param binaryName the binary name of the type that the name denotes
+     * @param unloadable true if the type that the name denotes is a member type that the classpath
+     *     declares but that cannot be loaded
+     */
+    MemberName(@BinaryName String binaryName, boolean unloadable) {
+      this(binaryName, unloadable, List.of());
+    }
+  }
 
   /**
    * Returns the binary name of the type that {@code identifiers} names, where {@code declaration}
@@ -2939,8 +2959,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           declaration.findCompilationUnit().orElse(null));
     }
     // `memberType` returned null.
-    return new MemberName(
-        memberBinaryNameGuess(qualifiedStubBinaryName(declaration), identifiers, start), false);
+    return guessedMemberName(qualifiedStubBinaryName(declaration), identifiers, start);
   }
 
   /**
@@ -3017,6 +3036,52 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns the {@link MemberName} for a guess that {@link #memberBinaryNameGuess} makes.
+   *
+   * @param binaryName the binary name of a class that is not an array, such as {@code p.B}
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} for which no member type is
+   *     known
+   * @return the guess at the binary name of the type that {@code identifiers} names
+   */
+  private static MemberName guessedMemberName(
+      String binaryName, @Identifier String[] identifiers, int start) {
+    return new MemberName(
+        memberBinaryNameGuess(binaryName, identifiers, start),
+        false,
+        Arrays.asList(identifiers).subList(start, identifiers.length));
+  }
+
+  /**
+   * Returns true if a binary name is a guess, and a class file shows that the guess is wrong: a
+   * class whose binary name the guess spells is not the member type that the corresponding
+   * identifier names. For example, the guess {@code p.B$Missing$N} for {@code p.B.Missing.N} is
+   * wrong if {@code p.B$Missing} is a top-level class, even if that class declares a member type
+   * {@code N}.
+   *
+   * @param name the binary name of a type
+   * @return true if {@code name} is a guess that is known to be wrong; false if it is not a guess
+   *     or if no class file contradicts it
+   */
+  @SuppressWarnings("signature") // removing `$` and an identifier from the end of a binary name
+  private static boolean isKnownWrongGuess(MemberName name) {
+    @BinaryName String binaryName = name.binaryName();
+    List<@Identifier String> guessed = name.guessedIdentifiers();
+    for (int i = guessed.size() - 1; i >= 0; i--) {
+      String identifier = guessed.get(i);
+      @BinaryName String ownerName =
+          binaryName.substring(0, binaryName.length() - identifier.length() - 1);
+      ClassFileInfo info = readClassFileInfo(binaryName);
+      if (info != null
+          && !(ownerName.equals(info.outerBinaryName()) && identifier.equals(info.simpleName()))) {
+        return true;
+      }
+      binaryName = ownerName;
+    }
+    return false;
+  }
+
+  /**
    * Returns the binary name of the type that {@code identifiers} names, where {@code clazz} is the
    * type that the elements of {@code identifiers} before index {@code start} name. Each remaining
    * identifier names a member type, declared or inherited, of a class on the classpath, or one that
@@ -3067,7 +3132,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         if (stubMember != null) {
           return memberName(stubMember, identifiers, i + 1, usePackage);
         }
-        return new MemberName(memberBinaryNameGuess(clazz.getName(), identifiers, i), false);
+        return guessedMemberName(clazz.getName(), identifiers, i);
       } else if (nestedType instanceof UnloadableMemberType unloadable) {
         // `clazz` declares the member type, so the name denotes it, and a later import must not
         // supply the name.  Its binary name is known, though it cannot be loaded.
@@ -5379,7 +5444,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // so it is not an absent supertype, which a search could skip.
       return UndeterminedMemberType.INSTANCE;
     }
-    if (clazz != null && isKnownNotSimpleName(clazz, identifiers[identifiers.length - 1])) {
+    if (clazz != null
+        && (isKnownNotSimpleName(clazz, identifiers[identifiers.length - 1])
+            || isKnownWrongGuess(resolved))) {
       // `binaryName` is a guess, such as `p.B$Missing` for `p.B.Missing` where the stub file
       // declares `p.B` without a member type `Missing`, and `clazz` is an unrelated class that has
       // that binary name.  Its member types are not inherited.
