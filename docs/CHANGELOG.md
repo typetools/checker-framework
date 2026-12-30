@@ -231,6 +231,10 @@ When an array element is assigned,
 `CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
 values that name the assigned variable.  An override of `mightName()` or
 `valueNotNaming()` must accept null for its `VariableElement` parameter.
+Assigning an array element does not account for an array element that a method
+reads within its body:  assigning `arrs[0]` does not remove a value that names
+`this.getArray()`, even if `getArray()` returns `arrs[0]`.  This omission is
+unsound.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.

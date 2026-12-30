@@ -993,6 +993,36 @@ public class Reassignment {
     }
   }
 
+  // Assigning an element that holds an array does not change an `int` element, so the dimension
+  // `sizes[0]` is less than or equal to the length of the new array.
+  void dimensionIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0]];
+      @LTEqLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  // The same, where the `int` element is an operand of the dimension.
+  void dimensionOperandIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0] + 1];
+      @LTLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  interface Sizes {
+    @org.checkerframework.dataflow.qual.Pure
+    @org.checkerframework.checker.index.qual.NonNegative int @MinLen(1) [] sizes();
+  }
+
+  // A method call might read the element that the assignment assigns, so no bound is stored for an
+  // operand of the dimension that contains a method call.
+  void dimensionOperandContainsMethodCall(int @MinLen(1) [][] out, Sizes s) {
+    out[0] = new int[s.sizes()[0] + 1];
+    // :: error: [assignment]
+    @LTLengthOf("out[0]") int k = s.sizes()[0];
+  }
+
   // The index of the target reads `rows[0]`, which the assignment might assign:  if `rows[0]` is
   // empty, then the assignment assigns `rows[0]`, and afterward `rows[rows[0].length]` denotes a
   // different element.  So no bound on the length of the new array is established.
@@ -1016,6 +1046,16 @@ public class Reassignment {
       rows[index()] = new int[n + 1];
       // :: error: [assignment]
       @LTLengthOf("rows[index()]") int k = n;
+    }
+  }
+
+  // Assigning an element that holds an array does not change the `int` element `sizes[0]`, so the
+  // bound on `n` whose offset is `sizes[0] - 1` is established.
+  void dimensionOffsetIsPrimitiveArrayElement(
+      int @MinLen(1) [][] out, int @MinLen(1) [] sizes, int n) {
+    if (n >= 0 && sizes[0] >= 0) {
+      out[0] = new int[n + sizes[0]];
+      @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
     }
   }
 
@@ -1209,6 +1249,12 @@ public class Reassignment {
     }
   }
 
+  // `String.length()` does not read the assigned element, so a bound on it is established.
+  void dimensionOperandIsStringLength(int @MinLen(1) [][] out, String s) {
+    out[0] = new int[s.length() + 1];
+    @LTLengthOf("out[0]") int k = s.length();
+  }
+
   // The index of the target calls `String.length()`, which does not read the assigned element, so a
   // bound on the length of the new array is established.
   void targetIndexIsStringLength(int[][] out, String s, int n) {
@@ -1255,6 +1301,35 @@ public class Reassignment {
         int @SameLen("b") [] c = boxes[h.arr.length].arr;
       }
     }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 100) int size() {
+    return 1;
+  }
+
+  // The method `size()` might read `out[0]`, so no bound whose offset calls it is established.
+  void dimensionOffsetCallsMethod(int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTLengthOf(value = "out[0]", offset = "size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The same, for a subtraction.
+  void dimensionSubtractionOffsetCallsMethod(
+      int @MinLen(1) [][] out, @IntRange(from = 100, to = 200) int n) {
+    out[0] = new int[n - size()];
+    @LTLengthOf(value = "out[0]", offset = "-size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The bound on `n` that does not depend on the method call is still established.
+  void dimensionBoundBesideMethodCall(
+      int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTEqLengthOf("out[0]") int k = n;
   }
 
   // The lambda might run after `rows[0]` is replaced, so within it `j` does not have the refined
@@ -1868,6 +1943,91 @@ public class Reassignment {
     int[] out = new int[sizes[box.n + (box = other).width] + 1];
     // :: error: [assignment]
     @LTLengthOf("out") int k = sizes[box.n + Box.width];
+  }
+
+  // The assignment changes `rows[0].length` if it assigns `rows[0]`, so afterward
+  // `rows[rows[0].length]` might denote a different row than the one that was assigned.
+  void arrayElementTargetSelectorReadsElement(int @MinLen(2) [][] rows, @NonNegative int n) {
+    if (rows[0].length < 2) {
+      rows[rows[0].length] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[rows[0].length]") int checked = n;
+    }
+  }
+
+  // The dimension reads the length of the old `rows[0]`, which the assignment replaces, so the
+  // bound that `+ 1` gives the old length is not a bound for the new `rows[0]`.
+  void arrayElementTargetDimensionReadsElement(int @MinLen(1) [][] rows) {
+    rows[0] = new int[rows[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("rows[0]") int checked = rows[0].length;
+  }
+
+  // The second dimension assigns `rows[0]` after the first dimension reads its length, so
+  // afterward `rows[0].length` might not be at most the length of `out`.
+  void laterDimensionAssignsArrayElement(int @MinLen(1) [][] rows, int[] larger) {
+    int[][] out = new int[rows[0].length][(rows[0] = larger).length];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int n = rows[0].length;
+  }
+
+  // The same, where the second dimension is a postfix increment of the array element.
+  void laterDimensionIncrementsArrayElement(@NonNegative int @MinLen(1) [] sizes) {
+    int[][] out = new int[sizes[0]][sizes[0]++];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int checked = sizes[0];
+  }
+
+  static @NonNegative int resetSf() {
+    sf = new int[10];
+    return 1;
+  }
+
+  // The second dimension calls a method that assigns `sf` after the first dimension reads its
+  // length.
+  void laterDimensionCallAssignsField() {
+    int[][] out = new int[sf.length][resetSf()];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sf.length;
+  }
+
+  // The second dimension creates an instance of a local class whose initializer assigns `sf` after
+  // the first dimension reads its length.
+  void laterDimensionLocalClassAssignsField() {
+    class Resetter {
+      @NonNegative int one = 1;
+
+      {
+        sf = new int[10];
+      }
+    }
+    int[][] out = new int[sf.length][new Resetter().one];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sf.length;
+  }
+
+  // `n` does not depend on the assigned element, so it is less than the length of the new
+  // `rows[0]`.
+  void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
+    rows[0] = new int[n + 1];
+    @LTLengthOf("rows[0]") int checked = n;
+  }
+
+  // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an
+  // element of an `int[][][]`.
+  void nestedArrayElementTargetStableSelector(
+      int @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new int[n + 1];
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
+  // An `Object[][][]` is also an `Object[][]`, so `cube[0]` might be `cube` itself.  Then the
+  // assignment changes `cube[0]`, and afterward `cube[0][0]` is an element of the new array.
+  void nestedArrayElementTargetAliasedSelector(
+      Object @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new Object[n + 1][0][];
+    // :: error: [assignment]
+    @LTLengthOf("cube[0][0]") int checked = n;
   }
 
   // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
@@ -2567,6 +2727,54 @@ public class Reassignment {
       L l = new L();
       l.go();
       l.go();
+    }
+  }
+
+  // The test refines the captured variable `j` after its initialization, so its refined type is in
+  // the store where the local class is declared, not in its initial value.  The method writes the
+  // field `h.arr` that the refined type names before it calls the method of the local class.
+  void localClassCapturesRefinementOfLaterReassignedField(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      class L {
+        void go() {
+          // :: error: [array.access.unsafe.high.range]
+          h.arr[j] = 1;
+        }
+      }
+      h.arr = new int[0];
+      new L().go();
+    }
+  }
+
+  // The same, for an anonymous class.
+  void anonymousClassCapturesRefinementOfLaterReassignedField(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      Runnable r =
+          new Runnable() {
+            @Override
+            public void run() {
+              // :: error: [array.access.unsafe.high.range]
+              h.arr[j] = 1;
+            }
+          };
+      h.arr = new int[0];
+      r.run();
+    }
+  }
+
+  // A local class keeps the refined type of a captured variable if the method does not reassign a
+  // variable that the type names.
+  void localClassKeepsRefinementOfCapturedVariable(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      class L {
+        void go() {
+          h.arr[j] = 1;
+        }
+      }
+      new L().go();
     }
   }
 
