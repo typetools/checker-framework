@@ -1,10 +1,12 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.util.TreePath;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -23,6 +25,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcard
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -258,6 +261,28 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   @Pure
   public TypeMirror getUnderlyingType() {
     return underlyingType;
+  }
+
+  /**
+   * Returns true if this value might state a fact that names {@code variable}, which is a local
+   * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
+   * fact describes its old value, so the analysis discards this value (see {@link
+   * CFAbstractStore#removeValuesThatMightName}).
+   *
+   * <p>This implementation examines the dependent type annotations of this value (see {@link
+   * DependentTypesHelper#mightName(java.util.Collection, VariableElement, TreePath)}). A subclass
+   * that holds other facts that name variables must override this method to examine them, too.
+   *
+   * @param variable a local variable (including a formal parameter) or a field
+   * @param path the location at which to parse the expressions in the facts, or null to examine
+   *     only their text
+   * @return true if this value might state a fact that names {@code variable}
+   */
+  public boolean mightName(VariableElement variable, @Nullable TreePath path) {
+    return analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .mightName(annotations, variable, path);
   }
 
   /**
