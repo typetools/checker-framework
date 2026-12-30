@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.function.Supplier;
 import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -97,7 +98,7 @@ public class SwitchGuardEmptiesSelector {
   }
 
   // A record whose accessor has no side effect.
-  record Pure(List<?> items) {
+  record PureItems(List<?> items) {
     @SideEffectFree
     public List<?> items() {
       return items;
@@ -191,18 +192,18 @@ public class SwitchGuardEmptiesSelector {
     if (xs.isEmpty()) {
       return;
     }
-    if (o instanceof Pure(var items)) {
+    if (o instanceof PureItems(var items)) {
       requireNonEmpty(xs);
     }
     requireNonEmpty(xs);
   }
 
-  void sideEffectFreeRecordPatternInGuard(List<String> xs, Pure r) {
+  void sideEffectFreeRecordPatternInGuard(List<String> xs, PureItems r) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when r instanceof Pure(var items) && items == null -> {}
+      case List<String> first when r instanceof PureItems(var items) && items == null -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
@@ -437,6 +438,34 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (getStaticList()) {
       case List<String> first when clearOnly(getStaticList()) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  @Pure
+  static List<String> identity(List<String> l) {
+    return l;
+  }
+
+  // The same, but the call to the method is nested within the guard's argument.
+  void sideEffectsOnlyNestedGetterResultMethodCallSelectorLastCase() {
+    switch (getStaticList()) {
+      case List<String> first when ensureOnly(first) || clearOnly(identity(getStaticList())) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  @Pure
+  static List<String> getStaticListAgain() {
+    return staticList;
+  }
+
+  // The same, but the guard empties the list through the result of a different method.
+  void sideEffectsOnlyOtherGetterResultMethodCallSelectorLastCase() {
+    switch (getStaticList()) {
+      case List<String> first when ensureOnly(first) || clearOnly(getStaticListAgain()) -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
     }
@@ -919,7 +948,7 @@ public class SwitchGuardEmptiesSelector {
 
   static List<String> staticList = new ArrayList<>();
 
-  @org.checkerframework.dataflow.qual.Pure
+  @Pure
   static List<String> getStaticList() {
     return staticList;
   }
@@ -1164,6 +1193,74 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard of the inner switch empties `xs`, which might be the same object as `outer`.  The
+  // switches do not make `ys` an alias of `xs`, so `ys` remains non-empty.
+  void sideEffectsOnlyNestedSwitchConditionalSelectorOtherBranch(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner when clearOnly(xs) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        requireNonEmpty(ys);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard of the inner switch empties `zs`, which might be the same object as `inner`.  Neither
+  // switch makes `zs` an alias of `outer`, so `xs` and `ys` remain non-empty.
+  void sideEffectsOnlyNestedConditionalSelectorOtherBranch(
+      List<String> xs, List<String> ys, List<String> zs, boolean b, boolean c) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (c ? outer : zs) {
+            case List<String> inner when clearOnly(zs) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(ys);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard of the inner switch empties `inner`, which might be the same object as `outer` and
+  // thus might be `xs` or `ys`.
+  void sideEffectsOnlyNestedConditionalSelectorBindingVariable(
+      List<String> xs, List<String> ys, List<String> zs, boolean b, boolean c) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (c ? outer : zs) {
+            case List<String> inner when clearOnly(inner) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard of the outer switch contains an inner switch on `outer`, which is the same object as
   // `xs`.  The guard of the inner switch empties `inner`, which is that object too.
   void sideEffectsOnlyNestedSwitchLastCase(List<String> xs) {
@@ -1211,6 +1308,56 @@ public class SwitchGuardEmptiesSelector {
           } -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The body of a case of the inner switch makes `inner` non-empty.  `inner` is the same object as
+  // `outer` and thus as `xs`.
+  void sideEffectsOnlyPostconditionNestedSwitchBody(List<String> xs) {
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner -> ensureOnly(inner);
+          } -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the body then empties the list through another alias.
+  void sideEffectsOnlyPostconditionThenClearNestedSwitchBody(List<String> xs) {
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner -> ensureOnly(inner) || clearOnly(outer);
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The body reassigns `inner`, so making `inner` non-empty says nothing about `xs`.
+  void sideEffectsOnlyPostconditionNestedSwitchBodyReassigned(List<String> xs, List<String> other) {
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner -> {
+              inner = other;
+              yield ensureOnly(inner);
+            }
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
     }
   }
 
