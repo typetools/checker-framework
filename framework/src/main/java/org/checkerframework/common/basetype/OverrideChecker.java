@@ -8,12 +8,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
@@ -30,11 +32,11 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Postcondition;
@@ -50,6 +52,8 @@ import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
+import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 
 /**
  * Class to perform method override and method reference checks.
@@ -388,13 +392,25 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> permitted = parseSideEffectsOnly(overriddenExpressionStrings);
-    if (permitted == null) {
+    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
       // call of it.
       return;
     }
+    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
+    // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
+    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
+    // instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
+    List<JavaExpression> permitted =
+        CollectionsP.mapList(
+            e ->
+                DisallowedSideEffects.canonicalize(
+                    e, thisType, visitor.atypeFactory, representatives),
+            parsedPermitted);
     Map<ExecutableElement, List<String>> overriderExpressionStrings =
         visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
     if (overriderExpressionStrings == null) {
@@ -417,6 +433,9 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
+        expr =
+            DisallowedSideEffects.canonicalize(
+                expr, thisType, visitor.atypeFactory, representatives);
         if (!isPermittedSideEffect(expr, permitted)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);
@@ -868,7 +887,8 @@ public class OverrideChecker {
       // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
       // corresponds to a single parameter of array type.
       if (TreeUtils.isVarargsCall(overriderTree)) {
-        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
+        overriderParams =
+            AnnotatedTypes.expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -884,40 +904,6 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
-    }
-    return result;
-  }
-
-  /**
-   * Returns a new list that contains the elements of {@code params}, except that the last element
-   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
-   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
-   * {@code params}.
-   *
-   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
-   *     its last element is the varargs parameter
-   * @param numArgs the number of arguments to which the method is applied
-   * @return the parameter types that the {@code numArgs} arguments correspond to
-   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
-   *     is less than the number of fixed parameters
-   */
-  private static List<AnnotatedTypeMirror> expandVarargsParameters(
-      List<AnnotatedTypeMirror> params, int numArgs) {
-    int numFixed = params.size() - 1;
-    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
-    // one argument for each fixed parameter (JLS 15.12.2.4).
-    if (numFixed < 0
-        || numArgs < numFixed
-        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
-      throw new BugInCF(
-          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
-          numArgs, params);
-    }
-    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
-    result.addAll(params.subList(0, numFixed));
-    AnnotatedTypeMirror component = varargs.getComponentType();
-    while (result.size() < numArgs) {
-      result.add(component);
     }
     return result;
   }

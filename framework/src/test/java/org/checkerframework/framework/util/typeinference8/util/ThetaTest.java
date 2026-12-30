@@ -12,11 +12,13 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.TypeVisitor;
 import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Types;
 import org.checkerframework.common.value.ValueChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -211,6 +213,43 @@ public class ThetaTest {
   }
 
   /**
+   * Two captured type variables are different keys, even though they have the same simple name and
+   * the same enclosing element. Here, they are the type arguments of two captures of {@code
+   * List<?>}.
+   */
+  @Test
+  public void distinctCapturedTypeVariablesAreDistinctKeys() {
+    TypeVariable captured1 = capturedTypeVariableOfWildcardList();
+    TypeVariable captured2 = capturedTypeVariableOfWildcardList();
+    Assert.assertEquals(
+        captured1.asElement().getSimpleName(), captured2.asElement().getSimpleName());
+    Assert.assertEquals(
+        captured1.asElement().getEnclosingElement(), captured2.asElement().getEnclosingElement());
+    Assert.assertTrue(TypesUtils.areSame(captured1, captured1));
+    Assert.assertTrue(TypesUtils.areSame(captured1, new AliasTypeVariable(captured1)));
+    Assert.assertEquals(
+        TypesUtils.hashCodeForAreSame(captured1),
+        TypesUtils.hashCodeForAreSame(new AliasTypeVariable(captured1)));
+    Assert.assertFalse(TypesUtils.areSame(captured1, captured2));
+    Assert.assertFalse(TypesUtils.areSame(captured2, captured1));
+
+    AnnotatedTypeVariable annotatedCaptured1 =
+        (AnnotatedTypeVariable) AnnotatedTypeMirror.createType(captured1, typeFactory, false);
+    AnnotatedTypeVariable annotatedCaptured2 =
+        (AnnotatedTypeVariable) AnnotatedTypeMirror.createType(captured2, typeFactory, false);
+    Variable variable1 = new ValueOnlyVariable(annotatedCaptured1, captured1, 1);
+    Variable variable2 = new ValueOnlyVariable(annotatedCaptured2, captured2, 2);
+
+    Theta theta = new Theta();
+    theta.put(captured1, variable1);
+    theta.put(captured2, variable2);
+
+    Assert.assertEquals(2, theta.values().size());
+    Assert.assertSame(variable1, theta.get(captured1));
+    Assert.assertSame(variable2, theta.get(captured2));
+  }
+
+  /**
    * {@code getNotInstantiated} and {@code getTypeVariables} return the type variables that were
    * put, in the order in which they were put. No variable here has an instantiation, so the two
    * methods return the same type variables.
@@ -255,6 +294,22 @@ public class ThetaTest {
     ValueChecker checker = new ValueChecker();
     checker.init(env);
     typeFactory = new AnnotatedTypeFactory(checker);
+  }
+
+  /**
+   * Returns the type argument of a new capture of {@code java.util.List<?>}: a new captured type
+   * variable.
+   *
+   * @return the type argument of a new capture of {@code java.util.List<?>}
+   */
+  private static TypeVariable capturedTypeVariableOfWildcardList() {
+    Types types = env.getTypeUtils();
+    TypeElement list = env.getElementUtils().getTypeElement("java.util.List");
+    DeclaredType wildcardList = types.getDeclaredType(list, types.getWildcardType(null, null));
+    DeclaredType capturedList = (DeclaredType) types.capture(wildcardList);
+    TypeVariable result = (TypeVariable) capturedList.getTypeArguments().get(0);
+    Assert.assertTrue(TypesUtils.isCapturedTypeVariable(result));
+    return result;
   }
 
   /**

@@ -18,6 +18,7 @@ import org.checkerframework.checker.index.qual.HasSubsequence;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.samelen.SameLenAnnotatedTypeFactory;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
+import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundLiteralQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -381,14 +382,31 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
     return result;
   }
 
-  /*
-   *  Queries the Value Checker to determine if the maximum possible value of indexTree
-   *  is less than the minimum possible length of arrTree, and returns true if so.
+  /**
+   * Returns true if the maximum possible value of indexTree is less than the minimum possible
+   * length of arrTree. The maximum value comes from the Value Checker and from an
+   * {@code @UpperBoundLiteral} qualifier on indexTree. The latter matters when the Value Checker
+   * knows nothing about indexTree, such as for an expression whose type is a type variable bounded
+   * by an {@code @UpperBoundLiteral} type.
+   *
+   * @param indexTree the array index
+   * @param arrTree the array
+   * @return true if the maximum possible value of indexTree is less than the minimum possible
+   *     length of arrTree
    */
   private boolean checkMinLen(ExpressionTree indexTree, ExpressionTree arrTree) {
     int minLen = ValueCheckerUtils.getMinLen(arrTree, atypeFactory.getValueAnnotatedTypeFactory());
     Long valMax =
         ValueCheckerUtils.getMaxValue(indexTree, atypeFactory.getValueAnnotatedTypeFactory());
+    UBQualifier indexQual =
+        UBQualifier.createUBQualifier(
+            atypeFactory.getAnnotatedType(indexTree),
+            atypeFactory.UNKNOWN,
+            (UpperBoundChecker) checker);
+    if (indexQual.isLiteral()) {
+      long literal = ((UpperBoundLiteralQualifier) indexQual).getValue();
+      valMax = valMax == null ? literal : Math.min(valMax, literal);
+    }
     return valMax != null && valMax < minLen;
   }
 
