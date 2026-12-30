@@ -6842,8 +6842,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // A ground type argument that comes from the lambda's parameter types might violate the
     // declared bound of its type parameter, as `List<? extends @Nullable String>` does for `T
     // extends List<? extends @NonNull String>`.  It might also make another ground type argument
-    // violate its declared bound, if that bound refers to its type parameter.  So this check
-    // happens
+    // violate its declared bound, if that bound refers to its type parameter.  So check the bounds
     // only once every ground type argument is known.  If any bound is violated, do not use any
     // ground type argument that comes from the lambda's parameter types; thus, the result does not
     // depend on the order of the type parameters.
