@@ -2,6 +2,7 @@
 // method call.
 
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -41,5 +42,18 @@ class PolyNullNestedCall {
   @PolyNull List<String> otherArgument(@PolyNull List<String> p, @Nullable List<String> list) {
     // :: error: [return] :: error: [type.arguments.not.inferred]
     return id(sameList(list));
+  }
+
+  interface Box<E> {
+    <T> Map<E, T> pair(T t, @PolyNull Object o);
+  }
+
+  // The `@PolyNull` in the type of `box` is that of this method, not that of `pair`.
+  void polyNullReceiverTypeArgument(
+      Box<@PolyNull String> box, @Nullable Object nullable, @NonNull Object nonNull) {
+    Map<@PolyNull String, String> direct1 = box.pair("", nullable);
+    Map<@PolyNull String, String> nested1 = id(box.pair("", nullable));
+    Map<@PolyNull String, String> direct2 = box.pair("", nonNull);
+    Map<@PolyNull String, String> nested2 = id(box.pair("", nonNull));
   }
 }

@@ -950,14 +950,6 @@ public class InferenceFactory {
     AnnotatedExecutableType executableType;
     if (invocation instanceof MethodInvocationTree mit) {
       executableType = typeFactory.methodFromUseWithoutTypeArgInference(mit).executableType();
-      if (mit.getArguments().stream().allMatch(TreeUtils::isStandaloneExpression)) {
-        // No argument's type depends on this inference problem, so the arguments determine what
-        // each polymorphic qualifier stands for.  Without this call, a literal polymorphic
-        // qualifier would remain in the return type, and it would be confused with that of the
-        // enclosing method.
-        ((GenericAnnotatedTypeFactory<?, ?, ?, ?>) typeFactory)
-            .methodFromUsePreSubstitution(mit, executableType, /* resolvePolyQuals= */ true);
-      }
     } else {
       executableType =
           typeFactory
