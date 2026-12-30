@@ -528,6 +528,12 @@ This uses Java's existing syntax for specifying a method call's type arguments.
 
 \subsectionAndLabel{Record patterns}{record-patterns}
 
+A record pattern invokes the accessor of each record component on the matched
+value.  The Checker Framework checks the receiver type and the preconditions of
+each accessor, as for an explicit invocation, even if the nested pattern uses
+\<var>.  It reports a violation as a \<method.invocation> or
+\<contracts.precondition> error at the record pattern.
+
 The Checker Framework infers the qualifiers of a record pattern's type in the
 same way that javac infers its type arguments:  given
 \code{record Box<T>(T value) \{\}} and
