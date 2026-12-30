@@ -5539,7 +5539,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /** The state of a search by {@link BaseTypeVisitor#hasNoProperSupertypeWithin}. */
   private static final class ProperSupertypeSearch {
     /** The state of the searches for proper subtypes that this search performs. */
-    final ProperSubtypeSearch subtypeSearch = new ProperSubtypeSearch();
+    final ProperSubtypeSearch subtypeSearch = new ProperSubtypeSearch(true);
 
     /**
      * The elements of the type variables for which {@link
@@ -5805,7 +5805,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         typeParameterLowerBound = declaredLowerBoundAnnotations(typeParameter);
       }
       AnnotatedTypeMirror superBound = wildcard.getSuperBound();
-      return hasNoProperSubtype(superBound, typeParameterLowerBound)
+      // Do not treat a qualifier parameter as invariant.  The Java type of exprArg can be a
+      // supertype of that of superBound that has no qualifier parameter, so a subtype of exprArg
+      // can have any qualifier.
+      return hasNoProperSubtype(superBound, typeParameterLowerBound, new ProperSubtypeSearch(false))
           && typeHierarchy.isSubtype(superBound, exprArg);
     }
     return partContainsEverySubtype(
@@ -6089,6 +6092,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>The primary qualifiers of a type whose Java type is not relevant to the checker (see {@link
    * GenericAnnotatedTypeFactory#isRelevant(TypeMirror)}) are not tracked, so they do not vary.
+   * Neither does the primary qualifier of a declared type in a hierarchy in which its class has a
+   * qualifier parameter (see {@link org.checkerframework.framework.qual.HasQualifierParameter}),
+   * because {@link TypeHierarchy#isSubtype} compares such qualifiers invariantly.
    *
    * <p>A type can be cyclic, as for the type variable {@code X} in {@code X extends Node<X>}, where
    * {@code final class Node<T>} is declared {@link org.checkerframework.framework.qual.Covariant},
@@ -6117,7 +6123,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean hasNoProperSubtype(
       AnnotatedTypeMirror type, @Nullable AnnotationMirrorSet primaryLowerBound) {
-    return hasNoProperSubtype(type, primaryLowerBound, new ProperSubtypeSearch());
+    return hasNoProperSubtype(type, primaryLowerBound, new ProperSubtypeSearch(true));
   }
 
   /** The state of a search by {@link BaseTypeVisitor#hasNoProperSubtype(AnnotatedTypeMirror)}. */
@@ -6139,8 +6145,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
      */
     final Set<Element> withFixedTypeArguments = new HashSet<>();
 
-    /** Creates a new ProperSubtypeSearch. */
-    ProperSubtypeSearch() {}
+    /**
+     * True if the primary qualifier of a declared type does not vary in a hierarchy in which its
+     * class has a qualifier parameter.
+     */
+    final boolean invariantQualifierParameters;
+
+    /**
+     * Creates a new ProperSubtypeSearch.
+     *
+     * @param invariantQualifierParameters true if the primary qualifier of a declared type does not
+     *     vary in a hierarchy in which its class has a qualifier parameter
+     */
+    ProperSubtypeSearch(boolean invariantQualifierParameters) {
+      this.invariantQualifierParameters = invariantQualifierParameters;
+    }
   }
 
   /**
@@ -6197,6 +6216,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       if (anno == null) {
         return false;
+      }
+      if (search.invariantQualifierParameters
+          && type.getKind() == TypeKind.DECLARED
+          && atypeFactory.hasQualifierParameterInHierarchy(type, top)) {
+        // TypeHierarchy#isSubtype requires the qualifiers to be equivalent.
+        continue;
       }
       AnnotationMirror lowerBound =
           primaryLowerBound == null

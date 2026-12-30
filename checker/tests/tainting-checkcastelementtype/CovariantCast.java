@@ -4,6 +4,7 @@ import java.util.List;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.framework.qual.Covariant;
+import org.checkerframework.framework.qual.HasQualifierParameter;
 
 // Casts whose class has a type argument that is declared @Covariant.
 public class CovariantCast {
@@ -531,6 +532,34 @@ public class CovariantCast {
   void unsafeArrayComponent(View<@Tainted String[]> v) {
     // :: warning: [cast.unsafe]
     ArrayChild<@Tainted String> c = (ArrayChild<@Tainted String>) v;
+  }
+
+  @HasQualifierParameter(Tainted.class)
+  static class Buffer {}
+
+  @Covariant(0)
+  interface BufferView<E extends Buffer> {}
+
+  interface BufferChild<E extends Buffer> extends BufferView<E> {}
+
+  // Buffer has a qualifier parameter, so @Untainted Buffer is not a subtype of @Tainted Buffer, and
+  // the type argument of the value cannot vary.
+  void qualifierParameter(BufferView<@Tainted Buffer> v) {
+    Object c = (BufferChild<@Tainted Buffer>) v;
+  }
+
+  static class PlainBuffer {}
+
+  @Covariant(0)
+  interface PlainBufferView<E extends PlainBuffer> {}
+
+  interface PlainBufferChild<E extends PlainBuffer> extends PlainBufferView<E> {}
+
+  // PlainBuffer has no qualifier parameter, so the value of `v` can be a
+  // `PlainBufferChild<@Untainted PlainBuffer>`.
+  void unsafeNoQualifierParameter(PlainBufferView<@Tainted PlainBuffer> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (PlainBufferChild<@Tainted PlainBuffer>) v;
   }
 
   interface ListChild<T> extends View<List<T>> {
