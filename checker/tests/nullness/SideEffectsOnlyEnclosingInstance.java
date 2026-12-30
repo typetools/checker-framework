@@ -19,6 +19,12 @@ public class SideEffectsOnlyEnclosingInstance {
       f = null;
     }
 
+    // `this` covers the enclosing instance, which is reached through `this`.
+    @SideEffectsOnly("this")
+    void clearThroughThis() {
+      f = null;
+    }
+
     void callOnThis() {
       f = new Object();
       clear();
@@ -70,6 +76,41 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f = new Object();
     inner.clearField();
     // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  static void callThroughThisOnParameter(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    inner.clearThroughThis();
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearArgument(Inner inner) {
+    inner.clearThroughThis();
+  }
+
+  static void callWithArgument(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearArgument(inner);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  static class Nested {
+    @Nullable Object g;
+
+    @SideEffectsOnly("this")
+    void clearOwn() {
+      g = null;
+    }
+  }
+
+  // A static class has no enclosing instance.
+  static void callOnStaticNested(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
+    outer.f = new Object();
+    nested.clearOwn();
     outer.f.toString();
   }
 
