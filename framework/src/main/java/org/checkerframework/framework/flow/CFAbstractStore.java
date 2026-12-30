@@ -275,9 +275,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
 
       // Update array values.
-      arrayValues
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+      while (arrayValuesIterator.hasNext()) {
+        Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
+        if (isSideEffected(entry.getKey(), unrefinableReceiverJe, seOnlyExpressions)) {
+          V newValue =
+              sideEffectsUnrefineAliases
+                  ? null
+                  : newValueAfterPossibleAssignment(entry.getKey(), entry.getValue());
+          if (newValue == null) {
+            arrayValuesIterator.remove();
+          } else {
+            entry.setValue(newValue);
+          }
+        }
+      }
 
       // Update information about method calls.
       methodCallExpressions
@@ -488,7 +500,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return the field's value after the method call, or {@code null} if the field should be removed
    *     from the store
    */
-  protected V newFieldValueAfterMethodCall(
+  protected @Nullable V newFieldValueAfterMethodCall(
       FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
     // Handle unassignable fields.
     if (!fieldAccess.isAssignableByOtherCode()) {
@@ -497,6 +509,48 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
     // Handle fields with monotonic annotations.
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns the value of {@code expr} after a side effect that might or might not assign {@code
+   * expr} or a part of it, or {@code null} if {@code expr} should be removed from the store. An
+   * example is the value of {@code a[0]} after the assignment {@code b[i] = x} or after a method
+   * call.
+   *
+   * <p>This default implementation returns {@code null}.
+   *
+   * @param expr a field access or an array access
+   * @param value the value of {@code expr} before the side effect
+   * @return the value of {@code expr} after the side effect, or {@code null} if {@code expr} should
+   *     be removed from the store
+   */
+  protected @Nullable V newValueAfterPossibleAssignment(JavaExpression expr, V value) {
+    return null;
+  }
+
+  /**
+   * Updates or removes a store entry after an assignment to {@code assigned} that might change the
+   * value of the entry's expression. If the expression contains {@code assigned}, as {@code a[0].f}
+   * contains {@code a[0]}, then the assignment does change what the expression denotes, so this
+   * method removes the entry. Otherwise, this method uses {@link #newValueAfterPossibleAssignment}.
+   *
+   * @param <E> the type of the entry's expression
+   * @param entry an entry for a field access or an array access
+   * @param iterator the iterator that most recently returned {@code entry}
+   * @param assigned the target of the assignment
+   */
+  private <E extends JavaExpression> void updateOrRemove(
+      Map.Entry<E, V> entry, Iterator<Map.Entry<E, V>> iterator, JavaExpression assigned) {
+    E expr = entry.getKey();
+    V newValue =
+        expr.containsSyntacticEqualJavaExpression(assigned)
+            ? null
+            : newValueAfterPossibleAssignment(expr, entry.getValue());
+    if (newValue == null) {
+      iterator.remove();
+    } else {
+      entry.setValue(newValue);
+    }
   }
 
   /**
@@ -1371,7 +1425,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in this store that might not be true any more after {@code fieldAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code fieldAccess} is of the form <em>a.f</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Update the abstract value of other field accesses <em>b.g</em> where the field
@@ -1407,7 +1462,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           // The assignment might change an index in the receiver, and so which variable
           // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
           || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
-        fieldValuesIterator.remove(); // remove information completely
+        updateOrRemove(entry, fieldValuesIterator, fieldAccess);
       }
       // case 1:
       else if (fieldAccess.getField().equals(otherFieldAccess.getField())) {
@@ -1417,8 +1472,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
               V newVal = val.leastUpperBound(otherVal);
               entry.setValue(newVal);
             } else {
-              // remove information completely
-              fieldValuesIterator.remove();
+              updateOrRemove(entry, fieldValuesIterator, fieldAccess);
             }
           }
         }
@@ -1433,8 +1487,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           // The assignment might change an index, and so which element `otherArrayAccess`
           // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
           || indexReadsField(otherArrayAccess, fieldAccess)) {
-        // remove information completely
-        arrayValuesIterator.remove();
+        updateOrRemove(entry, arrayValuesIterator, fieldAccess);
       }
     }
 
@@ -1456,7 +1509,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in the store that might not be true any more after {@code arrayAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code arrayAccess} is of the form <em>a[i]</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Remove any abstract value for other array access <em>b[j]</em> where <em>a</em>
@@ -1479,12 +1533,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
       // case 1:
-      if (otherArrayAccess.containsModifiableAliasOf(this, arrayAccess)) {
-        arrayValuesIterator.remove(); // remove information completely
-      } else if (canAlias(arrayAccess.getArray(), otherArrayAccess.getArray())) {
-        // TODO: one could be less strict here, and only raise the abstract
-        // value for all array expressions with potentially aliasing receivers.
-        arrayValuesIterator.remove(); // remove information completely
+      if (otherArrayAccess.containsModifiableAliasOf(this, arrayAccess)
+          // TODO: one could be less strict here, and only raise the abstract
+          // value for all array expressions with potentially aliasing receivers.
+          || canAlias(arrayAccess.getArray(), otherArrayAccess.getArray())) {
+        updateOrRemove(entry, arrayValuesIterator, arrayAccess);
       }
     }
 
@@ -1496,8 +1549,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       JavaExpression otherReceiver = otherFieldAccess.getReceiver();
       if (otherReceiver.containsModifiableAliasOf(this, arrayAccess)
           && otherReceiver.containsOfClass(ArrayAccess.class)) {
-        // remove information completely
-        fieldValuesIterator.remove();
+        updateOrRemove(entry, fieldValuesIterator, arrayAccess);
       }
     }
 

@@ -1,0 +1,329 @@
+// Test case for assigning an owning field when the right-hand side of the assignment resets the
+// field, or resets the same field of a different object.
+
+import org.checkerframework.checker.calledmethods.qual.*;
+import org.checkerframework.checker.mustcall.qual.*;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+
+class ResetFieldInRhs {
+
+  @InheritableMustCall("a")
+  static class Foo {
+    void a() {}
+
+    @CreatesMustCallFor("this")
+    Foo resetAndReturn() {
+      return new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    int resetAndInt() {
+      return 0;
+    }
+  }
+
+  @InheritableMustCall("b")
+  static class Base {
+    protected @Owning Foo f;
+
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    void b() {
+      this.f.a();
+    }
+  }
+
+  static class Sub extends Base {
+
+    static Foo makeFoo(int i, int j) {
+      return new Foo();
+    }
+
+    @EnsuresCalledMethods(value = "#1", methods = "a")
+    static int cleanup(Foo foo) {
+      foo.a();
+      return 0;
+    }
+
+    @CreatesMustCallFor("this")
+    void cleanupAfterReset() {
+      this.f = makeFoo(this.f.resetAndInt(), cleanup(this.f));
+    }
+
+    @CreatesMustCallFor("this")
+    void cleanupBeforeReset() {
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(cleanup(this.f), this.f.resetAndInt());
+    }
+
+    @CreatesMustCallFor("this")
+    void cleanupBeforeResetThroughCast() {
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(cleanup(this.f), ((Sub) this).f.resetAndInt());
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = ((Sub) this).f.resetAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughSuper() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = super.f.resetAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughImplicitThis() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = f.resetAndReturn();
+    }
+
+    // Assigns a new value to `this.f`.
+    @CreatesMustCallFor("this")
+    Foo refillAndReturn() {
+      this.f.a();
+      this.f = new Foo();
+      return new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillInRhs() {
+      this.f.a();
+      // The call to a() was on the value of `this.f` before refillAndReturn() replaced it.
+      // :: error: (required.method.not.called)
+      this.f = this.refillAndReturn();
+    }
+
+    // Assigns a new value to `this.f`, and satisfies the new value's obligation.
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    Foo refillAndClean() {
+      this.f.a();
+      this.f = new Foo();
+      this.f.a();
+      return new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillAndCleanInRhs() {
+      this.f.a();
+      this.f = this.refillAndClean();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillOtherObjectInRhs(@Owning Sub other) {
+      this.f.a();
+      // The reset affects a different object than the one whose field the assignment overwrites.
+      this.f = other.refillAndReturn();
+      other.b();
+    }
+
+    // Because this method is annotated as @SideEffectFree, only its @CreatesMustCallFor annotation
+    // makes a call to it discard the methods called on the field.
+    @SideEffectFree
+    @CreatesMustCallFor("this.f")
+    int resetF() {
+      return 0;
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedReset() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(this.resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(((Sub) this).resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetThroughCastAssignThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      ((Sub) this).f = makeFoo(((Sub) this).resetF(), 0);
+    }
+  }
+
+  static class Outer extends Base {
+    class Inner extends Base {
+      @CreatesMustCallFor("this")
+      void resetOuterField() {
+        this.f.a();
+        // The reset affects a different object than the one that the assignment overwrites.
+        this.f = Outer.this.f.resetAndReturn();
+      }
+
+      @CreatesMustCallFor("this")
+      void resetInnerField() {
+        this.f.a();
+        // :: error: (required.method.not.called)
+        this.f = Inner.this.f.resetAndReturn();
+      }
+
+      // Closing the field of the enclosing object does not close the field of `this`.
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerAfterClosingOuter() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerThroughCastAfterClosingOuter() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        ((Inner) this).f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void overwriteOuterAfterClosingInner() {
+        this.f.a();
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void overwriteOuterAfterClosingOuter() {
+        Outer.this.f.a();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerAfterClosingImplicitThis() {
+        f.a();
+        ((Inner) this).f = new Foo();
+      }
+    }
+
+    class ResetsOuter extends Base {
+      @CreatesMustCallFor("Outer.this.f")
+      Foo resetOuterF() {
+        return new Foo();
+      }
+
+      // Because this method is annotated as @SideEffectFree, only its @CreatesMustCallFor
+      // annotation makes a call to it discard the methods called on the field.
+      @SideEffectFree
+      @CreatesMustCallFor("Outer.this.f")
+      int resetOuterFAndInt() {
+        return 0;
+      }
+    }
+
+    class InheritsResetsOuter extends ResetsOuter {
+      @CreatesMustCallFor("this")
+      void replaceField() {
+        this.f.a();
+        // The reset affects a field of the enclosing object, not of `this`.
+        this.f = this.resetOuterF();
+      }
+    }
+
+    // This class is both nested in and a subclass of Outer.
+    class InnerExtendsOuter extends Outer {
+      @CreatesMustCallFor("Outer.this.f")
+      Foo resetEnclosingF() {
+        return new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceField() {
+        this.f.a();
+        // The reset affects a field of the enclosing object, not of `this`.
+        this.f = this.resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceFieldImplicitThis() {
+        f.a();
+        f = resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void replaceEnclosingField() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        Outer.this.f = this.resetEnclosingF();
+      }
+
+      @CreatesMustCallFor("this")
+      void replaceFieldOtherReceiver(InnerExtendsOuter other) {
+        this.f.a();
+        // The enclosing object of `other` might be `this`.
+        // :: error: (required.method.not.called)
+        this.f = other.resetEnclosingF();
+      }
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughInner(ResetsOuter inner) {
+      this.f.a();
+      // The enclosing object of `inner` might be `this`.
+      // :: error: (required.method.not.called)
+      this.f = inner.resetOuterF();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughInnerBeforeAssignment(ResetsOuter inner) {
+      this.f.a();
+      inner.resetOuterFAndInt();
+      // :: error: (required.method.not.called)
+      this.f = new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughCastInnerBeforeAssignment(ResetsOuter inner) {
+      this.f.a();
+      ((ResetsOuter) inner).resetOuterFAndInt();
+      // :: error: (required.method.not.called)
+      this.f = new Foo();
+    }
+  }
+
+  static class Top extends Base {
+    // This class is both nested in and a subclass of Top.
+    class Middle extends Top {
+      class Inner {
+        @CreatesMustCallFor("Top.this.f")
+        Foo resetTopField() {
+          return new Foo();
+        }
+
+        @CreatesMustCallFor("Middle.this")
+        void replaceMiddleField() {
+          Middle.this.f.a();
+          // The reset affects a field of `Top.this`, which is not `Middle.this`.
+          Middle.this.f = this.resetTopField();
+        }
+
+        @CreatesMustCallFor("Top.this")
+        void replaceTopField() {
+          Top.this.f.a();
+          // :: error: (required.method.not.called)
+          Top.this.f = this.resetTopField();
+        }
+      }
+    }
+  }
+
+  static class OuterSub extends Outer {
+    class InnerOfSub extends ResetsOuter {
+      @CreatesMustCallFor("OuterSub.this")
+      void replaceOuterField() {
+        OuterSub.this.f.a();
+        // `Outer.this` in the superclass is the same object as `OuterSub.this`.
+        // :: error: (required.method.not.called)
+        OuterSub.this.f = this.resetOuterF();
+      }
+    }
+  }
+}

@@ -18,8 +18,7 @@ class CalledMethodsPredicateClose {
 
   @InheritableMustCall("close")
   static class Holder implements Closeable {
-    @Owning
-    @CalledMethodsPredicate("true") InputStream is;
+    private @Owning @CalledMethodsPredicate("true") InputStream is;
 
     Holder(@Owning InputStream is) {
       this.is = is;

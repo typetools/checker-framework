@@ -17,6 +17,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -64,12 +65,16 @@ public class AccumulationTransfer
    * {@inheritDoc}
    *
    * <p>Every caller passes the value from the type factory (such as a declared type) as {@code
-   * value1} and the value from the store as {@code value2}. A predicate describes a value at a
-   * particular time, and accumulating values into the value can falsify it. For example, after
-   * {@code b} is accumulated into a variable whose declared type is {@code "a && !b"}, the store
-   * holds {@code "b && (a)"}, which is incomparable to the declared type. Therefore, if the two
-   * values are incomparable and either contains a predicate, this implementation returns the value
-   * from the store.
+   * value1} and the value from the store as {@code value2}, except that for a boxing or unboxing
+   * conversion, {@link #visitMethodInvocation} also passes the value being converted as {@code
+   * value1} and the conversion method's own value as {@code value2}. In that case, if the value
+   * being converted is a predicate, this implementation returns the conversion method's value, so
+   * the conversion does not preserve the predicate. A predicate describes a value at a particular
+   * time, and accumulating values into the value can falsify it. For example, after {@code b} is
+   * accumulated into a variable whose declared type is {@code "a && !b"}, the store holds {@code "b
+   * && (a)"}, which is incomparable to the declared type. Therefore, if the two values are
+   * incomparable and either contains a predicate, this implementation returns the value from the
+   * store.
    *
    * <p>Likewise, if the value from the type factory is a predicate and the value from the store has
    * an annotation, then this implementation returns the value from the store, even if the predicate
@@ -88,7 +93,8 @@ public class AccumulationTransfer
    */
   @Override
   @Pure
-  public AccumulationValue moreSpecificValue(AccumulationValue value1, AccumulationValue value2) {
+  public @PolyNull AccumulationValue moreSpecificValue(
+      @PolyNull AccumulationValue value1, @PolyNull AccumulationValue value2) {
     if (value1 == null) {
       return value2;
     }
@@ -386,9 +392,10 @@ public class AccumulationTransfer
   /**
    * Replaces the estimate of {@code node} in the then and else stores (or the regular store) of
    * {@code result} by one that retains only what the estimate says about values having been
-   * accumulated; see {@link #forgetNegativeFactsInStore}. If {@code node} might have been
-   * reassigned since it was evaluated (see {@link #mightHaveBeenReassigned}), then this method
-   * ignores the value of {@code node}, which might describe a different object.
+   * accumulated; see {@link #forgetNegativeFactsInStore}. Does nothing if {@code node} might have
+   * been reassigned since it was evaluated (see {@link #mightHaveBeenReassigned}), because then the
+   * estimate might describe a different object than the one that the method was invoked on. {@link
+   * #accumulateIntoTarget} treats such a node the same way.
    *
    * @param node a node into which unknown values might have been accumulated
    * @param result the transfer result containing the stores to be modified
@@ -398,13 +405,11 @@ public class AccumulationTransfer
   private void forgetNegativeFactsOfTarget(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result, int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)) {
+    if (!CFAbstractStore.canInsertJavaExpression(target)
+        || mightHaveBeenReassigned(node, target, invocationIndex)) {
       return;
     }
-    AccumulationValue nodeValue =
-        mightHaveBeenReassigned(node, target, invocationIndex)
-            ? null
-            : valueBeforeAccumulation(node, invocationIndex);
+    AccumulationValue nodeValue = valueBeforeAccumulation(node, invocationIndex);
     if (result.containsTwoStores()) {
       forgetNegativeFactsInStore(result.getThenStore(), target, nodeValue);
       forgetNegativeFactsInStore(result.getElseStore(), target, nodeValue);
@@ -624,6 +629,40 @@ public class AccumulationTransfer
   /**
    * {@inheritDoc}
    *
+   * <p>If {@code invocationNode} is a method invocation, then {@link
+   * #processConditionalPostconditions} must be called afterward, on {@code store} and on a copy of
+   * it.
+   */
+  @Override
+  protected void processPostconditions(
+      Node invocationNode,
+      AccumulationStore store,
+      ExecutableElement executableElement,
+      ExpressionTree invocationTree) {
+    store.startPostconditions();
+    super.processPostconditions(invocationNode, store, executableElement, invocationTree);
+    if (!(invocationNode instanceof MethodInvocationNode)) {
+      // An object creation has no conditional postconditions.
+      store.finishPostconditions();
+    }
+  }
+
+  @Override
+  protected void processConditionalPostconditions(
+      MethodInvocationNode invocationNode,
+      ExecutableElement methodElement,
+      ExpressionTree invocationTree,
+      AccumulationStore thenStore,
+      AccumulationStore elseStore) {
+    super.processConditionalPostconditions(
+        invocationNode, methodElement, invocationTree, thenStore, elseStore);
+    thenStore.finishPostconditions();
+    elseStore.finishPostconditions();
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>A postcondition is about the values of the receiver and arguments when the method was
    * invoked, but every other part of it, such as a field access, is evaluated when the method
    * returns, after the arguments have been evaluated. Therefore, this implementation returns true
@@ -749,11 +788,19 @@ public class AccumulationTransfer
    * the target, this method fetches it and integrates it into the list of values in the new
    * annotation.
    *
+   * <p>This method is equivalent to {@link #updateValueAndInsertIntoStore(AccumulationStore,
+   * JavaExpression, List, AccumulationValue)} with a null {@code nodeValue}. This class calls the
+   * four-argument overload, not this one, so a subclass that customizes how a store is updated
+   * should override the four-argument overload.
+   *
    * @param store a store
    * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
    *     returned true)
    * @param values a list of newly-accumulated values
+   * @deprecated use {@link #updateValueAndInsertIntoStore(AccumulationStore, JavaExpression, List,
+   *     AccumulationValue)}, and override it rather than this method
    */
+  @Deprecated // 2026-12-26
   protected void updateValueAndInsertIntoStore(
       AccumulationStore store, JavaExpression target, List<String> values) {
     updateValueAndInsertIntoStore(store, target, values, null);

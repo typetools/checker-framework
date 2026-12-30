@@ -3,6 +3,10 @@
 
 import org.checkerframework.checker.calledmethods.qual.*;
 import org.checkerframework.common.returnsreceiver.qual.*;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.framework.qual.ConditionalPostconditionAnnotation;
+import org.checkerframework.framework.qual.PostconditionAnnotation;
+import org.checkerframework.framework.qual.QualifierArgument;
 
 public class PredicateImplication {
 
@@ -1019,7 +1023,6 @@ public class PredicateImplication {
     void a() {}
 
     // The body might call a() before returning this.
-    @SuppressWarnings("calledmethods") // the body is irrelevant
     @This @CalledMethodsPredicate("z || !z") MightCallA m() {
       return this;
     }
@@ -1136,7 +1139,7 @@ public class PredicateImplication {
   }
 
   abstract static class GenericFluent<B> {
-    @SuppressWarnings({"unchecked", "calledmethods"}) // the body is irrelevant
+    @SuppressWarnings("unchecked") // the body is irrelevant
     @This B m() {
       return (@This B) this;
     }
@@ -1194,5 +1197,398 @@ public class PredicateImplication {
       // :: error: argument
       requiresNotB(f);
     }
+  }
+
+  static void requiresA(OuterFluent.@CalledMethodsPredicate("a") InnerFluent inner) {}
+
+  static class OuterFluent {
+    void a() {}
+
+    class InnerFluent extends OuterFluent {
+      @EnsuresCalledMethods(value = "#1", methods = "a")
+      @This InnerFluent touch(OuterFluent o) {
+        o.a();
+        return this;
+      }
+
+      void touchThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        requiresA(this.touch(this));
+      }
+
+      void touchOuterThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        // The postcondition of touch() is about the enclosing instance, not about `this`.
+        // :: error: argument
+        requiresA(this.touch(OuterFluent.this));
+      }
+
+      void touchPickThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        requiresA(pick(this, this).touch(pick(this, this)));
+      }
+
+      void touchPickOuterThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        // The receiver and the argument differ only in their second `this`.
+        // :: error: argument
+        requiresA(pick(this, this).touch(pick(this, OuterFluent.this)));
+      }
+    }
+
+    @Pure
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    static @CalledMethodsPredicate("c || d") InnerFluent pick(InnerFluent x, OuterFluent y) {
+      return x;
+    }
+  }
+
+  @PostconditionAnnotation(qualifier = CalledMethodsPredicate.class)
+  @interface EnsuresPredicate {
+    String[] value();
+
+    @QualifierArgument("value")
+    String predicate();
+  }
+
+  @ConditionalPostconditionAnnotation(qualifier = CalledMethodsPredicate.class)
+  @interface EnsuresPredicateIf {
+    boolean result();
+
+    String[] expression();
+
+    @QualifierArgument("value")
+    String predicate();
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "b")
+  static void ensuresPredicateB(Req r) {
+    r.b();
+  }
+
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "b")
+  static boolean ensuresPredicateBIf(Req r) {
+    r.b();
+    return true;
+  }
+
+  void predicatePostconditionThenDisjunction(@CalledMethodsPredicate("a || !b") Req r) {
+    // "a || !b" describes r before the call, so it must not be conjoined with "b".
+    ensuresPredicateB(r);
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void conditionalPredicatePostcondition(@CalledMethodsPredicate("a || !b") Req r) {
+    if (ensuresPredicateBIf(r)) {
+      requiresB(r);
+      // :: error: argument
+      requiresA(r);
+    }
+  }
+
+  void predicatePostconditionRetainsPositive(@CalledMethodsPredicate("a && !b") Req r) {
+    ensuresPredicateB(r);
+    requiresA(r);
+    requiresB(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void predicatePostconditionOnField(Box h) {
+    // The declared type of h.f is "a && !b".
+    ensuresPredicateB(h.f);
+    Req t = h.f;
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "a && !b")
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "a")
+  static boolean ensuresANotBAndAIf(@CalledMethodsPredicate("!b") Req r) {
+    r.a();
+    return true;
+  }
+
+  void twoPredicatePostconditions(@CalledMethodsPredicate("!b") Req r) {
+    if (ensuresANotBAndAIf(r)) {
+      // Both postconditions hold here.  The conditional one does not invalidate the "!b" that the
+      // unconditional one guarantees.
+      requiresANotB(r);
+    }
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "a || !b")
+  @EnsuresCalledMethodsIf(expression = "#1", result = true, methods = "b")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static boolean ensuresAOrNotBAndBIf(Req r) {
+    return true;
+  }
+
+  void predicateAndAccumulatorPostconditions(Req r) {
+    if (ensuresAOrNotBAndBIf(r)) {
+      // Both postconditions hold here, and together they imply "a".
+      requiresA(r);
+      requiresB(r);
+    } else {
+      // :: error: argument
+      requiresA(r);
+    }
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "true")
+  @EnsuresCalledMethodsIf(expression = "#1", result = true, methods = "b")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static boolean ensuresTrueAndBIf(Req r) {
+    return true;
+  }
+
+  void trivialPredicateAndAccumulatorPostconditions(@CalledMethodsPredicate("a || !b") Req r) {
+    if (ensuresTrueAndBIf(r)) {
+      requiresB(r);
+      // The predicate that holds before the call is not conjoined with "b".
+      // :: error: argument
+      requiresA(r);
+      // Methods other than b might have been called.
+      // :: error: argument
+      requiresNotZ(r);
+    }
+  }
+
+  static class FluentTrue {
+    void a() {}
+
+    // The return type says that unknown methods might have been called on the receiver.
+    @This @CalledMethodsPredicate("true") FluentTrue m(Object unused) {
+      return this;
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") FluentTrue f) {}
+
+  void reassignReceiverOfPredicateReturn(FluentTrue r, @CalledMethodsPredicate("!a") FluentTrue s) {
+    // m() is called on the original r, not on s, which r refers to after the call.
+    r.m(r = s);
+    requiresNotA(r);
+  }
+
+  void predicateReturnWithoutReassignment(
+      @CalledMethodsPredicate("!a") FluentTrue r, @CalledMethodsPredicate("!a") FluentTrue s) {
+    r.m(s);
+    requiresNotA(s);
+    // :: error: argument
+    requiresNotA(r);
+  }
+
+  void callAWithContradictoryDisjunct(@CalledMethodsPredicate("(a && !a) || b") Req r) {
+    r.a();
+    requiresA(r);
+    // The predicate is not a subtype of "b", because of the contradiction in it.  Calling a() does
+    // not establish b.
+    // :: error: argument
+    requiresB(r);
+  }
+
+  static class GenericContainer<T extends Req> {
+    T[] items;
+    GenericBox<T> box;
+
+    GenericContainer(T[] items, GenericBox<T> box) {
+      this.items = items;
+      this.box = box;
+    }
+  }
+
+  void genericArrayFieldCallB(GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.items[0], adapted to the type of h, is "a && !b".  The checker accumulates b
+    // into it.
+    h.items[0].b();
+    // A call of requiresA() might assign h.items[0], so use a local variable.
+    Req t = h.items[0];
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  static void mightAssign() {}
+
+  void genericArrayFieldCallBThenOtherCall(
+      GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    h.items[0].b();
+    // The call might assign h.items[0], but it might not, in which case b has been called on it.
+    mightAssign();
+    requiresA(h.items[0]);
+    // :: error: argument
+    requiresB(h.items[0]);
+    // :: error: argument
+    requiresNotB(h.items[0]);
+  }
+
+  void arrayCallBThenOtherCall(@CalledMethodsPredicate("a && !b") Req[] arr) {
+    arr[0].b();
+    // The call might assign arr[0], but it might not, in which case b has been called on it.
+    mightAssign();
+    requiresA(arr[0]);
+    // :: error: argument
+    requiresB(arr[0]);
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  void arrayCallBThenAssignOtherElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[0].b();
+    arr[1] = x;
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  void arrayCallBThenAssignOtherArray(
+      @CalledMethodsPredicate("a && !b") Req[] arr1,
+      @CalledMethodsPredicate("a && !b") Req[] arr2,
+      @CalledMethodsPredicate("a && !b") Req x) {
+    arr1[0].b();
+    // arr2 might be an alias of arr1, but it might not.
+    arr2[0] = x;
+    // :: error: argument
+    requiresNotB(arr1[0]);
+  }
+
+  void arrayCallBThenAssignSameElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[0].b();
+    arr[0] = x;
+    requiresANotB(arr[0]);
+  }
+
+  void arrayAssignOtherElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[1] = x;
+    requiresANotB(arr[0]);
+  }
+
+  static class PredicateArrayBox {
+    @CalledMethodsPredicate("a && !b") Req[] items;
+
+    PredicateArrayBox(@CalledMethodsPredicate("a && !b") Req[] items) {
+      this.items = items;
+    }
+  }
+
+  void arrayCallBThenAssignFieldOfOtherObject(
+      PredicateArrayBox h1, PredicateArrayBox h2, @CalledMethodsPredicate("a && !b") Req[] arr) {
+    h1.items[0].b();
+    // h2 might be an alias of h1, but it might not.
+    h2.items = arr;
+    // :: error: argument
+    requiresNotB(h1.items[0]);
+  }
+
+  void arrayCallBThenAssignSameField(
+      PredicateArrayBox h, @CalledMethodsPredicate("a && !b") Req[] arr) {
+    h.items[0].b();
+    h.items = arr;
+    requiresANotB(h.items[0]);
+  }
+
+  static class PredicateNestedBox {
+    PredicateFieldBox box;
+
+    PredicateNestedBox(PredicateFieldBox box) {
+      this.box = box;
+    }
+  }
+
+  static class PredicateFieldBox {
+    @CalledMethodsPredicate("a && !b") Req f;
+
+    PredicateFieldBox(@CalledMethodsPredicate("a && !b") Req f) {
+      this.f = f;
+    }
+  }
+
+  void nestedFieldCallBThenAssignFieldOfOtherObject(
+      PredicateNestedBox h1, PredicateNestedBox h2, PredicateFieldBox box) {
+    h1.box.f.b();
+    // h2 might be an alias of h1, but it might not.
+    h2.box = box;
+    // :: error: argument
+    requiresNotB(h1.box.f);
+  }
+
+  void nestedFieldCallBThenAssignSameField(PredicateNestedBox h, PredicateFieldBox box) {
+    h.box.f.b();
+    h.box = box;
+    requiresANotB(h.box.f);
+  }
+
+  void arrayOtherCall(@CalledMethodsPredicate("a && !b") Req[] arr) {
+    mightAssign();
+    requiresANotB(arr[0]);
+  }
+
+  void genericNestedFieldCallB(GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.box.f, adapted to the type of h, is "a && !b".  The checker accumulates b into
+    // it.
+    h.box.f.b();
+    // A call of requiresA() might assign h.box, so use a local variable.
+    Req t = h.box.f;
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  static class GetterBox<T extends Req> {
+    final T f;
+
+    GetterBox(T f) {
+      this.f = f;
+    }
+
+    @Pure
+    T get() {
+      return f;
+    }
+  }
+
+  void genericGetterCallB(GetterBox<@CalledMethodsPredicate("a") Req> h) {
+    // The return type of get(), adapted to the type of h, is "a".  The checker accumulates b into
+    // it.
+    h.get().b();
+    requiresA(h.get());
+  }
+
+  void repeatedEqualityTests(
+      @CalledMethodsPredicate("a || b || c || d || e || f || g") Req x,
+      @CalledMethodsPredicate("h || i || j || k || l || m || n") Req y) {
+    // Each test conjoins the predicates of x and y.  The size of the result must not double each
+    // time.
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    // :: error: argument
+    requiresA(x);
   }
 }
