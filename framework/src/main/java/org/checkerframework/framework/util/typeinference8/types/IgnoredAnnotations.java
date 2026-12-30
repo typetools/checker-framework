@@ -447,8 +447,9 @@ final class IgnoredAnnotations {
 
   /**
    * Returns the annotated types of the arrays {@code sub} and {@code sup} with their ignored
-   * annotations replaced, as {@link #replaceIgnoredForSubtype} does, or null if either component
-   * type is not available.
+   * annotations replaced, as {@link #replaceIgnoredForSubtype} does. Returns null if either
+   * component type is not available, or if the component type of {@code sub} is a type variable
+   * whose upper bound is an intersection type, unless array components are invariant.
    *
    * <p>The component types of arrays of different classes, such as {@code ArrayList<A>[]} and
    * {@code List<B>[]}, are of different classes too, so their positions do not line up. The type
@@ -514,6 +515,11 @@ final class IgnoredAnnotations {
               withoutIgnoreAnnotations(supComponent),
               atypeFactory,
               types);
+    }
+    if (components.type1().getKind() == TypeKind.INTERSECTION) {
+      // `components.type1()` is the upper bound of the component type of `sub`.  It cannot replace
+      // that component type, because Java has no array of an intersection type.
+      return null;
     }
     AnnotatedTypeMirror subComponentATM = components.type1().deepCopy();
     AnnotatedTypeMirror supComponentATM = components.type2().deepCopy();
