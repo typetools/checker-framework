@@ -472,6 +472,43 @@ public class DesugaredCalls {
     }
   }
 
+  // Resolution chooses `UnannotatedIterableInterface.iterator()`, because the other `iterator()` is
+  // generic.  The method that runs overrides both, so the iterator has both return types, and the
+  // check uses `LoggingNext.next()`.
+  interface GenericMethodIterable {
+    @SideEffectFree
+    <I extends Iterator<String> & LoggingNext> I iterator();
+  }
+
+  interface PlainAndGenericMethodIterable
+      extends UnannotatedIterableInterface, GenericMethodIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverPlainAndGenericMethodIterable(PlainAndGenericMethodIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.log")
+  void enhancedForOverPlainAndGenericMethodIterablePermitted(PlainAndGenericMethodIterable r) {
+    for (String s : r) {}
+  }
+
+  // The same, but the `iterator()` that resolution does not choose is a member of a raw type.
+  interface TypeParameterIterable<I extends Iterator<String> & LoggingNext> {
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SuppressWarnings("rawtypes")
+  interface PlainAndRawIterable extends UnannotatedIterableInterface, TypeParameterIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverPlainAndRawIterable(PlainAndRawIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
   // A class that inherits an abstract `iterator()` from its superclass and a default `iterator()`
   // from an interface.  Resolution chooses the superclass's method, whose return type is more
   // specific, so the check uses `LoggingIterator.next()`.

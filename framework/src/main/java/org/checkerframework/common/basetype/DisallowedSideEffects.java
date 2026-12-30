@@ -617,8 +617,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
-      // The method that javac's resolution chooses, which determines the type of the iterator.
-      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCallObeyingAll(
@@ -638,16 +636,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // reveals a modification of `this.backing`, which might be an object that existed before the
       // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
       // caller can observe a modification of the new iterator.
-      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
-      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
-      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
-      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
-      // reaches.
-      TypeMirror iteratorType =
-          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
-              ? iteratorMethod.getReturnType()
-              : TypesUtils.substituteMethodReturnType(
-                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
+      TypeMirror iteratorType = iteratorType(iteratorMethods, iterableType);
       // The method that runs is, or overrides, each `hasNext()` or `next()` that
       // `mostSpecificContractMethods` returns, so it obeys each of their contracts.  The method
       // that resolution chooses might have no contract, or a less informative one than another
@@ -667,6 +656,62 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns the type of the iterator that an enhanced {@code for} loop creates. The {@code
+   * iterator()} method that runs overrides each of the given declarations, so the iterator is
+   * treated as having the return type of each of them: the result is the greatest lower bound of
+   * those types.
+   *
+   * <p>Usually, the return type of the declaration that resolution chooses is a subtype of the
+   * others, so it is the result. However, resolution prefers a declaration that is not generic. For
+   * example, it chooses {@code Iterator<String> iterator()} over {@code <I extends Iterator<String>
+   * & Special> I iterator()}, whose return type reveals that the iterator is a {@code Special}.
+   *
+   * @param iteratorMethods the declarations of {@code iterator()} that the loop might invoke, as
+   *     returned by {@link ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   * @param iterableType the type of the expression that the loop iterates over
+   * @return the type of the iterator
+   */
+  private TypeMirror iteratorType(
+      List<ExecutableElement> iteratorMethods, TypeMirror iterableType) {
+    TypeMirror result = declaredIteratorType(iteratorMethods.get(0), iterableType);
+    for (ExecutableElement iteratorMethod : iteratorMethods.subList(1, iteratorMethods.size())) {
+      // Use upper bounds because javac cannot intersect two unrelated type variables.
+      TypeMirror glb =
+          TypesUtils.greatestLowerBound(
+              TypesUtils.upperBound(result),
+              TypesUtils.upperBound(declaredIteratorType(iteratorMethod, iterableType)),
+              checker.getProcessingEnvironment());
+      // The greatest lower bound is an error type if no class has both types, as for two unrelated
+      // classes.  Then, retain the type from the declarations that resolution prefers.
+      if (glb.getKind() == TypeKind.DECLARED || glb.getKind() == TypeKind.INTERSECTION) {
+        result = glb;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the return type of one declaration of {@code iterator()}, as a member of the given
+   * type.
+   *
+   * @param iteratorMethod a declaration of {@code iterator()}
+   * @param iterableType the type of the receiver, which inherits {@code iteratorMethod}
+   * @return the type of the iterator, according to {@code iteratorMethod}
+   */
+  private TypeMirror declaredIteratorType(
+      ExecutableElement iteratorMethod, TypeMirror iterableType) {
+    // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+    // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+    // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+    // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+    // reaches.
+    return TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+        ? iteratorMethod.getReturnType()
+        : TypesUtils.substituteMethodReturnType(
+            iteratorMethod, iterableType, checker.getProcessingEnvironment());
   }
 
   /**
