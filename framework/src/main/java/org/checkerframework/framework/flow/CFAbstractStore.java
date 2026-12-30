@@ -277,9 +277,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
 
       // Update array values.
-      arrayValues
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+      while (arrayValuesIterator.hasNext()) {
+        Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
+        if (isSideEffected(entry.getKey(), unrefinableReceiverJe, seOnlyExpressions)) {
+          V newValue =
+              sideEffectsUnrefineAliases
+                  ? null
+                  : newArrayValueAfterMethodCall(entry.getKey(), atypeFactory, entry.getValue());
+          if (newValue == null) {
+            arrayValuesIterator.remove();
+          } else {
+            entry.setValue(newValue);
+          }
+        }
+      }
 
       // Update information about method calls.
       methodCallExpressions
@@ -499,6 +511,23 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
     // Handle fields with monotonic annotations.
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns the new value of an array element after a method call that might assign it, or {@code
+   * null} if the array element should be removed from the store.
+   *
+   * <p>This default implementation returns {@code null}.
+   *
+   * @param arrayAccess the array element whose value to update
+   * @param atypeFactory AnnotatedTypeFactory of the associated checker
+   * @param value the array element's value before the method call
+   * @return the array element's value after the method call, or {@code null} if the array element
+   *     should be removed from the store
+   */
+  protected @Nullable V newArrayValueAfterMethodCall(
+      ArrayAccess arrayAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
+    return null;
   }
 
   /**

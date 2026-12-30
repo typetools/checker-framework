@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
@@ -184,14 +185,8 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
   /**
    * {@inheritDoc}
    *
-   * <p>If the default implementation removes the field from the store, then subsequent reads of the
-   * field use its declared type. That is wrong if the store's value for the field contradicts a
-   * declared predicate, as after {@code h.f.a()} where the declared type of {@code h.f} is {@code
-   * "c && !a"}: the declared negative facts no longer hold for the object that {@code h.f} denoted,
-   * and the method call need not have assigned {@code h.f}. In that case, this implementation
-   * returns what the declared predicate says about values having been accumulated, such as {@code
-   * "c"}. That holds both for the object that {@code h.f} denoted and for any new value, which must
-   * satisfy the declared type.
+   * <p>If the default implementation removes the field from the store, then this implementation
+   * returns the result of {@link #positiveDeclaredValue}.
    */
   @Override
   protected @Nullable AccumulationValue newFieldValueAfterMethodCall(
@@ -199,12 +194,46 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
       AccumulationValue value) {
     AccumulationValue result = super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
-    if (result != null) {
-      return result;
-    }
+    return result != null ? result : positiveDeclaredValue(fieldAccess, value);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation returns the result of {@link #positiveDeclaredValue}.
+   */
+  @Override
+  protected @Nullable AccumulationValue newArrayValueAfterMethodCall(
+      ArrayAccess arrayAccess,
+      GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
+      AccumulationValue value) {
+    return positiveDeclaredValue(arrayAccess, value);
+  }
+
+  /**
+   * Returns the value of {@code expr} after a method call that might assign {@code expr}, if the
+   * declared type of {@code expr} might not describe that value. Returns null if the declared type
+   * describes the value, in which case this store needs no entry for {@code expr}, because
+   * subsequent reads of {@code expr} use its declared type.
+   *
+   * <p>The declared type does not describe the value if {@code value} contradicts a declared
+   * predicate, as after {@code h.f.a()} where the declared type of {@code h.f} is {@code "c &&
+   * !a"}: the declared negative facts no longer hold for the object that {@code h.f} denoted, and
+   * the method call need not have assigned {@code h.f}. In that case, this method returns what the
+   * declared predicate says about values having been accumulated, such as {@code "c"}. That holds
+   * both for the object that {@code h.f} denoted and for any new value, which must satisfy the
+   * declared type.
+   *
+   * @param expr a field access or an array access
+   * @param value the value of {@code expr} before the method call
+   * @return the value of {@code expr} after the method call, or null if the declared type of {@code
+   *     expr} describes it
+   */
+  private @Nullable AccumulationValue positiveDeclaredValue(
+      JavaExpression expr, AccumulationValue value) {
     AccumulationAnnotatedTypeFactory accumulationAtf =
-        (AccumulationAnnotatedTypeFactory) atypeFactory;
-    AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(fieldAccess);
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(expr);
     if (declaredAnno == null || !accumulationAtf.isPredicate(declaredAnno)) {
       return null;
     }
