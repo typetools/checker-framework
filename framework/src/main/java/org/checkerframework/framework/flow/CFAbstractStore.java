@@ -255,13 +255,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
       // Update this value.
       // `thisValue` is the abstract value of the expression `this`.  A callee with a
-      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself.
+      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself or an
+      // expression that might denote the same object.
       // (At call site `x.m()`, the callee's `this` corresponds to `x`.)
-      boolean thisIsSideEffected =
-          seOnlyExpressions == null
-              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference);
       if (sideEffectsUnrefineAliases
-          && thisIsSideEffected
+          && thisValue != null
+          && (seOnlyExpressions == null
+              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference)
+              || mightDenoteSideEffectedObject(
+                  new ThisReference(thisValue.getUnderlyingType()),
+                  unrefinableReceiverJe,
+                  seOnlyExpressions))
           && !(unrefinableReceiverJe instanceof ThisReference)
           && !(unrefinableReceiverJe instanceof SuperReference)) {
         thisValue = null;
@@ -299,12 +303,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
-   * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
-   * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
-   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. It treats
-   * accesses of a static field through different qualifiers as the same expression. This is the
-   * counterpart of the exact-equality test used at the declaration site in {@code
-   * DisallowedSideEffects}, which checks what the method body actually modifies.
+   * #mayChangeValue} holds of it and one of those expressions, or if side effects unrefine aliases
+   * and {@link #mightDenoteSideEffectedObject} holds of it and those expressions. Those expressions
+   * use {@code this} rather than {@code super}, so this method first replaces every {@code super} in
+   * {@code expr} by {@code this}; for example, it compares a stored {@code super.f} as {@code
+   * this.f}. It treats accesses of a static field through different qualifiers as the same
+   * expression. This is the counterpart of the exact-equality test used at the declaration site in
+   * {@code DisallowedSideEffects}, which checks what the method body actually modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -335,9 +340,47 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     if (sideEffectsOnlyExpressions != null) {
-      return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions);
+      return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions)
+          || (analysis.atypeFactory.sideEffectsUnrefineAliases
+              && mightDenoteSideEffectedObject(
+                  expr, notSideEffectedExpression, sideEffectsOnlyExpressions));
     }
     return true;
+  }
+
+  /**
+   * Returns true if a call that side-effects only the given expressions might modify the object that
+   * {@code expr} denotes, because that object might be the same object as one of those expressions,
+   * or might be reached from such an object through final instance fields (see {@link
+   * #mayBeReachedFromAlias}).
+   *
+   * <p>Such a call does not change which object {@code expr} denotes, so this matters only if {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases} is true. For example, after a call that
+   * clears the list {@code list}, a local variable {@code alias} that might hold the same list is no
+   * longer known to hold a non-empty list.
+   *
+   * @param expr an expression
+   * @param notSideEffectedExpression an expression whose object's type qualifiers the call does not
+   *     change, or null
+   * @param sideEffectsOnlyExpressions the expressions that the call might side-effect
+   * @return true if the call might modify the object that {@code expr} denotes
+   */
+  private boolean mightDenoteSideEffectedObject(
+      JavaExpression expr,
+      @Nullable JavaExpression notSideEffectedExpression,
+      List<JavaExpression> sideEffectsOnlyExpressions) {
+    if (!denotesModifiableObject(expr)) {
+      return false;
+    }
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
+      if (!seOnly.equals(notSideEffectedExpression)
+          && denotesModifiableObject(seOnly)
+          && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
