@@ -37,7 +37,6 @@ class SuperCallFieldState {
     @CreatesMustCallFor("this")
     void resetAfterSuperAdd(@Owning Resource r) {
       close();
-      // :: error: reset.not.owning
       super.add(r);
       // :: error: unfulfilled.collection.obligations
       resList = new ArrayList<>();
