@@ -2672,15 +2672,15 @@ public class ToIndexFileConverterTest {
    * it cannot read the member types of a classpath class. The stub class {@code C} extends the
    * classpath class {@code B}, whose member type {@code X} implements {@code I}, which declares a
    * member type {@code Y}. The converter cannot read the member types of {@code X}, because the
-   * superclass of its member type {@code N} is not on the classpath, so it cannot tell whether
-   * {@code X} declares {@code Y}. It must resolve {@code X.Y} neither to {@code I.Y} nor to the
-   * top-level class {@code B$X$Y}, whose binary name is that of a member type {@code Y} of {@code
-   * B.X}. The stub file writes the name as {@code X.Y} in the body of {@code C}, qualified by
-   * {@code C} and by {@code C}'s fully qualified name, and as {@code X.Y} via {@code import B.*;}
-   * in the body of {@code D}. A later {@code import E.*;} makes available another member type
-   * {@code X}, which declares a member type {@code Y}, but {@code import B.*;} determines what
-   * {@code X} names, so the converter must not resolve {@code X.Y} to {@code E.X.Y} either. The
-   * converter leaves each name unresolved and writes it in the JAIF as the stub file writes it.
+   * superclass of its member type {@code N} is not on the classpath. The class file that would be
+   * that of a member type {@code Y} of {@code B.X} is that of the top-level class {@code B$X$Y},
+   * though, so {@code X} declares no member type {@code Y}. The converter must resolve {@code X.Y}
+   * to {@code I.Y}, which {@code X} inherits, not to {@code B$X$Y}. The stub file writes the name
+   * as {@code X.Y} in the body of {@code C}, qualified by {@code C} and by {@code C}'s fully
+   * qualified name, and as {@code X.Y} via {@code import B.*;} in the body of {@code D}. A later
+   * {@code import E.*;} makes available another member type {@code X}, which declares a member type
+   * {@code Y}, but {@code import B.*;} determines what {@code X} names, so the converter must not
+   * resolve {@code X.Y} to {@code E.X.Y} either.
    */
   @Test
   public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
@@ -2722,14 +2722,13 @@ public class ToIndexFileConverterTest {
       for (String className : new String[] {"C", "D"}) {
         for (String method : new String[] {"m", "qualified", "fullyQualified", "imported"}) {
           assertNoMethod(jaif, className, method + "(L" + pkgPath + "/B$X$Y;)V");
-          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/I$Y;)V");
           assertNoMethod(jaif, className, method + "(L" + pkgPath + "/E$X$Y;)V");
         }
       }
-      assertMethod(jaif, "C", "m(LX/Y;)V");
-      assertMethod(jaif, "C", "qualified(LC/X/Y;)V");
-      assertMethod(jaif, "C", "fullyQualified(L" + pkgPath + "/C/X/Y;)V");
-      assertMethod(jaif, "D", "imported(LX/Y;)V");
+      for (String method : new String[] {"m", "qualified", "fullyQualified"}) {
+        assertMethod(jaif, "C", method + "(L" + pkgPath + "/I$Y;)V");
+      }
+      assertMethod(jaif, "D", "imported(L" + pkgPath + "/I$Y;)V");
     } finally {
       deleteRecursively(packageDir);
     }
