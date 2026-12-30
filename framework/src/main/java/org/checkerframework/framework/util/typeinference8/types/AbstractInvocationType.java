@@ -4,11 +4,14 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import java.util.List;
+import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.ExecutableType;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.ElementUtils;
@@ -56,6 +59,20 @@ public class AbstractInvocationType extends AbstractExecutableType {
       Element e = ElementUtils.enclosingTypeElement(TreeUtils.elementFromUse(invocation));
       assert e != null : "@AssumeAssertion(nullness): a constructor is in a class";
       annotatedReturnType = typeFactory.getAnnotatedType(e);
+      // `e`'s type lacks the annotations written on the constructor's declaration and those written
+      // on the `new` expression.  The latter take precedence.
+      AnnotatedDeclaredType constructorAnnos =
+          (AnnotatedDeclaredType) annotatedReturnType.shallowCopy(false);
+      AnnotatedTypes.copyOnlyExplicitConstructorAnnotations(
+          typeFactory, constructorAnnos, annotatedExecutableType);
+      for (AnnotationMirror anno : constructorAnnos.getPrimaryAnnotations()) {
+        // An unresolved polymorphic qualifier would be confused with that of the enclosing method.
+        if (!typeFactory.getQualifierHierarchy().isPolymorphicQualifier(anno)) {
+          annotatedReturnType.replaceAnnotation(anno);
+        }
+      }
+      annotatedReturnType.replaceAnnotations(
+          typeFactory.getExplicitNewClassAnnos((NewClassTree) invocation));
     } else if (invocation instanceof MethodInvocationTree) {
       annotatedReturnType = annotatedExecutableType.getReturnType();
     } else {
