@@ -325,7 +325,7 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * in that hierarchy, which is left for the assignment context or for defaulting to supply. A type
    * that lacks a qualifier in a hierarchy, and for which the factory supplies no default, does not
    * contribute to the least upper bound in that hierarchy. The result does not depend on the order
-   * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types.
+   * of {@code types}.
    *
    * <p>Every type contributes to the result, even if some of {@code types} are relevant to the
    * type-checker and others are not.
@@ -337,7 +337,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   private AnnotationMirrorSet lubPerHierarchy(
       List<AnnotatedTypeMirror> types, TypeMirror componentTM) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
-    boolean componentIsRelevant = isRelevant(componentTM);
     // The types completed with defaults, computed only when needed.
     @Nullable AnnotatedTypeMirror[] completed = new AnnotatedTypeMirror[types.size()];
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
@@ -370,15 +369,11 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         if (lub == null) {
           lub = anno;
         } else {
-          // `lub` describes an array component, not any one initializer, so its type is the
-          // component type.  For a hierarchy whose qualifiers depend on the Java type, using an
-          // initializer's type, such as `String`, could discard another initializer's qualifier.
-          TypeMirror typeTM = type.getUnderlyingType();
-          // If the two types passed to `leastUpperBoundShallow` differ in relevance, it returns the
-          // qualifier of the relevant one and discards the other.  To join the qualifiers, pass
-          // the component type twice in that case.
-          TypeMirror annoTM = isRelevant(typeTM) == componentIsRelevant ? typeTM : componentTM;
-          lub = qualHierarchy.leastUpperBoundShallow(lub, componentTM, anno, annoTM);
+          // Pass the component type twice, because the result describes an array component.  If
+          // passed two different types, `leastUpperBoundShallow` might discard a qualifier, such as
+          // that of a type that is irrelevant to the type-checker, or that of a `String` in the
+          // Must Call Checker.  Then the result would depend on the order of the initializers.
+          lub = qualHierarchy.leastUpperBoundShallow(lub, componentTM, anno, componentTM);
         }
       }
       if (lub != null) {
