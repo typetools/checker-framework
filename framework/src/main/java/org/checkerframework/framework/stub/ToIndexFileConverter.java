@@ -2126,8 +2126,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param binaryName the binary name of the annotation interface, such as {@code q.Sub$A}
    * @param unloadable true if a class on the classpath does declare the member type, but it cannot
-   *     be loaded, as for {@link MemberName}; only {@link #unloadableStaticMemberType} yields such a
-   *     member type
+   *     be loaded, as for {@link MemberName}; only {@link #unloadableStaticMemberType} yields such
+   *     a member type
    */
   private record JaifMemberType(@BinaryName String binaryName, boolean unloadable) {}
 
