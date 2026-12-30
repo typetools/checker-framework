@@ -1692,10 +1692,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // An element of a fresh array, as in `(new int[1])[0] = x` or `(new int[1][1])[0][0] = x`,
     // denotes an element of a different array at each evaluation, so a value for it in the store
     // describes the initial contents of each such array.  The assignment writes the element of only
-    // the array that this evaluation created.
+    // the array that this evaluation created.  By contrast, `(new int[][] {a})[0][0]` denotes an
+    // element of the existing array `a`.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !arrayAccess.getArray().containsOfClass(ArrayCreation.class)) {
+        && !ArrayAccess.resolveInitializers(arrayAccess.getArray())
+            .containsOfClass(ArrayCreation.class)) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
