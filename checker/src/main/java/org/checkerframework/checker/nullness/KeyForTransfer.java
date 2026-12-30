@@ -19,6 +19,7 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -81,9 +82,18 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
 
       KeyForValue previousKeyValue = in.getValueOfSubNode(node.getArgument(0));
       if (previousKeyValue != null) {
+        // `previousKeyValue` was computed before the later arguments were evaluated, so it might
+        // name a map that a later argument reassigns, such as `m2` in `m.put(k, m2 = other)`.
+        DependentTypesHelper dependentTypesHelper = factory.getDependentTypesHelper();
+        List<Node> arguments = node.getArguments();
+        Node[] laterArguments = arguments.subList(1, arguments.size()).toArray(new Node[0]);
         for (AnnotationMirror prevAm : previousKeyValue.getAnnotations()) {
           if (prevAm != null && factory.areSameByClass(prevAm, KeyFor.class)) {
-            keyForMaps.addAll(getKeys(prevAm));
+            for (String map : getKeys(prevAm)) {
+              if (!dependentTypesHelper.mightNameVariableAssignedIn(map, laterArguments)) {
+                keyForMaps.add(map);
+              }
+            }
           }
         }
       }
