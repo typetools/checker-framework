@@ -1094,7 +1094,8 @@ public class Reassignment {
     }
   }
 
-  // The same, where the call of `String.length()` is the index of the target.
+  // The index of the target calls `String.length()`, which does not read the assigned element, so a
+  // bound on the length of the new array is established.
   void targetIndexIsStringLength(int[][] out, String s, int n) {
     if (n >= 0 && s.length() < out.length) {
       out[s.length()] = new int[n + 1];
