@@ -11,8 +11,8 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 Purity checking and purity inference account for the implicit call to `close()`
 at the end of a try-with-resources statement.  In a method or lambda that must
-be side-effect-free, there is a `purity.call` error if a resource's `close()`
-method is not side-effect-free.
+be side-effect-free or deterministic, there is a `purity.call` error if a
+resource's `close()` method is not.
 
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
