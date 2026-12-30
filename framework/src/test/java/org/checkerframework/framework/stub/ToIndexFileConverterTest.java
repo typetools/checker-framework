@@ -7822,8 +7822,7 @@ public class ToIndexFileConverterTest {
   @Test
   public void testUnresolvedQualifiedTypeWithSupplementaryCharacter() throws Exception {
     String jaif =
-        convert(
-            "package mypackage;", "class MyClass {", "  void m(\uD801\uDC00.Inner x) {}", "}");
+        convert("package mypackage;", "class MyClass {", "  void m(\uD801\uDC00.Inner x) {}", "}");
     assertMethod(jaif, "MyClass", "m(Lmypackage/\uD801\uDC00$Inner;)V");
   }
 
