@@ -1428,7 +1428,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if the given call is a {@code this()} or {@code super()} call, without arguments,
    * that is the first statement of the constructor being checked. Such a call runs before every
-   * assignment in the constructor and in the instance initializers.
+   * assignment in the constructor and in the instance initializers. If the call has a qualifier, as
+   * in {@code owner.super()}, then the qualifier must be a variable or a chain of field accesses,
+   * because evaluating any other qualifier might perform an assignment before the call.
    *
    * @param node a method call
    * @return true if {@code node} is a constructor call before which the constructor being checked
@@ -1439,6 +1441,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || !node.equals(explicitConstructorCall)
         || !node.getArguments().isEmpty()) {
       return false;
+    }
+    if (node.getMethodSelect() instanceof MemberSelectTree select) {
+      ExpressionTree qualifier = TreeUtils.withoutParens(select.getExpression());
+      while (qualifier instanceof MemberSelectTree qualifierSelect) {
+        qualifier = TreeUtils.withoutParens(qualifierSelect.getExpression());
+      }
+      if (!(qualifier instanceof IdentifierTree)) {
+        return false;
+      }
     }
     return checker.getTypeFactory().declarationFromElement(constructorBeingChecked)
             instanceof MethodTree constructorTree

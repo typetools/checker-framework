@@ -507,9 +507,9 @@ public class InheritsFromEnclosingSeonly {
         DefaultBumper.super.bumpDefault();
       }
 
-      // `CounterChild.super.getArray()` is reached through `CounterChild.this`, not through the
-      // class `CounterChild`.
-      @SideEffectsOnly("CounterChild")
+      // `CounterChild.super.getArray()` is reached through `CounterChild.this`, not through
+      // `this.n`.
+      @SideEffectsOnly("this.n")
       void writeViaQualifiedSuperGetter() {
         int[] a = CounterChild.super.getArray();
         // :: error: (purity.incorrect.sideeffectsonly)
