@@ -95,7 +95,9 @@ public class ExplicitlyTypedLambdaSuperWildcard {
   void selfBoundedWildcard() {
     // The greatest lower bound of the two lambda parameter types.
     Pair<? super SelfBounded<?>> p = (SelfBounded<?> a, SelfBounded<?> b) -> {};
-    // The lambda parameter constrains `T` at a contravariant position.
+    // The lambda parameter constrains `T` at a contravariant position, where the ground type
+    // argument is a least upper bound.  `ExplicitlyTypedLambdaSuperWildcardNullness.java` tests
+    // operands neither of which is a subtype of the other.
     ListSink<? super SelfBoundedChild<?>> s = (List<? super SelfBounded<?>> list) -> {};
   }
 

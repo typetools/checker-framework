@@ -329,8 +329,9 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     AnnotatedOccurrence<? super String> a = (List<@Nullable String> xs, String y) -> {};
   }
 
-  // The type variable occurs only at contravariant positions.  The ground type argument must be a
-  // supertype of each corresponding part and of the lower bound.
+  // The type variable occurs only at contravariant positions.  The ground type argument is the
+  // least upper bound of the corresponding parts and of the lower bound, because it must be a
+  // supertype of each of them.
 
   @Covariant({0, 1})
   interface Duo<A extends @Nullable Object, B extends @Nullable Object> {}
@@ -341,12 +342,15 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
 
   void contravariantAndLowerBound() {
     DuoSink<? super Duo<@Nullable String, String>> s1 =
+        (List<? super Duo<String, @Nullable String>> xs) -> {};
+    DuoSink<? super Duo<@Nullable String, String>> s2 =
         (List<? super Duo<@Nullable String, @Nullable String>> xs) -> {};
-    DuoSink<? super Duo<String, String>> s2 = (List<? super Duo<String, String>> xs) -> {};
+    DuoSink<? super Duo<String, String>> s3 = (List<? super Duo<String, String>> xs) -> {};
   }
 
   // As above, but the lower bound is a subtype of the corresponding part, whose generic class
-  // differs.
+  // differs.  The least upper bound views the lower bound as its supertype `CovView<...>` before
+  // combining the nested `super` bounds, so the array component of the result is non-null.
 
   interface CovChild<E extends @Nullable Object> extends CovView<E> {}
 
@@ -726,6 +730,27 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     DuoSink<? super List<List<? super @Nullable String[]>>> s4 =
         // :: error: [lambda.param]
         (List<? super List<? super List<String[]>>> xs) -> {};
+  }
+
+  // Neither the lower bound nor the corresponding part is a subtype of the other.  The ground type
+  // argument is their least upper bound, `Duo<View<? super String[]>, @Nullable String>`, whose
+  // nested `super` bound is the greatest lower bound of the two `super` bounds.
+
+  void contravariantAndIncomparableLowerBound() {
+    DuoSink<? super Duo<View<? super @Nullable String[]>, @Nullable String>> s1 =
+        (List<? super Duo<View<? super String[]>, String>> xs) -> {};
+    DuoSink<? super CovChild<Duo<View<? super @Nullable String[]>, @Nullable String>>> s2 =
+        (List<? super CovView<Duo<View<? super String[]>, String>>> xs) -> {};
+  }
+
+  // The extends bound of `?` in `SelfBounded<?>` is `SelfBounded<?>`, so following the extends
+  // bounds of the operands of the least upper bound never terminates.
+
+  interface SelfBounded<E extends SelfBounded<?>> {}
+
+  void contravariantSelfBoundedWildcard() {
+    DuoSink<? super Duo<@Nullable SelfBounded<?>, SelfBounded<?>>> s =
+        (List<? super Duo<SelfBounded<?>, @Nullable SelfBounded<?>>> xs) -> {};
   }
 
   <E extends @Nullable Object> void contravariantTypeVariable() {

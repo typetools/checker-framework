@@ -5658,9 +5658,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * ParameterPartVariance}. If any part is at an invariant position, the result is the greatest
    * lower bound of those parts. Otherwise, if any part is at a covariant position, as each part is
    * in {@code void accept(T a, T b)}, the result is the greatest lower bound of those parts, so
-   * that every parameter of the lambda accepts it. Otherwise, the result is whichever of {@code
-   * lowerBound} and the parts, which are at contravariant positions, is a supertype of all the
-   * others; if there is none, the result is null.
+   * that every parameter of the lambda accepts it. Otherwise, the result is the least upper bound
+   * of the parts at contravariant positions and of {@code lowerBound}.
    *
    * <p>A part that corresponds to an occurrence of the type variable that has a primary qualifier
    * in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground type
@@ -5677,8 +5676,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param lowerBound the lower bound of the wildcard type argument for the type variable; not
    *     side-effected
    * @return the ground type argument for the type variable that the declared parameter types of the
-   *     lambda determine, or null if no part of them constrains it or if the parts at contravariant
-   *     positions have no greatest element
+   *     lambda determine, or null if no part of them constrains it
    */
   private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
       List<ParameterPart> parts, AnnotatedTypeMirror lowerBound) {
@@ -5765,22 +5763,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Combines parts of the declared parameter types of an explicitly typed lambda, for {@link
    * #lambdaParameterTypeFor}. If any part is at an invariant position, the result is the greatest
-   * lower bound of those parts, as computed by {@link AnnotatedTypes#annotatedGLB}. Otherwise, if
-   * any part is at a covariant position, the result is the greatest lower bound of those parts.
-   * Otherwise, the result is whichever of {@code lowerBound} and the parts is a supertype of all
-   * the others, or null if there is none.
+   * lower bound of those parts. Otherwise, the result is the greatest lower bound of the parts at
+   * covariant positions, if any, or else the least upper bound of the parts at contravariant
+   * positions and of {@code lowerBound}.
    *
    * <p>A part at a contravariant position requires the ground type argument to be a supertype of
-   * the part, and the target requires it to be a supertype of {@code lowerBound}. The result might
-   * not satisfy the constraint of every part, because {@link AnnotatedTypes#annotatedGLB} combines
-   * only the primary qualifiers when one Java type is a subtype of the other. The caller checks the
-   * result against each part, and against the declared bound of the type parameter.
+   * the part, and the target requires it to be a supertype of {@code lowerBound}, so the least
+   * upper bound satisfies both. If {@code lowerBound} is already a supertype of every such part,
+   * the result is {@code lowerBound}. The caller checks the result against the declared bound of
+   * the type parameter.
    *
    * @param parts the parts to combine; not side-effected
    * @param lowerBound the lower bound of the wildcard type argument for the type variable; not
    *     side-effected
    * @return the combination of {@code parts}, which might be one of them, or null if there are none
-   *     or if they are at contravariant positions and none is a supertype of all the others
    */
   private @Nullable AnnotatedTypeMirror combineLambdaParameterParts(
       List<ParameterPart> parts, AnnotatedTypeMirror lowerBound) {
@@ -5792,24 +5788,377 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     for (ParameterPart part : parts) {
       if (part.variance() == glbVariance) {
         result =
-            (result == null ? part.type() : AnnotatedTypes.annotatedGLB(this, result, part.type()));
+            (result == null
+                ? part.type()
+                : lambdaParameterPartsGLB(result, part.type(), new ArrayList<>()));
       }
     }
-    if (result != null || parts.isEmpty()) {
-      return result;
-    }
-    // Every part is at a contravariant position.
-    List<AnnotatedTypeMirror> candidates = new ArrayList<>(parts.size() + 1);
-    candidates.add(lowerBound);
-    for (ParameterPart part : parts) {
-      candidates.add(part.type());
-    }
-    for (AnnotatedTypeMirror candidate : candidates) {
-      if (candidates.stream().allMatch(other -> isJavaAndAnnotatedSubtype(other, candidate))) {
-        return candidate;
+    if (result == null && !parts.isEmpty()) {
+      // Every part is at a contravariant position.
+      result = lowerBound;
+      for (ParameterPart part : parts) {
+        result = lambdaParameterPartsLUB(result, part.type(), new ArrayList<>());
       }
     }
-    return null;
+    return result;
+  }
+
+  /**
+   * Two declared types whose type arguments {@link #lambdaParameterPartsGLB} or {@link
+   * #refineLambdaParameterPartsLUB} is combining. Those methods follow the {@code extends} bounds
+   * of wildcards. The {@code extends} bound of {@code ?} is the bound of the type parameter, which
+   * can contain the very type whose type argument is {@code ?}: for {@code class C<E extends
+   * C<?>>}, the {@code extends} bound of {@code ?} in {@code C<?>} is {@code C<?>}. So that the
+   * methods terminate, they do not combine the type arguments of two types while already combining
+   * those of the same two Java types.
+   *
+   * @param isGlb true if the greatest lower bound is being computed, false if the least upper bound
+   * @param type1 the first Java type
+   * @param type2 the second Java type
+   */
+  private record CombinedPair(boolean isGlb, TypeMirror type1, TypeMirror type2) {}
+
+  /**
+   * Returns true if {@code enclosing} contains the given pair. See {@link CombinedPair}.
+   *
+   * @param enclosing the pairs whose type arguments are being combined
+   * @param isGlb true if the greatest lower bound is being computed, false if the least upper bound
+   * @param type1 the first type
+   * @param type2 the second type
+   * @return true if the type arguments of {@code type1} and {@code type2} are being combined
+   */
+  private boolean isBeingCombined(
+      List<CombinedPair> enclosing,
+      boolean isGlb,
+      AnnotatedTypeMirror type1,
+      AnnotatedTypeMirror type2) {
+    for (CombinedPair pair : enclosing) {
+      if (pair.isGlb() == isGlb
+          && types.isSameType(pair.type1(), type1.getUnderlyingType())
+          && types.isSameType(pair.type2(), type2.getUnderlyingType())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the greatest lower bound of two parts of the declared parameter types of an explicitly
+   * typed lambda, for {@link #lambdaParameterTypeFor}. It is the result of {@link
+   * AnnotatedTypes#annotatedGLB}, except that the greatest lower bound of two array types also has
+   * the greatest lower bound of their component types as its component type. When one Java type is
+   * a subtype of the other, {@link AnnotatedTypes#annotatedGLB} combines only the primary
+   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so
+   * for example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is
+   * {@code Object[]} in either order. Likewise, the greatest lower bound of two instantiations of
+   * the same generic class has, for each wildcard type argument without a {@code super} bound, the
+   * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
+   * {@code super} bound, the least upper bound of the two {@code super} bounds, as computed by
+   * {@link #lambdaParameterPartsLUB}, and the greatest lower bound of the two wildcards' upper
+   * qualifiers; and for each type argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
+   * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
+   * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
+   * the type parameter of {@code View} is {@code @Nullable Object}. In either order, the greatest
+   * lower bound of {@code View<? super String>} and {@code View<? super @Nullable String>} is
+   * {@code View<? super @Nullable String>}, and that of {@code View<@Nullable ? super String>} and
+   * {@code View<@NonNull ? super String>} is {@code View<@NonNull ? super String>}.
+   *
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   * @param enclosing the pairs of types whose type arguments are being combined; if it contains the
+   *     Java types of {@code type1} and {@code type2}, this method does not combine their type
+   *     arguments. Side-effected during this call, but unchanged when it returns.
+   * @return the greatest lower bound of {@code type1} and {@code type2}
+   */
+  private AnnotatedTypeMirror lambdaParameterPartsGLB(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, List<CombinedPair> enclosing) {
+    if (type1.getKind() == TypeKind.TYPEVAR && type2.getKind() == TypeKind.TYPEVAR) {
+      // For two uses of a type variable, such as `E` and `@NonNull E`, `annotatedGLB` can keep the
+      // first one, whose upper bound is not a subtype of the second one's.  So the result would
+      // depend on the order of the lambda's parameters.  If one is a subtype of the other, it is
+      // the greatest lower bound.
+      if (getTypeHierarchy().isSubtype(type1, type2)) {
+        return type1;
+      } else if (getTypeHierarchy().isSubtype(type2, type1)) {
+        return type2;
+      }
+    }
+    AnnotatedTypeMirror glb = AnnotatedTypes.annotatedGLB(this, type1, type2);
+    @SuppressWarnings("interning:not.interned") // reference equality: glb is an argument
+    boolean glbIsArgument = glb == type1 || glb == type2;
+    if (glb.getKind() == TypeKind.ARRAY
+        && type1 instanceof AnnotatedArrayType array1
+        && type2 instanceof AnnotatedArrayType array2) {
+      if (glbIsArgument) {
+        // Do not side-effect an argument.
+        glb = glb.deepCopy();
+      }
+      ((AnnotatedArrayType) glb)
+          .setComponentType(
+              lambdaParameterPartsGLB(
+                  array1.getComponentType(), array2.getComponentType(), enclosing));
+    } else if (glb.getKind() == TypeKind.DECLARED
+        && type1 instanceof AnnotatedDeclaredType declared1
+        && type2 instanceof AnnotatedDeclaredType declared2
+        // The type arguments of a raw type are wildcards whose extends bound is the bound of the
+        // type parameter.  That bound might be the raw type itself, as in `class C<E extends C>`,
+        // so combining such type arguments would not terminate.
+        && !declared1.isUnderlyingTypeRaw()
+        && !declared2.isUnderlyingTypeRaw()
+        // Likewise for `C<?>`, where `class C<E extends C<?>>`.
+        && !isBeingCombined(enclosing, true, declared1, declared2)
+        && types.isSameType(
+            types.erasure(declared1.getUnderlyingType()),
+            types.erasure(declared2.getUnderlyingType()))
+        && types.isSameType(
+            types.erasure(glb.getUnderlyingType()), types.erasure(declared1.getUnderlyingType()))) {
+      List<AnnotatedTypeMirror> args1 = declared1.getTypeArguments();
+      List<AnnotatedTypeMirror> args2 = declared2.getTypeArguments();
+      if (args1.size() == args2.size()
+          && args1.size() == ((AnnotatedDeclaredType) glb).getTypeArguments().size()) {
+        if (glbIsArgument) {
+          // Do not side-effect an argument.
+          glb = glb.deepCopy();
+        }
+        AnnotatedDeclaredType glbDeclared = (AnnotatedDeclaredType) glb;
+        List<AnnotatedTypeMirror> glbArgs = new ArrayList<>(glbDeclared.getTypeArguments());
+        List<Integer> covariantIndexes = getTypeHierarchy().getCovariantArgIndexes(glbDeclared);
+        enclosing.add(
+            new CombinedPair(true, declared1.getUnderlyingType(), declared2.getUnderlyingType()));
+        boolean changedArgs = false;
+        for (int i = 0; i < glbArgs.size(); i++) {
+          if (glbArgs.get(i) instanceof AnnotatedWildcardType glbArg
+              && args1.get(i) instanceof AnnotatedWildcardType arg1
+              && args2.get(i) instanceof AnnotatedWildcardType arg2
+              && arg1.getUnderlyingType().getSuperBound() == null
+              && arg2.getUnderlyingType().getSuperBound() == null) {
+            // Each wildcard is `? extends X` or `?`.  The annotated extends bound of `?` is the
+            // declared bound of the type parameter, which might be more permissive than the other
+            // wildcard's extends bound.
+            glbArg.setExtendsBound(
+                lambdaParameterPartsGLB(arg1.getExtendsBound(), arg2.getExtendsBound(), enclosing));
+          } else if (glbArgs.get(i) instanceof AnnotatedWildcardType glbArg
+              && glbArg.getUnderlyingType().getSuperBound() != null
+              && args1.get(i) instanceof AnnotatedWildcardType arg1
+              && args2.get(i) instanceof AnnotatedWildcardType arg2
+              && arg1.getUnderlyingType().getSuperBound() != null
+              && arg2.getUnderlyingType().getSuperBound() != null) {
+            // Each wildcard is `? super X`.  A type whose type argument is `? super X` is a subtype
+            // of every type whose type argument is `? super Y` for a subtype Y of X, so the super
+            // bound of the greatest lower bound is the least upper bound of the two super bounds.
+            AnnotatedTypeMirror superLub =
+                lambdaParameterPartsLUB(arg1.getSuperBound(), arg2.getSuperBound(), enclosing);
+            // If the Java least upper bound differs from the Java super bound that annotatedGLB
+            // chose, keep the latter, whose qualifiers belong to the Java type of `glb`.
+            if (types.isSameType(
+                superLub.getUnderlyingType(), glbArg.getSuperBound().getUnderlyingType())) {
+              glbArg.setSuperBound(superLub);
+            }
+            // Likewise, the upper qualifiers of the greatest lower bound, which are those of the
+            // extends bound, are the greatest lower bound of the two wildcards' upper qualifiers.
+            // Otherwise, for `View<@Nullable ? super X>` and `View<@NonNull ? super X>`, the
+            // result would depend on their order.
+            AnnotatedTypeMirror extends1 = arg1.getExtendsBound();
+            AnnotatedTypeMirror extends2 = arg2.getExtendsBound();
+            // The extends bound of glbArg might be shared with an operand; do not side-effect it.
+            AnnotatedTypeMirror glbExtends = glbArg.getExtendsBound().deepCopy();
+            for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+              AnnotationMirror anno1 = extends1.getPrimaryAnnotationInHierarchy(top);
+              AnnotationMirror anno2 = extends2.getPrimaryAnnotationInHierarchy(top);
+              if (anno1 != null && anno2 != null) {
+                AnnotationMirror upperGlb =
+                    qualHierarchy.greatestLowerBoundShallow(
+                        anno1, extends1.getUnderlyingType(), anno2, extends2.getUnderlyingType());
+                if (upperGlb != null) {
+                  glbExtends.replaceAnnotation(upperGlb);
+                }
+              }
+            }
+            glbArg.setExtendsBound(glbExtends);
+          } else if (covariantIndexes.contains(i)
+              && glbArgs.get(i).getKind() != TypeKind.WILDCARD
+              && args1.get(i).getKind() != TypeKind.WILDCARD
+              && args2.get(i).getKind() != TypeKind.WILDCARD) {
+            // The type argument is @Covariant, so the type that is a subtype of both is the one
+            // whose type argument is the greatest lower bound.
+            glbArgs.set(i, lambdaParameterPartsGLB(args1.get(i), args2.get(i), enclosing));
+            changedArgs = true;
+          }
+        }
+        enclosing.remove(enclosing.size() - 1);
+        if (changedArgs) {
+          glbDeclared.setTypeArguments(glbArgs);
+        }
+      }
+    }
+    return glb;
+  }
+
+  /**
+   * Returns the least upper bound of two parts of the declared parameter types of an explicitly
+   * typed lambda, for {@link #lambdaParameterTypeFor} and {@link #lambdaParameterPartsGLB}. If one
+   * operand is a subtype of the other, the result is a copy of the supertype. Otherwise, it is the
+   * result of {@link AnnotatedTypes#leastUpperBound}, except that for each wildcard type argument
+   * with a {@code super} bound, the {@code super} bound is the result of {@link
+   * #lambdaParameterPartsGLB}, and the {@code extends} bound of each other wildcard type argument,
+   * each type argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, and each array component type is the result of
+   * this method. {@link AnnotatedTypes#leastUpperBound} combines the {@code super} bounds of
+   * wildcards with the least upper bound and then replaces only their primary qualifiers by the
+   * greatest lower bound, so for example the least upper bound of {@code View<? super String[]>}
+   * and {@code View<? super @Nullable String[]>} would be {@code View<? super @Nullable String[]>}
+   * rather than {@code View<? super String[]>}.
+   *
+   * <p>The result's Java type is the one that {@link AnnotatedTypes#leastUpperBound} chose: a
+   * combined {@code super} bound replaces the bound of the result only if their Java types are the
+   * same, and every other part is refined in place.
+   *
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   * @param enclosing the pairs of types whose type arguments are being combined; see {@link
+   *     CombinedPair}. Side-effected during this call, but unchanged when it returns.
+   * @return the least upper bound of {@code type1} and {@code type2}
+   */
+  private AnnotatedTypeMirror lambdaParameterPartsLUB(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, List<CombinedPair> enclosing) {
+    // `leastUpperBound` can return a type that is not an upper bound, or can crash, even if one
+    // operand is a subtype of the other.  Examples are two uses of a type variable, such as `E` and
+    // `@Nullable E`, and two types whose type arguments are `X` and `? super Y`.
+    if (isJavaAndAnnotatedSubtype(type1, type2)) {
+      return type2.deepCopy();
+    } else if (isJavaAndAnnotatedSubtype(type2, type1)) {
+      return type1.deepCopy();
+    }
+    // The result is a new type, so it can be side-effected.
+    AnnotatedTypeMirror lub = AnnotatedTypes.leastUpperBound(this, type1, type2);
+    refineLambdaParameterPartsLUB(lub, type1, type2, enclosing);
+    return lub;
+  }
+
+  /**
+   * Side-effects {@code lub}, which is the result of {@link AnnotatedTypes#leastUpperBound} or a
+   * part of such a result, so that it is the result of {@link #lambdaParameterPartsLUB} for {@code
+   * type1} and {@code type2}.
+   *
+   * <p>{@link AnnotatedTypes#leastUpperBound} computes each array component type, each {@code
+   * extends} bound of a wildcard type argument, and each other type argument as the least upper
+   * bound of the corresponding parts of its operands. So this method refines those parts of {@code
+   * lub} in place, together with the corresponding parts of {@code type1} and {@code type2}, rather
+   * than computing their least upper bound again. If the Java type of an operand is a proper
+   * subtype of that of {@code lub}, as {@code Child<X>} is of {@code CovView<X>}, then this method
+   * uses the operand's supertype whose erasure is that of {@code lub}.
+   *
+   * @param lub the least upper bound of {@code type1} and {@code type2}, as computed by {@link
+   *     AnnotatedTypes#leastUpperBound}; side-effected by this method
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   * @param enclosing the pairs of types whose type arguments are being combined; if it contains the
+   *     Java types of {@code type1} and {@code type2}, viewed as {@code lub}'s class, this method
+   *     does not refine {@code lub}. Side-effected during this call, but unchanged when it returns.
+   */
+  private void refineLambdaParameterPartsLUB(
+      AnnotatedTypeMirror lub,
+      AnnotatedTypeMirror type1,
+      AnnotatedTypeMirror type2,
+      List<CombinedPair> enclosing) {
+    if (lub instanceof AnnotatedArrayType lubArray
+        && type1 instanceof AnnotatedArrayType arrayType1
+        && type2 instanceof AnnotatedArrayType arrayType2) {
+      refineLambdaParameterPartsLUB(
+          lubArray.getComponentType(),
+          arrayType1.getComponentType(),
+          arrayType2.getComponentType(),
+          enclosing);
+    } else if (lub instanceof AnnotatedDeclaredType lubDeclared
+        && type1 instanceof AnnotatedDeclaredType
+        && type2 instanceof AnnotatedDeclaredType
+        // The type arguments of a raw type are wildcards whose extends bound is the bound of the
+        // type parameter.  That bound might be the raw type itself, as in `class C<E extends C>`,
+        // so combining such type arguments would not terminate.
+        && !lubDeclared.isUnderlyingTypeRaw()
+        // An operand whose Java type is a proper subtype of the least upper bound's, such as
+        // `Child<X>` for `CovView<X>`, is viewed as the corresponding supertype, `CovView<X>`.
+        && projectToErasureOf(type1, lubDeclared) instanceof AnnotatedDeclaredType declared1
+        && projectToErasureOf(type2, lubDeclared) instanceof AnnotatedDeclaredType declared2
+        && !declared1.isUnderlyingTypeRaw()
+        && !declared2.isUnderlyingTypeRaw()
+        // Likewise for `C<?>`, where `class C<E extends C<?>>`.
+        && !isBeingCombined(enclosing, false, declared1, declared2)) {
+      List<AnnotatedTypeMirror> args1 = declared1.getTypeArguments();
+      List<AnnotatedTypeMirror> args2 = declared2.getTypeArguments();
+      List<AnnotatedTypeMirror> lubArgs = lubDeclared.getTypeArguments();
+      if (args1.size() != args2.size() || args1.size() != lubArgs.size()) {
+        return;
+      }
+      List<Integer> covariantIndexes = getTypeHierarchy().getCovariantArgIndexes(lubDeclared);
+      enclosing.add(
+          new CombinedPair(false, declared1.getUnderlyingType(), declared2.getUnderlyingType()));
+      for (int i = 0; i < lubArgs.size(); i++) {
+        if (lubArgs.get(i) instanceof AnnotatedWildcardType lubArg
+            && args1.get(i) instanceof AnnotatedWildcardType arg1
+            && args2.get(i) instanceof AnnotatedWildcardType arg2) {
+          boolean lubHasSuper = lubArg.getUnderlyingType().getSuperBound() != null;
+          boolean arg1HasSuper = arg1.getUnderlyingType().getSuperBound() != null;
+          boolean arg2HasSuper = arg2.getUnderlyingType().getSuperBound() != null;
+          if (lubHasSuper && arg1HasSuper && arg2HasSuper) {
+            // A type whose type argument is `? super X` is a supertype of a type whose type
+            // argument is `? super Y` for every supertype Y of X, so the super bound of the least
+            // upper bound is the greatest lower bound of the two super bounds.
+            AnnotatedTypeMirror superGlb =
+                lambdaParameterPartsGLB(arg1.getSuperBound(), arg2.getSuperBound(), enclosing);
+            if (types.isSameType(
+                superGlb.getUnderlyingType(), lubArg.getSuperBound().getUnderlyingType())) {
+              lubArg.setSuperBound(superGlb);
+            }
+          } else if (!lubHasSuper && !arg1HasSuper && !arg2HasSuper) {
+            refineLambdaParameterPartsLUB(
+                lubArg.getExtendsBound(),
+                arg1.getExtendsBound(),
+                arg2.getExtendsBound(),
+                enclosing);
+          }
+        } else if (covariantIndexes.contains(i)
+            && lubArgs.get(i).getKind() != TypeKind.WILDCARD
+            && args1.get(i).getKind() != TypeKind.WILDCARD
+            && args2.get(i).getKind() != TypeKind.WILDCARD) {
+          refineLambdaParameterPartsLUB(lubArgs.get(i), args1.get(i), args2.get(i), enclosing);
+        }
+      }
+      enclosing.remove(enclosing.size() - 1);
+    }
+  }
+
+  /**
+   * Returns {@code type} viewed as its supertype whose erasure is the erasure of {@code target},
+   * for {@link #refineLambdaParameterPartsLUB}. For example, if {@code type} is {@code Child<X>},
+   * which extends {@code CovView<X>}, and {@code target} is a {@code CovView}, then the result is
+   * {@code CovView<X>}, with the qualifiers of {@code type}.
+   *
+   * @param type a declared type whose erasure is a subtype of the erasure of {@code target}; not
+   *     side-effected
+   * @param target a declared type; not side-effected
+   * @return {@code type} if it has the same erasure as {@code target}, otherwise the supertype of
+   *     {@code type} whose erasure is that of {@code target}, or null if there is none
+   */
+  private @Nullable AnnotatedTypeMirror projectToErasureOf(
+      AnnotatedTypeMirror type, AnnotatedDeclaredType target) {
+    TypeMirror targetErasure = types.erasure(target.getUnderlyingType());
+    if (types.isSameType(types.erasure(type.getUnderlyingType()), targetErasure)) {
+      return type;
+    }
+    if (type.getKind() != TypeKind.DECLARED
+        || ((AnnotatedDeclaredType) type).isUnderlyingTypeRaw()
+        || !types.isSubtype(types.erasure(type.getUnderlyingType()), targetErasure)) {
+      return null;
+    }
+    AnnotatedTypeMirror result = AnnotatedTypes.asSuper(this, type, target);
+    if (result.getKind() != TypeKind.DECLARED
+        || !types.isSameType(types.erasure(result.getUnderlyingType()), targetErasure)) {
+      return null;
+    }
+    return result;
   }
 
   /**
