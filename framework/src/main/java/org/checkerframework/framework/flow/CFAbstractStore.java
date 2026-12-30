@@ -307,12 +307,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       returned. No annotation declares which static fields a method reads, so this method
    *       conservatively assumes that the method call within {@code expr} might read the field.
    *       (See {@link #callMayChangeValue}, which does not.)
-   *   <li>An expression of the annotation, viewpoint-adapted to the call, contains a method call,
-   *       and it is {@code expr} or a subexpression of it. For example, a call {@code
-   *       clear(getList())} to a {@code @SideEffectsOnly("#1")} method can change the value that
-   *       {@code getList()} returned. If {@code getList()} is static, {@link #updateForMethodCall}
-   *       keeps its refinement, because the call is not {@link
-   *       JavaExpression#isModifiableByOtherCode}.
+   *   <li>An expression of the annotation, viewpoint-adapted to the call, contains a method call.
+   *       For example, calls {@code clear(getList())} and {@code clear(identity(getList()))} to a
+   *       {@code @SideEffectsOnly("#1")} method can change the value that {@code getList()}
+   *       returned. No annotation declares which object a method returns, so this method
+   *       conservatively assumes that the two method calls might return the same object. If {@code
+   *       getList()} is static, {@link #updateForMethodCall} keeps its refinement, because the call
+   *       is not {@link JavaExpression#isModifiableByOtherCode}.
    * </ul>
    *
    * @param methodInvocationNode a method call
@@ -339,13 +340,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         || !expr.containsOfClass(MethodCall.class)) {
       return false;
     }
-    // As in `isSideEffected`, the side-effected expressions use `this` rather than `super`.
-    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     return seOnlyExpressions.stream()
-        .anyMatch(seOnly ->
-            containsStaticField(seOnly)
-                || (seOnly.containsOfClass(MethodCall.class)
-                    && exprWithThis.containsSyntacticEqualJavaExpression(seOnly)));
+        .anyMatch(
+            seOnly -> containsStaticField(seOnly) || seOnly.containsOfClass(MethodCall.class));
   }
 
   /**

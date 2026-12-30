@@ -22,6 +22,7 @@ import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -33,7 +34,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -2453,7 +2453,8 @@ public abstract class CFAbstractTransfer<
    * of each switch that shares a stable expression with a switch whose parts it unrefines, and of
    * each switch that shares any expression with a nested switch whose parts it unrefines. The same
    * holds if {@code tree} is in a case body, rather than a guard, of the nested switch, except that
-   * this method does not unrefine the parts of the nested switch, whose labels have already run.
+   * this method unrefines only those parts of the nested switch that are effectively final. The
+   * body might have reassigned any other part, so it might no longer be an alias.
    *
    * @param tree a method call or an object creation
    * @param mightChange returns true if evaluating {@code tree} might change the value of a part
@@ -2538,58 +2539,25 @@ public abstract class CFAbstractTransfer<
       return result;
     }
 
-    // Determine which groups the call might affect:  a group that contains an expression that the
-    // call might change, and, transitively, a group that shares a stable expression with an
-    // affected group.  For example, in `switch (xs) { case List<String> outer when switch (outer) {
-    // case List<String> inner when clearOnly(inner) -> ...`, the call changes `inner`, which is the
-    // same object as `outer` and thus as `xs`.  An unstable expression of an affected switch, such
-    // as a non-final field, might also alias an expression of an enclosing switch.  The store
-    // cannot tell whether it still does, so conservatively regard the enclosing switch as affected
-    // if it shares any expression with an affected switch that it encloses.
-    boolean[] affected = new boolean[groups.size()];
-    for (int i = 0; i < groups.size(); i++) {
-      affected[i] = groups.get(i).allExpressions().anyMatch(mightChange);
-    }
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (int i = 0; i < groups.size(); i++) {
-        if (affected[i]) {
-          continue;
-        }
-        for (int j = 0; j < groups.size(); j++) {
-          // The groups are innermost first, so group j is nested in group i if j < i.
-          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
-            affected[i] = true;
-            changed = true;
-            break;
-          }
-        }
-      }
+    // The index of the outermost group whose switch might evaluate a label or a guard after the
+    // call.  The groups after it matter only to later code in a case body, which this method does
+    // not handle.
+    int outermostGuardIndex = groups.size() - 1;
+    while (groups.get(outermostGuardIndex).inBody()) {
+      outermostGuardIndex--;
     }
 
-    for (int i = 0; i < groups.size(); i++) {
+    for (int i = 0; i <= outermostGuardIndex; i++) {
       SelectorAliasGroup group = groups.get(i);
-      if (!affected[i] || group.inBody()) {
-        // If the call is in the body of a case, then no labels or guard of that switch run after
-        // the call.  Also, the body might have reassigned a part, so the parts might no longer be
-        // aliases of one another.  The group's only purpose is to affect enclosing switches.
+      GroupEffect effect = effectOnGroup(groups, i, mightChange);
+      if (effect == GroupEffect.NONE) {
         continue;
       }
       // If the call might change the tested value through one of the parts, such as the binding
       // variable, then it might change whichever possible alias denotes the tested value.  But if
       // the call changes only a possible alias, such as `xs` in `switch (b ? xs : ys)`, then the
       // store has already unrefined it, and the other possible aliases do not alias it.
-      boolean partMightChange = group.parts().stream().anyMatch(mightChange);
-      for (int j = 0; j < groups.size() && !partMightChange; j++) {
-        if (j != i && affected[j]) {
-          SelectorAliasGroup other = groups.get(j);
-          partMightChange =
-              group.parts().stream()
-                  .anyMatch(part -> other.allExpressions().anyMatch(part::equals));
-        }
-      }
-      if (partMightChange) {
+      if (effect == GroupEffect.PART && !group.inBody()) {
         // Do not add the possible aliases to `stableParts`, because they do not all denote the same
         // object, so they must not share refinements.
         for (JavaExpression possibleAlias : group.possibleAliases()) {
@@ -2600,7 +2568,10 @@ public abstract class CFAbstractTransfer<
       }
       List<JavaExpression> stableParts = new ArrayList<>(group.parts().size());
       for (JavaExpression part : group.parts()) {
-        if (isStableSelectorPart(part)) {
+        // If the call is in the body of a case, then the body might have reassigned a part, so the
+        // part might no longer be an alias of the others, unless it is effectively final.
+        if (isStableSelectorPart(part)
+            && (!group.inBody() || isEffectivelyFinalLocalVariable(part))) {
           store.clearValue(part);
           stableParts.add(part);
         }
@@ -2620,6 +2591,11 @@ public abstract class CFAbstractTransfer<
         }
       }
       result.add(stableParts);
+      if (group.inBody()) {
+        // No labels or guard of this switch run after the call, so nothing uses the switch
+        // temporary variable.  The parts carry the refinements to and from the enclosing switches.
+        continue;
+      }
       // The switch temporary variable is another alias of the tested value, so its refinement
       // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
       // refinements that the postconditions of `tree` give the parts, instead of combining them
@@ -2645,6 +2621,131 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /** How a call might change the value that a switch tests. */
+  private enum GroupEffect {
+    /** The call does not change the tested value. */
+    NONE,
+    /**
+     * The call might change a possible alias of the tested value, such as {@code xs} in {@code
+     * switch (b ? xs : ys)}. If that possible alias denotes the tested value, then the call changes
+     * the tested value and every part, but no other possible alias.
+     */
+    POSSIBLE_ALIAS,
+    /**
+     * The call might change a part, which denotes the tested value. So the call might change every
+     * part and every possible alias.
+     */
+    PART
+  }
+
+  /**
+   * Returns how a call might change the value that the switch of the group at {@code index} tests.
+   * The call might affect a group that contains an expression that the call might change, and,
+   * transitively, a group that shares an expression with an affected group. For example, in {@code
+   * switch (xs) { case List<String> outer when switch (outer) { case List<String> inner when
+   * clearOnly(inner) -> ...}}}, the call changes {@code inner}, which is the same object as {@code
+   * outer} and thus as {@code xs}.
+   *
+   * <p>The result disregards an effect on another group that exists only by way of the group at
+   * {@code index}. For example, in {@code switch (b ? xs : ys) { case List<String> outer when
+   * switch (outer) { case List<String> inner when clearOnly(xs) -> ...}}}, the call might change
+   * {@code inner} only because {@code outer} might be {@code xs}, which is no evidence that the
+   * call changes {@code ys}. So the result for the enclosing switch is {@link
+   * GroupEffect#POSSIBLE_ALIAS}.
+   *
+   * <p>The result is conservative if the call is in the body of a case. If the body reassigned the
+   * binding variable before the call, then a call that changes the binding variable does not change
+   * the tested value, but this method assumes that it does.
+   *
+   * @param groups the alias groups of the switches in whose cases the call is, innermost first
+   * @param index the index of a group in {@code groups}
+   * @param mightChange returns true if the call might change the value of an expression
+   * @return how the call might change the value that the switch of the group at {@code index} tests
+   */
+  private static GroupEffect effectOnGroup(
+      List<SelectorAliasGroup> groups, int index, Predicate<JavaExpression> mightChange) {
+    // The effects on the other groups, disregarding the group at `index`, whose effect stays NONE.
+    GroupEffect[] effects = new GroupEffect[groups.size()];
+    Arrays.fill(effects, GroupEffect.NONE);
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (int i = 0; i < groups.size(); i++) {
+        if (i == index) {
+          continue;
+        }
+        GroupEffect effect = effectOnGroup(groups, i, mightChange, effects);
+        if (effect.compareTo(effects[i]) > 0) {
+          effects[i] = effect;
+          changed = true;
+        }
+      }
+    }
+    return effectOnGroup(groups, index, mightChange, effects);
+  }
+
+  /**
+   * Returns how a call might change the value that the switch of the group at {@code index} tests,
+   * given how the call might change the values that the other switches test. This is a helper
+   * method for {@link #effectOnGroup(List, int, Predicate)}.
+   *
+   * <p>The groups' switches are nested. An unstable expression of an affected switch, such as a
+   * non-final field, might also alias an expression of an enclosing switch. The store cannot tell
+   * whether it still does, so this method conservatively regards the enclosing switch as affected
+   * if it shares any expression with an affected switch that it encloses. An affected switch
+   * affects a switch that is nested in it only if they share a stable expression.
+   *
+   * @param groups the alias groups of the switches in whose cases the call is, innermost first
+   * @param index the index of a group in {@code groups}
+   * @param mightChange returns true if the call might change the value of an expression
+   * @param effects the known effects of the call on the groups, parallel to {@code groups}
+   * @return how the call might change the value that the switch of the group at {@code index} tests
+   */
+  private static GroupEffect effectOnGroup(
+      List<SelectorAliasGroup> groups,
+      int index,
+      Predicate<JavaExpression> mightChange,
+      GroupEffect[] effects) {
+    Predicate<JavaExpression> isChanged =
+        expr -> {
+          if (mightChange.test(expr)) {
+            return true;
+          }
+          for (int j = 0; j < effects.length; j++) {
+            // The groups are innermost first, so group j encloses the group at `index` if j >
+            // index.
+            if (j == index || (j > index && !isStableSelectorPart(expr))) {
+              continue;
+            }
+            SelectorAliasGroup other = groups.get(j);
+            if ((effects[j] != GroupEffect.NONE && other.parts().contains(expr))
+                || (effects[j] == GroupEffect.PART && other.possibleAliases().contains(expr))) {
+              return true;
+            }
+          }
+          return false;
+        };
+    SelectorAliasGroup group = groups.get(index);
+    if (group.parts().stream().anyMatch(isChanged)) {
+      return GroupEffect.PART;
+    }
+    return group.possibleAliases().stream().anyMatch(isChanged)
+        ? GroupEffect.POSSIBLE_ALIAS
+        : GroupEffect.NONE;
+  }
+
+  /**
+   * Returns true if {@code expr} is a local variable or a formal parameter that is final or
+   * effectively final, so no code reassigns it.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is an effectively final local variable or formal parameter
+   */
+  private static boolean isEffectivelyFinalLocalVariable(JavaExpression expr) {
+    return expr instanceof LocalVariable localVariable
+        && ElementUtils.isEffectivelyFinal(localVariable.getElement());
   }
 
   /**
@@ -2704,34 +2805,7 @@ public abstract class CFAbstractTransfer<
       boolean inBody,
       List<JavaExpression> parts,
       List<JavaExpression> possibleAliases,
-      boolean selectorHasStablePart) {
-
-    /**
-     * Returns the expressions that might denote the value that the switch tests.
-     *
-     * @return {@code parts} and {@code possibleAliases}
-     */
-    Stream<JavaExpression> allExpressions() {
-      return Stream.concat(parts.stream(), possibleAliases.stream());
-    }
-
-    /**
-     * Returns true if this group and {@code other} share an expression, so the values that the two
-     * switches test might be the same object. If {@code onlyStable} is true, only an expression
-     * that is stable (see {@link CFAbstractTransfer#isStableSelectorPart}) counts.
-     *
-     * @param other another group
-     * @param onlyStable if true, consider only stable expressions
-     * @return true if this group and {@code other} share an expression (a stable one, if {@code
-     *     onlyStable} is true)
-     */
-    boolean sharesExpressionWith(SelectorAliasGroup other, boolean onlyStable) {
-      return allExpressions()
-          .anyMatch(expr ->
-              (!onlyStable || isStableSelectorPart(expr))
-                  && other.allExpressions().anyMatch(expr::equals));
-    }
-  }
+      boolean selectorHasStablePart) {}
 
   /**
    * Returns true if a part of the switch selector expression {@code selector} is stable (see {@link
@@ -3303,9 +3377,11 @@ public abstract class CFAbstractTransfer<
             return null;
           }
         };
-    // A cast, as in `switch ((Outer) read())`, is represented as Unknown, which would hide the
-    // method call in its operand.  So also clear the value of the operand of each cast.  Clearing
-    // more values is sound, so this does not distinguish reference casts from primitive ones.
+    // A cast, as in `switch ((Outer) read())`, or a conditional expression, as in `switch (b ?
+    // read() : other)`, is represented as Unknown, which would hide the method call in its operand.
+    // So also clear the value of the operand of each cast and of each branch of each conditional
+    // expression.  Clearing more values is sound, so this does not distinguish reference casts from
+    // primitive ones.
     Deque<Node> parts = new ArrayDeque<>(splitAssignments(n.getSwitchOperand().getExpression()));
     while (!parts.isEmpty()) {
       Node part = parts.removeFirst();
@@ -3322,6 +3398,9 @@ public abstract class CFAbstractTransfer<
       }
       if (part instanceof TypeCastNode cast) {
         parts.addAll(splitAssignments(cast.getOperand()));
+      } else if (part instanceof TernaryExpressionNode ternary) {
+        parts.addAll(splitAssignments(ternary.getThenOperand()));
+        parts.addAll(splitAssignments(ternary.getElseOperand()));
       }
     }
     if (clearModifiable) {
