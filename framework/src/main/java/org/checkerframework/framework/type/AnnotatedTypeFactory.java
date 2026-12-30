@@ -7029,7 +7029,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the indexes of the ground type arguments that violate their declared bounds
    */
   private Set<Integer> boundViolations(
-      Set<Integer> excluded,
+      Set<? extends Integer> excluded,
       AnnotatedDeclaredType functionalType,
       DeclaredType declaredType,
       Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
