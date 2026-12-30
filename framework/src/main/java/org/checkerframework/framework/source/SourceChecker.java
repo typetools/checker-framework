@@ -2642,8 +2642,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *     duplicates
    */
   private String combineOptionValues(String optionValueA, String optionValueB) {
-    Set<String> optionValueASet =
-        Arrays.stream(optionValueA.split(",")).collect(Collectors.toSet());
+    Set<String> optionValueASet = new HashSet<>(Arrays.asList(optionValueA.split(",")));
     Set<String> optionValueBSet =
         Arrays.stream(optionValueB.split(",")).collect(Collectors.toSet());
     optionValueASet.addAll(optionValueBSet);
@@ -3479,7 +3478,9 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         } else if (this.visitor != null) {
           pos = (DiagnosticPosition) this.visitor.lastVisited;
         }
-        if (pos != null) {
+        // `currentRoot` is null if the checker fails before it starts to process a compilation
+        // unit, as in `typeProcessingStart`.
+        if (pos != null && this.currentRoot != null && this.currentRoot.getSourceFile() != null) {
           DiagnosticSource source = new DiagnosticSource(this.currentRoot.getSourceFile(), null);
           int linenr = source.getLineNumber(pos.getStartPosition());
           int col = source.getColumnNumber(pos.getStartPosition(), true);

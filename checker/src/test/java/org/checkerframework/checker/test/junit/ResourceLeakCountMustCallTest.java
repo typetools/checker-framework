@@ -53,6 +53,193 @@ public class ResourceLeakCountMustCallTest {
     assertCounts("UserClassAsJdkType.java", false, 0, 0);
   }
 
+  /** The checker counts an owning field, and does not verify it if a method overwrites it. */
+  @Test
+  public void overwrittenFieldIsNotVerified() {
+    assertCounts("OverwrittenField.java", false, 3, 2);
+  }
+
+  /**
+   * The checker does not verify an owning field if a method that reassigns it lacks a {@code
+   * CreatesMustCallFor} annotation for the field's receiver.
+   */
+  @Test
+  public void fieldReassignedWithoutCreatesMustCallForIsNotVerified() {
+    assertCounts("MissingCreatesMustCallFor.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify an owning field if a method that reassigns it has a {@code
+   * CreatesMustCallFor} annotation for a different target.
+   */
+  @Test
+  public void fieldReassignedWithIncompatibleCreatesMustCallForIsNotVerified() {
+    assertCounts("IncompatibleCreatesMustCallFor.java", false, 2, 1);
+  }
+
+  /**
+   * The checker counts an owning field, and does not verify it if the destructor does not close it.
+   */
+  @Test
+  public void unclosedFieldIsNotVerified() {
+    assertCounts("UnclosedField.java", false, 2, 1);
+  }
+
+  /**
+   * The checker counts an owning field, and does not verify it if the destructor does not close it,
+   * even if {@code -AskipUses} suppresses the diagnostic for the field.
+   */
+  @Test
+  public void skippedUnclosedFieldIsNotVerified() {
+    assertCounts("UnclosedField.java", List.of("-AskipUses=^UnclosedField$"), true, 2, 1);
+  }
+
+  /** The checker does not verify a field if its destructor's cleanup postcondition fails. */
+  @Test
+  public void failedDestructorPostconditionIsNotVerified() {
+    assertCounts("BadDestructor.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a helper method whose cleanup
+   * postcondition fails.
+   */
+  @Test
+  public void failedHelperPostconditionIsNotVerified() {
+    assertCounts("FailedHelperPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls, through another method, a helper
+   * method in another class whose cleanup postcondition fails.
+   */
+  @Test
+  public void indirectlyFailedHelperPostconditionIsNotVerified() {
+    assertCounts("IndirectlyFailedHelperPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a constructor whose cleanup
+   * postcondition fails.
+   */
+  @Test
+  public void failedConstructorPostconditionIsNotVerified() {
+    assertCounts("FailedConstructorPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * A failing cleanup postcondition of a method that the destructor does not call does not affect
+   * the verification of the field.
+   */
+  @Test
+  public void uncalledFailedPostconditionDoesNotFailFieldObligation() {
+    assertCounts("UncalledFailedPostcondition.java", true, 2, 2);
+  }
+
+  /**
+   * A failing cleanup postcondition of a method that the destructor calls only in a lambda or an
+   * anonymous class does not affect the verification of the field.
+   */
+  @Test
+  public void failedPostconditionInLambdaDoesNotFailFieldObligation() {
+    assertCounts("LambdaInDestructor.java", true, 2, 2);
+  }
+
+  /**
+   * A failing cleanup postcondition of an overriding method does not affect the verification of the
+   * field if the destructor calls the overridden method through {@code super}.
+   */
+  @Test
+  public void failedPostconditionOfOverriderBypassedBySuperDoesNotFailFieldObligation() {
+    assertCounts("SuperCallInDestructor.java", true, 2, 2);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a method whose override relies on a
+   * helper method whose cleanup postcondition fails.
+   */
+  @Test
+  public void failedOverriderHelperPostconditionIsNotVerified() {
+    assertCounts("FailedOverriderHelperPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a helper method whose cleanup
+   * postcondition fails, even if the checker processes the helper's class before the destructor's
+   * class.
+   */
+  @Test
+  public void failedPostconditionOfEarlierHelperClassIsNotVerified() {
+    assertCounts("HelperClassFirst.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a method whose override in an
+   * anonymous class relies on a helper method whose cleanup postcondition fails, even if the
+   * checker processes the anonymous class after the helper method.
+   */
+  @Test
+  public void failedAnonymousOverriderHelperPostconditionIsNotVerified() {
+    assertCounts("AnonymousOverrider.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor passes the field to a helper method whose
+   * cleanup postcondition about its parameter fails.
+   */
+  @Test
+  public void failedParameterHelperPostconditionIsNotVerified() {
+    assertCounts("FailedParameterHelperPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls an interface method that a class
+   * implements by inheriting a method that relies on a helper method whose cleanup postcondition
+   * fails.
+   */
+  @Test
+  public void failedInheritedImplementationHelperPostconditionIsNotVerified() {
+    assertCounts("InheritedImplementation.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if an override of its class's abstract destructor does not
+   * fulfill the cleanup postcondition that it inherits from the destructor.
+   */
+  @Test
+  public void abstractDestructorOverrideIsNotVerified() {
+    assertCounts("AbstractDestructorOverride.java", false, 3, 2);
+  }
+
+  /**
+   * The checker does not verify a field if an override of its class's destructor does not fulfill
+   * the cleanup postcondition that it inherits from the destructor.
+   */
+  @Test
+  public void destructorOverrideIsNotVerified() {
+    assertCounts("DestructorOverride.java", false, 3, 2);
+  }
+
+  /** Suppressing a failed cleanup postcondition does not verify the field. */
+  @Test
+  public void suppressedDestructorPostconditionIsNotVerified() {
+    assertCounts("SuppressedBadDestructor.java", true, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor fails to clean up on an exceptional exit.
+   */
+  @Test
+  public void failedExceptionalDestructorPostconditionIsNotVerified() {
+    assertCounts("ExceptionalBadDestructor.java", false, 2, 1);
+  }
+
+  /** A failed promise to call an unrelated method does not invalidate verified cleanup. */
+  @Test
+  public void unrelatedPostconditionDoesNotFailFieldObligation() {
+    assertCounts("UnrelatedPostcondition.java", false, 2, 2);
+  }
+
   /** Independent conditional resets combine count keys without enumerating all combinations. */
   @Test(timeout = 60000)
   public void independentResetsDoNotMultiplyAnalysisStates() {
@@ -69,6 +256,15 @@ public class ResourceLeakCountMustCallTest {
   @Test
   public void wrapperOfUserClassIsCounted() {
     assertCounts("WrappedUserStream.java", false, 1, 0);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a helper method whose conditional
+   * cleanup postcondition fails.
+   */
+  @Test
+  public void failedConditionalHelperPostconditionIsNotVerified() {
+    assertCounts("FailedConditionalHelperPostcondition.java", false, 2, 1);
   }
 
   /**
