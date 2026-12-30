@@ -15,8 +15,8 @@ import java.lang.annotation.Target;
  *
  * <p>As with defaulting, a location such as {@link TypeUseLocation#FIELD} refers only to the
  * top-level type at that location. Any other type use, such as a type argument or an array
- * component type, is at location {@link TypeUseLocation#OTHERWISE}. Type uses in object and array
- * creation expressions are not checked.
+ * component type, is at location {@link TypeUseLocation#OTHERWISE}. The type that an object or
+ * array creation expression creates is not checked, but its type arguments are.
  *
  * <p>This enables a type system designer to permit a qualifier to be written only in certain
  * locations. For example, some type systems' top qualifiers (such as {@link

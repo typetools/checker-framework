@@ -15,7 +15,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewArrayTree;
-import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.SynchronizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeParameterTree;
@@ -34,6 +34,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
@@ -990,25 +991,34 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    * @return true if the annotation is disallowed but its {@code @TargetLocations} does not forbid
    *     it
    */
+  @SuppressWarnings("interning:not.interned") // AST node comparison
   private static boolean isDisallowedButNotRestricted(TreePath annotationPath) {
     TreePath parentPath = annotationPath.getParentPath();
     Tree parent = parentPath.getLeaf();
     if (!(parent instanceof ModifiersTree || parent instanceof AnnotatedTypeTree)) {
       return parent instanceof TypeParameterTree || parent instanceof NewArrayTree;
     }
+    if (parent instanceof AnnotatedTypeTree && isCreatedType(parentPath)) {
+      return true;
+    }
     TreePath annotatedPath = parentPath.getParentPath();
+    if (annotatedPath.getLeaf() instanceof ParameterizedTypeTree parameterizedTypeTree
+        && parameterizedTypeTree.getType() == parent) {
+      annotatedPath = annotatedPath.getParentPath();
+    }
     Tree annotated = annotatedPath.getLeaf();
     if (annotated instanceof VariableTree variableTree) {
       if (parent instanceof ModifiersTree && variableTree.getType() instanceof ArrayTypeTree) {
         // The annotation is on the array's element type, which @TargetLocations forbids.
         return false;
       }
-      return annotatedPath.getParentPath().getLeaf() instanceof LambdaExpressionTree
-          || TreeUtils.elementFromDeclaration(variableTree).getKind() == ElementKind.ENUM_CONSTANT;
+      if (annotatedPath.getParentPath().getLeaf() instanceof LambdaExpressionTree) {
+        return true;
+      }
+      VariableElement variableElt = TreeUtils.elementFromDeclaration(variableTree);
+      return variableElt != null && variableElt.getKind() == ElementKind.ENUM_CONSTANT;
     }
-    return (parent instanceof ModifiersTree && annotated instanceof ClassTree)
-        || annotated instanceof NewClassTree
-        || annotated instanceof NewArrayTree;
+    return parent instanceof ModifiersTree && annotated instanceof ClassTree;
   }
 
   /**

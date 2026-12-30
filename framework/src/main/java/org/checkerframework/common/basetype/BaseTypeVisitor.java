@@ -4560,7 +4560,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
   }
 
-  /** Returns true if {@code targets} permits {@code location}. */
+  /**
+   * Returns true if {@code targets} permits {@code location}.
+   *
+   * @param targets the type-use locations at which a qualifier is permitted
+   * @param location a type-use location
+   * @return true if {@code targets} permits {@code location}
+   */
   private static boolean targetLocationsContain(
       TypeUseLocation[] targets, TypeUseLocation location) {
     for (TypeUseLocation target : targets) {
@@ -4612,32 +4618,84 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   @SuppressWarnings("interning:not.interned") // AST node comparison
   private @Nullable TypeUseLocation annotatedTypeUseLocation(AnnotatedTypeTree tree) {
+    if (isCreatedType(getCurrentPath())) {
+      // TypeUseLocation has no constant for an object or array creation expression.
+      return null;
+    }
     TreePath parentPath = getCurrentPath().getParentPath();
     if (parentPath == null) {
       return TypeUseLocation.OTHERWISE;
     }
+    // The type whose location to determine.
+    Tree type = tree;
     Tree parent = parentPath.getLeaf();
-    if (parent instanceof VariableTree variableTree && variableTree.getType() == tree) {
+    if (parent instanceof ParameterizedTypeTree parameterizedTypeTree
+        && parameterizedTypeTree.getType() == tree) {
+      // In `@A List<String>`, javac represents `@A List` as a child of the parameterized type.
+      type = parent;
+      parentPath = parentPath.getParentPath();
+      if (parentPath == null) {
+        return TypeUseLocation.OTHERWISE;
+      }
+      parent = parentPath.getLeaf();
+    }
+    if (parent instanceof VariableTree variableTree && variableTree.getType() == type) {
       return declarationTypeUseLocation(parentPath);
-    } else if (parent instanceof MethodTree methodTree && methodTree.getReturnType() == tree) {
+    } else if (parent instanceof MethodTree methodTree && methodTree.getReturnType() == type) {
       return TypeUseLocation.RETURN;
-    } else if ((parent instanceof TypeCastTree typeCastTree && typeCastTree.getType() == tree)
-        || (parent instanceof InstanceOfTree instanceOfTree && instanceOfTree.getType() == tree)) {
+    } else if ((parent instanceof TypeCastTree typeCastTree && typeCastTree.getType() == type)
+        || (parent instanceof InstanceOfTree instanceOfTree && instanceOfTree.getType() == type)) {
       // TypeUseLocation.LOCAL_VARIABLE includes casts and instanceof.
       return TypeUseLocation.LOCAL_VARIABLE;
-    } else if (parent instanceof WildcardTree wildcardTree && wildcardTree.getBound() == tree) {
+    } else if (parent instanceof WildcardTree wildcardTree && wildcardTree.getBound() == type) {
       return wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD
           ? TypeUseLocation.EXPLICIT_LOWER_BOUND
           : TypeUseLocation.EXPLICIT_UPPER_BOUND;
     } else if (parent instanceof TypeParameterTree typeParameterTree
-        && typeParameterTree.getBounds().contains(tree)) {
+        && typeParameterTree.getBounds().contains(type)) {
       return TypeUseLocation.EXPLICIT_UPPER_BOUND;
-    } else if (parent instanceof NewClassTree || parent instanceof NewArrayTree) {
-      // TypeUseLocation has no constant for an object or array creation expression.
+    } else if (parent instanceof ClassTree
+        && parentPath.getParentPath() != null
+        && parentPath.getParentPath().getLeaf() instanceof NewClassTree) {
+      // `tree` is the supertype of an anonymous class.  javac uses the same tree as the type in the
+      // object creation expression.
       return null;
     } else {
       return TypeUseLocation.OTHERWISE;
     }
+  }
+
+  /**
+   * Returns true if a type use is the type in an object or array creation expression: the class
+   * that the expression instantiates, or the type of an element (at any depth) of the array that
+   * the expression creates. For example, returns true for {@code @A List} in {@code new @A List<@B
+   * String>()} and for {@code @A Object} in {@code new @A Object[3][]}, but returns false for
+   * {@code @B String}.
+   *
+   * @param typePath the path to a type use
+   * @return true if the type use is the type in an object or array creation expression
+   */
+  @SuppressWarnings("interning:not.interned") // AST node comparison
+  protected static boolean isCreatedType(TreePath typePath) {
+    Tree type = typePath.getLeaf();
+    TreePath parentPath = typePath.getParentPath();
+    while (parentPath != null) {
+      Tree parent = parentPath.getLeaf();
+      if (parent instanceof NewClassTree || parent instanceof NewArrayTree) {
+        return true;
+      }
+      boolean isPartOfParent =
+          parent instanceof ArrayTypeTree
+              || parent instanceof AnnotatedTypeTree
+              || (parent instanceof ParameterizedTypeTree parameterizedTypeTree
+                  && parameterizedTypeTree.getType() == type);
+      if (!isPartOfParent) {
+        return false;
+      }
+      type = parent;
+      parentPath = parentPath.getParentPath();
+    }
+    return false;
   }
 
   /**

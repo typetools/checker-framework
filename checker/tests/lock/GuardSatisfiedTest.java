@@ -288,6 +288,9 @@ public class GuardSatisfiedTest {
     // :: error: [type.annotations.on.location]
     // :: error: [lambda.param]
     java.util.function.Consumer<Object[]> c2 = (@GuardSatisfied Object[] o) -> {};
+    java.util.function.Consumer<MyParameterizedClass1<Object>> c3 =
+        // :: error: [guardsatisfied.location.disallowed]
+        (GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> o) -> {};
   }
 
   void testGuardSatisfiedOnArrayCreation() {
@@ -296,6 +299,23 @@ public class GuardSatisfiedTest {
     Object[] elements = new @GuardSatisfied Object[1];
     // :: error: [guardsatisfied.location.disallowed]
     Object[] array = new Object @GuardSatisfied [1];
+  }
+
+  void testGuardSatisfiedOnObjectCreation() {
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o1 = new @GuardSatisfied Object();
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o2 = new @GuardSatisfied MyParameterizedClass1<String>();
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o3 = new @GuardSatisfied Object() {};
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o4 = new @GuardSatisfied Object[1][];
+  }
+
+  void testGuardSatisfiedOnParameterizedType(
+      GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> p) {
+    // :: error: [type.annotations.on.location]
+    GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> local;
   }
 }
 
