@@ -678,11 +678,12 @@ public abstract class AbstractType {
    * Returns true if {@code type1} and {@code type2} are proper types with the same Java type and
    * the same annotations, including those nested in their enclosing types. Unlike {@link #equals},
    * this does not require the underlying Java types to be the same object, so it can compare views
-   * through different bounds, such as two occurrences of {@code Pair<U, String>}. This does not use
-   * the type hierarchy, which ignores enclosing types: it does not distinguish {@code
-   * Outer<@Nullable U>.Inner} from {@code Outer<@NonNull U>.Inner}, but those give different bounds
-   * to B when compared with {@code Outer<B>.Inner}. Returns false for two wildcards that are not
-   * equal according to {@link #equals}, because no wildcard is the same type as another.
+   * through different bounds, such as two occurrences of {@code Pair<U, String>}. This uses neither
+   * {@link #equals} alone nor the type hierarchy, because both ignore enclosing types: they do not
+   * distinguish {@code Outer<@Nullable U>.Inner} from {@code Outer<@NonNull U>.Inner}, but those
+   * give different bounds to B when compared with {@code Outer<B>.Inner}. Returns false for two
+   * wildcards that are not equal according to {@link #equals}, because no wildcard is the same type
+   * as another.
    *
    * <p>This method ignores the primary annotations of enclosing types, such as {@code @Nullable} in
    * {@code @Nullable Outer<U>.Inner}. An enclosing type is never a use of an inference variable, so
@@ -694,15 +695,16 @@ public abstract class AbstractType {
    *     annotations of enclosing types
    */
   private boolean isSameAnnotatedType(AbstractType type1, AbstractType type2) {
-    if (type1.equals(type2)) {
-      return true;
+    if (!(type1 instanceof ProperType) || !(type2 instanceof ProperType)) {
+      return false;
     }
-    return type1 instanceof ProperType proper1
-        && type2 instanceof ProperType proper2
-        && proper1.getTypeKind() != TypeKind.WILDCARD
-        && proper2.getTypeKind() != TypeKind.WILDCARD
-        && new SameTypeAtmComparer(typeFactory.getProcessingEnv(), true)
-            .visit(proper1.getAnnotatedType(), proper2.getAnnotatedType(), null);
+    if ((type1.getTypeKind() == TypeKind.WILDCARD || type2.getTypeKind() == TypeKind.WILDCARD)
+        && !type1.equals(type2)) {
+      return false;
+    }
+    // Do this comparison even if `type1.equals(type2)`, because #equals ignores enclosing types.
+    return new SameTypeAtmComparer(typeFactory.getProcessingEnv(), true)
+        .visit(type1.getAnnotatedType(), type2.getAnnotatedType(), null);
   }
 
   /**
