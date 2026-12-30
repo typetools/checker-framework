@@ -2527,8 +2527,7 @@ public abstract class CFAbstractTransfer<
       result.add(stableParts);
       if (group.inBody()) {
         // No labels or guard of this switch run after the call, so nothing uses the switch
-        // temporary
-        // variable.  The parts carry the refinements to and from the enclosing switches.
+        // temporary variable.  The parts carry the refinements to and from the enclosing switches.
         continue;
       }
       // The switch temporary variable is another alias of the tested value, so its refinement
