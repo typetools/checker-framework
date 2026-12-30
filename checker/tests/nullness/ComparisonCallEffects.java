@@ -151,6 +151,27 @@ public class ComparisonCallEffects {
     }
   }
 
+  static class Holder {
+    @Nullable Object item;
+  }
+
+  static Holder holder = new Holder();
+
+  // The qualifier of a static field is evaluated before any field in the chain is read.
+  void fieldOfStaticFieldWithImpureQualifier() {
+    if (qualify().holder.item != null) {
+      ComparisonCallEffects.holder.item.toString();
+    }
+  }
+
+  void assignedFieldOfStaticFieldWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().holder.item) != null) {
+      ComparisonCallEffects.holder.item.toString();
+      y.toString();
+    }
+  }
+
   @Pure
   static @Nullable Object staticGet() {
     return staticItem;
@@ -245,6 +266,247 @@ public class ComparisonCallEffects {
   void fieldOfCallResult(CursorSource s) {
     if (s.cursor().value != null) {
       s.cursor().value.toString();
+    }
+  }
+
+  static Cursor sharedCursor = new Cursor();
+
+  static class Counter {
+    static int count;
+  }
+
+  // Might increment `Counter.count`.  `Counter` is a different class than `ComparisonCallEffects`,
+  // because a store conservatively assumes that a write to a static field of a class might change
+  // the value of a call to a static method of the same class.
+  @Deterministic
+  @SideEffectsOnly("Counter.count")
+  static Cursor shared() {
+    return sharedCursor;
+  }
+
+  static final class Token {
+    int count;
+  }
+
+  static class OpenToken {
+    int count;
+  }
+
+  static final class LabelHolder {
+    @Nullable String label;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object touch(Token token, Object witness) {
+    token.count++;
+    return witness;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object touchOpen(OpenToken token, Object witness) {
+    token.count++;
+    return witness;
+  }
+
+  // `touch` modifies only `token`, which refers to no other object, so it cannot change `h.label`.
+  void effectOnClosedObject(LabelHolder h, Token token, Object witness) {
+    if (h.label == touch(token, witness)) {
+      h.label.toString();
+    }
+  }
+
+  // An object of a subclass of `OpenToken` might refer to `h`.
+  void effectOnOpenObject(LabelHolder h, OpenToken token, Object witness) {
+    if (h.label == touchOpen(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // `State` is final and has no instance fields, but its static fields refer to mutable objects.
+  static final class State {
+    static LabelHolder root = new LabelHolder();
+    static @Nullable Object[] row = {null};
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.State.class")
+  static Object clearState(Object witness) {
+    State.root.label = null;
+    State.row[0] = null;
+    return witness;
+  }
+
+  // `h` might be `State.root`.
+  void effectOnClassReachesField(LabelHolder h, Object witness) {
+    if (h.label == clearState(witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // `a` might be `State.row`.
+  void effectOnClassReachesElement(@Nullable Object[] a, Object witness) {
+    if (a[0] == clearState(witness)) {
+      // :: error: [dereference.of.nullable]
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.Counter.class")
+  static Object countAndReturn(Object witness) {
+    Counter.count++;
+    return witness;
+  }
+
+  // The only static field of `Counter` is an `int`, through which the call reaches no object.
+  void effectOnClassReachesNoObject(LabelHolder h, @Nullable Object[] a, Object witness) {
+    if (h.label == countAndReturn(witness)) {
+      h.label.toString();
+    }
+    if (a[0] == countAndReturn(witness)) {
+      a[0].toString();
+    }
+  }
+
+  static final LabelHolder GLOBAL = new LabelHolder();
+
+  // `OwnedToken` has no field that refers to a mutable object, but `owner()` returns one.
+  static final class OwnedToken {
+    int count;
+
+    @Pure
+    LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  interface Owned {
+    @Pure
+    default LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  static final class InheritingToken implements Owned {
+    int count;
+  }
+
+  // The annotation permits this side effect, because `token.owner()` is assumed to be reached
+  // through `token`.
+  @SideEffectsOnly("#1")
+  static Object clearOwner(OwnedToken token, Object witness) {
+    token.owner().label = null;
+    return witness;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object clearInheritedOwner(InheritingToken token, Object witness) {
+    token.owner().label = null;
+    return witness;
+  }
+
+  // `h` might be `GLOBAL`.
+  void effectThroughGetter(LabelHolder h, OwnedToken token, Object witness) {
+    if (h.label == clearOwner(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  void effectThroughInheritedGetter(LabelHolder h, InheritingToken token, Object witness) {
+    if (h.label == clearInheritedOwner(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // `GetterState` has no static field, but its static method returns a mutable object.
+  static final class GetterState {
+    @Pure
+    static LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.GetterState.class")
+  static Object clearStaticOwner(Object witness) {
+    GetterState.owner().label = null;
+    return witness;
+  }
+
+  void effectThroughStaticGetter(LabelHolder h, Object witness) {
+    if (h.label == clearStaticOwner(witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  static class Relabeler {
+    @Nullable Token token;
+
+    @SideEffectsOnly("this.token")
+    Object replaceToken(Object witness) {
+      token = null;
+      return witness;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchToken(@Nullable Token token) {}
+
+  // The call to `touchToken` side-effects the object `r.token`, but the call to `replaceToken`
+  // reassigns the field `r.token`.
+  void sameFieldAsObjectAndAsLocation(Relabeler r, Object witness) {
+    touchToken(r.token);
+    if (r.token == r.replaceToken(witness)) {
+      // :: error: [dereference.of.nullable]
+      r.token.toString();
+    }
+  }
+
+  // As for `fieldOfCallResult`, but the call is to a static method.
+  void fieldOfStaticCallResult() {
+    if (ComparisonCallEffects.shared().value != null) {
+      ComparisonCallEffects.shared().value.toString();
+    }
+  }
+
+  // Likewise when the field access is the right-hand side of an assignment.
+  void assignedFieldOfCallResult(CursorSource s) {
+    Object saved;
+    if ((saved = s.cursor().value) != null) {
+      s.cursor().value.toString();
+      saved.toString();
+    }
+  }
+
+  interface ArraySource {
+    // Increments `ComparisonCallEffects.count`.
+    @Deterministic
+    @SideEffectsOnly("ComparisonCallEffects.count")
+    @Nullable Object[] array();
+  }
+
+  // The writes of a call that is the array of an array access precede the read of the element.
+  void elementOfCallResult(ArraySource s) {
+    if (s.array()[0] != null) {
+      s.array()[0].toString();
+    }
+  }
+
+  void assignedElementOfCallResult(ArraySource s) {
+    Object saved;
+    if ((saved = s.array()[0]) != null) {
+      s.array()[0].toString();
+      saved.toString();
+    }
+  }
+
+  // The right operand changes the index after the left operand reads the element.
+  void elementOfCallResultChangedIndex(ArraySource s, int i) {
+    if (s.array()[i] == nonNull(i = 0)) {
+      // :: error: [dereference.of.nullable]
+      s.array()[i].toString();
     }
   }
 
@@ -367,6 +629,52 @@ public class ComparisonCallEffects {
     if (lookup(Array.getLength(new int[n])) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(Array.getLength(new int[n])).toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object lookupString(String s) {
+    return (System.identityHashCode(s) & 1) == 0 ? "" : null;
+  }
+
+  // Each evaluation of `prefix + "x"` creates a different string.
+  void freshStringIdentity(String prefix) {
+    if (lookupString(prefix + "x") != null) {
+      // :: error: [dereference.of.nullable]
+      lookupString(prefix + "x").toString();
+    }
+    Object o;
+    if ((o = lookupString(prefix + "x")) != null) {
+      o.toString();
+      // :: error: [dereference.of.nullable]
+      lookupString(prefix + "x").toString();
+    }
+  }
+
+  static final String CONSTANT = "c";
+
+  // A constant expression denotes the same interned string at each evaluation.
+  void constantStringIdentity() {
+    if (lookupString(CONSTANT + "x") != null) {
+      lookupString(CONSTANT + "x").toString();
+    }
+  }
+
+  // The length of a fresh string depends only on its characters.
+  void freshStringLength(String prefix) {
+    if (lookup((prefix + "x").length()) != null) {
+      lookup((prefix + "x").length()).toString();
+    }
+    if (lookup((prefix + "x" + "y").length()) != null) {
+      lookup((prefix + "x" + "y").length()).toString();
+    }
+  }
+
+  // The right operand changes an operand of the concatenation in the left operand.
+  void freshStringLengthChangedOperand(int n) {
+    if (lookup(("x" + n).length()) == nonNull(n = 10)) {
+      // :: error: [dereference.of.nullable]
+      lookup(("x" + n).length()).toString();
     }
   }
 }

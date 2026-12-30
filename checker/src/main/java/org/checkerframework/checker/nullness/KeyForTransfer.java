@@ -97,7 +97,7 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
    */
   @Override
   protected KeyForValue valueNotNaming(
-      KeyForValue value, VariableElement variable, @Nullable TreePath path) {
+      KeyForValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     return value.withoutMapsNaming(variable, path);
   }
 

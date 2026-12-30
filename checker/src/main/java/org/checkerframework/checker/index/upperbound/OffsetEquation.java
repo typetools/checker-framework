@@ -12,9 +12,12 @@ import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -134,7 +137,8 @@ public class OffsetEquation {
     String adds = String.join(" + ", sortedAdds);
     String minus = String.join(" - ", sortedSubs);
     if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
-      minus = "-" + minus;
+      // The space prevents "-" and a term such as "-y + z" from forming the token "--".
+      minus = (minus.startsWith("-") ? "- " : "-") + minus;
     } else if (!sortedSubs.isEmpty()) {
       minus = " - " + minus;
     }
@@ -298,20 +302,25 @@ public class OffsetEquation {
    */
   private void addTerm(char operator, String term) {
     term = term.trim();
-    if (operator == '-' && term.equals("2147483648")) {
-      addInt(-2147483648);
-      return;
-    }
     if (isIntLiteral(term)) {
-      int literal;
+      long value;
       try {
-        literal = Integer.parseInt(term);
+        value = Long.parseLong(term);
       } catch (NumberFormatException e) {
-        // The literal is outside the range of int, so it cannot be represented.
+        // The literal is outside the range of long, so it is outside the range of int.
         error = term;
         return;
       }
-      addInt(operator == '-' ? -1 * literal : literal);
+      // Apply the operator before checking the range:  2147483648 is not an int but its negation
+      // is, and -2147483648 is an int but its negation is not.
+      if (operator == '-') {
+        value = -value;
+      }
+      if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+        error = term;
+        return;
+      }
+      addInt((int) value);
       return;
     }
     if (operator == '-') {
@@ -331,6 +340,33 @@ public class OffsetEquation {
     }
   }
 
+  /**
+   * Adds the term to this equation, after combining any signs at the start of the term with the
+   * operator. For example, adding {@code "-y"} is the same as subtracting {@code "y"}. This makes
+   * an equation equal to the result of parsing its string representation, in which any added term
+   * might come first.
+   *
+   * @param operator '+' or '-'
+   * @param term an int value or Java expression to add to this equation. A sign at its start, if
+   *     any, applies to all of it.
+   */
+  private void addSignedTerm(char operator, String term) {
+    term = term.trim();
+    // `addTerm` handles a signed integer literal, including the minimum int value.
+    while (!isIntLiteral(term) && (term.startsWith("-") || term.startsWith("+"))) {
+      if (term.startsWith("-")) {
+        operator = operator == '+' ? '-' : '+';
+      }
+      term = term.substring(1).trim();
+    }
+    addTerm(operator, term);
+  }
+
+  /**
+   * Adds the given value to the int part of this equation, side-effecting this equation.
+   *
+   * @param value the value to add to the int part of this equation
+   */
   private void addInt(int value) {
     intValue += value;
   }
@@ -369,6 +405,12 @@ public class OffsetEquation {
    * with + or -. If the expressionEquation is the empty string, then the offset equation returned
    * is zero.
    *
+   * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
+   * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}. However, a sign at
+   * the start of a term is combined with the operator before the term: the equation for {@code "x +
+   * -y"} is that for {@code "x - y"}.
+   *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation
    */
@@ -384,30 +426,19 @@ public class OffsetEquation {
       equation.error = expressionEquation;
       return equation;
     }
-    if (indexOfEither(expressionEquation, '-', '+', 0) == -1) {
-      equation.addTerm('+', expressionEquation);
-      return equation;
-    }
 
+    String code = DependentTypesHelper.withoutLiteralContents(expressionEquation);
     int index = 0;
-    while (index < expressionEquation.length()) {
-      char operator = expressionEquation.charAt(index);
+    while (index < code.length()) {
+      char operator = code.charAt(index);
       if (operator == '-' || operator == '+') {
         index++;
       } else {
         operator = '+';
       }
 
-      int endIndex = indexOfEither(expressionEquation, '-', '+', index);
-      String subexpression;
-      if (endIndex == -1) {
-        endIndex = expressionEquation.length();
-        subexpression = expressionEquation.substring(index);
-      } else {
-        subexpression = expressionEquation.substring(index, endIndex);
-      }
-
-      equation.addTerm(operator, subexpression);
+      int endIndex = endOfTerm(code, index);
+      equation.addSignedTerm(operator, expressionEquation.substring(index, endIndex));
       index = endIndex;
     }
     return equation;
@@ -427,25 +458,40 @@ public class OffsetEquation {
   }
 
   /**
-   * Returns the first index of a or b in string, at or after index, or -1 if neither char occurs in
-   * string at or after index.
+   * Returns the index of the end of the term that starts at {@code start}: the index of the first
+   * binary + or - that is not within parentheses, brackets, or braces, or the length of {@code
+   * code} if there is no such operator.
    *
-   * @param string the string to search in
-   * @param a a character to search for
-   * @param b another character to search for
-   * @param index the index at which to start the search
-   * @return the first index of a or b in string at or after index, or -1 if neither char occurs
+   * @param code a Java expression, without the contents of its literals (see {@link
+   *     DependentTypesHelper#withoutLiteralContents})
+   * @param start the index in {@code code} at which a term starts
+   * @return the index in {@code code} just after the end of the term
    */
-  private static int indexOfEither(String string, char a, char b, int index) {
-    int aIndex = string.indexOf(a, index);
-    int bIndex = string.indexOf(b, index);
-    if (aIndex == -1) {
-      return bIndex;
-    } else if (bIndex == -1) {
-      return aIndex;
-    } else {
-      return Math.min(aIndex, bIndex);
+  private static int endOfTerm(String code, int start) {
+    // The number of unclosed parentheses, brackets, and braces.
+    int depth = 0;
+    // True if the most recent non-whitespace character ends an operand.  If so, a + or - that
+    // follows it is a binary operator rather than a unary operator.
+    boolean afterOperand = false;
+    int c;
+    for (int i = start; i < code.length(); i += Character.charCount(c)) {
+      c = code.codePointAt(i);
+      if (Character.isWhitespace(c)) {
+        continue;
+      }
+      switch (c) {
+        case '(', '[', '{' -> depth++;
+        case ')', ']', '}' -> depth--;
+        case '+', '-' -> {
+          if (depth == 0 && afterOperand) {
+            return i;
+          }
+        }
+        default -> {}
+      }
+      afterOperand = Character.isJavaIdentifierPart(c) || ")]}\"'".indexOf(c) != -1;
     }
+    return code.length();
   }
 
   /**
@@ -529,8 +575,33 @@ public class OffsetEquation {
       } else {
         eq.error = node.toString();
       }
+    } else if (signAppliesToAll(je)) {
+      eq.addSignedTerm(op, je.toString());
     } else {
       eq.addTerm(op, je.toString());
     }
+  }
+
+  /**
+   * Returns true if a sign at the start of the string representation of {@code je} would apply to
+   * all of {@code je}. For example, returns true for {@code -x * y} and false for {@code -x + y}.
+   *
+   * @param je a Java expression
+   * @return true if a sign at the start of {@code je} would apply to all of {@code je}
+   */
+  private static boolean signAppliesToAll(JavaExpression je) {
+    if (je instanceof UnaryOperation unary) {
+      return switch (unary.getOperationKind()) {
+        case UNARY_MINUS, UNARY_PLUS -> true;
+        default -> false;
+      };
+    }
+    if (je instanceof BinaryOperation binary) {
+      return switch (binary.getOperationKind()) {
+        case MULTIPLY, DIVIDE, REMAINDER -> true;
+        default -> false;
+      };
+    }
+    return false;
   }
 }
