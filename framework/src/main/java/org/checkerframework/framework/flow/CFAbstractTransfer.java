@@ -12,7 +12,6 @@ import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
-import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -775,10 +774,10 @@ public abstract class CFAbstractTransfer<
   /**
    * A variable that an assignment assigns, and the location of the assignment.
    *
-   * @param variable the variable that the assignment assigns
+   * @param variable the variable that the assignment assigns, or null for an array element
    * @param path the path to the assignment, or null if it is not known
    */
-  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+  private record AssignedVariable(@Nullable VariableElement variable, @Nullable TreePath path) {}
 
   /**
    * Caches the result of {@link #variablesAssignedInScope}, by the tree that was scanned. Two trees
@@ -797,9 +796,9 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
    * as its value when it was initialized or when a lambda expression was created, without the facts
-   * that might name a local variable or field that the code in which {@code variable} is declared,
-   * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
-   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * that might name a local variable, field, or array element that the code in which {@code
+   * variable} is declared, or code that encloses it, assigns (see {@link #declaringScopes} and
+   * {@link #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
    * #valueNotNaming} and {@link #isInformative}).
    *
    * <p>The value is used within a lambda expression or a class that is declared in that code. When
@@ -821,7 +820,10 @@ public abstract class CFAbstractTransfer<
    * facts cannot be parsed there. For example, a fact "this.f" about {@code L.this.f}, where {@code
    * L} is a local class, would parse as an access of a different field {@code f} of the enclosing
    * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
-   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
+   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}). An exception is an
+   * assignment of an array element in a class that is nested within the class in which the facts
+   * are written: {@code mightName} parses a fact there, but does not rely on the meaning of {@code
+   * this}.
    *
    * <p>A value that a lambda expression captures might also contain facts that were established in
    * the class that encloses the lambda expression ({@code captureClass}), such as a fact "this.h.f"
@@ -871,11 +873,14 @@ public abstract class CFAbstractTransfer<
       boolean sameClass =
           factsHaveOneClass && declaringClass != null && enclosingClass(scope) == declaringClass;
       if (!sameClass) {
-        List<AssignedVariable> textOnly = new ArrayList<>(assigned.size());
+        boolean inFactsClass =
+            isWithin(scope, captureClass == null ? declaringClass : captureClass);
+        List<AssignedVariable> withoutPaths = new ArrayList<>(assigned.size());
         for (AssignedVariable a : assigned) {
-          textOnly.add(new AssignedVariable(a.variable(), null));
+          boolean keepPath = a.variable() == null && inFactsClass;
+          withoutPaths.add(keepPath ? a : new AssignedVariable(a.variable(), null));
         }
-        assigned = textOnly;
+        assigned = withoutPaths;
       }
       result = withoutFactsNaming(result, assigned);
       if (result == null) {
@@ -883,6 +888,24 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} is within {@code classTree}. Returns false if that is not known.
+   *
+   * @param tree a tree
+   * @param classTree a class, or null if it is not known
+   * @return true if {@code tree} is within {@code classTree}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of class trees
+  private boolean isWithin(Tree tree, @Nullable ClassTree classTree) {
+    ClassTree enclosing = enclosingClass(tree);
+    while (enclosing != null && enclosing != classTree) {
+      TreePath path = analysis.getTypeFactory().getPath(enclosing);
+      TreePath parent = path == null ? null : path.getParentPath();
+      enclosing = parent == null ? null : TreePathUtil.enclosingClass(parent);
+    }
+    return enclosing != null;
   }
 
   /**
@@ -977,15 +1000,16 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables and fields that evaluating {@code scope}, or a lambda expression
-   * within it, assigns (see {@link
+   * Returns the local variables, fields, and array elements that evaluating {@code scope}, or a
+   * lambda expression within it, assigns. The result represents each assigned array element by an
+   * {@link AssignedVariable} whose {@code variable} is null (see {@link
    * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
    * lambda expression within {@code scope} might run at any time while the code of {@code scope}
    * runs, or afterward.
    *
    * @param scope the body of a method, lambda expression, or initializer
-   * @return the local variables and fields that evaluating {@code scope}, or a lambda expression
-   *     within it, assigns
+   * @return the local variables, fields, and array elements that evaluating {@code scope}, or a
+   *     lambda expression within it, assigns
    */
   private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
     TreePath scopePath = analysis.getTypeFactory().getPath(scope);
@@ -1018,11 +1042,14 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables and fields that evaluating one of {@code nodes} assigns (see {@link
+   * Returns the local variables, fields, and array elements that evaluating one of {@code nodes}
+   * assigns. The result represents each assigned array element by an {@link AssignedVariable} whose
+   * {@code variable} is null (see {@link
    * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Node...)}).
    *
    * @param nodes nodes, possibly assignment nodes
-   * @return the local variables and fields that evaluating one of {@code nodes} assigns
+   * @return the local variables, fields, and array elements that evaluating one of {@code nodes}
+   *     assigns
    */
   private List<AssignedVariable> variablesAssignedIn(Node... nodes) {
     List<AssignedVariable> result = new ArrayList<>();
@@ -1703,7 +1730,8 @@ public abstract class CFAbstractTransfer<
    * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
    * its new value the value that was compared. For it, this method returns true only if an operand
    * might reassign a variable that determines which variable or element it denotes, such as {@code
-   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
+   * k} in {@code (rows[k] = f(k = 1)) == saved} (see {@link
+   * DependentTypesHelper#mightChangeSelector}), or if the other operand might reassign it.
    *
    * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #nodesWithValueOf})
    * @param partExpr the Java expression for {@code part}
@@ -1723,26 +1751,20 @@ public abstract class CFAbstractTransfer<
       return dependentTypesHelper.mightNameVariableAssignedIn(
           partExpr.toString(), firstNode, secondNode);
     }
-    // `part` is the target of an assignment within one operand.  Examine the variables that
-    // determine which variable or element it denotes:  the assignment to the target itself does not
-    // change that.
-    if (partExpr instanceof FieldAccess fieldAccess) {
-      if (dependentTypesHelper.mightNameVariableAssignedIn(
-          fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
-        return true;
-      }
-    } else if (partExpr instanceof ArrayAccess arrayAccess) {
-      if (dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getArray().toString(), firstNode, secondNode)
-          || dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getIndex().toString(), firstNode, secondNode)) {
-        return true;
-      }
-    } else if (!(partExpr instanceof LocalVariable)) {
+    if (!(partExpr instanceof LocalVariable
+        || partExpr instanceof FieldAccess
+        || partExpr instanceof ArrayAccess)) {
+      return true;
+    }
+    // `part` is the target of an assignment within one operand.
+    boolean inFirst = containsNode(firstNode, part);
+    Node ownOperand = inFirst ? firstNode : secondNode;
+    Node otherOperand = inFirst ? secondNode : firstNode;
+    // Examine the expressions that determine which variable or element `part` denotes.
+    if (dependentTypesHelper.mightChangeSelector(partExpr, ownOperand, otherOperand)) {
       return true;
     }
     // The other operand might reassign the target after the comparison has read it.
-    Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
     return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
   }
 
@@ -1863,6 +1885,18 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a value of the given type reaches no mutable object other than itself, as for
+   * an {@code int[]}. A call that side-effects such a value cannot write a location of any other
+   * object. See {@link WrittenLocations#reachesNoOtherMutableObject}.
+   *
+   * @param type the type of an expression that a call side-effects
+   * @return true if a value of {@code type} reaches no mutable object other than itself
+   */
+  /*package-private*/ final boolean reachesNoOtherMutableObject(TypeMirror type) {
+    return new WrittenLocations().reachesNoOtherMutableObject(type);
+  }
+
+  /**
    * Returns true if a call that evaluating one of {@code nodes} performs might change the value of
    * {@code expr}. For example, a call to a method that is not side-effect-free might change the
    * value of {@code this.f}, unless {@code f} is final, but not the value of a local variable. A
@@ -1890,9 +1924,9 @@ public abstract class CFAbstractTransfer<
     written.locals.clear();
     written.fields.clear();
     written.arrayElements.clear();
-    // `valueMayChange` returns true for some expressions, such as array creations, even if there
+    // `contentsMayChange` returns true for some expressions, such as array creations, even if there
     // are no writes.
-    return written.mayWriteHeap() && written.valueMayChange(expr, false);
+    return written.mayWriteHeap() && written.contentsMayChange(expr, false);
   }
 
   /**
@@ -2725,9 +2759,18 @@ public abstract class CFAbstractTransfer<
     // that `written` contains the locations that are written while or after each side is
     // evaluated.
     WrittenLocations written = new WrittenLocations();
+    // The assignments in `chain` that might change a value.  A self-assignment, such as
+    // `rows[index(0)] = rows[index(0)]`, does not:  it writes back the value that its target
+    // already holds.
+    List<AssignmentNode> changing = new ArrayList<>(chain.size());
     for (Node n : chain) {
       if (n instanceof AssignmentNode a) {
-        written.add(JavaExpression.fromNode(a.getTarget()), a.getTarget().getTree());
+        Node target = a.getTarget();
+        JavaExpression targetExpr = JavaExpression.fromNode(target);
+        if (!isSelfAssignment(targetExpr, target, a.getExpression())) {
+          changing.add(a);
+          written.add(targetExpr, target.getTree());
+        }
       }
     }
     Node innermost = chain.get(chain.size() - 1);
@@ -2792,12 +2835,10 @@ public abstract class CFAbstractTransfer<
     }
     // The string conversion of a `+=` in `chain` (which calls `toString()`) happens after `rhs` is
     // evaluated and after the receivers and indices of the targets are evaluated.
-    for (Node n : chain) {
-      if (n instanceof AssignmentNode a) {
-        Tree tree = a.getTree();
-        if (tree != null) {
-          written.addOwnWrites(tree);
-        }
+    for (AssignmentNode a : changing) {
+      Tree tree = a.getTree();
+      if (tree != null) {
+        written.addOwnWrites(tree);
       }
     }
     // The sides that the result contains, in source order: `sides[i]` is the target of
@@ -3945,7 +3986,7 @@ public abstract class CFAbstractTransfer<
      */
     void addOwnWrites(Tree tree) {
       if (tree instanceof AssignmentTree assignmentTree) {
-        if (!assignsOwnValue(assignmentTree)) {
+        if (!analysis.getTypeFactory().getDependentTypesHelper().isSelfAssignment(assignmentTree)) {
           add(assignmentTree.getVariable());
         }
       } else if (tree instanceof CompoundAssignmentTree compoundAssignmentTree) {
@@ -3984,29 +4025,6 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if the given assignment is a self-assignment, such as {@code m = m}, that does
-     * not change the value of its target. This is the same test that {@link
-     * DependentTypesHelper#assignsVariableThat} uses (see {@link
-     * DependentTypesHelper#isSelfAssignment}).
-     *
-     * @param tree an assignment
-     * @return true if {@code tree} does not change the value of its target
-     */
-    private boolean assignsOwnValue(AssignmentTree tree) {
-      // A cast, which might change the value, is neither an identifier nor a member select.
-      ExpressionTree rhs = TreeUtils.withoutParens(tree.getExpression());
-      return (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
-          && analysis
-              .getTypeFactory()
-              .getDependentTypesHelper()
-              .isSelfAssignment(
-                  tree.getVariable(),
-                  rhs,
-                  JavaExpression.fromTree(tree.getVariable()),
-                  JavaExpression.fromTree(rhs));
-    }
-
-    /**
      * Adds the writes of the call to {@code close()} that a try-with-resources statement implicitly
      * performs on the given resource. The method is resolved as the control flow graph resolves it
      * (see {@link org.checkerframework.javacutil.trees.TreeBuilder#buildCloseMethodAccess}). If it
@@ -4035,7 +4053,11 @@ public abstract class CFAbstractTransfer<
       if (close == null) {
         addUnknownCall();
       } else {
-        addCall(close);
+        JavaExpression receiver =
+            resource instanceof VariableTree variableTree
+                ? JavaExpression.fromVariableTree(variableTree)
+                : JavaExpression.fromTree((ExpressionTree) resource);
+        addNoArgumentCall(close, receiver);
       }
     }
 
@@ -4043,6 +4065,10 @@ public abstract class CFAbstractTransfer<
      * Adds the writes of the calls to record component accessors that matching the given record
      * pattern performs, such as the call to {@code x()} when matching {@code R(var x)}. The writes
      * of nested record patterns are added when they are scanned.
+     *
+     * <p>This method does not determine the receiver of the calls, which is the value that is
+     * matched. So if an accessor has a {@code @SideEffectsOnly} annotation that mentions {@code
+     * this}, this method treats the call as writing every field and array element.
      *
      * @param deconstructionPattern a record pattern (a {@code DeconstructionPatternTree})
      */
@@ -4052,12 +4078,13 @@ public abstract class CFAbstractTransfer<
         addUnknownCall();
         return;
       }
+      JavaExpression receiver = new Unknown(deconstructionPattern);
       for (RecordComponentElement component : record.getRecordComponents()) {
         ExecutableElement accessor = component.getAccessor();
         if (accessor == null) {
           addUnknownCall();
         } else {
-          addCall(accessor);
+          addNoArgumentCall(accessor, receiver);
         }
       }
     }
@@ -4075,7 +4102,8 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Adds the writes of a call to the given method or constructor.
+     * Adds the writes of a call to the given method or constructor. Ignores a
+     * {@code @SideEffectsOnly} annotation on it.
      *
      * @param method a method or constructor that is called
      */
@@ -4083,6 +4111,21 @@ public abstract class CFAbstractTransfer<
       if (!analysis.getTypeFactory().isSideEffectFree(method)) {
         anyHeapLocation = true;
         anyHeapLocationByCall = true;
+      }
+    }
+
+    /**
+     * Adds the writes of an implicit call {@code receiver.method()}, such as a call to {@code
+     * close()} or to a record component accessor. As for {@link #addMethodInvocation}, if {@code
+     * method} has a {@code @SideEffectsOnly} annotation, the call writes only what the annotation
+     * lists and what is reached through it.
+     *
+     * @param method a method that has no formal parameters
+     * @param receiver the receiver of the call; an {@link Unknown} if it is not known
+     */
+    private void addNoArgumentCall(ExecutableElement method, JavaExpression receiver) {
+      if (!analysis.getTypeFactory().isSideEffectFree(method)) {
+        addSideEffectsOnlyWrites(analysis.getSideEffectsOnlyExpressions(method, receiver));
       }
     }
 
@@ -4098,7 +4141,18 @@ public abstract class CFAbstractTransfer<
       if (analysis.getTypeFactory().isSideEffectFree(TreeUtils.elementFromUse(tree))) {
         return;
       }
-      List<JavaExpression> seOnlyExprs = sideEffectsOnlyExpressions(tree);
+      addSideEffectsOnlyWrites(sideEffectsOnlyExpressions(tree));
+    }
+
+    /**
+     * Adds the writes of a call that side-effects only the given expressions and what is reached
+     * through them.
+     *
+     * @param seOnlyExprs the expressions that the call side-effects, viewpoint-adapted to the call;
+     *     or null if they are not known, in which case the call might write every field and array
+     *     element
+     */
+    private void addSideEffectsOnlyWrites(@Nullable List<JavaExpression> seOnlyExprs) {
       if (seOnlyExprs == null) {
         anyHeapLocation = true;
         anyHeapLocationByCall = true;
@@ -4365,11 +4419,15 @@ public abstract class CFAbstractTransfer<
      * initializer, or the index changes (see {@link #freshArrayContentsMayChange}), unless the
      * element is a subarray that the creation allocates. A string concatenation with an operand
      * whose string conversion calls {@code toString()} on a possibly mutable object, as in {@code
-     * "p" + box}, changes like a method call. A change to the abstract value of a receiver, index,
-     * argument, or operand does not matter (see {@link #valueMayChange}). If side effects unrefine
-     * aliases (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to
-     * any field or array element also changes {@code expr} itself (but not its subexpressions, such
-     * as a receiver or index) if other code can modify its abstract value (see {@link
+     * "p" + box}, changes like a method call. Each evaluation of a string concatenation that is not
+     * a constant expression creates a different string, so a use that might depend on the string's
+     * identity, such as {@code id("p" + i)}, always changes, but {@code "p" + i} itself and {@code
+     * ("p" + i).length()} change only if {@code i} does (see {@link #contentsMayChange}). A change
+     * to the abstract value of a receiver, index, argument, or operand does not matter (see {@link
+     * #valueMayChange}). If side effects unrefine aliases (see {@link
+     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
+     * element also changes {@code expr} itself (but not its subexpressions, such as a receiver or
+     * index) if other code can modify its abstract value (see {@link
      * JavaExpression#isModifiableByOtherCode}).
      *
      * @param expr an expression
@@ -4393,7 +4451,7 @@ public abstract class CFAbstractTransfer<
         // writes, so its abstract value is the one that was stored.
         return true;
       }
-      return valueMayChange(expr, ignoreOwnLocation);
+      return contentsMayChange(expr, ignoreOwnLocation);
     }
 
     /**
@@ -4407,30 +4465,128 @@ public abstract class CFAbstractTransfer<
      */
     boolean operandMayChange(JavaExpression expr) {
       if (expr instanceof MethodCall mc) {
-        if (valueMayChange(mc.getReceiver(), false)) {
-          return true;
-        }
-        for (JavaExpression arg : mc.getArguments()) {
-          if (valueMayChange(arg, false)) {
-            return true;
-          }
-        }
-        return false;
+        return receiverOrArgumentMayChange(mc);
       } else if (expr instanceof UnaryOperation uo) {
         return valueMayChange(uo.getOperand(), false);
       } else if (expr instanceof BinaryOperation bo) {
-        return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+        return binaryOperandMayChange(bo);
       } else {
         return false;
       }
     }
 
     /**
+     * Returns true if writing these locations might change the receiver or an argument of the given
+     * method call. If the method's result depends only on the contents of its receiver and
+     * arguments (see {@link #dependsOnlyOnOperands}), ignores which string a string concatenation
+     * creates.
+     *
+     * @param mc a method call
+     * @return true if writing these locations might change the receiver or an argument of {@code
+     *     mc}
+     */
+    private boolean receiverOrArgumentMayChange(MethodCall mc) {
+      boolean contentsOnly = dependsOnlyOnOperands(mc);
+      JavaExpression receiver = mc.getReceiver();
+      if (contentsOnly ? contentsMayChange(receiver, false) : valueMayChange(receiver, false)) {
+        return true;
+      }
+      for (JavaExpression arg : mc.getArguments()) {
+        if (contentsOnly ? contentsMayChange(arg, false) : valueMayChange(arg, false)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if writing these locations might change an operand of the given binary
+     * operation. If the operation is a string concatenation, ignores which string is created by an
+     * operand that is itself a string concatenation, because only the characters of that string
+     * matter.
+     *
+     * @param bo a binary operation
+     * @return true if writing these locations might change an operand of {@code bo}
+     */
+    private boolean binaryOperandMayChange(BinaryOperation bo) {
+      return isStringConcatenation(bo)
+          ? contentsMayChange(bo.getLeft(), false) || contentsMayChange(bo.getRight(), false)
+          : valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+    }
+
+    /**
+     * Returns true if the given binary operation is a string concatenation.
+     *
+     * @param bo a binary operation
+     * @return true if {@code bo} is a string concatenation
+     */
+    private static boolean isStringConcatenation(BinaryOperation bo) {
+      return bo.getOperationKind() == Tree.Kind.PLUS && TypesUtils.isString(bo.getType());
+    }
+
+    /**
+     * Returns true if {@code expr} is a compile-time constant expression, such as {@code PREFIX +
+     * "x"} where {@code PREFIX} is a static final field that is initialized to a string literal.
+     * Examines the operands of {@code expr}, because the type of an expression that was parsed from
+     * a string, such as an element of an annotation, does not indicate that it is a constant.
+     *
+     * @param expr an expression
+     * @return true if {@code expr} is a compile-time constant expression
+     */
+    private static boolean isConstantExpression(JavaExpression expr) {
+      if (expr.getType() instanceof Type type && type.constValue() != null) {
+        return true;
+      } else if (expr instanceof ValueLiteral) {
+        // The null literal is not a constant expression.
+        return expr.getType().getKind() != TypeKind.NULL;
+      } else if (expr instanceof LocalVariable localVariable) {
+        return localVariable.getElement().getConstantValue() != null;
+      } else if (expr instanceof FieldAccess fa) {
+        // An access of an instance field through a receiver, such as `this.f`, is not a constant
+        // expression.
+        return fa.isStatic() && fa.getField().getConstantValue() != null;
+      } else if (expr instanceof UnaryOperation uo) {
+        return isConstantExpression(uo.getOperand());
+      } else if (expr instanceof BinaryOperation bo) {
+        return isConstantExpression(bo.getLeft()) && isConstantExpression(bo.getRight());
+      } else {
+        return false;
+      }
+    }
+
+    /**
+     * Returns true if writing these locations might change the value of {@code expr}, as for {@link
+     * #valueMayChange}, except that if {@code expr} is a string concatenation, this method
+     * considers only the characters of the string, not which string the concatenation creates. For
+     * example, {@code ("x" + i).length()} depends only on the characters of {@code "x" + i}.
+     *
+     * @param expr an expression
+     * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes does not
+     *     matter; see {@link #mayChange}
+     * @return true if evaluating {@code expr} after writing these locations might yield a different
+     *     value (for a string concatenation, different characters) than evaluating it before
+     */
+    boolean contentsMayChange(JavaExpression expr, boolean ignoreOwnLocation) {
+      if (!(expr instanceof BinaryOperation bo && isStringConcatenation(bo))) {
+        return valueMayChange(expr, ignoreOwnLocation);
+      }
+      if ((toStringMayReadHeap(bo.getLeft().getType())
+              || toStringMayReadHeap(bo.getRight().getType()))
+          && mayWriteHeap()) {
+        // The string conversion of an operand calls its `toString()` method, whose result might
+        // depend on any field or array element, as for a method call.
+        return true;
+      }
+      return binaryOperandMayChange(bo);
+    }
+
+    /**
      * Returns true if writing these locations might change the value of {@code expr}, not counting
      * a change to the abstract value of the object that {@code expr} denotes. This is like {@link
-     * #mayChange}, but it ignores {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}.
-     * For example, if {@code expr} is {@code a}, a write to {@code a} changes it, but a write to
-     * {@code a.f} or {@code a[0]} does not.
+     * #mayChange}, but it ignores {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases},
+     * and it considers which string a string concatenation creates (see {@link
+     * #contentsMayChange}). For example, if {@code expr} is {@code a}, a write to {@code a} changes
+     * it, but a write to {@code a.f} or {@code a[0]} does not.
      *
      * <p>This method checks the subexpressions of {@code expr}, such as a receiver or index. A
      * write that changes only the abstract value of the object that a subexpression denotes does
@@ -4486,15 +4642,7 @@ public abstract class CFAbstractTransfer<
         if (!dependsOnlyOnOperands(mc) && mayWriteHeap()) {
           return true;
         }
-        if (valueMayChange(mc.getReceiver(), false)) {
-          return true;
-        }
-        for (JavaExpression arg : mc.getArguments()) {
-          if (valueMayChange(arg, false)) {
-            return true;
-          }
-        }
-        return false;
+        return receiverOrArgumentMayChange(mc);
       } else if (expr instanceof ArrayCreation) {
         // Each evaluation creates a fresh array, which is a different object than the array that
         // any other evaluation creates, even though `ArrayCreation.equals` compares array creations
@@ -4504,16 +4652,13 @@ public abstract class CFAbstractTransfer<
       } else if (expr instanceof UnaryOperation uo) {
         return valueMayChange(uo.getOperand(), false);
       } else if (expr instanceof BinaryOperation bo) {
-        if (bo.getOperationKind() == Tree.Kind.PLUS
-            && TypesUtils.isString(bo.getType())
-            && (toStringMayReadHeap(bo.getLeft().getType())
-                || toStringMayReadHeap(bo.getRight().getType()))
-            && mayWriteHeap()) {
-          // The string conversion of an operand calls its `toString()` method, whose result might
-          // depend on any field or array element, as for a method call.
-          return true;
+        if (isStringConcatenation(bo)) {
+          // Each evaluation of a string concatenation creates a fresh string, as for an array
+          // creation, unless the concatenation is a constant expression, whose value is interned.
+          // `contentsMayChange` handles uses that depend only on the characters of the string.
+          return !isConstantExpression(bo);
         }
-        return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+        return binaryOperandMayChange(bo);
       } else {
         // An Unknown, such as a conditional expression, might be changed, unless nothing is
         // written.
@@ -5157,16 +5302,17 @@ public abstract class CFAbstractTransfer<
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
-   * <p>If the target is a local variable or a field, this also removes from the store each value
-   * that might name the target (see {@link CFAbstractStore#removeValuesThatMightName}), or replaces
-   * it by the value that {@link #valueNotNaming} returns, if that value has an annotation other
-   * than top. If {@code rhsValue} itself might name the target (see {@link
-   * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
-   * the annotation names the target's value before the assignment, but after the assignment the
-   * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
-   * does not change the target's value, so it neither removes nor replaces the values that might
-   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
-   * any assignment (see {@link CFAbstractStore#updateForAssignment}), except as follows.
+   * <p>If the target is a local variable, a field, or an array element, this also removes from the
+   * store each value that might name the target (see {@link
+   * CFAbstractStore#removeValuesThatMightName}), or replaces it by the value that {@link
+   * #valueNotNaming} returns, if that value has an annotation other than top. If {@code rhsValue}
+   * itself might name the target (see {@link CFAbstractValue#mightName}), the target gets the value
+   * that {@link #valueNotNaming} returns: the annotation names the target's value before the
+   * assignment, but after the assignment the same text would name the new value. A self-assignment
+   * to a pure target, such as {@code a = a}, does not change the target's value, so it neither
+   * removes nor replaces the values that might name the target, and the target gets {@code
+   * rhsValue}. The store is otherwise updated as for any assignment (see {@link
+   * CFAbstractStore#updateForAssignment}), except as follows.
    *
    * <p>If the assignment might change the location that the target denotes (see {@link
    * #rhsMayRelocateTarget}), then after the assignment the target has the least upper bound of the
@@ -5219,12 +5365,15 @@ public abstract class CFAbstractTransfer<
     // null because valueNotNaming returned null.
     @Nullable V assignmentValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
+    // null for an array element
     VariableElement variable =
         target instanceof LocalVariable localVariable
             ? localVariable.getElement()
             : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if (variable != null
+    if ((target instanceof LocalVariable
+            || target instanceof FieldAccess
+            || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
         && !isSelfAssignment(target, lhs, rhs)) {
       Tree lhsTree = lhs.getTree();
@@ -5399,6 +5548,9 @@ public abstract class CFAbstractTransfer<
    * that contains a method call, such as {@code a[f(b[0])]}, because evaluating {@code f(null)}
    * might yield the index of a different element.
    *
+   * <p>A self-assignment, such as {@code p.next.next = p.next.next}, changes no value (see {@link
+   * #isSelfAssignment}), so this method returns false for it.
+   *
    * @param assignment an assignment
    * @return true if the write that {@code assignment} performs might change the location that its
    *     target denotes
@@ -5409,6 +5561,9 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
+    if (isSelfAssignment(lhsExpr, lhs, assignment.getExpression())) {
+      return false;
+    }
     WrittenLocations written =
         new WrittenLocations(
             lhsExpr.containsOfClass(MethodCall.class)
@@ -5427,13 +5582,15 @@ public abstract class CFAbstractTransfer<
    * of nodes, so the value of another node would be used for the tree.
    *
    * @param value an abstract value that might name {@code variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return {@code value}, with each annotation that might name {@code variable} replaced by top,
    *     or null if no such value can be created
    */
-  private @Nullable V withTopForNaming(V value, VariableElement variable, @Nullable TreePath path) {
+  private @Nullable V withTopForNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     AnnotationMirrorSet annos = new AnnotationMirrorSet();
@@ -5604,14 +5761,15 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable} and that is
    *     informative, or null
    */
   private @Nullable V informativeValueNotNaming(
-      V value, VariableElement variable, @Nullable TreePath path) {
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     V result = valueNotNaming(value, variable, path);
     return result != null && isInformative(result) ? result : null;
   }
@@ -5647,12 +5805,14 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable}, or null
    */
-  protected @Nullable V valueNotNaming(V value, VariableElement variable, @Nullable TreePath path) {
+  protected @Nullable V valueNotNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     return null;
   }
 

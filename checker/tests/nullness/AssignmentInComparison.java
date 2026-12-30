@@ -315,6 +315,17 @@ public class AssignmentInComparison {
     }
   }
 
+  // A self-assignment changes no value, even if `p.next` is `p`.
+  static void ownWriteOfSelfAssignmentKeepsTarget(AssignmentInComparison p) {
+    if (p.next != null && p.next.next != null) {
+      p.next.next = p.next.next;
+      // The store has no value for `p.next` after an assignment to a field `next`; test it again.
+      if (p.next != null) {
+        p.next.next.toString();
+      }
+    }
+  }
+
   // The assignment does not change its receiver `p`.
   static void ownWriteKeepsPlainTarget(AssignmentInComparison p, AssignmentInComparison v) {
     p.next = v;
@@ -968,6 +979,70 @@ public class AssignmentInComparison {
             try (resource) {
             } catch (Exception e) {
             }
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
+  static class CountingResource implements AutoCloseable {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public void close() {
+      count++;
+    }
+  }
+
+  static class ResettingResource implements AutoCloseable {
+    AssignmentInComparison owner;
+
+    ResettingResource(AssignmentInComparison owner) {
+      this.owner = owner;
+    }
+
+    @Override
+    @SideEffectsOnly("this.owner.f")
+    public void close() {
+      owner.f = null;
+    }
+  }
+
+  // `resource.close()` writes only `resource.count`.
+  void tryWithSideEffectsOnlyResourceInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `r.close()` writes only `r.count`.
+  void tryWithSideEffectsOnlyVariableInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (CountingResource r = resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `resource.close()` writes `resource.owner.f`, which might be `this.f`.
+  void tryWithSideEffectsOnlyResourceWritesOperand(ResettingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
             yield value;
           }
         }) {

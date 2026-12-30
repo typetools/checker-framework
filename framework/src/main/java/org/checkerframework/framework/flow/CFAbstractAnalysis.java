@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -335,9 +336,31 @@ public abstract class CFAbstractAnalysis<
       return sideEffectsOnlyExpressionsCache.get(methodInvocationNode);
     }
     ExecutableElement method = methodInvocationNode.getTarget().getMethod();
-    List<JavaExpression> result = computeSideEffectsOnlyExpressions(method, methodInvocationNode);
+    List<JavaExpression> result =
+        computeSideEffectsOnlyExpressions(
+            method, je -> je.atMethodInvocation(methodInvocationNode), methodInvocationNode);
     sideEffectsOnlyExpressionsCache.put(methodInvocationNode, result);
     return result;
+  }
+
+  /**
+   * Returns the expressions that a call {@code receiver.method()} side-effects, for a method that
+   * has no formal parameters. This is like {@link
+   * #getSideEffectsOnlyExpressions(MethodInvocationNode)}, but for an implicit call for which the
+   * caller has no node, such as a call to a record component accessor that matching a record
+   * pattern performs. Unlike that method, this method issues no diagnostics and does not cache its
+   * result.
+   *
+   * @param method a method that has no formal parameters
+   * @param receiver the receiver of the call; an {@link Unknown} if it is not known
+   * @return the expressions that the call side-effects, viewpoint-adapted to {@code receiver}; or
+   *     null if {@code method} has no valid {@code @SideEffectsOnly} annotation, or if the
+   *     annotation contains an expression that cannot be represented at the call, as when it
+   *     mentions {@code this} and {@code receiver} is an {@link Unknown}
+   */
+  /*package-private*/ @Nullable List<JavaExpression> getSideEffectsOnlyExpressions(
+      ExecutableElement method, JavaExpression receiver) {
+    return computeSideEffectsOnlyExpressions(method, je -> je.atFieldAccess(receiver), null);
   }
 
   /**
@@ -401,16 +424,22 @@ public abstract class CFAbstractAnalysis<
       ExecutableElement declaringMethod, String declExpr, JavaExpression callExpr) {}
 
   /**
-   * Computes the value that {@link #getSideEffectsOnlyExpressions} caches and returns; see that
-   * method for the specification.
+   * Computes the value that {@link #getSideEffectsOnlyExpressions(MethodInvocationNode)} caches and
+   * returns, and that {@link #getSideEffectsOnlyExpressions(ExecutableElement, JavaExpression)}
+   * returns; see those methods for the specification.
    *
    * @param method a method
-   * @param methodInvocationNode the call site at which the side-effecting expressions will be used
-   * @return the expressions that the method side-effects, viewpoint-adapted to the given
-   *     invocation, or null
+   * @param atCall viewpoint-adapts an expression in the scope of {@code method} to a call of {@code
+   *     method}
+   * @param methodInvocationNode the call, or null if it has no node; used for diagnostics. If it is
+   *     null, this method issues no diagnostics.
+   * @return the expressions that {@code method} side-effects, viewpoint-adapted to the call, or
+   *     null
    */
   private @Nullable List<JavaExpression> computeSideEffectsOnlyExpressions(
-      ExecutableElement method, MethodInvocationNode methodInvocationNode) {
+      ExecutableElement method,
+      UnaryOperator<JavaExpression> atCall,
+      @Nullable MethodInvocationNode methodInvocationNode) {
     Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
         atypeFactory.getSideEffectsOnlyExpressionMap(method);
     if (seOnlyExpressionStrings == null) {
@@ -452,7 +481,7 @@ public abstract class CFAbstractAnalysis<
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
           } else {
-            exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
+            exprJe = atCall.apply(atDeclaration);
           }
 
           if (exprJe.containsUnknown()) {
@@ -504,9 +533,11 @@ public abstract class CFAbstractAnalysis<
           // Report at the leaf of the call's tree path rather than at
           // `methodInvocationNode.getTree()`, which may be null and which is an artificial tree
           // (where errors cannot be suppressed).
-          checker.reportOnce(
-              methodInvocationNode.getTreePath(),
-              BaseTypeVisitor.sideEffectsOnlyParseError(ex, declaringMethod, seOnlyExpr));
+          if (methodInvocationNode != null) {
+            checker.reportOnce(
+                methodInvocationNode.getTreePath(),
+                BaseTypeVisitor.sideEffectsOnlyParseError(ex, declaringMethod, seOnlyExpr));
+          }
           return null;
         }
       }
@@ -516,6 +547,7 @@ public abstract class CFAbstractAnalysis<
     // no refinement at all.  Returning null makes the caller discard every refinement.
     if (representable != null
         && unrepresentable != null
+        && methodInvocationNode != null
         && checker.hasOption("checkPurityAnnotations")) {
       checker.reportOnce(
           methodInvocationNode.getTreePath(),

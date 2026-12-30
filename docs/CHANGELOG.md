@@ -7,26 +7,6 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter) or a
-field is discarded when the variable is reassigned.  Assigning an array element,
-as in `maps[0] = other`, does not discard a refined type that names the element,
-such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
-`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
-kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
-`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
-`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
-the whole refined type, including its fact about `b`.  A self-assignment such as
-`a = a` does not discard the refined type.  Within a lambda expression or a
-local or anonymous class, the refined type of a captured effectively final local
-variable is discarded if the code that declares the variable reassigns a
-variable that the type names, before or after the lambda expression or class.
-This affects every type system with expressions in its annotations, such as the
-Index Checker and `@KeyFor`.  Because a method call might read any field,
-assigning a field also discards a refined type that contains a method call other
-than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
-manual section "Reassigning a variable that a type names".
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
@@ -48,12 +28,14 @@ changed from
 to
 `processCommonAssignment(TransferInput, AssignmentNode assignment, Node lhs,
 Node rhs, S store, V rhsValue)`.
-If you override it, update your override to the new signature.  The old
+If you override it, update your override to the new signature, and pass the
+assignment node in each call to `super.processCommonAssignment`.  The old
 signature is deprecated and final, so an override of it does not compile;
-`visitAssignment` does not call it.  An override that calls
-`super.processCommonAssignment` keeps the default store update, which accounts
-for an assignment that changes the location that its target denotes.  An
-override that updates the store itself, such as by calling
+`visitAssignment` does not call it.  A call to the old signature compiles, but
+it does not account for an assignment that changes the location that its target
+denotes.  An override that calls `super.processCommonAssignment` with the
+assignment node keeps the default store update, which accounts for such an
+assignment.  An override that updates the store itself, such as by calling
 `store.updateForAssignment` or by discarding the assigned value, must account
 for that too (see `rhsMayRelocateTarget()`).  New method
 `CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
@@ -228,7 +210,7 @@ differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
-When a local variable or a field is assigned,
+When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
@@ -269,6 +251,13 @@ name variables, as `KeyForValue` does, should override
 reassigned, its transfer function should override
 `CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
 as `KeyForTransfer` does.
+
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
