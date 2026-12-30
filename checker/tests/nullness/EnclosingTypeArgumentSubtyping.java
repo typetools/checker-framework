@@ -102,6 +102,23 @@ public class EnclosingTypeArgumentSubtyping {
     }
   }
 
+  static class NullableParent<T extends @Nullable Object> {
+    class Inner {}
+  }
+
+  // The bound of U is an inner class that `BoundChild` inherits.  Its enclosing type is
+  // `NullableParent<@Nullable String>`.
+  static class BoundChild<
+          S extends @Nullable Object, U extends BoundChild<@Nullable String, U>.Inner>
+      extends NullableParent<S> {
+    void use(U u) {
+      BoundChild<@Nullable String, U>.Inner a = u;
+      NullableParent<@Nullable String>.Inner b = u;
+      // :: error: (assignment)
+      NullableParent<@NonNull String>.Inner c = u;
+    }
+  }
+
   void takeNonNull(Outer<@NonNull String>.Inner inner) {}
 
   void pass(Outer<@Nullable String>.Inner nble) {
