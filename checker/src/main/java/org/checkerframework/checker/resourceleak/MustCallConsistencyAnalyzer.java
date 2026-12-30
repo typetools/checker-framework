@@ -2292,13 +2292,11 @@ public class MustCallConsistencyAnalyzer {
     MustCallAnnotatedTypeFactory mcTypeFactory =
         cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
-    // The field being assigned. A store never contains a value for a field access whose receiver is
-    // a cast. A cast does not change which object the receiver denotes, so the stores' facts about
-    // `this.f` also hold for `((C) this).f`; look up the field access without the cast.
-    JavaExpression lhsExpr =
-        lhs.isStatic()
-            ? JavaExpression.fromNodeFieldAccess(lhs)
-            : new FieldAccess(JavaExpression.fromNode(NodeUtils.removeCasts(receiver)), lhs);
+    // The field being assigned. A store never contains a value for a field access whose receiver
+    // contains a cast. A cast does not change which object the receiver denotes, so the stores'
+    // facts about `this.f` also hold for `((C) this).f`; look up the field access without any
+    // casts.
+    JavaExpression lhsExpr = storeExpression(lhs);
 
     // Get the Must Call type for the field. If there's info about this field in the store, use
     // that. Otherwise, use the declared type of the field
@@ -2335,15 +2333,23 @@ public class MustCallConsistencyAnalyzer {
     // is itself an invocation of a @CreatesMustCallFor method that resets the field, as in
     // `this.f = this.f.resetAndReturn()`, or that resets the object that contains the field, as in
     // `this.f = this.refillAndReturn()`, then the methods called on the field before the
-    // invocation do not satisfy the obligation that the reset creates.
-    AccumulationStore cmStoreBefore = cmAtf.getStoreBefore(rhs);
-    boolean rhsResetsLhs =
-        rhs instanceof MethodInvocationNode rhsInvocation
-            && resetsField(rhsInvocation, lhs, currentPath);
+    // invocation do not satisfy the obligation that the reset creates.  If the reset is of an
+    // object that contains the field, then a postcondition of the invocation, such as
+    // `@EnsuresCalledMethods(value = "this.f", methods = "close")`, is about the value that the
+    // assignment overwrites.  The store after the RHS reflects the postcondition.
+    AccumulationStore cmStore;
+    if (rhs instanceof MethodInvocationNode rhsInvocation) {
+      cmStore =
+          switch (resetOfField(rhsInvocation, lhs, currentPath)) {
+            case NONE -> cmAtf.getStoreBefore(rhs);
+            case CONTAINING_OBJECT -> storeAfterSideEffects(rhsInvocation);
+            case FIELD -> null;
+          };
+    } else {
+      cmStore = cmAtf.getStoreBefore(rhs);
+    }
     AccumulationValue cmValue =
-        cmStoreBefore == null || rhsResetsLhs
-            ? null
-            : fieldValue(cmStoreBefore, lhsExpr, lhs, currentPath);
+        cmStore == null ? null : fieldValue(cmStore, lhsExpr, lhs, currentPath);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       cmAnno = calledMethodsAnnotationOf(cmValue);
@@ -2372,16 +2378,17 @@ public class MustCallConsistencyAnalyzer {
    * ignores the type. This method returns null if the store's value was recorded for the same field
    * of a different enclosing object.
    *
-   * <p>The result can include facts about a different object, which is unsound. A store has a single
-   * entry for {@code this.f} and {@code Outer.this.f}, and the entry keeps its first key when later
-   * facts are merged into it. For example, after {@code this.f.m1(); Outer.this.f.m2();}, the
-   * result for {@code this.f} includes {@code m2}. Fixing this requires stores to distinguish the
-   * two fields.
+   * <p>A store has a single entry for {@code this.f} and {@code Outer.this.f}. The Called Methods
+   * transfer function makes the entry describe the field on which a method was most recently
+   * called, so after {@code Outer.this.f.m1(); this.f.m2();}, the result for {@code Outer.this.f}
+   * is null. However, the entry keeps its first key when facts from a postcondition or from another
+   * control flow path are merged into it, so the result can include facts about a different object,
+   * which is unsound. Fixing this requires stores to distinguish the two fields.
    *
    * @param <V> the type of the values in the store
    * @param <S> the type of the store
    * @param store a store
-   * @param fieldExpr the expression to look up, which represents {@code field} without casts
+   * @param fieldExpr the expression to look up, which is {@code storeExpression(field)}
    * @param field a field access
    * @param path a path to code in the class body that contains {@code field}
    * @return the value of {@code field} in {@code store}, or null if there is none
@@ -2408,7 +2415,7 @@ public class MustCallConsistencyAnalyzer {
         // a difference in type matters only if the type is that of an enclosing object.
         boolean isDifferentObject =
             keyThisClass != null
-                && !keyThisClass.equals(fieldThisClass)
+                && !Objects.equals(keyThisClass, fieldThisClass)
                 && isEnclosingClass(keyThisClass, path);
         return isDifferentObject ? null : value;
       }
@@ -2426,7 +2433,7 @@ public class MustCallConsistencyAnalyzer {
   private static boolean isEnclosingClass(TypeElement clazz, TreePath path) {
     for (TreePath p = path; p != null; p = p.getParentPath()) {
       if (p.getLeaf() instanceof ClassTree classTree
-          && clazz.equals(TreeUtils.elementFromDeclaration(classTree))) {
+          && Objects.equals(clazz, TreeUtils.elementFromDeclaration(classTree))) {
         return true;
       }
     }
@@ -2463,11 +2470,11 @@ public class MustCallConsistencyAnalyzer {
         if (clazz == null) {
           continue;
         }
-        if (clazz.equals(fieldThisClass)) {
+        if (Objects.equals(clazz, fieldThisClass)) {
           // If the receiver's class has not been found, then it is this class or an outer class.
           return foundReceiverClass;
         }
-        if (clazz.equals(receiverClass)) {
+        if (Objects.equals(clazz, receiverClass)) {
           foundReceiverClass = true;
         }
       }
@@ -2476,45 +2483,80 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true if {@code invocation} invokes a {@code @CreatesMustCallFor} method whose target,
+   * Returns the Called Methods store after {@code invocation}, or null if the invoked method is
+   * side-effect-free. If the invoked method might assign a field, then the store retains no fact
+   * about the field from before the invocation, so every fact about the field comes from the
+   * method's postconditions or from a predicate that is the field's declared type, which any new
+   * value satisfies. By contrast, the store after a side-effect-free method retains the earlier
+   * facts, so it does not show what the postconditions guarantee.
+   *
+   * @param invocation a method invocation
+   * @return the store after {@code invocation}, or null if the invoked method is side-effect-free
+   */
+  private @Nullable AccumulationStore storeAfterSideEffects(MethodInvocationNode invocation) {
+    return cmAtf.isSideEffectFree(invocation.getTarget().getMethod())
+        ? null
+        : cmAtf.getStoreAfter(invocation);
+  }
+
+  /** What a method invocation resets, with respect to a given field access. */
+  private enum FieldReset {
+    /** The invocation resets neither the field nor an object through which it is accessed. */
+    NONE,
+    /** The invocation resets an object through which the field is accessed, but not the field. */
+    CONTAINING_OBJECT,
+    /** The invocation resets the field. */
+    FIELD
+  }
+
+  /**
+   * Returns whether {@code invocation} invokes a {@code @CreatesMustCallFor} method whose target,
    * viewpoint-adapted to the invocation, is {@code field} or an object through which {@code field}
    * is accessed. In the latter case, the invoked method might assign a new value to {@code field}.
    * For example, a method annotated as {@code @CreatesMustCallFor("this")} might assign a new value
    * to {@code this.f}. This method considers only {@code invocation} itself, not its operands.
    *
-   * <p>The result is true even if the method returns its receiver, as in {@code this.f =
+   * <p>The result is {@code FIELD} even if the method returns its receiver, as in {@code this.f =
    * this.f.resetAndReturnThis()}, which does not lose the object in {@code this.f}. The type of
    * such an invocation includes the methods called on the receiver before the reset, and the
    * assignment gives that type to the field. Accepting the assignment would hide a later failure to
    * satisfy the obligation that the reset creates.
    *
-   * <p>The result is also true if the method has a postcondition, such as
-   * {@code @EnsuresCalledMethods}, about the object that it resets. The Called Methods transfer
-   * function likewise discards such a postcondition after a reset.
+   * <p>The result does not depend on whether the method has a postcondition, such as
+   * {@code @EnsuresCalledMethods}. The Called Methods transfer function discards a postcondition
+   * about the object that the method resets, but retains one about a field of that object.
    *
    * @param invocation a method invocation that is the right-hand side of an assignment to {@code
    *     field}
    * @param field the left-hand side of the assignment
    * @param path the path to the assignment
-   * @return true if {@code invocation} resets {@code field} or an object through which {@code
-   *     field} is accessed
+   * @return what {@code invocation} resets; {@code FIELD} if it resets both {@code field} and an
+   *     object through which {@code field} is accessed
    */
-  private boolean resetsField(
+  private FieldReset resetOfField(
       MethodInvocationNode invocation, FieldAccessNode field, TreePath path) {
     ExecutableElement method = invocation.getTarget().getMethod();
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<String> targetStrings =
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(method, mcAtf, cmAtf);
     if (targetStrings.isEmpty()) {
-      return false;
+      return FieldReset.NONE;
     }
 
+    FieldReset result = FieldReset.NONE;
     JavaExpression fieldExpr = fromNodeWithoutCasts(field, path);
     JavaExpression receiver = fromNodeWithoutCasts(invocation.getTarget().getReceiver(), path);
     List<JavaExpression> arguments =
         CollectionsP.mapList(
             (Node argument) -> fromNodeWithoutCasts(argument, path), invocation.getArguments());
     TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    // If the receiver is a `this` whose class declares the method, then a qualified `Outer.this` in
+    // the method's annotation denotes the same object as `Outer.this` does at the invocation.  If
+    // the receiver's class inherits the method, then the annotation's `Outer.this` might be the
+    // `this` of an enclosing class that is a subclass of `Outer`.
+    boolean receiverClassDeclaresMethod =
+        receiver instanceof ThisReference
+            && Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass);
     for (String targetString : targetStrings) {
       JavaExpression target;
       try {
@@ -2538,21 +2580,43 @@ public class MustCallConsistencyAnalyzer {
           isOuterThis
               ? ViewpointAdaptJavaExpression.viewpointAdapt(target, arguments)
               : ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
-      // Compare the target to the field, such as `this.f.g`, and to each object through which the
-      // field is accessed, such as `this.f` and `this`.  Resetting such an object might assign a new
-      // value to the field.
-      JavaExpression resettable = fieldExpr;
-      while (true) {
-        if (areSameField(adaptedTarget, resettable, isOuterThis)) {
-          return true;
-        }
-        if (!(resettable instanceof FieldAccess fieldAccess) || fieldAccess.isStatic()) {
+      boolean permitSubclass = isOuterThis && !receiverClassDeclaresMethod;
+      // Compare the target to the field, such as `this.f.g`.
+      if (areSameField(adaptedTarget, fieldExpr, permitSubclass)) {
+        return FieldReset.FIELD;
+      }
+      // Compare the target to each object through which the field is accessed, such as `this.f` and
+      // `this`.  Resetting such an object might assign a new value to the field.
+      JavaExpression accessed = fieldExpr;
+      while (accessed instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+        accessed = fieldAccess.getReceiver();
+        if (areSameField(adaptedTarget, accessed, permitSubclass)) {
+          result = FieldReset.CONTAINING_OBJECT;
           break;
         }
-        resettable = fieldAccess.getReceiver();
       }
     }
-    return false;
+    return result;
+  }
+
+  /**
+   * Converts a node to the JavaExpression that a store uses for it, ignoring casts of the node and
+   * of the receivers within it. A store uses the result of {@link JavaExpression#fromNode}, which
+   * converts a qualified {@code super}, as in {@code Outer.super.f}, to a {@link FieldAccess}. So,
+   * unlike {@link #fromNodeWithoutCasts}, this method does not convert a qualified {@code super} to
+   * a {@code this} reference: the store would have no value for the resulting expression.
+   *
+   * @param node a node
+   * @return the JavaExpression that a store uses for {@code node}
+   */
+  private static JavaExpression storeExpression(Node node) {
+    node = NodeUtils.removeCasts(node);
+    if (node instanceof FieldAccessNode fan
+        && !fan.isStatic()
+        && !(fan.getReceiver() instanceof ClassNameNode)) {
+      return new FieldAccess(storeExpression(fan.getReceiver()), fan);
+    }
+    return JavaExpression.fromNode(node);
   }
 
   /**
@@ -2572,7 +2636,9 @@ public class MustCallConsistencyAnalyzer {
     if (thisClass != null) {
       return new ThisReference(thisClass.asType());
     }
-    if (node instanceof FieldAccessNode fan && !(fan.getReceiver() instanceof ClassNameNode)) {
+    if (node instanceof FieldAccessNode fan
+        && !fan.isStatic()
+        && !(fan.getReceiver() instanceof ClassNameNode)) {
       return new FieldAccess(fromNodeWithoutCasts(fan.getReceiver(), path), fan);
     }
     return JavaExpression.fromNode(node);

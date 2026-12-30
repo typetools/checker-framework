@@ -98,6 +98,22 @@ class ResetFieldInRhs {
       this.f = this.refillAndReturn();
     }
 
+    // Assigns a new value to `this.f`, and satisfies the new value's obligation.
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    Foo refillAndClean() {
+      this.f.a();
+      this.f = new Foo();
+      this.f.a();
+      return new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillAndCleanInRhs() {
+      this.f.a();
+      this.f = this.refillAndClean();
+    }
+
     @CreatesMustCallFor("this")
     void refillOtherObjectInRhs(@Owning Sub other) {
       this.f.a();
@@ -270,6 +286,32 @@ class ResetFieldInRhs {
       ((ResetsOuter) inner).resetOuterFAndInt();
       // :: error: (required.method.not.called)
       this.f = new Foo();
+    }
+  }
+
+  static class Top extends Base {
+    // This class is both nested in and a subclass of Top.
+    class Middle extends Top {
+      class Inner {
+        @CreatesMustCallFor("Top.this.f")
+        Foo resetTopField() {
+          return new Foo();
+        }
+
+        @CreatesMustCallFor("Middle.this")
+        void replaceMiddleField() {
+          Middle.this.f.a();
+          // The reset affects a field of `Top.this`, which is not `Middle.this`.
+          Middle.this.f = this.resetTopField();
+        }
+
+        @CreatesMustCallFor("Top.this")
+        void replaceTopField() {
+          Top.this.f.a();
+          // :: error: (required.method.not.called)
+          Top.this.f = this.resetTopField();
+        }
+      }
     }
   }
 

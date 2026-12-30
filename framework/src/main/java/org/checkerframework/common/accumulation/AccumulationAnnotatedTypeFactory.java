@@ -740,13 +740,13 @@ public abstract class AccumulationAnnotatedTypeFactory
    * declared return type of a method, or the declared component type of an array. The declared type
    * of an instance field, or the declared return type of an instance method, that might contain a
    * type variable (see {@link #mightContainTypeVariable}) is adapted to the declared type of its
-   * receiver, if that is known. For example, if {@code h} has declared type
-   * {@code Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has
-   * type {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a &&
-   * !b") Req}. Likewise for {@code h.items[0]}, if field {@code items} of {@code Box<T>} has type
-   * {@code T[]}. Likewise if the declared type of {@code h} is a type variable whose upper bound is
-   * {@code Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if the receiver is {@code this}
-   * and the field is inherited from such a type, as in a class that extends {@code
+   * receiver, if that is known. For example, if {@code h} has declared type {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has type
+   * {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a && !b")
+   * Req}. Likewise for {@code h.items[0]}, if field {@code items} of {@code Box<T>} has type {@code
+   * T[]}. Likewise if the declared type of {@code h} is a type variable whose upper bound is {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if the receiver is {@code this} and the
+   * field is inherited from such a type, as in a class that extends {@code
    * Box<@CalledMethodsPredicate("a && !b") Req>}.
    *
    * @param expr an expression
@@ -2166,11 +2166,11 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code values} and of names that the predicate requires, which is sound but imprecise. The
    * result is the same if it would contain a negation and more than {@link
    * #MAX_NAMES_FOR_IMPLICATION} distinct names, because {@link #isPredicateSubtype} could not use
-   * the negations and they would prevent it from establishing {@code values}. The result is also the
-   * same if the predicate contains an unsatisfiable operand that mentions one of {@code values}, as
-   * in {@code "(a && !a) || b"} when {@code a} is accumulated. {@link #isPredicateSubtype} does not
-   * consider such a predicate to be a subtype of {@code "b"}, and eliminating the unsatisfiable
-   * operand would yield the unjustified result {@code "a && b"}.
+   * the negations and they would prevent it from establishing {@code values}. The result is also
+   * the same if the predicate contains an unsatisfiable operand that mentions one of {@code
+   * values}, as in {@code "(a && !a) || b"} when {@code a} is accumulated. {@link
+   * #isPredicateSubtype} does not consider such a predicate to be a subtype of {@code "b"}, and
+   * eliminating the unsatisfiable operand would yield the unjustified result {@code "a && b"}.
    *
    * @param predicateAnno a predicate annotation
    * @param values the newly-accumulated values
