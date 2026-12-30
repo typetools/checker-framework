@@ -1858,9 +1858,8 @@ public abstract class AbstractType {
    * <p>The type hierarchy compares an intersection type with a declared type by comparing each such
    * bound with the declared type, and succeeds in a hierarchy if any comparison in that hierarchy
    * does (see {@code DefaultTypeHierarchy#visitIntersection_Type}). {@link
-   * IgnoredAnnotations#replaceIgnoredForSubtype} would view this type as the class of {@code
-   * superType} through only one of those bounds, so a mismatch in that bound could make the check
-   * fail even if another bound would pass. So this method replaces the ignored annotations
+   * IgnoredAnnotations#replaceIgnoredForSubtype} does not make the positions nested in an
+   * intersection type correspond to those nested in a declared type, so this method calls it
    * separately for each bound.
    *
    * @param superType a potential supertype, a declared type
@@ -1921,9 +1920,8 @@ public abstract class AbstractType {
    * type. Also returns null if array subtyping is invariant (see {@link
    * TypeHierarchy#hasInvariantArrayComponents}), or if a component type is not a proper type.
    *
-   * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
-   * class of the other component type through only its first bound of a subclass of that class, so
-   * a mismatch in that bound could make the check fail even if another bound would pass. The type
+   * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} does not make the positions nested in
+   * such an intersection type correspond to those nested in the other component type. The type
    * hierarchy compares an array's component types as it compares any other types, so comparing the
    * component types by {@link #checkAnnotationSubtype(ProperType, AnnotationMirror)} lets it
    * compare each bound separately (see {@link #checkAnnotationSubtypeOfIntersectionSubtypeBounds}).
