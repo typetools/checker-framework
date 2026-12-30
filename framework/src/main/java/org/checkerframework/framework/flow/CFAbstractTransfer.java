@@ -2472,55 +2472,33 @@ public abstract class CFAbstractTransfer<
       return result;
     }
 
-    // Determine which groups the call might affect:  a group that contains an expression that the
-    // call might change, and, transitively, a group that shares a stable expression with an
-    // affected group.  For example, in `switch (xs) { case List<String> outer when switch (outer) {
-    // case List<String> inner when clearOnly(inner) -> ...`, the call changes `inner`, which is the
-    // same object as `outer` and thus as `xs`.  An unstable expression of an affected switch, such
-    // as a non-final field, might also alias an expression of an enclosing switch.  The store
-    // cannot tell whether it still does, so conservatively regard the enclosing switch as affected
-    // if it shares any expression with an affected switch that it encloses.
-    boolean[] affected = new boolean[groups.size()];
-    for (int i = 0; i < groups.size(); i++) {
-      affected[i] = groups.get(i).allExpressions().anyMatch(mightChange);
-    }
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (int i = 0; i < groups.size(); i++) {
-        if (affected[i]) {
-          continue;
-        }
-        for (int j = 0; j < groups.size(); j++) {
-          // The groups are innermost first, so group j is nested in group i if j < i.
-          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
-            affected[i] = true;
-            changed = true;
-            break;
-          }
-        }
-      }
-    }
-
+    boolean[] affected = affectedGroups(groups, mightChange, -1);
     for (int i = 0; i < groups.size(); i++) {
       SelectorAliasGroup group = groups.get(i);
       if (!affected[i] || group.inBody()) {
         // If the call is in the body of a case, then no labels or guard of that switch run after
         // the call.  Also, the body might have reassigned a part, so the parts might no longer be
-        // aliases of one another.  The group's only purpose is to affect enclosing switches.
+        // aliases of one another.  The group's only purpose is to affect enclosing switches.  That
+        // is conservative:  if the body reassigned the binding variable before the call, then a
+        // call that changes the binding variable does not change the tested value.
         continue;
       }
       // If the call might change the tested value through one of the parts, such as the binding
       // variable, then it might change whichever possible alias denotes the tested value.  But if
       // the call changes only a possible alias, such as `xs` in `switch (b ? xs : ys)`, then the
-      // store has already unrefined it, and the other possible aliases do not alias it.
+      // store has already unrefined it, and the other possible aliases do not alias it.  A group
+      // that the call affects only by way of this group, such as a nested switch that tests this
+      // group's binding variable, is no evidence that the call changes a part of this group.
       boolean partMightChange = group.parts().stream().anyMatch(mightChange);
-      for (int j = 0; j < groups.size() && !partMightChange; j++) {
-        if (j != i && affected[j]) {
-          SelectorAliasGroup other = groups.get(j);
-          partMightChange =
-              group.parts().stream()
-                  .anyMatch(part -> other.allExpressions().anyMatch(part::equals));
+      if (!partMightChange && !group.possibleAliases().isEmpty()) {
+        boolean[] affectedWithoutGroup = affectedGroups(groups, mightChange, i);
+        for (int j = 0; j < groups.size() && !partMightChange; j++) {
+          if (affectedWithoutGroup[j]) {
+            SelectorAliasGroup other = groups.get(j);
+            partMightChange =
+                group.parts().stream()
+                    .anyMatch(part -> other.allExpressions().anyMatch(part::equals));
+          }
         }
       }
       if (partMightChange) {
@@ -2579,6 +2557,52 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns, for each group, true if a call might change the value that the group's switch tests.
+   * The call might affect a group that contains an expression that the call might change, and,
+   * transitively, a group that shares a stable expression with an affected group. For example, in
+   * {@code switch (xs) { case List<String> outer when switch (outer) { case List<String> inner when
+   * clearOnly(inner) -> ...}}}, the call changes {@code inner}, which is the same object as {@code
+   * outer} and thus as {@code xs}.
+   *
+   * <p>An unstable expression of an affected switch, such as a non-final field, might also alias an
+   * expression of an enclosing switch. The store cannot tell whether it still does, so this method
+   * conservatively regards the enclosing switch as affected if it shares any expression with an
+   * affected switch that it encloses.
+   *
+   * @param groups the alias groups of the switches in whose cases the call is, innermost first
+   * @param mightChange returns true if the call might change the value of an expression
+   * @param ignoredIndex the index of a group to ignore, or -1 to ignore no group. The result for
+   *     the ignored group is false, and the ignored group does not affect any other group.
+   * @return an array that is parallel to {@code groups}. An element is true if the call might
+   *     change the value that the corresponding group's switch tests.
+   */
+  private static boolean[] affectedGroups(
+      List<SelectorAliasGroup> groups, Predicate<JavaExpression> mightChange, int ignoredIndex) {
+    boolean[] affected = new boolean[groups.size()];
+    for (int i = 0; i < groups.size(); i++) {
+      affected[i] = i != ignoredIndex && groups.get(i).allExpressions().anyMatch(mightChange);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (int i = 0; i < groups.size(); i++) {
+        if (affected[i] || i == ignoredIndex) {
+          continue;
+        }
+        for (int j = 0; j < groups.size(); j++) {
+          // The groups are innermost first, so group j is nested in group i if j < i.
+          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
+            affected[i] = true;
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return affected;
   }
 
   /**
