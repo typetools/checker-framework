@@ -319,6 +319,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
 
   /**
+   * The maximum number of sets of types that one search for a common subclass examines. See {@link
+   * #mayHaveCommonSubclass(List, List, Set)}.
+   */
+  private static final int COMMON_SUBCLASS_SEARCH_BUDGET = 1_000;
+
+  /**
    * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
    * once for each extra copy that contains it, so a node in an extra copy that is nested within
    * another extra copy is counted more than once.
@@ -3391,6 +3397,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * bounds}, because each type in {@code current} is either in {@code bounds} or is the erasure of
    * a permitted subclass. Searches for different {@code bounds} must not share {@code visited}.
    *
+   * <p>The number of different sets of types can be exponential in the number of sealed types in
+   * {@code bounds}. So, once the search has examined {@link #COMMON_SUBCLASS_SEARCH_BUDGET} sets,
+   * it gives up and conservatively returns true.
+   *
    * @param bounds the types that the search started with, none of which is a type variable or an
    *     intersection type
    * @param current types that result from {@code bounds} by replacing sealed types by permitted
@@ -3399,7 +3409,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param visited the sets of the elements of {@code current} that this search has already
    *     examined; side-effected by this method
    * @return true if some class might be a subtype of every type in {@code bounds} and {@code
-   *     current}; false if the elements of {@code current} are in {@code visited}
+   *     current}, or if the search exhausts its budget; false if the elements of {@code current} are
+   *     in {@code visited}
    */
   private boolean mayHaveCommonSubclass(
       List<TypeMirror> bounds, List<TypeMirror> current, Set<Set<Element>> visited) {
@@ -3416,6 +3427,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!visited.add(elements)) {
       // The search stops as soon as it finds a possible common subclass, so these types have none.
       return false;
+    }
+    if (visited.size() > COMMON_SUBCLASS_SEARCH_BUDGET) {
+      // The search is too expensive to complete.  Every caller stops when this returns true.
+      return true;
     }
     for (int i = 0; i < current.size(); i++) {
       if (!(types.asElement(current.get(i)) instanceof TypeElement typeElement)
