@@ -284,6 +284,27 @@ public class PredicateImplication {
     requiresNotA(f.touch(f));
   }
 
+  void fluentWithPostconditionOnCastReceiverArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // A cast does not change which object the argument denotes.
+    // :: error: argument
+    requiresNotA(f.touch((Fluent) f));
+    requiresA(f.touch(((Fluent) (f))));
+  }
+
+  void fluentWithPostconditionOnConditionalArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Fluent g, boolean cond) {
+    // The argument might be f.
+    // :: error: argument
+    requiresNotA(f.touch(cond ? f : g));
+    // :: error: argument
+    requiresA(f.touch(cond ? f : g));
+  }
+
+  void fluentWithPostconditionOnOtherCastArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Object g) {
+    requiresNotA(f.touch((Fluent) g));
+  }
+
   void fluentWithPostconditionOnOtherArgument(@CalledMethodsPredicate("!a") Fluent f, Fluent g) {
     requiresNotA(f.touch(g));
   }
@@ -1351,6 +1372,82 @@ public class PredicateImplication {
       // Methods other than b might have been called.
       // :: error: argument
       requiresNotZ(r);
+    }
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "true")
+  static void ensuresTrue(Req r) {}
+
+  @EnsuresPredicate(value = "#1", predicate = "c")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static void ensuresC(Req r) {}
+
+  static void requiresC(@CalledMethodsPredicate("c") Req r) {}
+
+  void accumulatorThenTrivialPredicatePostcondition(@CalledMethods("a") Req r) {
+    requiresNotB(r);
+    ensuresTrue(r);
+    requiresA(r);
+    // Methods other than a might have been called.
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void accumulatorThenPredicatePostcondition(@CalledMethods("a") Req r) {
+    ensuresC(r);
+    requiresA(r);
+    requiresC(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void noMethodsThenTrivialPredicatePostcondition(Req r) {
+    ensuresTrue(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  static class AccumulatorBox {
+    @CalledMethods("a") Req f;
+  }
+
+  void accumulatorFieldThenTrivialPredicatePostcondition(AccumulatorBox h) {
+    ensuresTrue(h.f);
+    Req t = h.f;
+    requiresA(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "true")
+  static boolean ensuresAAndTrueIf(Req r) {
+    r.a();
+    return true;
+  }
+
+  void accumulatorAndTrivialPredicatePostconditions(Req r) {
+    if (ensuresAAndTrueIf(r)) {
+      requiresA(r);
+      // :: error: argument
+      requiresNotB(r);
+    }
+  }
+
+  static class SuperReceiverBase {
+    @EnsuresPredicate(value = "this", predicate = "!b")
+    @EnsuresPredicateIf(expression = "#1", result = true, predicate = "true")
+    native boolean ensure(SuperReceiverBase x);
+  }
+
+  static void requiresNotB(@CalledMethodsPredicate("!b") SuperReceiverBase r) {}
+
+  static class SuperReceiverSub extends SuperReceiverBase {
+    void superAndThisPostconditions() {
+      if (super.ensure(this)) {
+        // Both postconditions are about the same object, and both hold here.
+        requiresNotB(this);
+      }
     }
   }
 
