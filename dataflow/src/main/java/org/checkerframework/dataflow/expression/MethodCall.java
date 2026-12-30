@@ -62,11 +62,13 @@ public class MethodCall extends JavaExpression {
    * @return true if this is a call of {@code String.length()}
    */
   public boolean isStringLength() {
-    // String is final, so a method `length()` of a String receiver is String.length().
+    // String is final, so a method `length()` of a String receiver is String.length(), even if
+    // `method` is CharSequence.length().  The receiver's type might be a type variable whose upper
+    // bound is String.
     return method.getSimpleName().contentEquals("length")
         && method.getParameters().isEmpty()
         && !ElementUtils.isStatic(method)
-        && TypesUtils.isString(receiver.getType());
+        && TypesUtils.isString(TypesUtils.upperBound(receiver.getType()));
   }
 
   /**
