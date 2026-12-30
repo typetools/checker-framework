@@ -28,6 +28,24 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `cs[0]` changes `cs[0].f`, because `cs[0].f` reads `cs[0]`.
+  static void fieldOfReassignedElement(C[] cs, C fresh) {
+    if (cs[0].f != null) {
+      cs[0] = fresh;
+      // :: error: [dereference.of.nullable]
+      cs[0].f.toString();
+    }
+  }
+
+  // Assigning `cs[i]` changes `cs[0].f` if `i` is 0.
+  static void fieldOfPossiblyReassignedElement(C[] cs, C fresh, int i) {
+    if (cs[0].f != null) {
+      cs[i] = fresh;
+      // :: error: [dereference.of.nullable]
+      cs[0].f.toString();
+    }
+  }
+
   static class D {
     @Nullable D f;
     @Nullable Object g;
