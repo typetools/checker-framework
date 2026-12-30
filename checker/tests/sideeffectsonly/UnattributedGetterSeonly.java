@@ -133,6 +133,42 @@ public class UnattributedGetterSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getItemNext().value++;
   }
+
+  // Within the getter, `UnattributedShadowed` is a type parameter, so the getter returns
+  // `UnattributedBound.GLOBAL`.
+  @SideEffectsOnly({"UnattributedBound.class", "#1"})
+  static void reassignThenWriteThroughShadowingTypeParameterGetter(UnattributedShadowing h) {
+    UnattributedBound.GLOBAL = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.get().value++;
+  }
+
+  // The getter returns `UnattributedShadowed.GLOBAL`.
+  @SideEffectsOnly({"UnattributedBound.class", "#1"})
+  static void reassignThenWriteThroughUnshadowedClassGetter(UnattributedShadowing h) {
+    UnattributedBound.GLOBAL = SHARED;
+    h.getUnshadowed().value++;
+  }
+}
+
+class UnattributedShadowed {
+  static UnattributedNode GLOBAL = new UnattributedNode();
+}
+
+class UnattributedBound {
+  static UnattributedNode GLOBAL = new UnattributedNode();
+}
+
+final class UnattributedShadowing {
+  @Pure
+  <UnattributedShadowed extends UnattributedBound> UnattributedNode get() {
+    return UnattributedShadowed.GLOBAL;
+  }
+
+  @Pure
+  UnattributedNode getUnshadowed() {
+    return UnattributedShadowed.GLOBAL;
+  }
 }
 
 class UnattributedNode {
