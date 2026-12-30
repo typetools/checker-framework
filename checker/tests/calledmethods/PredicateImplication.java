@@ -1435,6 +1435,93 @@ public class PredicateImplication {
     requiresNotB(arr[0]);
   }
 
+  void arrayCallBThenAssignOtherElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[0].b();
+    arr[1] = x;
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  void arrayCallBThenAssignOtherArray(
+      @CalledMethodsPredicate("a && !b") Req[] arr1,
+      @CalledMethodsPredicate("a && !b") Req[] arr2,
+      @CalledMethodsPredicate("a && !b") Req x) {
+    arr1[0].b();
+    // arr2 might be an alias of arr1, but it might not.
+    arr2[0] = x;
+    // :: error: argument
+    requiresNotB(arr1[0]);
+  }
+
+  void arrayCallBThenAssignSameElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[0].b();
+    arr[0] = x;
+    requiresANotB(arr[0]);
+  }
+
+  void arrayAssignOtherElement(
+      @CalledMethodsPredicate("a && !b") Req[] arr, @CalledMethodsPredicate("a && !b") Req x) {
+    arr[1] = x;
+    requiresANotB(arr[0]);
+  }
+
+  static class PredicateArrayBox {
+    @CalledMethodsPredicate("a && !b") Req[] items;
+
+    PredicateArrayBox(@CalledMethodsPredicate("a && !b") Req[] items) {
+      this.items = items;
+    }
+  }
+
+  void arrayCallBThenAssignFieldOfOtherObject(
+      PredicateArrayBox h1, PredicateArrayBox h2, @CalledMethodsPredicate("a && !b") Req[] arr) {
+    h1.items[0].b();
+    // h2 might be an alias of h1, but it might not.
+    h2.items = arr;
+    // :: error: argument
+    requiresNotB(h1.items[0]);
+  }
+
+  void arrayCallBThenAssignSameField(
+      PredicateArrayBox h, @CalledMethodsPredicate("a && !b") Req[] arr) {
+    h.items[0].b();
+    h.items = arr;
+    requiresANotB(h.items[0]);
+  }
+
+  static class PredicateNestedBox {
+    PredicateFieldBox box;
+
+    PredicateNestedBox(PredicateFieldBox box) {
+      this.box = box;
+    }
+  }
+
+  static class PredicateFieldBox {
+    @CalledMethodsPredicate("a && !b") Req f;
+
+    PredicateFieldBox(@CalledMethodsPredicate("a && !b") Req f) {
+      this.f = f;
+    }
+  }
+
+  void nestedFieldCallBThenAssignFieldOfOtherObject(
+      PredicateNestedBox h1, PredicateNestedBox h2, PredicateFieldBox box) {
+    h1.box.f.b();
+    // h2 might be an alias of h1, but it might not.
+    h2.box = box;
+    // :: error: argument
+    requiresNotB(h1.box.f);
+  }
+
+  void nestedFieldCallBThenAssignSameField(PredicateNestedBox h, PredicateFieldBox box) {
+    h.box.f.b();
+    h.box = box;
+    requiresANotB(h.box.f);
+  }
+
   void arrayOtherCall(@CalledMethodsPredicate("a && !b") Req[] arr) {
     mightAssign();
     requiresANotB(arr[0]);
