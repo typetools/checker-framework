@@ -6,6 +6,8 @@
 
 package sideeffectsonly.stubfile;
 
+import java.util.Iterator;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class UseSiteParseError {
@@ -36,5 +38,27 @@ public class UseSiteParseError {
     // modify.  Failing closed reports it here rather than leaving the body unchecked.
     // :: error: (flowexpr.parse.error.sideeffectsonly)
     Callback c = () -> staticField = 1;
+  }
+
+  abstract static class PureNextBase {
+    @SideEffectFree
+    public abstract Object next();
+  }
+
+  abstract static class PureAndMalformedNext extends PureNextBase
+      implements Iterator<Object>, MalformedNext {}
+
+  abstract static class PureAndMalformedIterable implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract PureAndMalformedNext iterator();
+  }
+
+  @SideEffectsOnly("#1")
+  void enhancedForOverMalformedNext(PureAndMalformedIterable iterable) {
+    // The method that runs obeys the contract of `PureNextBase.next()`, so the loop modifies
+    // nothing.  The malformed contract of `MalformedNext.next()` is nonetheless reported.
+    // :: error: (purity.unparseable.sideeffectsonly)
+    for (Object o : iterable) {}
   }
 }
