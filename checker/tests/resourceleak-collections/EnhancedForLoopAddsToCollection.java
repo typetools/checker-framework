@@ -79,8 +79,7 @@ class EnhancedForLoopAddsToCollection {
     }
 
     // The same as disposeAndRefill, but `addOne()` is called in a lambda.  The call itself is also
-    // an
-    // error, because a lambda can run after the method that contains it returns.
+    // an error, because a lambda can run after the method that contains it returns.
     @CreatesMustCallFor("this")
     void disposeAndRefillInLambda() {
       for (Resource r : resources) {
