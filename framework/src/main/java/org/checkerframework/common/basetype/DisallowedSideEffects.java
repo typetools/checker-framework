@@ -244,6 +244,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private @Nullable MethodInvocationTree explicitConstructorCall;
 
   /**
+   * True while checking a call to another constructor, if the constructor being checked performs no
+   * assignment before that call. Then every expression denotes what it denoted on entry to the
+   * constructor.
+   */
+  private boolean precedesEveryStore = false;
+
+  /**
    * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
    * method's {@linkplain #dispatchRepresentative representative}.
    */
@@ -1007,7 +1014,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             thisClassOf(statement));
     scanner.explicitConstructorCall = explicitCall;
     if (explicitCall == null) {
+      // The call runs before the instance initializers and the constructor's body.
+      scanner.precedesEveryStore = true;
       scanner.checkImplicitSuperCall(methodTree, constructorElt);
+      scanner.precedesEveryStore = false;
     }
     for (TreePath initializer : initializers) {
       scanner.scan(initializer, null);
@@ -1232,9 +1242,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || t instanceof SwitchExpressionTree
         || t instanceof AssignmentTree) {
       if (TreeUtils.typeOf(t).getKind().isPrimitive()) {
-        // The value is not an object, so its alternatives are irrelevant.  Furthermore,
-        // `addPossibleValues` calls this method for such an expression, so calling
-        // `addPossibleValues` here would not terminate.
+        // The value is not an object, so its alternatives are irrelevant.
         return new Unknown(t);
       }
       List<JavaExpression> possibleValues = new ArrayList<>(2);
@@ -1411,8 +1419,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   // handles it.  A `new` expression is handled by `visitNewClass`.
   @Override
   public Void visitMethodInvocation(MethodInvocationTree node, Void aVoid) {
+    precedesEveryStore = isInitialConstructorCall(node);
     checkMethodInvocation(node);
+    precedesEveryStore = false;
     return super.visitMethodInvocation(node, aVoid);
+  }
+
+  /**
+   * Returns true if the given call is a {@code this()} or {@code super()} call, without arguments,
+   * that is the first statement of the constructor being checked. Such a call runs before every
+   * assignment in the constructor and in the instance initializers.
+   *
+   * @param node a method call
+   * @return true if {@code node} is a constructor call before which the constructor being checked
+   *     runs no other code
+   */
+  private boolean isInitialConstructorCall(MethodInvocationTree node) {
+    if (constructorBeingChecked == null
+        || !node.equals(explicitConstructorCall)
+        || !node.getArguments().isEmpty()) {
+      return false;
+    }
+    return checker.getTypeFactory().declarationFromElement(constructorBeingChecked)
+            instanceof MethodTree constructorTree
+        && constructorTree.getBody().getStatements().get(0)
+            instanceof ExpressionStatementTree firstStatement
+        && node.equals(firstStatement.getExpression());
   }
 
   /**
@@ -4928,7 +4960,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * p.pick().value++} does. If {@code isModifiedObject} is false, then also no assignment in the
    * code being checked stores an object whose modification the annotation does not permit into an
    * object that is reached through {@code objectExpr}, in the sense of {@link
-   * #mightStoreUnpermittedBelow}.
+   * #mightStoreUnpermittedBelow}. An assignment that runs only after the side effect, as described
+   * in {@link #precedesEveryStore}, does not matter.
    *
    * @param objectExpr an expression for an object
    * @param isModifiedObject true if a side effect changes the state of the object that {@code
@@ -4943,6 +4976,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private boolean isNotRedirected(
       JavaExpression objectExpr, boolean isModifiedObject, @Nullable Tree singleExecutionSite) {
+    if (precedesEveryStore) {
+      return true;
+    }
     if (!isModifiedObject && mightStoreUnpermittedBelow(objectExpr)) {
       return false;
     }
@@ -7107,7 +7143,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && TreeUtils.typeOf(stripped).getKind().isPrimitive()) {
       // Boxing the value, as in `Object o = b ? new Integer(1) : new Short((short) 1);`, might
       // yield an object that existed before the call; see `isFreshOrNull`.  The value is unknown.
-      values.add(locationFromTree(stripped, thisType));
+      values.add(new Unknown(stripped));
       return false;
     }
     if (stripped instanceof ConditionalExpressionTree conditional) {
@@ -9767,8 +9803,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * runs and by the constructors that it invokes. Creating an object runs a constructor, so a
      * {@code catch} clause that encloses the creation might catch them; see {@link #visitNewClass}.
      */
-    private final Map<ExecutableElement, List<ThrownAlternative>> creationThrows =
-        new HashMap<>(1);
+    private final Map<ExecutableElement, List<ThrownAlternative>> creationThrows = new HashMap<>(1);
 
     /**
      * For each class that is declared in the code being checked, the values that its instance
@@ -10600,7 +10635,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         addAlternatives(result, thrownByInitializers);
         boolean hasConstructor = false;
-        for (ExecutableElement constructor : ElementFilter.constructorsIn(c.getEnclosedElements())) {
+        for (ExecutableElement constructor :
+            ElementFilter.constructorsIn(c.getEnclosedElements())) {
           List<ThrownAlternative> thrown = creationThrows.get(constructor);
           if (thrown == null) {
             continue;
@@ -11780,9 +11816,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * Returns the local variable whose own object the given assignment target is an element or
      * field of, as {@code a[0]}, {@code ((Node[]) a)[0]}, and {@code a.f} are of {@code a}'s
-     * object. So is {@code (flag ? a : a)[0]}, each of whose alternatives denotes {@code a}. Returns
-     * null otherwise, as for {@code a[0][1]} and {@code a[0].f}, which are in an object that is
-     * reached from {@code a}'s object.
+     * object. So is {@code (flag ? a : a)[0]}, each of whose alternatives denotes {@code a}.
+     * Returns null otherwise, as for {@code a[0][1]} and {@code a[0].f}, which are in an object
+     * that is reached from {@code a}'s object.
      *
      * @param target the left-hand side of an assignment
      * @return the local variable whose own object {@code target} is in, or null
@@ -11803,8 +11839,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * Returns the local variable whose value the given expression always evaluates to: the
      * expression is the local variable, possibly within parentheses and reference casts, or it is a
-     * conditional expression, a {@code switch} expression, or an assignment expression each of whose
-     * alternatives evaluates to the value of that same local variable. Returns null otherwise.
+     * conditional expression, a {@code switch} expression, or an assignment expression each of
+     * whose alternatives evaluates to the value of that same local variable. Returns null
+     * otherwise.
      *
      * @param tree an expression tree
      * @return the only local variable whose value {@code tree} might evaluate to, or null
@@ -12441,11 +12478,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * Records that the object that the given local variable holds is also stored elsewhere, if the
      * given value is an assignment expression that stores a new object somewhere other than in a
      * local variable, as in {@code Node[] a = (this.saved = new Node[1]);}. If the object is stored
-     * into pre-existing state, then {@code local} is added to {@link #escaped}. If it is stored into
-     * the contents of the object that another local variable holds, as in {@code Node[] a = (h.saved
-     * = new Node[1]);}, then the store is recorded as for {@code h.saved = a}. Each branch of a
-     * conditional expression, each result of a {@code switch} expression, and the right-hand side of
-     * an assignment expression, is examined.
+     * into pre-existing state, then {@code local} is added to {@link #escaped}. If it is stored
+     * into the contents of the object that another local variable holds, as in {@code Node[] a =
+     * (h.saved = new Node[1]);}, then the store is recorded as for {@code h.saved = a}. Each branch
+     * of a conditional expression, each result of a {@code switch} expression, and the right-hand
+     * side of an assignment expression, is examined.
      *
      * <p>If the stored value is not a new object, then nothing need be recorded: {@link
      * #visitAssignment} handles the local variables that supply the value.
