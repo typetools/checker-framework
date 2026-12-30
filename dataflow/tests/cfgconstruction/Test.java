@@ -811,6 +811,37 @@ public class Test {
     }
   }
 
+  sealed interface GenericRoot permits GenericLeaf {}
+
+  // Every GenericLeaf is a Tag<Integer>, whatever its type argument is.
+  non-sealed interface GenericLeaf<T> extends GenericRoot, Tag<Integer> {}
+
+  public <E extends IOException & GenericRoot & Tag<String>> void throwGenericRootStringTagged()
+      throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because every
+  // GenericRoot is a GenericLeaf and thus a Tag<Integer>, so none is a Tag<String>.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & GenericRoot & Tag<String>> void selfSuppressionSealedGeneric(
+      CloseThrowsIOException resource) throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      this.<E>throwGenericRootStringTagged();
+    }
+  }
+
+  public <E extends IOException & GenericRoot & Tag<Integer>> void throwGenericRootIntegerTagged()
+      throws E {}
+
+  // Some class might implement GenericLeaf and thus Tag<Integer>.  So the addSuppressed() call for
+  // that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & GenericRoot & Tag<Integer>>
+      void selfSuppressionSealedGenericMatching(CloseThrowsIOException resource)
+          throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      this.<E>throwGenericRootIntegerTagged();
+    }
+  }
+
   static class RightNonFinalException extends IOException implements Right {}
 
   sealed interface SplitRoot permits SplitLeft, SplitRight {}
