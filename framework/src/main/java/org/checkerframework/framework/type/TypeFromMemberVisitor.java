@@ -353,6 +353,15 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       AnnotatedWildcardType javacWildcard,
       VariableElement bindingVariable,
       AnnotatedTypeFactory f) {
+    // Make this test before accessing the bounds of `javacWildcard`.  When the downward projection
+    // of a lower bound is undefined, javac can create a lower bound that is not a valid type, such
+    // as a member type whose enclosing type is the null type.  `AnnotatedTypeMirror` cannot
+    // represent such a type.
+    if (projectedTypeArg.getKind() == TypeKind.WILDCARD
+        && ((AnnotatedWildcardType) projectedTypeArg).getUnderlyingType().getSuperBound() == null) {
+      return false;
+    }
+
     // Compute the defaults for the whole wildcard, so that a default whose location is a lower
     // bound applies to the types nested in the lower bound.  Use a copy because the defaults for
     // the upper bound can depend on the type parameter that the wildcard instantiates, which is
@@ -366,9 +375,6 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
           projectedTypeArg, javacWildcard.getSuperBound(), bindingVariable, f);
     }
     AnnotatedWildcardType projectedWildcard = (AnnotatedWildcardType) projectedTypeArg;
-    if (projectedWildcard.getUnderlyingType().getSuperBound() == null) {
-      return false;
-    }
     return copyQualifiersToLowerBound(
             projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), bindingVariable, f)
         && copyQualifiers(
