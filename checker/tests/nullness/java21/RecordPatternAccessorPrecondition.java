@@ -174,6 +174,24 @@ public class RecordPatternAccessorPrecondition {
     }
   }
 
+  // A record pattern that invokes `reset()` discards the refinement of `state`.
+  void invalidatedByEarlierMatch(Object o) {
+    if (state != null) {
+      if (o instanceof PlainPair(var a, var b)) {}
+      state.toString();
+    }
+    if (state != null) {
+      if (o instanceof Clearing(var c)) {}
+      // :: error: [dereference.of.nullable]
+      state.toString();
+    }
+    if (state != null) {
+      if (o instanceof PlainPair(Clearing(var c), var b)) {}
+      // :: error: [contracts.precondition]
+      if (o instanceof R(var v)) {}
+    }
+  }
+
   @TerminatesExecution
   static void stop() {
     throw new Error();

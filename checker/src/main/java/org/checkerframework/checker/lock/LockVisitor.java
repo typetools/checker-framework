@@ -1274,8 +1274,9 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
     boolean result = true;
     // The CFG contains no invocation of a record pattern's accessors, so the store before a record
-    // pattern does not account for an accessor that releases locks.  Conservatively assume that no
-    // lock is held if an accessor that is invoked before `accessor` might release locks.
+    // pattern does not account for an accessor of the same outermost record pattern that releases
+    // locks.  Conservatively assume that no lock is held if such an accessor that is invoked before
+    // `accessor` might release locks.
     LockStore store =
         accessor != null && earlierAccessorsMightHaveSideEffects(tree, accessor)
             ? null
