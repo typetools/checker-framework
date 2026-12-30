@@ -7544,6 +7544,44 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     return false;
   }
 
+  /**
+   * Returns true if matching a value against {@code pattern} might invoke an accessor that is not
+   * side-effect-free. Only a record pattern invokes accessors.
+   *
+   * @param pattern a pattern
+   * @return true if {@code pattern} might invoke an accessor that is not side-effect-free
+   */
+  public boolean patternMightHaveSideEffects(Tree pattern) {
+    if (!TreeUtils.isDeconstructionPatternTree(pattern)) {
+      return false;
+    }
+    for (ExecutableElement accessor : getRecordPatternAccessors(pattern)) {
+      if (!isSideEffectFree(accessor)) {
+        return true;
+      }
+    }
+    for (Tree nestedPattern : DeconstructionPatternUtils.getNestedPatterns(pattern)) {
+      if (patternMightHaveSideEffects(nestedPattern)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the accessors that the record pattern {@code recordPattern} itself invokes, one for
+   * each record component, in declaration order. The result does not contain the accessors that a
+   * nested record pattern invokes.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the accessors of the record components of {@code recordPattern}
+   */
+  public List<ExecutableElement> getRecordPatternAccessors(Tree recordPattern) {
+    TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(recordPattern));
+    assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
+    return CollectionsP.mapList(RecordComponentElement::getAccessor, record.getRecordComponents());
+  }
+
   @Override
   public boolean isDeterministic(ExecutableElement methodElement) {
     if (assumeDeterministic || (assumePureGetters && ElementUtils.isGetter(methodElement))) {
