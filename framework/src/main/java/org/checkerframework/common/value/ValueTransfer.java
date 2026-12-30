@@ -1575,14 +1575,9 @@ public class ValueTransfer extends CFTransfer {
                 || reduce(super.visitUnary(tree, p), false);
           }
 
-          /**
-           * Returns true if an assignment to {@code variable} might assign to {@code je} or to a
-           * subexpression of it.
-           *
-           * @param variable the left-hand side of an assignment
-           * @return true if an assignment to {@code variable} might assign to {@code je} or to a
-           *     subexpression of it
-           */
+          // Returns true if an assignment to `variable` might assign to `je` or to a subexpression
+          // of
+          // it.  This is not a Javadoc comment because the method is inside a local class.
           private boolean isAssignedTo(ExpressionTree variable) {
             return je.containsSyntacticEqualJavaExpression(JavaExpression.fromTree(variable));
           }
