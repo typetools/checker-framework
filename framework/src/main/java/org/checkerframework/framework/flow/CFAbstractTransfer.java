@@ -3726,13 +3726,18 @@ public abstract class CFAbstractTransfer<
     if (somePartInvalidated) {
       selectorValue = lubOfParts;
     }
-    if (selectorValue == null && switchValue == null) {
+    if (switchValue == null) {
       // A side effect unrefined the switch temporary variable and every stable expression that it
       // might have changed.  So the values of the operand of a cast and of the branches of a
       // conditional expression are not stale.  Only the final right-hand side of an assignment can
-      // be such an expression, and it is the last part.
+      // be such an expression, and it is the last part.  Do this even if another part has a value:
+      // in `switch (saved = b ? xs : ys)`, the value of `saved` might be just its declared type,
+      // which is less specific than the values of `xs` and `ys`.
       List<Node> selectorParts = splitAssignments(n.getSwitchOperand().getExpression());
-      selectorValue = getCurrentSelectorValue(store, selectorParts.get(selectorParts.size() - 1));
+      selectorValue =
+          moreSpecificValue(
+              selectorValue,
+              getCurrentSelectorValue(store, selectorParts.get(selectorParts.size() - 1)));
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary

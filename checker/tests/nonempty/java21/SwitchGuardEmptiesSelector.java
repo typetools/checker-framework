@@ -1063,6 +1063,34 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // After the guard, both `xs` and `ys` are non-empty, so the value that the switch tests is
+  // non-empty, even though the guard unrefined `saved`.
+  void sideEffectsOnlyPostconditionConditionalAssignmentSelectorLastCase(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = b ? xs : ys) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The guard empties `xs`, which might be the value that the switch tests.
+  void sideEffectsOnlyConditionalAssignmentSelectorBranchLastCase(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = b ? xs : ys) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   // The guard empties `xs`.  The switch does not make `ys` an alias of `xs`, so `ys` remains
   // non-empty.
   void sideEffectsOnlyConditionalSelectorOtherBranch(List<String> xs, List<String> ys, boolean b) {
