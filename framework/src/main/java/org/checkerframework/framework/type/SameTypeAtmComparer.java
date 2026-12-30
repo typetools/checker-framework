@@ -26,7 +26,9 @@ import org.checkerframework.javacutil.TypesUtils;
  * </ul>
  *
  * This class compares primary annotations on every component type, so annotated types that differ
- * in any qualifier are not the same.
+ * in any qualifier are not the same. The exception is that an instance can be created that ignores
+ * the primary annotations of enclosing types; see {@link
+ * #SameTypeAtmComparer(ProcessingEnvironment, boolean)}.
  *
  * <p>An instance is not reentrant: do not call {@link #visit} on an instance while another call to
  * {@link #visit} on the same instance is running.
@@ -35,13 +37,29 @@ public class SameTypeAtmComparer extends EqualityAtmComparer {
   /** The javac type utilities. */
   private final Types types;
 
+  /** True if this ignores the primary annotations of enclosing types. */
+  private final boolean ignoreEnclosingPrimaryAnnotations;
+
   /**
-   * Creates a SameTypeAtmComparer.
+   * Creates a SameTypeAtmComparer that compares the primary annotations of enclosing types.
    *
    * @param env the processing environment
    */
   public SameTypeAtmComparer(ProcessingEnvironment env) {
+    this(env, false);
+  }
+
+  /**
+   * Creates a SameTypeAtmComparer.
+   *
+   * @param env the processing environment
+   * @param ignoreEnclosingPrimaryAnnotations if true, ignore the primary annotations of enclosing
+   *     types, such as {@code @A} in {@code @A Outer<@B String>.Inner}, but not the annotations
+   *     nested in them, such as {@code @B}
+   */
+  public SameTypeAtmComparer(ProcessingEnvironment env, boolean ignoreEnclosingPrimaryAnnotations) {
     this.types = Types.instance(((JavacProcessingEnvironment) env).getContext());
+    this.ignoreEnclosingPrimaryAnnotations = ignoreEnclosingPrimaryAnnotations;
   }
 
   @Override
@@ -82,7 +100,15 @@ public class SameTypeAtmComparer extends EqualityAtmComparer {
       return visited.getResult(type1, type2);
     }
     Boolean r = super.visitDeclared_Declared(type1, type2, v);
+    AnnotatedDeclaredType enclosing1 = type1.getEnclosingType();
+    AnnotatedDeclaredType enclosing2 = type2.getEnclosingType();
+    if (ignoreEnclosingPrimaryAnnotations && enclosing1 != null && enclosing2 != null) {
+      // Do not call scan(), which compares primary annotations.  It also compares the underlying
+      // types, but those of the enclosing types are the same because those of `type1` and `type2`
+      // are.
+      return reduce(visitDeclared_Declared(enclosing1, enclosing2, v), r);
+    }
     // scan() treats two absent enclosing types as equal.
-    return scanAndReduce(type1.getEnclosingType(), type2.getEnclosingType(), v, r);
+    return scanAndReduce(enclosing1, enclosing2, v, r);
   }
 }
