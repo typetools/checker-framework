@@ -8997,16 +8997,29 @@ public class ToIndexFileConverterTest {
    */
   private static AField fieldOfStubWithDefs(String[] jaifLines, String... stubFileLines)
       throws Exception {
+    AScene scene = sceneOfStubWithDefs(jaifLines, stubFileLines);
+    AField field = scene.classes.get("p.C").fields.get("f");
+    Assert.assertNotNull("no scene element for field f", field);
+    return field;
+  }
+
+  /**
+   * Converts a stub file, using annotation definitions from a JAIF file, and returns the scene.
+   *
+   * @param jaifLines the lines of the JAIF file that holds the annotation definitions
+   * @param stubFileLines the lines of the stub file
+   * @return the scene that holds the contents of the stub file
+   */
+  private static AScene sceneOfStubWithDefs(String[] jaifLines, String... stubFileLines)
+      throws Exception {
     AScene scene = new AScene();
     Map<String, AnnotationDef> annotationDefs =
         IndexFileParser.parseString(
             String.join(System.lineSeparator(), jaifLines) + System.lineSeparator(),
-            "fieldOfStubWithDefs",
+            "sceneOfStubWithDefs",
             scene);
     convert(scene, annotationDefs, stubFileLines);
-    AField field = scene.classes.get("p.C").fields.get("f");
-    Assert.assertNotNull("no scene element for field f", field);
-    return field;
+    return scene;
   }
 
   /**
@@ -9260,6 +9273,40 @@ public class ToIndexFileConverterTest {
               "}");
       Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
       Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A qualified name {@code Outer.A} does not use the definition, in the input JAIF file, of a
+   * top-level annotation interface {@code q.Outer$A} that the stub file declares, because it is not
+   * a member of {@code q.Outer}. A name that denotes the top-level annotation interface does use
+   * the definition, whichever name is converted first.
+   */
+  @Test
+  public void testQualifiedNameDoesNotUseDefinitionOfTopLevelStubAnnotation() throws Exception {
+    String memberField = "  @Outer.A String f;";
+    String topLevelField = "  @Outer$A String g;";
+    for (String[] fields :
+        new String[][] {{memberField, topLevelField}, {topLevelField, memberField}}) {
+      AScene scene =
+          sceneOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "class Outer {}",
+              "@interface Outer$A {}",
+              "class C {",
+              fields[0],
+              fields[1],
+              "}");
+      AClass c = scene.classes.get("q.C");
+      AField f = c.fields.get("f");
+      Assert.assertNotNull("@Outer.A was not recorded on the field", f.lookup("Outer.A"));
+      Assert.assertNull("@Outer.A was recorded on the type", f.type.lookup("Outer.A"));
+      AField g = c.fields.get("g");
+      Assert.assertNull("@Outer$A was recorded on the field", g.lookup("Outer$A"));
+      Assert.assertNotNull("@Outer$A was not recorded on the type", g.type.lookup("Outer$A"));
     }
   }
 

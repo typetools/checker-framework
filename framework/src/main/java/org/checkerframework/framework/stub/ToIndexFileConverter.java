@@ -1175,12 +1175,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       annoClass = null;
     }
     if (isKnownWrongGuess(resolved)
+        || stubContradictsGuess(resolved)
         || (annoClass != null
             && isKnownNotSimpleName(annoClass, identifiers[identifiers.length - 1]))) {
-      // The class that has the binary name `binaryName` is unrelated to `name`.  `binaryName` is a
+      // The type that has the binary name `binaryName` is unrelated to `name`.  `binaryName` is a
       // guess, made after an identifier for which no member type is known, or is that of a member
       // type that cannot be loaded.  A definition of `binaryName` in the input JAIF file is that of
-      // the unrelated class, even if that class cannot be loaded.  The targets of the annotation
+      // the unrelated type, even if that type cannot be loaded.  The targets of the annotation
       // interface that `name` denotes are unknown, so the caller treats the annotation as a
       // declaration annotation.  A guess still serves in a descriptor.  This result depends on the
       // name as written, not only on `binaryName`, so the cache does not hold it.
@@ -2245,6 +2246,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if a binary name is a guess, and the stub file shows that the guess is wrong, as
+   * {@link #stubContradictsMemberChain} determines. For example, the guess {@code q.Outer$A} for
+   * {@code q.Outer.A} is wrong if the stub file declares a top-level type {@code q.Outer$A}. {@link
+   * #isKnownWrongGuess} consults class files instead.
+   *
+   * @param name the binary name of a type
+   * @return true if {@code name} is a guess that the stub file contradicts; false if it is not a
+   *     guess or if no stub declaration contradicts it
+   */
+  private boolean stubContradictsGuess(MemberName name) {
+    @Identifier String[] guessed = name.guessedIdentifiers().toArray(new @Identifier String[0]);
+    int suffixLength = 0;
+    for (String identifier : guessed) {
+      suffixLength += 1 + identifier.length();
+    }
+    String binaryName = name.binaryName();
+    String ownerName = binaryName.substring(0, binaryName.length() - suffixLength);
+    return stubContradictsMemberChain(ownerName, guessed, 0);
   }
 
   /**
