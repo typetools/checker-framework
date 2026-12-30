@@ -170,7 +170,7 @@ public class UnboxingKeepsConditionalRefinement {
     }
   }
 
-  // The CFG does not unbox an operand whose type is a type variable bounded by Boolean.
+  // The CFG also unboxes an operand whose type is a type variable bounded by Boolean.
   @SuppressWarnings("unchecked")
   <T extends Boolean> void typeVariableEqualToTrue(@Nullable Object o) {
     if (((T) isNN(o)) == true) {
