@@ -19,6 +19,8 @@ public class InvocationPreservesArgumentNullness {
 
   void takeNullableVarargs(@Nullable Object... args) {}
 
+  void takeVarargsNullableArray(Object @Nullable ... args) {}
+
   void receiverRemainsNonNull() {
     // :: error: (dereference.of.nullable)
     f.sideEffect();
@@ -68,6 +70,17 @@ public class InvocationPreservesArgumentNullness {
     if (f != null) {
       try {
         takeVarargs(x, f);
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  // The array is nullable, but each of its elements is non-null.
+  void varargsNullableArrayRemainNonNullInCatch(Object x) {
+    if (f != null) {
+      try {
+        takeVarargsNullableArray(x, f);
       } catch (RuntimeException e) {
         f.toString();
       }

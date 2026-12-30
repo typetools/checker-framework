@@ -123,6 +123,8 @@ public class SwitchGuardChangesSelector {
 
     @Override
     public String toString() {
+      // The annotated JDK declares Object.toString() to be side-effect-free.
+      // :: error: [purity.assign.field]
       staticField = null;
       return "";
     }
