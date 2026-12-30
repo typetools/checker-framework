@@ -126,4 +126,39 @@ public class SwitchRemainder {
       x.hashCode();
     }
   }
+
+  // The first case matches every non-null Shape, so only null is tested against `case null`.
+  void noRemainderCaseNullLast(@Nullable Shape s) {
+    @Nullable Object x = "";
+    try {
+      x.toString();
+      x = null;
+      switch (s) {
+        case Shape t -> {}
+        case null -> {}
+      }
+      x = "";
+    } catch (MatchException e) {
+      x.hashCode();
+    }
+  }
+
+  // No single case matches every non-null Shape, so `case null` does not match a remainder, such as
+  // an instance of a subclass of Shape that was added after the switch was compiled.
+  void sealedRemainderCaseNullLast(@Nullable Shape s) {
+    @Nullable Object x = "";
+    try {
+      x.toString();
+      x = null;
+      switch (s) {
+        case Circle c -> {}
+        case Square q -> {}
+        case null -> {}
+      }
+      x = "";
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      x.hashCode();
+    }
+  }
 }

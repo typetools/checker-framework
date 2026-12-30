@@ -2566,7 +2566,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * selector expression's type, if a null selector expression is not tested against it. (Without
      * a {@code case null}, a null selector expression causes a NullPointerException before any case
      * is tested. A {@code case null} that the CFG tests before {@code caseTree} matches a null
-     * selector expression.)
+     * selector expression.) It is also true of a {@code null} label if an earlier case matches
+     * every non-null value, as in {@code switch (s) { case String v -> {} case null -> {} }},
+     * because then only null is tested against it.
      *
      * @param caseTree a case of {@link #switchTree}
      * @param index the index of {@code caseTree} in {@link #caseTrees}
@@ -2578,6 +2580,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (labels.size() != 1 || selectorExprType.getKind().isPrimitive()) {
         return false;
       }
+      if (labels.get(0).getKind() == Tree.Kind.NULL_LITERAL) {
+        return earlierCaseMatchesEveryNonNullValue(index);
+      }
       if (!matchesEveryNonNullValue(labels.get(0), selectorExprType)) {
         return false;
       }
@@ -2587,6 +2592,30 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // The CFG tests the cases in order, except that it tests the default case (which might be
       // `case null, default`) last.
       return 0 <= nonDefaultNullCaseIndex && nonDefaultNullCaseIndex < index;
+    }
+
+    /**
+     * Returns true if a case before the one at {@code index} matches every non-null value of the
+     * selector expression. A case that has a guard does not, unless the guard is the constant
+     * {@code true}.
+     *
+     * @param index an index in {@link #caseTrees}
+     * @return true if a case whose index is less than {@code index} matches every non-null value of
+     *     the selector expression
+     */
+    private boolean earlierCaseMatchesEveryNonNullValue(int index) {
+      for (CaseTree earlierCase : caseTrees.subList(0, index)) {
+        ExpressionTree guardTree = CaseUtils.getGuard(earlierCase);
+        if (guardTree != null && !isConstantTrue(guardTree)) {
+          continue;
+        }
+        for (Tree label : CaseUtils.getLabels(earlierCase)) {
+          if (matchesEveryNonNullValue(label, selectorExprType)) {
+            return true;
+          }
+        }
+      }
+      return false;
     }
 
     /**
