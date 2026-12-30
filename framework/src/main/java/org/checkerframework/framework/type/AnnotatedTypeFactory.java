@@ -70,6 +70,7 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
@@ -6628,9 +6629,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * String>>} when javac's type argument is {@code List<String>}. The type arguments of that
    * supertype come from the lower bound, so its Java type can differ from javac's type argument:
    * for example, it can be {@code List<String>} where javac's type argument is {@code List<?
-   * extends String>}. In that case, neither type of javac's shape is suitable. By contrast, a
-   * supertype of the lower bound describes every value that the target permits, so the check of the
-   * lambda's parameter is sound.
+   * extends String>}. In that case, the result is instead the type that {@link
+   * #adaptQualifiersToShape} computed, even though it is not suitable, if it is a supertype of the
+   * lower bound; but if the lambda's parameters accept the lower bound and not that type, this
+   * happens only if the type parameter occurs in the return type of the functional method. Either
+   * result, as a supertype of the lower bound, describes every value that the target permits, so
+   * the check of the lambda's parameter is sound.
    *
    * @param index the index of the type argument
    * @param functionalType the functional interface type, whose type argument at {@code index} is a
@@ -6693,7 +6697,41 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (isSuitable.test(adaptedArg)) {
       return adaptedArg;
     }
-    return AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    AnnotatedTypeMirror lowerBoundAsSuper =
+        AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    if (TypesUtils.isSameTypeModuloCaptures(
+        lowerBoundAsSuper.getUnderlyingType(), correctArgType, types)) {
+      return lowerBoundAsSuper;
+    }
+    // The type arguments of lowerBoundAsSuper are not those of javac's type argument.  Comparing
+    // the lambda's result to such a type can crash, as when the result is a `Map<? extends
+    // Serializable, String>` and lowerBoundAsSuper is `Map<String[], String>`.  So use adaptedArg,
+    // unless that would be unsound, or would lead to a false positive `lambda.param` error when the
+    // lambda's result is not compared to the ground type argument.
+    boolean useAdaptedArg =
+        getTypeHierarchy().isSubtype(superBound, adaptedArg)
+            && (!lowerBoundAccepted
+                || lambdaParametersAccept(parts, adaptedArg)
+                || functionalMethodReturnTypeContains(declaredType, typeVariable));
+    return useAdaptedArg ? adaptedArg : lowerBoundAsSuper;
+  }
+
+  /**
+   * Returns true if {@code typeVariable} occurs in the return type of the functional method of
+   * {@code functionalType}.
+   *
+   * @param functionalType the generic declaration of a functional interface, whose type arguments
+   *     are its own type parameters, such as {@code Function<T, R>}
+   * @param typeVariable a type parameter of {@code functionalType}
+   * @return true if {@code typeVariable} occurs in the return type of the functional method
+   */
+  private boolean functionalMethodReturnTypeContains(
+      DeclaredType functionalType, TypeVariable typeVariable) {
+    // The method might be inherited from a superinterface, so view it as a member of
+    // functionalType to express its return type in terms of functionalType's type parameters.
+    ExecutableElement method = TypesUtils.findFunction(functionalType, processingEnv);
+    ExecutableType methodType = (ExecutableType) types.asMemberOf(functionalType, method);
+    return ((Type) methodType.getReturnType()).contains((Type) typeVariable);
   }
 
   /**

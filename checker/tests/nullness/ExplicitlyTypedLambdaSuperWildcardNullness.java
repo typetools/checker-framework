@@ -748,6 +748,36 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (List<? super List<@Nullable String>> a, List<? super List<String>> b) -> {};
   }
 
+  // No type with the shape of javac's type argument, `Map<? extends Serializable, ...>`, is a
+  // suitable ground type argument.  The ground type argument nevertheless has that shape rather
+  // than that of the lower bound, `Map<String[], ...>`, because comparing the lambda's result to a
+  // type whose type argument is an array type where javac's is a wildcard would crash.
+
+  interface NonNullValueMapOp<
+      T extends Map<? extends @NonNull Serializable, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  NonNullValueMapOp<? super Map<String[], @Nullable String>> unsuitableShapeIncompatibleParameter(
+      Map<? extends Serializable, ? extends String> result) {
+    // :: error: [lambda.param]
+    return (Map<? extends Serializable, ? extends String> x) -> result;
+  }
+
+  interface PairOp<T extends @Nullable Object> {
+    T apply(T a, T b);
+  }
+
+  PairOp<? super Map<String[], Object>> unsuitableShapeInexpressibleGreatestLowerBound(
+      Map<? extends Serializable, ? super List<String>> result) {
+    // TODO: false positive.  Both parameters accept the lower bound, as in
+    // `inexpressibleGreatestLowerBound`, but here the lambda's result is also compared to the
+    // ground type argument.
+    return (Map<? extends Serializable, ? super List<String>> a,
+        // :: error: [lambda.param]
+        Map<? extends Serializable, ? super List<@Nullable String>> b) -> result;
+  }
+
   // The lambda parameter's type is a type variable, and the only occurrence of the functional
   // interface's type parameter has a primary qualifier.  The ground type argument is `E`.
 
