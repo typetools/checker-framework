@@ -52,6 +52,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 // The Lock Checker also supports "<self>" as a JavaExpression, but that is implemented in the Lock
@@ -443,6 +444,36 @@ public abstract class JavaExpression {
   @Pure
   public final @Nullable Unknown containedUnknown() {
     return containedOfClass(Unknown.class);
+  }
+
+  /**
+   * Returns true if this expression, which is written in a contract of {@code constructor}, refers
+   * to the object under construction, as {@code this} or as {@code super}. No expression at an
+   * invocation {@code new C()} or {@code outer.new C()} denotes that object. In particular, it is
+   * neither the caller's {@code this} nor the enclosing instance {@code outer}.
+   *
+   * <p>A {@code this} whose type is an enclosing class, such as the implicit receiver of a field of
+   * an enclosing class, does not denote the object under construction.
+   *
+   * @param constructor the constructor in whose scope this expression was parsed
+   * @return true if this expression refers to the object under construction
+   */
+  public final boolean containsObjectUnderConstruction(ExecutableElement constructor) {
+    if (containsOfClass(SuperReference.class)) {
+      return true;
+    }
+    Element constructedClass = constructor.getEnclosingElement();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        if (constructedClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+          found[0] = true;
+        }
+        return null;
+      }
+    }.scan(this, null);
+    return found[0];
   }
 
   //
