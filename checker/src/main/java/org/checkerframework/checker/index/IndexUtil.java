@@ -99,12 +99,20 @@ public final class IndexUtil {
    * its target denotes, if {@code holder} is {@code boxes[0]}: {@code test} is true of {@code
    * boxes[holder.f.length]} if it is true of expressions that might name the field {@code f}.
    *
+   * <p>A receiver {@code this} or {@code super} always denotes the current object, so this method
+   * returns false for a field access with such a receiver, without testing it.
+   *
    * @param target the Java expression for the left-hand side of an assignment
    * @param test a test of Java expressions
    * @return true if {@code test} is true of an expression that selects which variable {@code
    *     target} denotes
    */
   public static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
+    if (target instanceof FieldAccess fieldAccess
+        && (fieldAccess.getReceiver() instanceof ThisReference
+            || fieldAccess.getReceiver() instanceof SuperReference)) {
+      return false;
+    }
     return DependentTypesHelper.selectors(target).stream()
         .anyMatch(selector -> test.test(selector.toString()));
   }
