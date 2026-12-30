@@ -15,6 +15,21 @@ class SameFieldOfEnclosingObject {
 
     @SideEffectFree
     void a2() {}
+
+    @SideEffectFree
+    @EnsuresCalledMethods(
+        value = "this",
+        methods = {"a1", "a2"})
+    void both() {
+      this.a1();
+      this.a2();
+    }
+
+    @SideEffectFree
+    @EnsuresCalledMethods(value = "this", methods = "a1")
+    void onlyA1() {
+      this.a1();
+    }
   }
 
   @InheritableMustCall("b")
@@ -62,6 +77,31 @@ class SameFieldOfEnclosingObject {
       void closePartlyInnerThenOuter() {
         this.f.a1();
         Outer.this.f.a2();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      // The postcondition of the call on `this.f` is about `this.f`, so it is retained even though
+      // the facts about `Outer.this.f` are discarded.
+
+      @CreatesMustCallFor("this")
+      void closePartlyOuterThenInnerByPostcondition() {
+        Outer.this.f.a1();
+        this.f.both();
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closePartlyInnerThenOuterByPostcondition() {
+        this.f.a1();
+        Outer.this.f.both();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlyOuterThenInnerPartlyByPostcondition() {
+        Outer.this.f.a2();
+        this.f.onlyA1();
         // :: error: (required.method.not.called)
         this.f = new Foo();
       }
