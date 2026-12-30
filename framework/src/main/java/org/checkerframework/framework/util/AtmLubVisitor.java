@@ -214,8 +214,22 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
     return null;
   }
 
+  /**
+   * Side-effects {@code lub}, which is a type argument of a least upper bound, to have the
+   * qualifiers of the least upper bound of {@code type1} and {@code type2}, which are the
+   * corresponding type arguments of the operands.
+   *
+   * @param type1 a type argument
+   * @param type2 a type argument
+   * @param lub the type argument to side-effect
+   */
   private void lubTypeArgument(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, AnnotatedTypeMirror lub) {
+    if (lub.getKind() != TypeKind.WILDCARD) {
+      type1 = superBoundOrSelf(type1);
+      type2 = superBoundOrSelf(type2);
+    }
+
     // In lub(), asSuper is called on type1 and type2, but asSuper does not recur into type
     // arguments, so call asSuper on the type arguments so that they have the same underlying
     // type.
@@ -268,6 +282,45 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
     }
   }
 
+  /**
+   * Returns the {@code super} bound of {@code typeArg} if it is a {@code ? super} wildcard, and
+   * otherwise returns {@code typeArg}.
+   *
+   * <p>The Java type of a {@code super} bound of a least upper bound is the greatest lower bound of
+   * the Java types of the operands' {@code super} bounds. So its type argument can be {@code X}
+   * where that of an operand is {@code ? super X}, as for {@code List<? super List<X>>} and {@code
+   * List<? super List<? super X>>}. The {@code extends} bound of {@code ? super X} is {@code
+   * Object}, which {@link AnnotatedTypes#asSuper} cannot convert to {@code X}.
+   *
+   * @param typeArg a type argument
+   * @return the {@code super} bound of {@code typeArg}, or {@code typeArg}
+   */
+  private static AnnotatedTypeMirror superBoundOrSelf(AnnotatedTypeMirror typeArg) {
+    return typeArg instanceof AnnotatedWildcardType wildcard
+            && wildcard.getUnderlyingType().getSuperBound() != null
+        ? wildcard.getSuperBound()
+        : typeArg;
+  }
+
+  /**
+   * Side-effects {@code lubLowerBound} and {@code lubUpperBound}, which are the bounds of a
+   * wildcard or captured type variable that is a type argument of a least upper bound, to have the
+   * qualifiers of the bounds of the least upper bound of two type arguments.
+   *
+   * <p>The qualifiers of {@code lubUpperBound} are those of the least upper bound of {@code
+   * type1UpperBound} and {@code type2UpperBound}. In each hierarchy in which both {@code
+   * type1LowerBound} and {@code type2LowerBound} have a primary annotation, the primary annotation
+   * of {@code lubLowerBound} is the greatest lower bound of those two annotations. Every other
+   * qualifier of {@code lubLowerBound} is that of the least upper bound of {@code type1LowerBound}
+   * and {@code type2LowerBound}.
+   *
+   * @param type1LowerBound the lower bound of the first type argument
+   * @param type1UpperBound the upper bound of the first type argument
+   * @param type2LowerBound the lower bound of the second type argument
+   * @param type2UpperBound the upper bound of the second type argument
+   * @param lubLowerBound the lower bound to side-effect
+   * @param lubUpperBound the upper bound to side-effect
+   */
   private void lubWildcard(
       AnnotatedTypeMirror type1LowerBound,
       AnnotatedTypeMirror type1UpperBound,

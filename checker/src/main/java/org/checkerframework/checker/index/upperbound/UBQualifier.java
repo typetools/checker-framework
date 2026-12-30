@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
@@ -577,7 +578,7 @@ public abstract class UBQualifier {
      * A triple that is the return type of {@link #mapToSequencesAndOffsets}.
      *
      * @param sequences list of sequences
-     * @param offsets list of offsets
+     * @param offsets list of offsets, or the empty list if every offset is 0
      * @param annoClass the class of the annotation to be built
      */
     private record SequencesOffsetsAndClass(
@@ -599,12 +600,14 @@ public abstract class UBQualifier {
       List<String> offsets = new ArrayList<>();
       boolean isLTEq = true;
       boolean isLTOM = true;
+      boolean isLT = true;
       for (String sequence : sortedSequences) {
         // The offsets for this sequence.
         List<String> thisOffsets = new ArrayList<>();
         for (OffsetEquation eq : map.get(sequence)) {
           isLTEq = isLTEq && eq.equals(OffsetEquation.NEG_1);
           isLTOM = isLTOM && eq.equals(OffsetEquation.ONE);
+          isLT = isLT && eq.equals(OffsetEquation.ZERO);
           thisOffsets.add(eq.toString());
         }
         Collections.sort(thisOffsets);
@@ -622,6 +625,14 @@ public abstract class UBQualifier {
         annoClass = LTOMLengthOf.class;
       } else {
         annoClass = LTLengthOf.class;
+        if (isLT) {
+          // Omit the offsets, which are all the default, 0.  Then this method returns the same
+          // representation as a programmer writes, such as `@LTLengthOf("a")`.  Two annotations
+          // that represent one qualifier differently are not the same according to
+          // AnnotationUtils.areSame, so they would make dataflow analysis of a loop iterate more
+          // and widen the loop's types sooner.
+          offsets.clear();
+        }
       }
       return new SequencesOffsetsAndClass(sequences, offsets, annoClass);
     }
@@ -1186,6 +1197,10 @@ public abstract class UBQualifier {
      */
     @Override
     public UBQualifier minusOffset(int value) {
+      if (value == Integer.MIN_VALUE) {
+        // -value is not an int.
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
       OffsetEquation newOffset = OffsetEquation.createOffsetForInt(-value);
       return addOffset(newOffset);
     }
@@ -1236,11 +1251,26 @@ public abstract class UBQualifier {
     /**
      * Returns a new qualifier, which is this qualifier plus the given offset.
      *
+     * <p>Omits each (sequence, offset) pair whose new integer part is not an int. Under {@code
+     * LTLengthOf}, a larger offset is a stronger bound, so an integer part that wrapped around
+     * could record a bound that does not hold. For example, adding -2147483647 to the offset -2
+     * would yield 2147483647. Also omits each pair whose new integer part is {@code
+     * Integer.MIN_VALUE}, as elsewhere in the Upper Bound Checker: that value has no {@code int}
+     * negation, so {@link OffsetEquation#toString} would print the offset {@code z} plus {@code
+     * Integer.MIN_VALUE} as {@code z - -2147483648}, which does not parse back to the same offset.
+     *
      * @param newOffset the offset to add to this
      * @return a new qualifier, which is this qualifier plus the given offset
      */
     private UBQualifier addOffset(OffsetEquation newOffset) {
-      OffsetEquationFunction addOffsetFunc = eq -> eq.copyAdd('+', newOffset);
+      OffsetEquationFunction addOffsetFunc =
+          eq -> {
+            long intPart = (long) eq.getIntPart() + newOffset.getIntPart();
+            if (intPart <= Integer.MIN_VALUE || intPart > Integer.MAX_VALUE) {
+              return null;
+            }
+            return eq.copyAdd('+', newOffset);
+          };
       return computeNewOffsets(addOffsetFunc);
     }
 
@@ -1329,6 +1359,62 @@ public abstract class UBQualifier {
       } else {
         return new LessThanLengthOf(newMap);
       }
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence or
+     * the offset satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on a Java expression string, such as a sequence or an offset
+     * @return a copy of this qualifier without the pairs whose sequence or offset satisfies {@code
+     *     remove}
+     */
+    public UBQualifier removeExpressions(Predicate<String> remove) {
+      return removeExpressions(remove, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the offset
+     * satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose offset satisfies {@code remove}
+     */
+    public UBQualifier removeOffsets(Predicate<String> remove) {
+      return removeExpressions(sequence -> false, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence
+     * satisfies {@code removeSequence} or the offset satisfies {@code removeOffset}. If no pairs
+     * remain, returns UNKNOWN.
+     *
+     * @param removeSequence a predicate on a sequence
+     * @param removeOffset a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose sequence satisfies {@code
+     *     removeSequence} or whose offset satisfies {@code removeOffset}
+     */
+    private UBQualifier removeExpressions(
+        Predicate<String> removeSequence, Predicate<String> removeOffset) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (removeSequence.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!removeOffset.test(eq.toString())) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /** Functional interface that operates on {@link OffsetEquation}s. */
