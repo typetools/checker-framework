@@ -907,7 +907,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the expression, with every use of {@code super} other than as the receiver of a method
    *     call replaced by {@code this} of type {@code thisType}
    */
-  private static JavaExpression superToThisExceptCallReceivers(
+  public static JavaExpression superToThisExceptCallReceivers(
       JavaExpression expr, TypeMirror thisType) {
     if (!expr.containsOfClass(SuperReference.class)) {
       return expr;
@@ -2877,6 +2877,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || !freshLocals.contains(localVariable.getElement())) {
       return Collections.emptyList();
     }
+    // `freshLocalCreationsReaching` scans the statements that precede the call, so avoid calling it
+    // for an object that has no enclosing instance, which is the usual case.
+    boolean mightHaveEnclosingInstance = false;
+    for (NewClassTree creation :
+        freshLocalCreations.getOrDefault(localVariable.getElement(), Collections.emptyList())) {
+      if (hasEnclosingInstance(TreeUtils.typeOf(creation))) {
+        mightHaveEnclosingInstance = true;
+        break;
+      }
+    }
+    if (!mightHaveEnclosingInstance) {
+      return Collections.emptyList();
+    }
     List<JavaExpression> result = new ArrayList<>(1);
     for (NewClassTree creation : freshLocalCreationsReaching(localVariable.getElement(), node)) {
       // An enclosing instance that is written in terms of something other than `this` or an
@@ -2899,8 +2912,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * reporting {@code purity.unknown.sideeffectsonly}, if one of them cannot be written there.
    *
    * <p>An enclosing instance of a superclass part of the object, such as that of {@code Base} in an
-   * object of class {@code Sub extends Base}, cannot be written in general, because the constructor
-   * of {@code Sub} chooses it.
+   * object of class {@code Sub extends Base}, is chosen by the constructor of {@code Sub}. If it is
+   * {@linkplain #inTermsOfCreatedClass known to be an enclosing instance of the object itself},
+   * then the result already contains it. Otherwise, it cannot be written in the code being checked.
    *
    * @param creation a {@code new} expression
    * @param onlyThis true if each enclosing instance must be written as an expression that
@@ -2917,16 +2931,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (createdClass == null) {
       return Collections.emptyList();
     }
-    List<TypeMirror> superclassEnclosingTypes = new ArrayList<>(0);
-    TypeMirror superclass = createdClass.getSuperclass();
-    while (superclass instanceof DeclaredType declaredSuperclass) {
+    for (TypeMirror superclass = createdClass.getSuperclass();
+        superclass instanceof DeclaredType declaredSuperclass;
+        superclass = ((TypeElement) declaredSuperclass.asElement()).getSuperclass()) {
+      List<TypeMirror> superclassEnclosingTypes = new ArrayList<>(0);
       addEnclosingInstanceTypes(superclass, superclassEnclosingTypes);
-      superclass = ((TypeElement) declaredSuperclass.asElement()).getSuperclass();
-    }
-    if (!superclassEnclosingTypes.isEmpty()) {
-      checker.reportErrorOnce(
-          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
-      return null;
+      for (TypeMirror enclosingType : superclassEnclosingTypes) {
+        if (inTermsOfCreatedClass(new ThisReference(enclosingType), superclass, createdType)
+            == null) {
+          checker.reportErrorOnce(
+              node,
+              "purity.unknown.sideeffectsonly",
+              ElementUtils.getSimpleDescription(invokedElem));
+          return null;
+        }
+      }
     }
     List<TypeMirror> enclosingTypes = new ArrayList<>(1);
     addEnclosingInstanceTypes(createdType, enclosingTypes);
