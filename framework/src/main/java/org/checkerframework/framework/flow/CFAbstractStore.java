@@ -524,15 +524,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * creation stores in the fresh array. A fresh array is not the same object as any existing
    * object, but a call that side-effects it might modify the objects that its initializers supply.
    *
+   * <p>If {@code seOnlyExpr} is an element of an array creation, as in {@code (new Object[]
+   * {b})[0]}, then the only existing objects that it might denote are those that the initializers
+   * supply, so this method treats {@code seOnlyExpr} like the array creation.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param object an expression that denotes an object
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation, one of
-   *     its initializers
+   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation or an
+   *     element of one, one of the array creation's initializers
    */
   private static boolean mayBeSameObject(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
-    if (seOnlyExpr instanceof ArrayCreation arrayCreation) {
+    JavaExpression seOnlyArray =
+        seOnlyExpr instanceof ArrayAccess arrayAccess ? arrayAccess.getArray() : seOnlyExpr;
+    if (seOnlyArray instanceof ArrayCreation arrayCreation) {
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
         // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand
         // (`Box`), but it denotes a `Class` object, which the call cannot modify.
