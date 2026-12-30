@@ -252,6 +252,19 @@ public class ArrayElementLiteralIndex {
     }
   }
 
+  // The dimension does not read the assigned element.
+  void dimensionReadsDifferentLiteral(int @MinLen(2) [][] rows) {
+    rows[0] = new int[rows[1].length + 1];
+    @LTLengthOf("rows[0]") int k = rows[1].length;
+  }
+
+  // After the assignment, `rows[0].length` is the length of the new array.
+  void dimensionReadsSameLiteral(int @MinLen(2) [][] rows) {
+    rows[0] = new int[rows[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("rows[0]") int k = rows[0].length;
+  }
+
   void lambdaCapturesDifferentLiteral(int @MinLen(2) [][] rows, @NonNegative int i) {
     if (i < rows[0].length) {
       Runnable r =

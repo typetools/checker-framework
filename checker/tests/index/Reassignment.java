@@ -893,6 +893,36 @@ public class Reassignment {
     }
   }
 
+  // Assigning an element that holds an array does not change an `int` element, so the dimension
+  // `sizes[0]` is less than or equal to the length of the new array.
+  void dimensionIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0]];
+      @LTEqLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  // The same, where the `int` element is an operand of the dimension.
+  void dimensionOperandIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0] + 1];
+      @LTLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  interface Sizes {
+    @org.checkerframework.dataflow.qual.Pure
+    @org.checkerframework.checker.index.qual.NonNegative int @MinLen(1) [] sizes();
+  }
+
+  // A method call might read the element that the assignment assigns, so no bound is stored for an
+  // operand of the dimension that contains a method call.
+  void dimensionOperandContainsMethodCall(int @MinLen(1) [][] out, Sizes s) {
+    out[0] = new int[s.sizes()[0] + 1];
+    // :: error: [assignment]
+    @LTLengthOf("out[0]") int k = s.sizes()[0];
+  }
+
   // The index of the target reads `rows[0]`, which the assignment might assign:  if `rows[0]` is
   // empty, then the assignment assigns `rows[0]`, and afterward `rows[rows[0].length]` denotes a
   // different element.  So no bound on the length of the new array is established.
@@ -916,6 +946,16 @@ public class Reassignment {
       rows[index()] = new int[n + 1];
       // :: error: [assignment]
       @LTLengthOf("rows[index()]") int k = n;
+    }
+  }
+
+  // Assigning an element that holds an array does not change the `int` element `sizes[0]`, so the
+  // bound on `n` whose offset is `sizes[0] - 1` is established.
+  void dimensionOffsetIsPrimitiveArrayElement(
+      int @MinLen(1) [][] out, int @MinLen(1) [] sizes, int n) {
+    if (n >= 0 && sizes[0] >= 0) {
+      out[0] = new int[n + sizes[0]];
+      @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
     }
   }
 
@@ -1094,6 +1134,12 @@ public class Reassignment {
     }
   }
 
+  // `String.length()` does not read the assigned element, so a bound on it is established.
+  void dimensionOperandIsStringLength(int @MinLen(1) [][] out, String s) {
+    out[0] = new int[s.length() + 1];
+    @LTLengthOf("out[0]") int k = s.length();
+  }
+
   // The index of the target calls `String.length()`, which does not read the assigned element, so a
   // bound on the length of the new array is established.
   void targetIndexIsStringLength(int[][] out, String s, int n) {
@@ -1140,6 +1186,35 @@ public class Reassignment {
         int @SameLen("b") [] c = boxes[h.arr.length].arr;
       }
     }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 100) int size() {
+    return 1;
+  }
+
+  // The method `size()` might read `out[0]`, so no bound whose offset calls it is established.
+  void dimensionOffsetCallsMethod(int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTLengthOf(value = "out[0]", offset = "size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The same, for a subtraction.
+  void dimensionSubtractionOffsetCallsMethod(
+      int @MinLen(1) [][] out, @IntRange(from = 100, to = 200) int n) {
+    out[0] = new int[n - size()];
+    @LTLengthOf(value = "out[0]", offset = "-size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The bound on `n` that does not depend on the method call is still established.
+  void dimensionBoundBesideMethodCall(
+      int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTEqLengthOf("out[0]") int k = n;
   }
 
   // The lambda might run after `rows[0]` is replaced, so within it `j` does not have the refined
