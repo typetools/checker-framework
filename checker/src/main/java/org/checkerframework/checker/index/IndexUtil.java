@@ -98,8 +98,8 @@ public final class IndexUtil {
    * For example, the assignment {@code boxes[holder.f.length].f = x} might change the variable that
    * its target denotes, if {@code holder} is {@code boxes[0]}: {@code test} is true of {@code
    * boxes[holder.f.length]} if it is true of expressions that might name the field {@code f}. A
-   * receiver {@code this} or {@code super} always denotes the current object, so this method returns
-   * false for a field access with such a receiver, without testing it.
+   * receiver {@code this} or {@code super} always denotes the current object, so this method
+   * returns false for a field access with such a receiver, without testing it.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @param test a test of Java expressions
