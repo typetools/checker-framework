@@ -197,8 +197,8 @@ public class ContractsFromMethod {
    * annotation.
    *
    * <p>Elements of wrappers for repeated framework contract annotations, such as
-   * {@code @RequiresQualifier.List}, are included. Contract annotations whose qualifier could not be
-   * determined are omitted.
+   * {@code @RequiresQualifier.List}, are included. Contract annotations whose qualifier could not
+   * be determined are omitted.
    *
    * @param executableElement the method or constructor whose contract annotations to retrieve
    * @return the contract annotations on {@code executableElement} and the qualifiers they enforce
