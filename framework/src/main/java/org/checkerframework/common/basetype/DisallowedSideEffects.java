@@ -24,6 +24,7 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
+import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -218,6 +219,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private final Set<VariableElement> localsIndependentOfNewObjects;
 
   /**
+   * True if the code being checked is a constructor, so {@code this} is an object that did not
+   * exist before the call; see {@link #isIndependentOfNewObjects}.
+   */
+  private final boolean thisIsNew;
+
+  /**
    * The local variables that always hold {@code null} or an object that the method being checked
    * created. Modifying such an object is not a side effect that is visible to the caller. A local
    * variable that holds an array to whose elements the method assigns other objects is absent; see
@@ -345,6 +352,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         localsAssignedOnly(localAssignments, DisallowedSideEffects::isNewPrimitiveArrayOrNull);
     // Within a constructor, `this` is a new object.
     boolean thisIsNew = constructorBeingChecked != null;
+    this.thisIsNew = thisIsNew;
     this.localsIndependentOfNewObjects =
         localsAssignedOnly(
             localAssignments,
@@ -1990,13 +1998,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>This returns false only if every local variable within the arguments is a formal parameter
    * that the code being checked does not reassign or is a variable of primitive type in {@link
-   * #localsIndependentOfNewObjects}, and the arguments contain no expression that {@link
-   * JavaExpression} does not represent. Any other local variable, such as {@code alias} after
-   * {@code Node alias = fresh;}, might hold an object that the code being checked created; so might
-   * an unrepresented expression, such as the cast {@code (Node) fresh}. A formal parameter that is
-   * not reassigned holds an object that existed before the call. A field or an array element holds
-   * an object that the code being checked created only if the code stores the object there, and
-   * that store is itself an assignment target.
+   * #localsIndependentOfNewObjects}, and every expression within the arguments that {@link
+   * JavaExpression} does not represent is of primitive type and satisfies {@link
+   * #isIndependentOfNewObjects}, as {@code flag ? 0 : 1} does. Any other local variable, such as
+   * {@code alias} after {@code Node alias = fresh;}, might hold an object that the code being
+   * checked created; so might an unrepresented expression of reference type, such as the cast
+   * {@code (Node) fresh}. A formal parameter that is not reassigned holds an object that existed
+   * before the call. A field or an array element holds an object that the code being checked
+   * created only if the code stores the object there, and that store is itself an assignment
+   * target.
    *
    * @param call a method call
    * @return true if an argument of {@code call} might be, or might depend on the state of, an
@@ -2025,7 +2035,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
           @Override
           protected Void visitUnknown(Unknown unknownExpr, Void unused) {
-            result[0] = true;
+            boolean isIndependentPrimitive =
+                unknownExpr.getType().getKind().isPrimitive()
+                    && unknownExpr.getTree() instanceof ExpressionTree tree
+                    && isIndependentOfNewObjects(tree, localsIndependentOfNewObjects, thisIsNew);
+            if (!isIndependentPrimitive) {
+              result[0] = true;
+            }
             return null;
           }
         };
@@ -2404,7 +2420,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
           } else if (qualifierChain == null
               && qualifier instanceof IdentifierTree className
-              && !isParameterName(className.getName(), method)) {
+              && !isParameterName(className.getName(), method)
+              && !isTypeParameterName(className.getName(), method)) {
             // `qualifier` is not a field, so it might be the name of a class, as in `C.f`.
             qualifierClass = unattributedClass(className.getName(), declaringClass);
           }
@@ -2722,9 +2739,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if a type parameter of the given method has the given name. Such a type parameter
+   * shadows a class of the same name within the method.
+   *
+   * @param name a simple name
+   * @param method a method declaration
+   * @return true if a type parameter of {@code method} is named {@code name}
+   */
+  private static boolean isTypeParameterName(Name name, MethodTree method) {
+    for (TypeParameterTree typeParameter : method.getTypeParameters()) {
+      if (typeParameter.getName().contentEquals(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns the class that the given simple name denotes within the body of a method of the given
-   * class, where no local variable or formal parameter has that name. This does not require the
-   * body to have been attributed.
+   * class, where no local variable, formal parameter, or type parameter of the method has that
+   * name. This does not require the body to have been attributed.
    *
    * <p>This returns null if the name might instead denote a field, which would obscure the class
    * (JLS 6.4.2): a field that the given class or a class that encloses it declares or inherits, or

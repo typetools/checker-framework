@@ -896,6 +896,13 @@ public class ReassignedFieldSeonly {
     p.pick(i).value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditional(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    p.pick(flag ? 0 : 1).value++;
+  }
+
   // But a primitive argument might be read from an object that the method created, so a store to
   // that object might change which object the call returns.
   @SideEffectsOnly("#1")
@@ -904,6 +911,14 @@ public class ReassignedFieldSeonly {
     scratch.value = 1;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick(scratch.value).value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditionalField(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(flag ? scratch.value : 1).value++;
   }
 
   @SideEffectsOnly("#1")
