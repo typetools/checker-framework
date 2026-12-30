@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.function.Supplier;
 import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -98,7 +99,7 @@ public class SwitchGuardEmptiesSelector {
   }
 
   // A record whose accessor has no side effect.
-  record Pure(List<?> items) {
+  record PureItems(List<?> items) {
     @SideEffectFree
     public List<?> items() {
       return items;
@@ -132,12 +133,12 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  void sideEffectFreeRecordPatternInGuard(List<String> xs, Pure r) {
+  void sideEffectFreeRecordPatternInGuard(List<String> xs, PureItems r) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when r instanceof Pure(var items) && items == null -> {}
+      case List<String> first when r instanceof PureItems(var items) && items == null -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
@@ -892,7 +893,7 @@ public class SwitchGuardEmptiesSelector {
 
   static List<String> staticList = new ArrayList<>();
 
-  @org.checkerframework.dataflow.qual.Pure
+  @Pure
   static List<String> getStaticList() {
     return staticList;
   }
