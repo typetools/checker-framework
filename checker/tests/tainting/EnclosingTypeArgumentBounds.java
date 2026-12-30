@@ -35,7 +35,7 @@ public class EnclosingTypeArgumentBounds {
     // bound) and Outer<@Untainted String>.Sup<@Tainted String> (the target type), so the implied
     // constraint `@Tainted String = @Untainted String` between the enclosing type arguments does
     // not hold.
-    // :: error: [type.arguments.not.inferred]
+    // :: error: [argument] :: error: [type.arguments.not.inferred]
     untainted.useSup(sup());
 
     tainted.useSup(sup());
@@ -82,7 +82,13 @@ public class EnclosingTypeArgumentBounds {
 
   // At a covariant type argument of the enclosing type the qualifiers need not match, just as at a
   // covariant type argument of the inner class type itself.
+  // TODO: These errors are false positives.  S = CovariantOuter<@Untainted String>.Inner<@Tainted
+  // String> satisfies both bounds, but AnnotatedTypes.annotatedGLB does not compute the glb of the
+  // type arguments of two parameterizations of a class, so resolution instantiates S as the
+  // declared bound.  The same false positives occur at a covariant type argument of a class that
+  // is not an inner class.
   void useCovariantOuter(CovariantOuter<@Untainted String> untainted) {
+    // :: error: [argument] :: error: [type.arguments.not.inferred]
     untainted.useInner(covariantOuter());
   }
 
