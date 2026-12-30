@@ -7,6 +7,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A comparison of an assignment refines only the sides that have the assigned value afterward.
 public class AssignmentInComparison {
@@ -311,6 +312,17 @@ public class AssignmentInComparison {
       // that the expected error is about `p.next.next`.
       if (p.next != null) {
         // :: error: [dereference.of.nullable]
+        p.next.next.toString();
+      }
+    }
+  }
+
+  // A self-assignment changes no value, even if `p.next` is `p`.
+  static void ownWriteOfSelfAssignmentKeepsTarget(AssignmentInComparison p) {
+    if (p.next != null && p.next.next != null) {
+      p.next.next = p.next.next;
+      // The store has no value for `p.next` after an assignment to a field `next`; test it again.
+      if (p.next != null) {
         p.next.next.toString();
       }
     }
@@ -968,6 +980,70 @@ public class AssignmentInComparison {
             try (resource) {
             } catch (Exception e) {
             }
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
+  static class CountingResource implements AutoCloseable {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public void close() {
+      count++;
+    }
+  }
+
+  static class ResettingResource implements AutoCloseable {
+    AssignmentInComparison owner;
+
+    ResettingResource(AssignmentInComparison owner) {
+      this.owner = owner;
+    }
+
+    @Override
+    @SideEffectsOnly("this.owner.f")
+    public void close() {
+      owner.f = null;
+    }
+  }
+
+  // `resource.close()` writes only `resource.count`.
+  void tryWithSideEffectsOnlyResourceInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `r.close()` writes only `r.count`.
+  void tryWithSideEffectsOnlyVariableInRightOperand(CountingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (CountingResource r = resource) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // `resource.close()` writes `resource.owner.f`, which might be `this.f`.
+  void tryWithSideEffectsOnlyResourceWritesOperand(ResettingResource resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {}
             yield value;
           }
         }) {

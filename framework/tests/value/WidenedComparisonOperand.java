@@ -1,3 +1,4 @@
+import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.signedness.qual.Unsigned;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.DoubleVal;
@@ -241,6 +242,15 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void compareToNarrowingCastAfterRounding(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    if (j == (double) (int) (float) i) {
+      // If `i` is 16777217, then `(int) (float) i` is 16777216, so this branch is reachable.
+      // :: error: (assignment)
+      @IntVal(42) int k = j;
+    }
+  }
+
   // The annotation of `d` is a @DoubleVal that describes its run-time value, which no conversion
   // rounded, even though it is beyond the precision of `float`.
   void longRangeLessThanExactDoubleVariable(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
@@ -428,6 +438,105 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // An @IntRange annotation can also write negative values as unsigned numbers.  The comparison
+  // uses the run-time values, and refinement retains the way that the annotation writes them.
+
+  void unsignedIntRangeEqualsFloat(
+      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    float f = i;
+    if (i == f) {
+      @IntRange(from = 4000000001L, to = 4000000100L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void unsignedIntRangeLessThanInt(
+      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    if (i < 5) {
+      @IntRange(from = 4000000001L, to = 4000000100L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void unsignedByteRangeLessThanInt(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    if (b < 5) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteRangeRefinesInt(
+      @Unsigned @IntRange(from = 200, to = 250) byte b, @IntRange(from = -100, to = 100) int j) {
+    if (b == j) {
+      @IntRange(from = -56, to = -6) int refined = j;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = j;
+    }
+  }
+
+  void unsignedByteValueRefinesInt(
+      @Unsigned @IntVal(200) byte b, @IntRange(from = -100, to = 100) int j) {
+    if (b == j) {
+      @IntVal(-56) int refined = j;
+      // :: error: (assignment)
+      @IntVal(42) int wrongJ = j;
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrongB = b;
+    }
+  }
+
+  // The assignment in each of the next three methods converts the run-time value of its right-hand
+  // side, such as -56, to `float`.  The comparison permits that value, but the annotation of the
+  // right-hand side writes the value differently, such as 200.
+
+  void unsignedByteInAssignment(@Unsigned @IntVal(200) byte b) {
+    float f;
+    if ((f = b) != 5f) {
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteRangeInAssignment(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    float f;
+    if ((f = b) < 5f) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedIntInAssignment(@Unsigned @IntVal(4000000000L) int i) {
+    double d;
+    if ((d = i) != 5.0) {
+      @IntVal(4000000000L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  // The annotation of the right-hand side writes the run-time value, so the comparison refines the
+  // right-hand side.
+
+  void rangeWithoutUpperBoundInAssignment(@IntRange(from = 5) int i) {
+    double d;
+    if ((d = i) < 20.0) {
+      @IntRange(from = 5, to = 19) int refined = i;
+    }
+  }
+
+  void positiveByteInAssignment(@Positive byte b) {
+    float f;
+    if ((f = b) < 20f) {
+      @IntRange(from = 1, to = 19) byte refined = b;
+    }
+  }
+
   void roundedFloatGreaterThanSmallRange(
       @IntVal(16777217) int i, @IntRange(from = 0, to = 10) int k) {
     float f = i;
@@ -574,10 +683,12 @@ public class WidenedComparisonOperand {
     if (f == l) {
       // :: error: (assignment)
       @IntRange(from = 0, to = 1) float g = f;
+      @IntRange(from = 16777215, to = 16777216) float refined = f;
     }
     if (f >= l) {
       // :: error: (assignment)
       @IntRange(from = 0, to = 1) float g = f;
+      @IntRange(from = 16777215, to = 16777216) float refined = f;
     }
   }
 

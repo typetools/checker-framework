@@ -99,4 +99,12 @@ public class IntegerRoundedByConversion {
     // :: error: (assignment)
     @IntRange(from = 4000000001L, to = 4000000100L) double wrong = (double) i;
   }
+
+  void castUnsignedIntRangeToFloat(
+      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
+    // (float) -294967295 is -294967296f.
+    // :: error: (assignment)
+    @IntRange(from = -294967295, to = -294967196) float wrong = (float) i;
+    @IntRange(from = -294967296, to = -294967196) float f = (float) i;
+  }
 }
