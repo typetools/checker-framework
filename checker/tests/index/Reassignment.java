@@ -1496,8 +1496,8 @@ public class Reassignment {
     n = s.length();
   }
 
-  // `a.length + b.length` is equal to `rows[0].length + rows[1].length`, but the terms can be paired
-  // only by pairing `b` with `rows[0]` and `a` with `rows[1]`.
+  // `a.length + b.length` is equal to `rows[0].length + rows[1].length`, but the terms can be
+  // paired only by pairing `b` with `rows[0]` and `a` with `rows[1]`.
   void sameLenOffsetPairing(
       int n,
       int[][] rows,

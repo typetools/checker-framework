@@ -257,8 +257,8 @@ public class OffsetEquation {
    */
   /*package-private*/ boolean lessThanOrEqualUpToSameLen(
       OffsetEquation other, BiPredicate<String, String> haveSameLength) {
-    // Do not call `lessThanOrEqual` if there is no error.  It calls `equals`, which ignores how many
-    // times each term occurs: it treats `x + x + y` and `x + y + y` as equal.
+    // Do not call `lessThanOrEqual` if there is no error.  It calls `equals`, which ignores how
+    // many times each term occurs: it treats `x + x + y` and `x + y + y` as equal.
     if (hasError() || other.hasError()) {
       return this.equals(other);
     }
@@ -313,7 +313,7 @@ public class OffsetEquation {
    *     sequence in {@code terms2}, have the same length
    * @param partners for each term in {@code terms2}, the index in {@code terms1} of its partner, or
    *     -1 if it has none; is side-effected by this method
-   * @param visited for each term in {@code terms2}, whether this search has already tried it; is
+   * @param visited for each term in {@code terms2}, true if this search has already tried it; is
    *     side-effected by this method
    * @return true if the term at {@code index1} now has a partner
    */

@@ -431,9 +431,9 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
       // An array creation does not appear in a @SameLen annotation that a programmer writes, but it
       // appears in `sequences` if it was substituted for the reassigned variable.
-      // The loop below looks up a field access by its string.  It does not use the type of the field
-      // access, which might come from the declared type of a field that is not yet assigned, or
-      // might contain an expression whose text denotes something else at the reassignment.
+      // The loop below looks up a field access by its string.  It does not use the type of the
+      // field access, which might come from the declared type of a field that is not yet assigned,
+      // or might contain an expression whose text denotes something else at the reassignment.
       if (!(rhsExpr instanceof FieldAccess)
           && (mayAppearInSameLen(rhsExpr)
               || (rhsExpr instanceof ArrayCreation && !rhsExpr.containsUnknown()))) {
@@ -477,11 +477,11 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * value. But the declared annotation of a field is written with respect to the field's
    * declaration: if the declared type of the field {@code items} is {@code @SameLen("ref")}, then
    * for {@code other.items}, the annotation means {@code other.ref}, not {@code this.ref}. So this
-   * method viewpoint-adapts the declared annotation to the receiver of the field access. It omits an
-   * expression that cannot be adapted, that might refer to a hidden field of an enclosing instance
-   * (see {@link #mightNameEnclosingInstance}), or whose text denotes something else at {@code tree}.
-   * An example of the last is "this.ref", if the class that contains {@code tree} declares a field
-   * {@code ref} that hides the inherited field that the annotation names.
+   * method viewpoint-adapts the declared annotation to the receiver of the field access. It omits
+   * an expression that cannot be adapted, that might refer to a hidden field of an enclosing
+   * instance (see {@link #mightNameEnclosingInstance}), or whose text denotes something else at
+   * {@code tree}. An example of the last is "this.ref", if the class that contains {@code tree}
+   * declares a field {@code ref} that hides the inherited field that the annotation names.
    *
    * @param sequenceExpression a Java expression for a sequence
    * @param tree the tree before which to look up the facts
@@ -536,11 +536,11 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
 
   /**
    * Returns true if {@code expr}, which was parsed from the standardized declared annotation of
-   * {@code field}, might have been written as a reference to a different object than the one that it
-   * denotes. A standardized annotation prints both {@code this} and {@code Outer.this} as "this".
-   * So if a class {@code Inner} and its enclosing class {@code Outer} both have a field {@code
-   * ref}, then "this.ref" in the annotation of a field of {@code Inner} might have been written as
-   * {@code Outer.this.ref}.
+   * {@code field}, might have been written as a reference to a different object than the one that
+   * it denotes. A standardized annotation prints both {@code this} and {@code Outer.this} as
+   * "this". So if a class {@code Inner} and its enclosing class {@code Outer} both have a field
+   * {@code ref}, then "this.ref" in the annotation of a field of {@code Inner} might have been
+   * written as {@code Outer.this.ref}.
    *
    * @param expr an expression in the declared annotation of {@code field}, parsed at the
    *     declaration of {@code field}
