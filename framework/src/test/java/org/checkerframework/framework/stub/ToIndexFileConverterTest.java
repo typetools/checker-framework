@@ -7727,6 +7727,19 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * In an unresolvable name, an identifier that starts with an uppercase letter is assumed to be a
+   * class name even if that letter is a supplementary character, which a Java string represents as
+   * two chars. U+10400 is an uppercase letter.
+   */
+  @Test
+  public void testUnresolvedQualifiedTypeWithSupplementaryCharacter() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;", "class MyClass {", "  void m(\uD801\uDC00.Inner x) {}", "}");
+    assertMethod(jaif, "MyClass", "m(Lmypackage/\uD801\uDC00$Inner;)V");
+  }
+
+  /**
    * If the first identifier of an unresolvable name names a type that is not in the stub file's
    * package, the converter does not guess that the name refers to that package.
    */

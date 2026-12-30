@@ -6167,7 +6167,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if {@code identifier} starts with an uppercase letter
    */
   private static boolean startsWithUppercase(String identifier) {
-    return !identifier.isEmpty() && Character.isUpperCase(identifier.charAt(0));
+    return !identifier.isEmpty() && Character.isUpperCase(identifier.codePointAt(0));
   }
 
   /**
