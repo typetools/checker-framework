@@ -862,6 +862,7 @@ public class ReassignedFieldSeonly {
       this.node.value++;
     }
 
+    // The method calls nothing, so it does not run the body of the nested class.
     @SideEffectsOnly("this")
     void nestedAssignsEnclosingField() {
       class Sub extends Linked {
@@ -869,7 +870,6 @@ public class ReassignedFieldSeonly {
           Linked.this.node = x;
         }
       }
-      // :: error: (purity.incorrect.sideeffectsonly)
       this.node.value++;
     }
 
@@ -880,6 +880,50 @@ public class ReassignedFieldSeonly {
           node = x;
         }
       }
+      this.node.value++;
+    }
+
+    @SideEffectsOnly("this")
+    void nestedAssignsEnclosingFieldThenRuns(Node q) {
+      class Setter {
+        @SideEffectFree
+        Setter() {}
+
+        void set(Node x) {
+          Linked.this.node = x;
+        }
+      }
+      // :: error: (purity.unknown.sideeffectsonly)
+      new Setter().set(q);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
+
+    interface Resetter {
+      void reset(Node x);
+    }
+
+    // The body of a lambda that the method returns does not run during the method.
+    @SideEffectsOnly("this")
+    Resetter returnsCallback() {
+      this.node.value++;
+      return x -> this.node = x;
+    }
+
+    // A side-effect-free method does not run the body of the lambda.
+    @SideEffectsOnly("this")
+    Resetter returnsCallbackAfterPureCall(Node q) {
+      Resetter r = x -> this.node = x;
+      identity(q);
+      this.node.value++;
+      return r;
+    }
+
+    @SideEffectsOnly("this")
+    void runsCallback(Node q) {
+      Resetter r = x -> this.node = x;
+      // :: error: (purity.unknown.sideeffectsonly)
+      r.reset(q);
       // :: error: (purity.incorrect.sideeffectsonly)
       this.node.value++;
     }
@@ -909,15 +953,20 @@ public class ReassignedFieldSeonly {
     // A field of the nested object might hold an object that existed before the call, so a store
     // through it might change what `this.node` denotes.
     @SideEffectsOnly("this")
-    void nestedAssignsThroughCapturedField() {
+    void nestedAssignsThroughCapturedField(Node q) {
       Linked outer = this;
       class Local {
         final Linked owner = outer;
+
+        @SideEffectFree
+        Local() {}
 
         void reset(Node x) {
           this.owner.node = x;
         }
       }
+      // :: error: (purity.unknown.sideeffectsonly)
+      new Local().reset(q);
       // :: error: (purity.incorrect.sideeffectsonly)
       this.node.value++;
     }
@@ -2039,6 +2088,23 @@ public class ReassignedFieldSeonly {
     Link(short unused) {
       Link me;
       this.next = (me = this);
+      this.next.value = 1;
+    }
+
+    // A local variable that always holds the object under construction is as good as `this`.
+    @SideEffectsOnly("this")
+    Link(long unused) {
+      Link self = this;
+      this.next = self;
+      this.next.value = 1;
+    }
+
+    // The local variable might hold an object that existed before the call.
+    @SideEffectsOnly("this")
+    Link(long unused, Link other) {
+      Link self = unused == 0 ? this : other;
+      this.next = self;
+      // :: error: (purity.incorrect.sideeffectsonly)
       this.next.value = 1;
     }
 

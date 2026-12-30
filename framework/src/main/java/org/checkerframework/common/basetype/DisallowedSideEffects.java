@@ -529,8 +529,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.newAssignmentTargets = new ArrayList<>(2);
     this.otherAssignmentTargets = new ArrayList<>(2);
     this.newPrimitiveArrayAssignmentTargets = new ArrayList<>(0);
+    // The stores that surely do not run during the code being checked, so they are ignored.
+    Set<Tree> storesThatDoNotRun =
+        mightRunDeferredBody(
+                localAssignments, checker.getTypeFactory(), assumeSideEffectFree, assumePureGetters)
+            ? Collections.emptySet()
+            : localAssignments.deferredStoreSites;
     for (LocalAssignmentScanner.NonLocalAssignment assignment :
         localAssignments.nonLocalAssignments) {
+      if (storesThatDoNotRun.contains(assignment.site())) {
+        continue;
+      }
       Store store =
           new Store(
               canonicalize(
@@ -573,6 +582,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     for (Store updated : localAssignments.nonLocalUpdates) {
+      if (storesThatDoNotRun.contains(updated.site())) {
+        continue;
+      }
       otherAssignmentTargets.add(
           new Store(
               canonicalize(updated.target(), thisType, checker.getTypeFactory(), representatives),
@@ -582,12 +594,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.newStoreIndex = StoreIndex.of(newAssignmentTargets);
     this.otherStoreIndex = StoreIndex.of(otherAssignmentTargets);
     this.newPrimitiveArrayStoreIndex = StoreIndex.of(newPrimitiveArrayAssignmentTargets);
-    initSideEffectsOnlyLocals(localAssignments);
+    // This is computed before `sideEffectsOnlyLocals`, because `storesObjectUnderConstruction`
+    // depends on it.
     this.objectUnderConstructionAliases =
         thisCoversEnclosingInstances
             ? Collections.emptyMap()
             : objectUnderConstructionAliases(localAssignments, thisType, checker.getTypeUtils());
     this.constructionAliases = new HashSet<>(objectUnderConstructionAliases.keySet());
+    initSideEffectsOnlyLocals(localAssignments);
     // This and `localsWithNonFreshContents` are computed after `sideEffectsOnlyLocals`, the
     // assignment targets, and `constructionAliases`, which determine whether the annotation permits
     // modifying a value.
@@ -599,6 +613,34 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.localsWithNonFreshContents =
         localsWithNonFreshContents(
             localAssignments, freshOrImmutableLocals, freshOrPermittedLocals);
+  }
+
+  /**
+   * Returns true if the code being checked might run the body of a lambda or class that is declared
+   * within it. Returns false only if every method and constructor that the code calls promises to
+   * modify nothing. A body that stores into an object that existed before the call does not run
+   * during a call to such a method, because the method would not satisfy its promise.
+   *
+   * @param localAssignments the result of scanning the code being checked
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
+   * @param assumePureGetters true if every getter should be assumed to be side-effect-free
+   * @return true if the code being checked might run a lambda body or class body within it
+   */
+  private static boolean mightRunDeferredBody(
+      LocalAssignmentScanner localAssignments,
+      AnnotatedTypeFactory atypeFactory,
+      boolean assumeSideEffectFree,
+      boolean assumePureGetters) {
+    if (localAssignments.mightRunDeferredBodyImplicitly) {
+      return true;
+    }
+    for (ExecutableElement callee : localAssignments.callees) {
+      if (!modifiesNothing(callee, atypeFactory, assumeSideEffectFree, assumePureGetters)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -4773,8 +4815,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // whose result is not known, every store matters.
     boolean dependsOnCall = receiverChainContainsCall(withCallsResolved(objectExpr));
     for (Store store : candidateStores(nonFreshStoreIndex, objectExpr, isImmutable)) {
+      // The object under construction is a new object, so a write to one of its own fields is
+      // permitted; see the comment about new objects below.
+      boolean strictlyWithin =
+          isImmutable || (isModifiedObject && storesObjectUnderConstruction(store));
       if (!store.site().equals(singleExecutionSite)
-          && mightDenoteReceiverWithin(store.target(), objectExpr, isImmutable)
+          && mightDenoteReceiverWithin(store.target(), objectExpr, strictlyWithin)
           && (dependsOnCall || !storesPermittedParameter(store))) {
         return false;
       }
@@ -4806,6 +4852,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && mightChangeCallResultWithin(store.target(), objectExpr)) {
           return false;
         }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the given store in {@link #nonFreshAssignmentTargets} assigns only local
+   * variables that always hold the object under construction or {@code null}, as {@code next =
+   * self} does after {@code Link self = this;}. A store of an unqualified {@code this} itself is in
+   * {@link #newAssignmentTargets} instead.
+   *
+   * @param store a store in {@link #nonFreshAssignmentTargets}
+   * @return true if {@code store} assigns only the object under construction or {@code null},
+   *     through local variables
+   */
+  private boolean storesObjectUnderConstruction(Store store) {
+    List<JavaExpression> values = nonFreshStoreValues.get(store);
+    if (values == null || values.isEmpty()) {
+      return false;
+    }
+    for (JavaExpression value : values) {
+      if (!(value instanceof LocalVariable local)
+          || !objectUnderConstructionAliases.getOrDefault(local.getElement(), false)) {
+        return false;
       }
     }
     return true;
@@ -9167,9 +9237,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
    * {@link DisallowedSideEffects} itself does not scan, but in such a body it records only
    * assignments to expressions that are not local variables. Such an assignment might run during
-   * the code being checked, so it is correct to collect it -- unless it assigns to a field of the
-   * {@code this} of such a class, which is a different object than the {@code this} of the code
-   * being checked.
+   * the code being checked, so it is collected -- unless it assigns to a field of the {@code this}
+   * of such a class, which is a different object than the {@code this} of the code being checked.
+   * {@link #deferredStoreSites} contains the collected ones, which {@link DisallowedSideEffects}
+   * ignores if the code being checked surely does not run them; see {@link #mightRunDeferredBody}.
    *
    * <p>Facts about local variables in such a body are not recorded. Such a body cannot assign to a
    * local variable of the code being checked: Java permits the body to use a local variable of an
@@ -9231,6 +9302,28 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * object of a class that is declared within the code being checked.
      */
     final List<Store> nonLocalUpdates = new ArrayList<>(2);
+
+    /**
+     * The sites of the stores in {@link #nonLocalAssignments} and {@link #nonLocalUpdates} that are
+     * within a lambda body or class body declared within the code being checked. Such a store runs
+     * during the code being checked only if the code runs the body.
+     */
+    final Set<Tree> deferredStoreSites = new HashSet<>(0);
+
+    /**
+     * The methods and constructors that the code being checked calls explicitly, other than in a
+     * lambda body or class body declared within it.
+     */
+    final Set<ExecutableElement> callees = new HashSet<>(2);
+
+    /**
+     * True if the code being checked, other than in a lambda body or class body declared within it,
+     * might run such a body other than through a method or constructor in {@link #callees} that
+     * modifies something: it creates an object of a local or anonymous class, which runs the
+     * class's initializers, or it implicitly calls a method, as an enhanced {@code for} loop over
+     * an {@code Iterable}, a {@code try}-with-resources statement, and a string concatenation do.
+     */
+    boolean mightRunDeferredBodyImplicitly = false;
 
     /**
      * The classes, declared within the code being checked, whose bodies are being scanned. The
@@ -10148,11 +10241,46 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           thisMightEscape = true;
         }
       }
+      if (deferredBodyDepth == 0) {
+        callees.add(TreeUtils.elementFromUse(node));
+      }
       return super.visitMethodInvocation(node, aVoid);
     }
 
     @Override
+    public Void visitBinary(BinaryTree node, Void aVoid) {
+      if (TreeUtils.isStringConcatenation(node)) {
+        recordStringConversion(node.getLeftOperand());
+        recordStringConversion(node.getRightOperand());
+      }
+      return super.visitBinary(node, aVoid);
+    }
+
+    /**
+     * Records that a string concatenation converts the given operand to a string, which might call
+     * its {@code toString} method; see {@link #mightRunDeferredBodyImplicitly}.
+     *
+     * @param operand an operand of a string concatenation
+     */
+    private void recordStringConversion(ExpressionTree operand) {
+      if (deferredBodyDepth == 0 && !TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(operand))) {
+        mightRunDeferredBodyImplicitly = true;
+      }
+    }
+
+    @Override
     public Void visitNewClass(NewClassTree node, Void aVoid) {
+      if (deferredBodyDepth == 0) {
+        ExecutableElement constructor = TreeUtils.elementFromUse(node);
+        TypeElement constructedClass = ElementUtils.enclosingTypeElement(constructor);
+        if (node.getClassBody() != null
+            || constructedClass == null
+            || constructedClass.getNestingKind() == NestingKind.LOCAL
+            || constructedClass.getNestingKind() == NestingKind.ANONYMOUS) {
+          mightRunDeferredBodyImplicitly = true;
+        }
+        callees.add(constructor);
+      }
       if (mightRetainCapturedValues(node)) {
         CapturedValues captured = capturedValues(node);
         if (captured != null) {
@@ -10453,6 +10581,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitTry(TryTree node, Void aVoid) {
+      if (deferredBodyDepth == 0 && !node.getResources().isEmpty()) {
+        // The statement calls each resource's `close` method.
+        mightRunDeferredBodyImplicitly = true;
+      }
       // See `visitThrow`.  The `catch` clauses of this statement can catch only a value that is
       // thrown while its resources are initialized or its block runs.
       List<VariableElement> handlers = new ArrayList<>(node.getCatches().size());
@@ -10704,6 +10836,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // assignment in the source code assigns a `new` expression.
       VariableElement local = localVariable(TreeUtils.elementFromDeclaration(node.getVariable()));
       ExpressionTree iterable = node.getExpression();
+      if (deferredBodyDepth == 0 && TreeUtils.typeOf(iterable).getKind() != TypeKind.ARRAY) {
+        // The loop calls the methods of an `Iterable` and of its `Iterator`.
+        mightRunDeferredBodyImplicitly = true;
+      }
       // The iterable is scanned before it is recorded, as in `visitVariable`.
       scan(node.getVariable(), aVoid);
       scan(iterable, aVoid);
@@ -11011,6 +11147,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (!(target instanceof LocalVariable)) {
         nonLocalAssignments.add(
             new NonLocalAssignment(target, value, site, nestedClasses.isEmpty()));
+        if (deferredBodyDepth > 0) {
+          deferredStoreSites.add(site);
+        }
       }
     }
 
@@ -11663,6 +11802,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (local != null && deferredBodyDepth == 0) {
         otherwiseAssigned.add(local);
       }
+      if (TreeUtils.isStringCompoundConcatenation(node)) {
+        recordStringConversion(node.getExpression());
+      }
       recordNonLocalUpdate(node.getVariable(), node);
       return super.visitCompoundAssignment(node, aVoid);
     }
@@ -11713,6 +11855,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression updated = locationFromTree(target, thisType);
       if (!(updated instanceof LocalVariable)) {
         nonLocalUpdates.add(new Store(updated, site));
+        if (deferredBodyDepth > 0) {
+          deferredStoreSites.add(site);
+        }
       }
     }
 
