@@ -26,6 +26,25 @@ public class CapturedTypeVariableBound {
     @IntVal(2) int w = z;
   }
 
+  // An annotation on an intermediate bound takes precedence over the bound of the type variable
+  // that it annotates.
+
+  <T extends @IntVal({1, 2}) Integer, U extends @IntVal(1) T> void annotatedIntermediateBound(
+      List<? extends U> list) {
+    int z = list.get(0);
+    @IntVal(1) int y = z;
+    // :: error: [assignment]
+    @IntVal(2) int w = z;
+  }
+
+  <T extends @IntVal({1, 2}) Integer, U extends @IntVal(1) T> void annotatedIntermediateBoundParam(
+      U u) {
+    int z = u;
+    @IntVal(1) int y = z;
+    // :: error: [assignment]
+    @IntVal(2) int w = z;
+  }
+
   // An annotation on the wildcard's bound takes precedence over the type variable's bound.
 
   <U extends @IntVal(1) Integer> void annotatedWildcardBoxed(List<? extends @UnknownVal U> list) {
