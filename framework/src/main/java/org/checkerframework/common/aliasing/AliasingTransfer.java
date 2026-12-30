@@ -124,8 +124,9 @@ public class AliasingTransfer extends CFTransfer {
       return;
     }
     // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments
-    // and returns a primitive, so it does not leak its receiver.  `isUnboxing()` is true only for a
-    // call that the CFG inserts.
+    // and returns a primitive, so it does not leak its receiver.  `isUnboxing()` is true for both
+    // kinds of call in a CFG that the CFG builder creates.  `isUnboxingMethod()` also handles an
+    // explicit call that a custom CFG does not mark as an unboxing call.
     if (min.isUnboxing() || isUnboxingMethod(executableElement)) {
       return;
     }
