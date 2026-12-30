@@ -51,6 +51,23 @@ public class SideEffectsOnlyArrayElementAlias {
     }
   }
 
+  // A character literal is an array index:  '\1' is 1.
+  void differentCharacterIndex(@Nullable String[] a) {
+    if (a['\1'] != null) {
+      clearFirst(a);
+      a['\1'].toString();
+    }
+  }
+
+  // '\0' is 0.
+  void sameCharacterIndex(@Nullable String[] a) {
+    if (a['\0'] != null) {
+      clearFirst(a);
+      // :: error: (dereference.of.nullable)
+      a['\0'].toString();
+    }
+  }
+
   // No object is both a String[] and an Integer[].
   void unrelatedArray(@Nullable Integer[] a, @Nullable String[] b, int i) {
     if (a[i] != null) {
