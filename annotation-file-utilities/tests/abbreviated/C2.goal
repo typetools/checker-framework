@@ -1,0 +1,9 @@
+import p.Unique;
+// The annotator abbreviates an annotation, and imports it, only if no other annotation in the JAIF
+// has the same short name.  This is true whether or not the annotation has arguments.
+class C2 {
+  @p.Ambiguous("x") Object pAmbiguous;
+  @q.Ambiguous("a.b") Object qAmbiguous;
+  @q.AmbiguousMarker Object ambiguousMarker;
+  @Unique("x") Object unique;
+}

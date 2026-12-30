@@ -276,8 +276,10 @@ public abstract class Insertion {
     }
     int dotIndex = s.lastIndexOf('.', nameEnd);
     if (dotIndex != -1) {
+      // The annotation without its package name, but with its arguments.
       String basename = s.substring(dotIndex + 1);
-      if (!alwaysQualify.contains(basename)) {
+      // `alwaysQualify` contains names, without arguments.
+      if (!alwaysQualify.contains(s.substring(dotIndex + 1, nameEnd))) {
         String packageName = s.substring(0, nameEnd);
         if (packageName.startsWith("@")) {
           return new PackageAndAnnotation(packageName.substring(1), "@" + basename);
