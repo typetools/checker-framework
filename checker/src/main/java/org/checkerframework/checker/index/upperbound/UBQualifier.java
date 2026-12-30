@@ -270,7 +270,8 @@ public abstract class UBQualifier {
    * @param sequences non-empty list of sequences
    * @param offsets list of offsets; if empty, an offset of 0 is used
    * @param extraOffset offset to add to each element of offsets; might be null
-   * @return an {@link UBQualifier} for the sequences with the given offsets
+   * @return an {@link UBQualifier} for the sequences with the given offsets, or the unknown
+   *     qualifier if some offset has an error
    */
   public static UBQualifier createUBQualifier(
       List<String> sequences, List<String> offsets, @Nullable String extraOffset) {
@@ -286,7 +287,13 @@ public abstract class UBQualifier {
       }
     }
 
-    return new LessThanLengthOf(sequences, offsets, extraEq);
+    Map<String, Set<OffsetEquation>> map =
+        LessThanLengthOf.sequencesAndOffsetsToMap(sequences, offsets, extraEq);
+    if (map == null) {
+      // Some offset has an error, such as an integer literal that is not an int.
+      return UpperBoundUnknownQualifier.UNKNOWN;
+    }
+    return new LessThanLengthOf(map);
   }
 
   /**
@@ -647,18 +654,6 @@ public abstract class UBQualifier {
     private LessThanLengthOf(Map<String, Set<OffsetEquation>> map) {
       assert !map.isEmpty();
       this.map = map;
-    }
-
-    /**
-     * Create a new LessThanLengthOf from the parallel array representation.
-     *
-     * @param sequences non-empty list of sequences
-     * @param offsets list of offsets; if empty, an offset of 0 is used
-     * @param extraEq offset to add to each element of offsets; might be null
-     */
-    private LessThanLengthOf(
-        List<String> sequences, List<String> offsets, @Nullable OffsetEquation extraEq) {
-      this(sequencesAndOffsetsToMap(sequences, offsets, extraEq));
     }
 
     @Override
@@ -1255,9 +1250,8 @@ public abstract class UBQualifier {
      * LTLengthOf}, a larger offset is a stronger bound, so an integer part that wrapped around
      * could record a bound that does not hold. For example, adding -2147483647 to the offset -2
      * would yield 2147483647. Also omits each pair whose new integer part is {@code
-     * Integer.MIN_VALUE}, as elsewhere in the Upper Bound Checker: that value has no {@code int}
-     * negation, so {@link OffsetEquation#toString} would print the offset {@code z} plus {@code
-     * Integer.MIN_VALUE} as {@code z - -2147483648}, which does not parse back to the same offset.
+     * Integer.MIN_VALUE}, as elsewhere in the Upper Bound Checker, because that value has no {@code
+     * int} negation.
      *
      * @param newOffset the offset to add to this
      * @return a new qualifier, which is this qualifier plus the given offset
