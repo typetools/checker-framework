@@ -78,4 +78,17 @@ public class FixedPartOfIgnoredPosition {
     // :: error: (type.arguments.not.inferred)
     Sink<? super Child<Integer>> r2 = id(mkSuper(nullableU, nble));
   }
+
+  static <A extends @Nullable Object> Sink<Parent<? extends A>> mkUpper(
+      Box<@NonNull A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // The declaration has an array, whose primary annotation corresponds to that of the wildcard's
+  // bound, which is a declared type.
+  static void arrayBelowDeclaredWildcardBound(
+      Box<@NonNull Object> nonNullObject, @Nullable Object nble) {
+    class Child<X extends @Nullable Object> extends Parent<X @Nullable []> {}
+    Sink<? super Child<Integer>> r1 = id(mkUpper(nonNullObject, nble));
+  }
 }

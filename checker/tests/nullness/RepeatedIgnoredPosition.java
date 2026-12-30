@@ -38,4 +38,20 @@ public class RepeatedIgnoredPosition {
     // :: error: (assignment) :: error: (type.arguments.not.inferred)
     List<? extends Pair<U, ? extends @NonNull U>> r6 = id(mkRepeat(box, nn));
   }
+
+  static <B extends @Nullable Object> List<Repeat<List<? super List<? super B>>>> mkRepeatNested(
+      Box<@NonNull B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // Each lower bound reverses the direction of the comparison, so B must be below both `@NonNull U`
+  // and `@Nullable U`, rather than equal to them.
+  static <U extends @Nullable Object> void nestedLowerBounds(Box<@NonNull U> box, @NonNull U nn) {
+    List<
+            ? extends
+                Pair<
+                    ? extends List<? super List<? super @NonNull U>>,
+                    ? extends List<? super List<? super @Nullable U>>>>
+        r1 = id(mkRepeatNested(box, nn));
+  }
 }
