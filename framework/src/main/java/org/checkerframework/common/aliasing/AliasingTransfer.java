@@ -6,7 +6,9 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.util.List;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.aliasing.qual.LeakedToResult;
 import org.checkerframework.common.aliasing.qual.NonLeaked;
@@ -25,7 +27,9 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Type refinement is treated in the usual way, except that at (pseudo-)assignments the RHS might
@@ -120,9 +124,9 @@ public class AliasingTransfer extends CFTransfer {
       return;
     }
     // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments
-    // and
-    // returns a primitive, so it does not leak its receiver.
-    if (min.isUnboxing()) {
+    // and returns a primitive, so it does not leak its receiver.  `isUnboxing()` is true only for a
+    // call that the CFG inserts.
+    if (min.isUnboxing() || isUnboxingMethod(executableElement)) {
       return;
     }
     // A call without a tree, such as an unboxing call in a custom CFG, is not an enum super call.
@@ -163,6 +167,27 @@ public class AliasingTransfer extends CFTransfer {
         && !receiverType.hasPrimaryAnnotation(NonLeaked.class)) {
       store.clearValue(JavaExpression.fromNode(receiver));
     }
+  }
+
+  /**
+   * Returns true if the given method is the method that unboxes a value of its boxed primitive
+   * type, such as {@code Boolean.booleanValue()} or {@code Integer.intValue()}, but not {@code
+   * Integer.longValue()}.
+   *
+   * @param method a method
+   * @return true if the method unboxes a value of the class that declares it
+   */
+  private boolean isUnboxingMethod(ExecutableElement method) {
+    if (ElementUtils.isStatic(method) || !method.getParameters().isEmpty()) {
+      return false;
+    }
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    if (declaringClass == null) {
+      return false;
+    }
+    TypeMirror declaringType = declaringClass.asType();
+    return TypesUtils.isBoxedPrimitive(declaringType)
+        && method.getSimpleName().contentEquals(factory.types.unboxedType(declaringType) + "Value");
   }
 
   /**
