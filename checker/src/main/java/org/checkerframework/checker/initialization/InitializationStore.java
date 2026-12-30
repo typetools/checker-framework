@@ -116,6 +116,18 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     fieldValues.putAll(invariantFields);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
+   * the 'invariant' annotation.
+   */
+  @Override
+  public void updateForArbitrarySideEffects() {
+    super.updateForArbitrarySideEffects();
+    fieldValues.putAll(invariantFields);
+  }
+
   /** A copy constructor. */
   public InitializationStore(S other) {
     super(other);

@@ -74,6 +74,33 @@ public class RecordPatternAccessorPrecondition {
     }
   }
 
+  static final @Nullable String finalState = System.getProperty("my.property");
+
+  record ClearingFirstFinal(int reset, String value) {
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+
+    @Override
+    @RequiresNonNull("RecordPatternAccessorPrecondition.finalState")
+    public String value() {
+      return finalState;
+    }
+  }
+
+  // `reset()` is not side-effect-free, but it cannot reassign the final field `finalState`.
+  void finalFieldNotInvalidatedByEarlierAccessor(Object o, ClearingFirstFinal c) {
+    if (finalState != null) {
+      c.reset();
+      c.value();
+      if (o instanceof ClearingFirstFinal(var a, var b)) {}
+    }
+    // :: error: [contracts.precondition]
+    if (o instanceof ClearingFirstFinal(var a, var b)) {}
+  }
+
   record ClearingLast(String value, int reset) {
     @Override
     @SideEffectFree
