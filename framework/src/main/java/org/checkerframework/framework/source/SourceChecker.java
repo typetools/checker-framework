@@ -50,7 +50,6 @@ import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import java.util.stream.Collectors;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.Messager;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -2381,7 +2380,12 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       activeOptions = createActiveOptions(processingEnv.getOptions());
 
       for (SourceChecker subchecker : getSubcheckers()) {
-        activeOptions.putAll(subchecker.createActiveOptions(processingEnv.getOptions()));
+        Map<String, String> subcheckerOptions =
+            subchecker.createActiveOptions(processingEnv.getOptions());
+        // The subchecker itself obeys its "suppressWarnings" option.  The option should not affect
+        // this checker or this checker's other subcheckers.
+        subcheckerOptions.remove("suppressWarnings");
+        activeOptions.putAll(subcheckerOptions);
       }
     }
     return activeOptions;
@@ -2586,79 +2590,39 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   //
 
   /**
-   * Returns the argument to {@code -AsuppressWarnings}, split on commas, or null if no such
-   * argument. Only ever called once; the value is cached in field {@link
+   * Returns the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
+   * commas, or null if there is no such argument. An argument applies to this checker if the option
+   * has no prefix, or if its prefix names this checker or an ancestor of this checker, as in {@code
+   * -AIndexChecker_suppressWarnings}. The value is cached in field {@link
    * #suppressWarningsStringsFromOption}.
    *
-   * @return the argument to {@code -AsuppressWarnings}, split on commas, or null if no such
-   *     argument
+   * @return the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
+   *     commas, or null if there is no such argument
    */
   private String @Nullable [] getSuppressWarningsStringsFromOption() {
     if (!computedSuppressWarningsStringsFromOption) {
       computedSuppressWarningsStringsFromOption = true;
-      Map<String, String> options = getAllOptions();
-      if (options.containsKey("suppressWarnings")) {
-        String swStrings = options.get("suppressWarnings");
-        if (swStrings != null) {
-          this.suppressWarningsStringsFromOption = swStrings.split(",");
+      List<@Nullable String> optionValues = new ArrayList<>();
+      // Read `-AsuppressWarnings` directly because `getOptions()` does not contain its value if
+      // `-ACheckerName_suppressWarnings` or an override of `getOptions()` replaces the value.
+      optionValues.add(processingEnv.getOptions().get("suppressWarnings"));
+      for (SourceChecker checker = this; checker != null; checker = checker.parentChecker) {
+        // Call `getOptions()` because a checker can override it to supply a default value.
+        optionValues.add(checker.getOptions().get("suppressWarnings"));
+      }
+
+      Set<String> swStrings = new LinkedHashSet<>();
+      for (@Nullable String optionValue : optionValues) {
+        if (optionValue != null) {
+          Collections.addAll(swStrings, optionValue.split(","));
         }
+      }
+      if (!swStrings.isEmpty()) {
+        this.suppressWarningsStringsFromOption = swStrings.toArray(new String[0]);
       }
     }
 
     return this.suppressWarningsStringsFromOption;
-  }
-
-  /**
-   * Returns the options passed to this checker and its ancestor checkers. The ancestors matter
-   * because a subchecker's parent might itself be a subchecker, and only the ultimate parent
-   * interprets an option that is prefixed by its name, such as {@code
-   * IndexChecker_suppressWarnings}.
-   *
-   * <p>For each ancestor, this method uses only the options that are active for the ancestor
-   * itself, not the result of {@link #getOptions}, which also contains the options of the
-   * ancestor's subcheckers. Otherwise, an option such as {@code SameLenChecker_suppressWarnings}
-   * would apply to every checker that shares an ancestor with the SameLen Checker.
-   *
-   * @return the options passed to this checker and its ancestor checkers
-   */
-  private Map<String, String> getAllOptions() {
-    if (parentChecker == null) {
-      return getOptions();
-    }
-    Map<String, String> allOptions = new HashMap<>(this.getOptions());
-    Map<String, String> processorOptions = processingEnv.getOptions();
-    for (SourceChecker ancestor = parentChecker;
-        ancestor != null;
-        ancestor = ancestor.parentChecker) {
-      ancestor
-          .createActiveOptions(processorOptions)
-          .forEach((ancestorOptKey, ancestorOptVal) -> {
-            if (ancestorOptVal != null) {
-              allOptions.merge(ancestorOptKey, ancestorOptVal, this::combineOptionValues);
-            }
-          });
-    }
-    return Collections.unmodifiableMap(allOptions);
-  }
-
-  /**
-   * Combines two comma-delimited strings into a single comma-delimited string that does not contain
-   * duplicates.
-   *
-   * <p>Checker option values are comma-delimited. This method combines two option values while
-   * discarding possible duplicates.
-   *
-   * @param optionValueA the first comma-delimited string
-   * @param optionValueB the second comma-delimited string
-   * @return a comma-delimited string containing values from the first and second string, with no
-   *     duplicates
-   */
-  private String combineOptionValues(String optionValueA, String optionValueB) {
-    Set<String> optionValueASet = new HashSet<>(Arrays.asList(optionValueA.split(",")));
-    Set<String> optionValueBSet =
-        Arrays.stream(optionValueB.split(",")).collect(Collectors.toSet());
-    optionValueASet.addAll(optionValueBSet);
-    return String.join(",", optionValueASet);
   }
 
   /**
@@ -3490,7 +3454,9 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         } else if (this.visitor != null) {
           pos = (DiagnosticPosition) this.visitor.lastVisited;
         }
-        if (pos != null) {
+        // `currentRoot` is null if the checker fails before it starts to process a compilation
+        // unit, as in `typeProcessingStart`.
+        if (pos != null && this.currentRoot != null && this.currentRoot.getSourceFile() != null) {
           DiagnosticSource source = new DiagnosticSource(this.currentRoot.getSourceFile(), null);
           int linenr = source.getLineNumber(pos.getStartPosition());
           int col = source.getColumnNumber(pos.getStartPosition(), true);

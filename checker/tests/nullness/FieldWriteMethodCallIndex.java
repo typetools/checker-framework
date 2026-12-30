@@ -67,6 +67,24 @@ public class FieldWriteMethodCallIndex {
     }
   }
 
+  // `h.index()` reads `value`, so after `h.value` is written, `arr[h.index()]` might denote a
+  // different element, which might be null.
+  void writeChangesIndexOfArrayElementRefinement(
+      @Nullable Object[] arr, StringBox h, Object nonNull) {
+    arr[h.index()] = nonNull;
+    h.value = "x";
+    // :: error: [dereference.of.nullable]
+    arr[h.index()].toString();
+  }
+
+  // An index that reads no field is not changed by the field write, so the refinement is kept.
+  void writeKeepsArrayElementRefinementWithLiteralIndex(
+      @Nullable Object[] arr, StringBox h, Object nonNull) {
+    arr[0] = nonNull;
+    h.value = "x";
+    arr[0].toString();
+  }
+
   static class Base {
     Object @Nullable [] arr;
   }
@@ -79,7 +97,7 @@ public class FieldWriteMethodCallIndex {
   // change `holder.arr`, and the refinement is kept.
   void indexReadsFieldOfNonAliasingReceiver(Left[] boxes, Right holder) {
     if (holder.arr != null) {
-      boxes[holder.arr.length].arr = new Object[1];
+      boxes[holder.arr.length].arr = new Object[] {new Object()};
       boxes[holder.arr.length].arr.toString();
     }
   }

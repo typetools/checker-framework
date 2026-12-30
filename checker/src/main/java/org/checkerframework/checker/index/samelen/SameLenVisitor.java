@@ -12,7 +12,6 @@ import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.PolySameLen;
 import org.checkerframework.checker.index.qual.SameLen;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -102,7 +101,7 @@ public class SameLenVisitor extends BaseTypeVisitor<SameLenAnnotatedTypeFactory>
           AnnotationUtils.getElementValueArray(
               currentAnno, atypeFactory.sameLenValueElement, String.class));
     }
-    @Nullable Set<String> currentClosure = null;
+    Set<String> currentClosure = null;
     for (String required :
         AnnotationUtils.getElementValueArray(
             requiredAnno, atypeFactory.sameLenValueElement, String.class)) {

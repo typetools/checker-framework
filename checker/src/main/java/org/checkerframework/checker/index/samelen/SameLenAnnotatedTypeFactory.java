@@ -53,6 +53,7 @@ import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -397,7 +398,16 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    *
    * <p>If {@code reassignmentTree} is a simple assignment, the facts about its right-hand side come
    * from the right-hand side's type as well as from the store. That matters for an expression, such
-   * as the array access {@code rows[0]}, whose declared type the store does not hold.
+   * as the array access {@code rows[0]} or the array creation {@code new int[b.length]}, whose type
+   * the store does not hold.
+   *
+   * <p>In a constructor or an initializer block, the facts about a field of the current object come
+   * only from the store, not from the field's declared type: the field might not yet be assigned,
+   * so its declared type might not hold.
+   *
+   * <p>The declared type of a field of another object, such as {@code other.items}, is
+   * viewpoint-adapted: in {@code @SameLen("this.ref")}, "this" means {@code other} rather than the
+   * current object.
    *
    * @param sequences Java expressions for sequences
    * @param reassignmentTree a reassignment
@@ -407,24 +417,34 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   public Set<String> getSameLenClosure(
       Collection<String> sequences, ExpressionTree reassignmentTree, TreePath currentPath) {
-    @Nullable ExpressionTree rhs =
+    ExpressionTree rhs =
         reassignmentTree instanceof AssignmentTree assignment ? assignment.getExpression() : null;
-    @Nullable String rhsString = null;
+    String rhsString = null;
     if (rhs != null) {
       JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
-      if (mayAppearInSameLen(rhsExpr)) {
+      // An array creation does not appear in a @SameLen annotation that a programmer writes, but it
+      // appears in `sequences` if it was substituted for the reassigned variable.
+      if (mayAppearInSameLen(rhsExpr)
+          || (rhsExpr instanceof ArrayCreation && !rhsExpr.containsUnknown())) {
         rhsString = rhsExpr.toString();
       }
     }
+    boolean inConstructor = TreePathUtil.inConstructor(currentPath);
     // `result` holds every sequence discovered so far, which prevents examining one twice.
     Set<String> result = new LinkedHashSet<>(sequences);
     ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
-    int examined = 0;
-    while (!worklist.isEmpty() && examined < MAX_SAME_LEN_CLOSURE_SIZE) {
+    for (int examined = 0;
+        !worklist.isEmpty() && examined < MAX_SAME_LEN_CLOSURE_SIZE;
+        examined++) {
       String sequence = worklist.remove();
-      examined++;
-      List<String> sameLens = getAdaptedSameLens(sequence, reassignmentTree, currentPath);
-      if (rhs != null && sequence.equals(rhsString)) {
+      boolean mightBeUnassigned = inConstructor && isFieldOfCurrentObject(sequence, currentPath);
+      List<String> sameLens =
+          mightBeUnassigned
+              ? getSameLensInStore(sequence, reassignmentTree, currentPath)
+              : getAdaptedSameLens(sequence, reassignmentTree, currentPath);
+      // The type of the right-hand side is viewpoint-adapted, but it might come from the declared
+      // type of a field that is not yet assigned.
+      if (rhs != null && sequence.equals(rhsString) && !mightBeUnassigned) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
           sameLens = new ArrayList<>(sameLens);
@@ -512,6 +532,47 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return Collections.emptyList();
     }
     return AnnotationUtils.getElementValueArray(sameLenAnno, sameLenValueElement, String.class);
+  }
+
+  /**
+   * Returns true if {@code sequence} is a field of the current object, as "this.f" is.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return true if {@code sequence} is a field of the current object; false if it is not, or if it
+   *     cannot be parsed
+   */
+  private boolean isFieldOfCurrentObject(String sequence, TreePath currentPath) {
+    try {
+      return parseJavaExpressionString(sequence, currentPath) instanceof FieldAccess fieldAccess
+          && fieldAccess.getReceiver() instanceof ThisReference;
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the sequences in the {@code @SameLen} annotation that the store before {@code tree}
+   * holds for {@code sequence}, or an empty list if the store holds none. Unlike {@link
+   * #getAdaptedSameLens}, this does not use the declared type of {@code sequence}.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param tree the tree before which the store is examined
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return the sequences in the {@code @SameLen} annotation that the store holds for {@code
+   *     sequence}
+   */
+  private List<String> getSameLensInStore(String sequence, Tree tree, TreePath currentPath) {
+    AnnotationMirror anno;
+    try {
+      anno = getAnnotationMirrorFromJavaExpressionString(sequence, tree, currentPath);
+    } catch (JavaExpressionParseException e) {
+      return Collections.emptyList();
+    }
+    if (anno == null || !areSameByClass(anno, SameLen.class)) {
+      return Collections.emptyList();
+    }
+    return AnnotationUtils.getElementValueArray(anno, sameLenValueElement, String.class);
   }
 
   /**

@@ -238,6 +238,24 @@ rules are used in order, until one applies.
 If the unannotated type is the type of a local variable, then the first 5 rules are skipped and only
 rules 6 and 7 apply. If rule 7 applies, it makes the type of local variables top so they can be refined.
 
+A type system designer can also register a default for a particular element
+and for the elements that it encloses, by calling
+\<QualifierDefaults.addElementDefault> (Section~\ref{creating-typesystem-defaults}).
+Such a default is treated like a \<@DefaultQualifier> annotation (rule 6)
+written on that element, except that it takes precedence over a
+\<@DefaultQualifier> annotation that is written on that same element.
+Therefore, a \<@DefaultQualifier> annotation on a nested element takes
+precedence over it.
+
+A default for \<OTHERWISE>, whether written as \<@DefaultQualifier> or
+registered, applies only if no \<@DefaultQualifier> or registered default for a
+more concrete location applies,
+even a default on an element that encloses the \<OTHERWISE> default's element.
+(\<ALL> is not a more concrete location.)
+A default for a concrete location does not apply where a default for \<ALL>
+in the same type hierarchy on a nearer element applies, so an \<OTHERWISE> default on an element
+nested within the \<ALL> default's element takes precedence over both.
+
 % (Implementation detail:  setting defaults is implemented by the
 % \refclass{framework/util}{QualifierDefaults} class.)
 
@@ -946,6 +964,11 @@ Type systems that support a run-time test are:
 \item
   \hyperref[map-key-checker]{Map Key Checker} to track which values are
   keys in a map (see \chapterpageref{map-key-checker})
+\iffalse % Path Shape Checker:  remove the "iffalse" when it is added.
+\item
+  \hyperref[path-shape-checker]{Path Shape Checker} to track which paths
+  have a name and which have a parent (see \chapterpageref{path-shape-checker})
+\fi % iffalse
 \item
   \hyperref[optional-checker]{Optional Checker} for errors in using the
   \sunjavadoc{java.base/java/util/Optional.html}{Optional} type (see
@@ -1501,10 +1524,13 @@ Checker Framework handles a reassignment as follows.
   names, even if the reassignment follows the lambda expression.
 
 \item
-  An assignment to a variable that the declared type of a local variable,
-  formal parameter, or pattern variable in scope names is an error
+  An assignment to a local variable (including a formal parameter) or field
+  that the declared type of a local variable, formal parameter, or pattern
+  variable in scope names is an error
   (\<reassignment.invalidates.type>), unless the checker can prove that the
-  declared type still holds after the assignment.  The checker replaces the
+  declared type still holds after the assignment.  (An assignment to an array
+  element, such as \<maps[0] = other>, is not checked in this way, even if a
+  declared type such as \<@KeyFor("maps[0]")> names the element.)  The checker replaces the
   reassigned variable by the assigned expression in the declared type, then
   checks that the variable's current type is a subtype of the result.  For
   example:
@@ -1529,9 +1555,15 @@ Checker Framework handles a reassignment as follows.
   local variable itself names the variable, as in
   \code{@IndexFor("a") int[] a}, then the assigned value must have the
   declared type with the variable replaced by the assigned expression; for
-  example, \code{a = new int[] \{a[0]\};} is an error.
+  example, \code{a = new int[] \{a[0]\};} is an error.  If the assigned value
+  is a conditional expression, each of its two result expressions is checked.
+  If the assigned value cannot be represented as a deterministic Java
+  expression, then this check is not performed.  For example, if \<m> is
+  declared as \code{Map<@KeyFor("m") String, Object> m}, then
+  \code{m = new HashMap<>();} is permitted.
 
-  If a declared type names the reassigned variable, then an increment, a
+  If the declared type of a different variable names the reassigned
+  variable, then an increment, a
   decrement, or a compound assignment such as \<a += 2> is an error, even
   if it happens to preserve the declared type, as \<a += 0> does.  So is an
   assignment whose right-hand side cannot be represented as a Java
@@ -1541,7 +1573,8 @@ Checker Framework handles a reassignment as follows.
   names the reassigned variable (such as \<j = j + 0>, because the
   substituted type still names \<j>).  So is an
   assignment whose right-hand side refers to an enclosing instance, such as
-  \<Outer.this.b>, or has a different static type than the reassigned
+  \<Outer.this.b>, is converted in a way that might round it (such as from
+  \<long> to \<float>), or has a different static type than the reassigned
   variable when the declared type names the variable within a larger
   expression, such as \<lookup(x)>.  A self-assignment such as \<a = a> is
   always permitted.
@@ -1555,15 +1588,16 @@ Checker Framework handles a reassignment as follows.
 
 In a constructor, a formal parameter's type that names a field refers to
 the field's value at the beginning of the constructor body, not to the value
-that the constructor assigns to the field.  If the field has no
-initializer, that value is the field's default value (such as \<null>).
+that the constructor assigns to the field.  If neither a field initializer
+nor an instance initializer block has assigned the field, that value is the
+field's default value (such as \<null>).
 Assigning the field is then an error, unless the checker can prove that the
 formal parameter's declared type still holds.  To relate one formal
 parameter to another, name the other one with the \<\#> syntax, such as
 \<@SameLen("\#2")>.
 
-If the field's own declared type names the field, then no type for the
-formal parameter avoids an error:
+If a type argument of the field's own declared type names the field, then
+giving the formal parameter the same type as the field leads to an error:
 
 \begin{Verbatim}
   HashMap<T, List<@KeyFor("childMap") T>> childMap;
@@ -1583,8 +1617,8 @@ a key of the map that the constructor stores, and suppress the warning
 \<@SuppressWarnings("keyfor:reassignment.invalidates.type")> on the
 constructor.
 
-Likewise, no types for the formal parameters avoid an error if the declared
-types of two fields name each other:
+Likewise, if the declared types of two fields name each other, then giving
+each formal parameter the same type as its field leads to an error:
 
 \begin{Verbatim}
   long @SameLen("names") [] transitions;
@@ -1592,7 +1626,7 @@ types of two fields name each other:
 
   C(long @SameLen("names") [] transitions, String @SameLen("transitions") [] names) {
     this.transitions = transitions;  // error: reassignment.invalidates.type
-    this.names = names;              // error: reassignment.invalidates.type
+    this.names = names;              // OK: names has the same length as this.transitions
   }
 \end{Verbatim}
 
@@ -1608,8 +1642,9 @@ the two arrays have the same length, and suppress the
 The checker does not check whether a reassignment makes false a dependent
 type in the declared type of a field (an assignment to a field is still
 checked against the field's own declared type), it does not account for a
-method call that reassigns a field that a type names, and it does not
-discard a refined type that names an assigned array element.  These
+method call that reassigns a field that a type names, and, when an array
+element is assigned, it neither discards a refined type that names the
+element nor checks a declared type that names the element.  These
 omissions are unsound.
 
 

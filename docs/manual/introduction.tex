@@ -23,6 +23,11 @@ The Checker Framework comes with checkers for specific types of errors:
 \item
   \hyperref[map-key-checker]{Map Key Checker} to track which values are
   keys in a map (see \chapterpageref{map-key-checker})
+\iffalse % Path Shape Checker:  remove the "iffalse" when it is added.
+\item
+  \hyperref[path-shape-checker]{Path Shape Checker} to track which paths
+  have a name and which have a parent (see \chapterpageref{path-shape-checker})
+\fi % iffalse
 \item
   \hyperref[optional-checker]{Optional Checker} for errors in using the
   \sunjavadoc{java.base/java/util/Optional.html}{Optional} type (see
@@ -565,6 +570,7 @@ prefix the option with the canonical or simple name
 of a checker, followed by an underscore ``\<\_>''.
 % For the implementation, see SourceChecker.OPTION_SEPARATOR.
 Such an option will apply only to a checker with that name or any subclass of that checker.
+(The \<suppressWarnings> option also applies to each subchecker of such a checker.)
 For example, you can use
 \begin{Verbatim}
     -ANullnessChecker_lint=redundantNullComparison

@@ -1596,10 +1596,9 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if other code, such as another thread, might change the value of {@code
-   * selector}: if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code
-   * selector} contains a method call, whose result might depend on mutable heap state that the
-   * method reads.
+   * Returns true if other code, such as another thread, might change the value of {@code selector}:
+   * if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code selector} contains
+   * a method call, whose result might depend on mutable heap state that the method reads.
    *
    * @param selector a selector of the left-hand side of an assignment
    * @return true if other code might change the value of {@code selector}
@@ -1841,6 +1840,13 @@ public class DependentTypesHelper {
 
         @Override
         public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+          return null;
+        }
+
+        // An annotation, as in `new @IndexFor("a") int[] {...}`, is not evaluated.  Its element
+        // names, such as `value`, are methods of the annotation interface, not object references.
+        @Override
+        public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
           return null;
         }
       }
@@ -2569,10 +2575,10 @@ public class DependentTypesHelper {
    * by a space. The quotation marks remain, and the result has the same length as {@code
    * expression}.
    *
-   * @param expression a standardized Java expression
+   * @param expression a Java expression
    * @return {@code expression}, with the contents of its literals replaced by spaces
    */
-  private static String withoutLiteralContents(String expression) {
+  public static String withoutLiteralContents(String expression) {
     if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
       return expression;
     }
@@ -2632,13 +2638,15 @@ public class DependentTypesHelper {
    * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
    * access of a field with the same name as {@code field} whose receiver is rooted at a local
-   * variable (see {@link #isRootedAtLocalVariable}) counts, other than an array's {@code length}:
-   * at {@code path}, the local variable's name might denote a different variable than where the
-   * expression was written. Otherwise, only an access of {@code field} itself counts. In a class
-   * that has an enclosing instance, a call of {@code String.length()} whose receiver is rooted at
-   * {@code this} or {@code super} counts as a method call that might read {@code field}, as does a
-   * call of {@code String.length()} whose receiver is rooted at a local variable that might not be
-   * the one that the expression named where it was written (see {@link #mightDenoteAnotherLocal}).
+   * variable (see {@link #isRootedAtLocalVariable}) counts: at {@code path}, the local variable's
+   * name might denote a different variable than where the expression was written. An array's {@code
+   * length} does not count, unless that local variable might not be the one that the expression
+   * named where it was written (see {@link #mightDenoteAnotherLocal}). Otherwise, only an access of
+   * {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
+   * String.length()} whose receiver is rooted at {@code this} or {@code super} counts as a method
+   * call that might read {@code field}, as does a call of {@code String.length()} whose receiver is
+   * rooted at a local variable that might not be the one that the expression named where it was
+   * written (see {@link #mightDenoteAnotherLocal}).
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2675,15 +2683,21 @@ public class DependentTypesHelper {
         // Similarly, a local variable at `path` might not be the one that the expression named
         // where it was written:  a later block might declare a different local variable with the
         // same name and a different type, so "h.f" parses as an access of a different field `f`.
-        // An array's `length`, however, is not a field that an assignment can change.
+        // An array's `length`, however, is not a field that an assignment can change, unless the
+        // receiver's root local variable might have been a different variable where the
+        // expression was written:  "h.length" might have been written where `h` was a variable
+        // whose class has a field `length`, and a later block might declare an `int[] h`.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         boolean sameName = accessed.getSimpleName().contentEquals(field.getSimpleName());
+        LocalVariable rootLocal = rootLocalVariable(receiver);
         if (accessed.equals(field)
             || (sameName && mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (sameName
                 && isRootedAtLocalVariable(receiver)
                 && !(receiver.getType().getKind() == TypeKind.ARRAY
-                    && accessed.getSimpleName().contentEquals("length")))) {
+                    && accessed.getSimpleName().contentEquals("length")
+                    && rootLocal != null
+                    && !mightDenoteAnotherLocal(rootLocal, path)))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2858,7 +2872,7 @@ public class DependentTypesHelper {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)
-            && !element.equals(TreeUtils.elementFromDeclaration(variableTree))) {
+            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
           found[0] = true;
         }
         return super.visitVariable(variableTree, p);
@@ -3020,7 +3034,7 @@ public class DependentTypesHelper {
     }
     TypeElement currentClass = resolver.currentClass();
     for (TypeElement object : objects) {
-      if (!object.equals(currentClass)) {
+      if (!Objects.equals(object, currentClass)) {
         return false;
       }
     }

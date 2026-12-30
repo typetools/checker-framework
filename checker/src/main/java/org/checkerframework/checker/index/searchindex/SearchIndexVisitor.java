@@ -10,7 +10,6 @@ import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.SearchIndexFor;
 import org.checkerframework.checker.index.samelen.SameLenAnnotatedTypeFactory;
 import org.checkerframework.checker.index.samelen.SameLenChecker;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -65,7 +64,7 @@ public class SearchIndexVisitor extends BaseTypeVisitor<SearchIndexAnnotatedType
     SameLenAnnotatedTypeFactory sameLenFactory =
         atypeFactory.getTypeFactoryOfSubchecker(SameLenChecker.class);
     List<String> currentSequences = atypeFactory.getValueElement(currentAnno);
-    @Nullable Set<String> currentClosure = null;
+    Set<String> currentClosure = null;
     for (String required : atypeFactory.getValueElement(requiredAnno)) {
       if (currentSequences.contains(required)) {
         continue;
