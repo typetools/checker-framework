@@ -714,7 +714,7 @@ feature that it is unable to reason about.
 The Resource Leak Checker can verify correct use of collections
 (including \<java.lang.Iterable>). The checker determines the must-call methods
 of the elements from the declared element type of the collection, such as
-\<Socket> in \codeid{List<Socket>}.
+\<Socket> in \code{List<Socket>}.
 The checker ensures that a \emph{disposal loop} calls the required methods on all
 elements of the collection; see
 Section~\ref{resource-leak-collections-fulfillment}.
