@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.EnsuresQualifier;
@@ -132,7 +133,7 @@ public class SideEffectsOnlyOverride {
   static class Globals {
     static Cell cell = new Cell();
 
-    @SideEffectFree
+    @Pure
     static Cell getCell() {
       return cell;
     }
