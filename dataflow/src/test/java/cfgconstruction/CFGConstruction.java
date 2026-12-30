@@ -1083,7 +1083,9 @@ public class CFGConstruction {
 
   /**
    * Like {@link #checkAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph, String, String,
-   * boolean)}, but the primary exception is the one that a {@code throw} statement throws.
+   * boolean)}, but the primary exception is the one that a {@code throw} statement throws. If the
+   * thrown expression might be null, then the {@code throw} statement also has a {@code
+   * NullPointerException} edge, which this method ignores.
    *
    * @param cfg a control flow graph that contains exactly one {@code throw} statement
    * @param methodName the simple name of the method that {@code cfg} represents
@@ -1103,12 +1105,21 @@ public class CFGConstruction {
       throw new Error(
           "Expected 1 throw statement in " + methodName + ", found " + throwBlocks.size());
     }
-    Map<TypeMirror, Set<Block>> successors = throwBlocks.get(0).getExceptionalSuccessors();
+    List<Map.Entry<TypeMirror, Set<Block>>> successors = new ArrayList<>();
+    for (Map.Entry<TypeMirror, Set<Block>> entry :
+        throwBlocks.get(0).getExceptionalSuccessors().entrySet()) {
+      if (!entry.getKey().toString().equals("java.lang.NullPointerException")) {
+        successors.add(entry);
+      }
+    }
     if (successors.size() != 1) {
       throw new Error(
-          "Expected 1 exceptional edge label in " + methodName + ", found " + successors.keySet());
+          "Expected 1 exceptional edge label other than NullPointerException in "
+              + methodName
+              + ", found "
+              + successors);
     }
-    Map.Entry<TypeMirror, Set<Block>> successor = successors.entrySet().iterator().next();
+    Map.Entry<TypeMirror, Set<Block>> successor = successors.get(0);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, successor.getValue(), successor.getKey().toString(), expectEdge);
   }
