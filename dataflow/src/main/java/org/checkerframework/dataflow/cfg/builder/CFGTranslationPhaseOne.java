@@ -3440,9 +3440,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * though the type arguments conflict.
    *
    * <p>This method assumes that an exception whose type is a type variable satisfies every bound of
-   * the variable. That can be false if a method declared {@code throws E} has an override that javac
-   * accepts with an unchecked warning and that throws an exception that satisfies only the erasure
-   * of {@code E}. Then the result might be false even though the exceptions can be the same.
+   * the variable. That can be false if a method declared {@code throws E} has an override that
+   * javac accepts with an unchecked warning and that throws an exception that satisfies only the
+   * erasure of {@code E}. Then the result might be false even though the exceptions can be the
+   * same.
    *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
