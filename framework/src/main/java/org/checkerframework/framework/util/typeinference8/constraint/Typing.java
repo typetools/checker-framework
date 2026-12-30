@@ -728,6 +728,13 @@ public class Typing extends TypeConstraint {
         return new Typing(this, S, bound, Kind.SUBTYPE);
       }
     } else { // T is lower bounded wildcard
+      if (isCovarTypeArg && keepsVariables) {
+        // As above, only the qualifiers matter.  The type hierarchy requires a covariant type
+        // argument to be a subtype of the wildcard's upper bound, and does not compare it with the
+        // wildcard's lower bound.  S is already known to be a subtype of the upper bound, which is
+        // that of the type parameter.
+        return ConstraintSet.TRUE;
+      }
       AbstractType tPrime = T.getWildcardLowerBound();
       if (S.getTypeKind() != TypeKind.WILDCARD) {
         return new Typing(this, tPrime, S, Kind.SUBTYPE);

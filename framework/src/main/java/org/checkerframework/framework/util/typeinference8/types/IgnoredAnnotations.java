@@ -30,6 +30,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcard
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
+import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -1779,6 +1780,12 @@ final class IgnoredAnnotations {
      * to an element of {@code covariant2} only to be below the annotation of that element, rather
      * than equal to it, so a copy between them has that direction.
      *
+     * <p>If an element of {@code covariant2} is a wildcard with a lower bound, then the type
+     * hierarchy requires the corresponding type argument of {@code atm1} to be below the wildcard's
+     * upper bound, and does not compare it with the lower bound. So the copy into a position that
+     * corresponds to the lower bound is from the upper bound instead, and nothing is copied between
+     * positions nested in the lower bound and the corresponding positions of {@code atm1}.
+     *
      * @param atm1 part of the first type
      * @param atm2 part of the second type
      * @param ignored1 the ignored positions of the first type
@@ -1793,8 +1800,31 @@ final class IgnoredAnnotations {
         Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
         Set<AnnotatedTypeMirror> covariant2,
         Types types) {
+      // Maps the lower bound of each covariant wildcard to its upper bound.
+      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> covariantLowerToUpper = new IdentityHashMap<>();
+      // The positions nested in those lower bounds.
+      Set<AnnotatedTypeMirror> withinCovariantLower =
+          Collections.newSetFromMap(new IdentityHashMap<>());
+      for (AnnotatedTypeMirror covariant : covariant2) {
+        if (covariant instanceof AnnotatedWildcardType wildcard) {
+          AnnotatedTypeMirror lowerBound = wildcard.getSuperBound();
+          if (lowerBound.getKind() != TypeKind.NULL) {
+            covariantLowerToUpper.put(lowerBound, wildcard.getExtendsBound());
+            new SimpleAnnotatedTypeScanner<Void, Set<AnnotatedTypeMirror>>(
+                    (type, positions) -> {
+                      positions.add(type);
+                      return null;
+                    })
+                .visit(lowerBound, withinCovariantLower);
+            withinCovariantLower.remove(lowerBound);
+          }
+        }
+      }
       PositionTest test =
           (position1, position2, into1, into2) -> {
+            if (withinCovariantLower.contains(position2)) {
+              return true;
+            }
             // Whether a position is ignored is decided by the position itself, which is a
             // wildcard's bound if the other position corresponds to that bound.  A copy from a
             // wildcard's bound has the wildcard's direction, which the directions express.
@@ -1805,7 +1835,13 @@ final class IgnoredAnnotations {
             }
             Direction direction1 = into1;
             Direction direction2 = into2;
-            if (direction1 == Direction.EQUAL && covariant2.contains(position2)) {
+            // The position whose annotations are copied into `position1`.
+            AnnotatedTypeMirror source1 = position2;
+            AnnotatedTypeMirror covariantUpper = covariantLowerToUpper.get(position2);
+            if (covariantUpper != null) {
+              source1 = covariantUpper;
+              direction1 = Direction.BELOW;
+            } else if (direction1 == Direction.EQUAL && covariant2.contains(position2)) {
               direction1 = Direction.BELOW;
               direction2 = Direction.ABOVE;
             }
@@ -1818,7 +1854,7 @@ final class IgnoredAnnotations {
             if (!hierarchiesInto1.isEmpty()) {
               copies
                   .computeIfAbsent(position1, k -> new ArrayList<>())
-                  .add(Copy.from(position2, direction1, hierarchiesInto1, snapshots));
+                  .add(Copy.from(source1, direction1, hierarchiesInto1, snapshots));
             }
             if (!hierarchiesInto2.isEmpty()) {
               copies
@@ -2381,12 +2417,22 @@ final class IgnoredAnnotations {
    * {@code atm2}; see {@link #allCorrespondingPositionsMatch(AnnotatedTypeMirror,
    * AnnotatedTypeMirror, PositionTest, Types)}. The type hierarchy compares the annotations of
    * {@code atm1} and {@code atm2} themselves in direction {@code into1}, which the test of that
-   * pair is given unless one of them is a wildcard that is replaced by its bound. Positions nested
-   * in them are compared as usual.
+   * pair is given unless one of them is a wildcard that is replaced by its bound.
+   *
+   * <p>If the type hierarchy compares two declared types of the same class by subtyping, such as a
+   * type and the bound of a wildcard, then it compares each pair of corresponding wildcard type
+   * arguments for containment. So the bounds of the two wildcards are compared in one direction,
+   * which each lower bound reverses. For example, in {@code Box<List<? super List<? super @A
+   * String>>>} and {@code Box<? extends List<? super List<? super @B String>>>}, the type hierarchy
+   * requires only that {@code @A} be below {@code @B}. Other positions nested in {@code atm1} and
+   * {@code atm2} are compared as usual.
    *
    * @param atm1 a type
    * @param atm2 a type
-   * @param into1 how the annotation of {@code atm1} must relate to that of {@code atm2}
+   * @param into1 how the annotation of {@code atm1} must relate to that of {@code atm2}; if both
+   *     are wildcards, {@link Direction#BELOW} if {@code atm1} must be contained in {@code atm2},
+   *     {@link Direction#ABOVE} if it must contain {@code atm2}, or {@link Direction#EQUAL} if they
+   *     are compared for equality
    * @param test the test to apply to each pair of corresponding positions; it may side-effect them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been visited (see {@link #addPair})
@@ -2453,6 +2499,9 @@ final class IgnoredAnnotations {
     if (atm1.getKind() != atm2.getKind()) {
       return true;
     }
+    // The direction in which the type hierarchy compares `atm1` with `atm2`, such as that of a
+    // wildcard whose bound is one of them.
+    Direction comparison = unwrapped1 != null ? direction2.converse() : direction1;
     switch (atm1.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType dt1 = (AnnotatedDeclaredType) atm1;
@@ -2462,7 +2511,12 @@ final class IgnoredAnnotations {
           return alignedTypeArgumentsMatch(dt1, dt2, test, visitedWildcards, types);
         }
         if (!allCorrespondingPositionsMatchPairwise(
-            dt1.getTypeArguments(), dt2.getTypeArguments(), test, visitedWildcards, types)) {
+            dt1.getTypeArguments(),
+            dt2.getTypeArguments(),
+            comparison,
+            test,
+            visitedWildcards,
+            types)) {
           return false;
         }
         AnnotatedDeclaredType enclosing1 = dt1.getEnclosingType();
@@ -2474,12 +2528,10 @@ final class IgnoredAnnotations {
       }
       case ARRAY -> {
         // If array components are covariant, then the type hierarchy compares the component types
-        // in the direction in which it compares the arrays, such as that of a wildcard whose bound
-        // is one of the arrays.  Otherwise, it compares them for equality.
+        // in the direction in which it compares the arrays.  Otherwise, it compares them for
+        // equality.
         Direction componentInto1 =
-            !test.arrayComponentsAreCovariant()
-                ? Direction.EQUAL
-                : unwrapped1 != null ? direction2.converse() : direction1;
+            test.arrayComponentsAreCovariant() ? comparison : Direction.EQUAL;
         return allCorrespondingPositionsMatch(
             ((AnnotatedArrayType) atm1).getComponentType(),
             ((AnnotatedArrayType) atm2).getComponentType(),
@@ -2491,10 +2543,22 @@ final class IgnoredAnnotations {
       case WILDCARD -> {
         AnnotatedWildcardType wt1 = (AnnotatedWildcardType) atm1;
         AnnotatedWildcardType wt2 = (AnnotatedWildcardType) atm2;
+        // A wildcard `? extends A` is contained in `? extends B` if `A` is below `B`, and
+        // `? super A` is contained in `? super B` if `A` is above `B`.
         return allCorrespondingPositionsMatch(
-                wt1.getExtendsBound(), wt2.getExtendsBound(), test, visitedWildcards, types)
+                wt1.getExtendsBound(),
+                wt2.getExtendsBound(),
+                comparison,
+                test,
+                visitedWildcards,
+                types)
             && allCorrespondingPositionsMatch(
-                wt1.getSuperBound(), wt2.getSuperBound(), test, visitedWildcards, types);
+                wt1.getSuperBound(),
+                wt2.getSuperBound(),
+                comparison.converse(),
+                test,
+                visitedWildcards,
+                types);
       }
       case INTERSECTION -> {
         for (AnnotatedTypeMirror bound1 : ((AnnotatedIntersectionType) atm1).getBounds()) {
@@ -2764,7 +2828,9 @@ final class IgnoredAnnotations {
         Direction containment = intoPart;
         List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
         List<? extends AnnotatedTypeMirror> partArgs = partDT.getTypeArguments();
-        if (patternArgs.size() == partArgs.size()) {
+        // A raw type supplies no type arguments: those of its annotated type are not written in the
+        // program (see #isRaw), so nothing corresponds to them.
+        if (!isRaw(partDT) && patternArgs.size() == partArgs.size()) {
           Iterator<? extends AnnotatedTypeMirror> partIter = partArgs.iterator();
           for (TypeMirror patternArg : patternArgs) {
             AnnotatedTypeMirror partArg = partIter.next();
@@ -3165,13 +3231,16 @@ final class IgnoredAnnotations {
 
   /**
    * Returns true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
-   * elements of the two lists. If the lists have different lengths, no positions correspond, so
-   * returns true without testing any. That is not an error: the lists can be the type arguments of
-   * declared types of the same class, one of them raw, or the bounds of intersection types that
-   * have different numbers of bounds.
+   * elements of the two lists, which are the type arguments of two declared types of the same
+   * class. If the lists have different lengths, no positions correspond, so returns true without
+   * testing any. That is not an error: one of the declared types can be raw.
    *
-   * @param types1 a list of types
-   * @param types2 a list of types
+   * @param types1 the type arguments of a declared type
+   * @param types2 the type arguments of a declared type of the same class
+   * @param containment how the type hierarchy compares two corresponding wildcards: {@link
+   *     Direction#BELOW} if that of {@code types1} must be contained in that of {@code types2},
+   *     {@link Direction#ABOVE} if it must contain that of {@code types2}, or {@link
+   *     Direction#EQUAL} if they are compared for equality
    * @param test the test to apply to each pair of corresponding positions; it may side-effect them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been tested (see {@link #addPair})
@@ -3182,6 +3251,7 @@ final class IgnoredAnnotations {
   private static boolean allCorrespondingPositionsMatchPairwise(
       List<? extends AnnotatedTypeMirror> types1,
       List<? extends AnnotatedTypeMirror> types2,
+      Direction containment,
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
       Types types) {
@@ -3190,7 +3260,14 @@ final class IgnoredAnnotations {
     }
     Iterator<? extends AnnotatedTypeMirror> iter2 = types2.iterator();
     for (AnnotatedTypeMirror type1 : types1) {
-      if (!allCorrespondingPositionsMatch(type1, iter2.next(), test, visitedWildcards, types)) {
+      AnnotatedTypeMirror type2 = iter2.next();
+      // Type arguments that are not wildcards are compared for equality.  If exactly one is a
+      // wildcard, then #allCorrespondingPositionsMatch uses the wildcard's direction.
+      Direction into1 =
+          type1.getKind() == TypeKind.WILDCARD && type2.getKind() == TypeKind.WILDCARD
+              ? containment
+              : Direction.EQUAL;
+      if (!allCorrespondingPositionsMatch(type1, type2, into1, test, visitedWildcards, types)) {
         return false;
       }
     }
