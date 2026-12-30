@@ -1095,6 +1095,36 @@ public class EnclosingInstanceSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       new SubPart().bump();
     }
+
+    // The inherited annotation names `PartOwner.this`, which is `DerivedOwner.this` here.
+    class OverridingPart extends Part {
+      @Override
+      void bump() {
+        m++;
+        DerivedOwner.this.m++;
+      }
+    }
+
+    class AnnotatedOverridingPart extends Part {
+      @Override
+      @SideEffectsOnly("DerivedOwner.this")
+      void bump() {
+        super.bump();
+      }
+    }
+
+    // The enclosing instance of the `Part` part is `other`, not `DerivedOwner.this`.
+    class OverridingPartWithOtherOwner extends Part {
+      OverridingPartWithOtherOwner(PartOwner other) {
+        other.super();
+      }
+
+      @Override
+      void bump() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        m++;
+      }
+    }
   }
 
   @SideEffectsOnly("#1")
