@@ -15,4 +15,17 @@ public class FreshArrayElementAssignment {
     // :: error: (dereference.of.nullable)
     (new @Nullable Object[][] {new @Nullable Object[1]})[0][0].toString();
   }
+
+  // Each fresh array holds the same existing array.
+  void elementOfExistingArrayInFreshArray(@Nullable Object[] existing) {
+    (new @Nullable Object[][] {existing})[0][0] = "";
+    (new @Nullable Object[][] {existing})[0][0].toString();
+  }
+
+  void reassignedElementOfExistingArrayInFreshArray(@Nullable Object[] existing) {
+    (new @Nullable Object[][] {existing})[0][0] = "";
+    existing[0] = null;
+    // :: error: (dereference.of.nullable)
+    (new @Nullable Object[][] {existing})[0][0].toString();
+  }
 }
