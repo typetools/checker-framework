@@ -1650,7 +1650,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The expression is the enclosing instance of the superclass part, which the call site
           // creates, as in `(new Owner()).super()`.  No caller can observe a modification of it.
           // An expression that is reached through it, such as `Owner.this.f`, gets no such
-          // exemption, nor do the enclosing instances of the new object, nor the pre-existing values
+          // exemption, nor do the enclosing instances of the new object, nor the pre-existing
+          // values
           // that its constructor might have stored in it, as in `(new Owner(n)).super()`.
           List<JavaExpression> reachedThroughQualifier =
               enclosingInstancesOfFreshValue(newQualifier, null, node, invokedElem);
@@ -9727,8 +9728,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *
      * <p>Also contains the values that are assigned to each local variable that is declared in the
      * body of a lambda or of a local or anonymous class, because {@link #assignedValues} omits
-     * them. A store in the body might store the value of such a variable, as in {@code () -> { Inner
-     * i = this; p.self = i; }}.
+     * them. A store in the body might store the value of such a variable, as in {@code () -> {
+     * Inner i = this; p.self = i; }}.
      */
     final Map<VariableElement, List<ExpressionTree>> storedValues = new HashMap<>(2);
 
