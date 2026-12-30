@@ -312,10 +312,14 @@ public abstract class CFAbstractAnalysis<
           // `methodInvocationNode.getTree()`; that tree is null for a call that corresponds to no
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
-          // rewrite a field access such as `super.f` in terms of `this`.
+          // rewrite a field access such as `super.f` in terms of `this`.  The `this` has the type
+          // of
+          // the declaring class, so that `mentionsUnknownEnclosingInstance` does not mistake it for
+          // an enclosing instance if the superclass is also an enclosing class.
+          TypeMirror declaringThisType = declaringMethod.getEnclosingElement().asType();
           JavaExpression atDeclaration =
-              JavaExpression.superToThisExceptCallReceivers(
-                  parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
+              DisallowedSideEffects.superToThisExceptCallReceivers(
+                  parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod), declaringThisType);
           JavaExpression exprJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
@@ -325,7 +329,7 @@ public abstract class CFAbstractAnalysis<
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
           } else if (DisallowedSideEffects.mentionsUnknownEnclosingInstance(
               atDeclaration,
-              declaringMethod.getEnclosingElement().asType(),
+              declaringThisType,
               JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
               atypeFactory)) {
             // The expression mentions an enclosing instance of the callee, such as `Outer.this`.
@@ -344,7 +348,7 @@ public abstract class CFAbstractAnalysis<
                 ArrayAccess.resolveInitializers(
                     atDeclaration.atMethodInvocation(methodInvocationNode));
             if (DisallowedSideEffects.coversUnknownEnclosingInstance(
-                atDeclaration, declaringMethod.getEnclosingElement().asType(), method, exprJe)) {
+                atDeclaration, declaringThisType, method, exprJe)) {
               // For example, `inner.clear()`, where `clear` is annotated
               // `@SideEffectsOnly("this")`, may modify the enclosing instance of `inner`, which is
               // reached through `inner` but which no expression at the call site is known to
