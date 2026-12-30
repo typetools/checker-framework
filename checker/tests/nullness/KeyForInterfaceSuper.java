@@ -1,4 +1,5 @@
-// `I.super.map()` and `J.super.map()` call different methods, which might return different maps.
+// `I.super.map()` and `J.super.map()` call different methods, which might return different maps, so
+// a key for one map is not a key for the other.
 // The KeyFor hierarchy compares map expressions as strings, so the two must print differently.
 
 import java.util.HashMap;
@@ -40,6 +41,15 @@ public class KeyForInterfaceSuper {
     Object differentInterface() {
       // :: error: (return)
       return J.super.map().get(keyOf(I.super.map()));
+    }
+
+    void keyForSameInterfaceMap() {
+      I.super.map().get(keyOf(I.super.map())).toString();
+    }
+
+    void keyForInterfaceMapNotOwnMap() {
+      // :: error: (dereference.of.nullable)
+      this.map().get(keyOf(J.super.map())).toString();
     }
 
     void containsKey(String k) {

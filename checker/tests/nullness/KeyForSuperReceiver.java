@@ -124,6 +124,7 @@ class KeyForSuperReceiverThisGetNonNull extends HashMap<String, Object> {
   }
 }
 
+// A key for `super.map` is a key for the map that `super.map.get` looks up.
 class KeyForSuperFieldBase {
   Map<String, Object> map = new HashMap<>();
 }
@@ -150,6 +151,19 @@ class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
     return this.map.get(key);
   }
 
+  Object keyForThisFieldSuperGet(@KeyFor("this.map") String key) {
+    // :: error: (return)
+    return super.map.get(key);
+  }
+
+  Object containsKeySuperFieldThisGet(String key) {
+    if (super.map.containsKey(key)) {
+      // :: error: (return)
+      return this.map.get(key);
+    }
+    return "";
+  }
+
   Object keyForSuperFieldSuperGet(@KeyFor("super.map") String key) {
     return super.map.get(key);
   }
@@ -162,8 +176,8 @@ class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
     return other.keyForSuperFieldSuperGet(key);
   }
 
-  // This uses `containsKey` rather than `@KeyFor("#1.map")`, because a Java expression cannot access
-  // a field of an expression whose type is a type variable.
+  // This uses `containsKey` rather than `@KeyFor("#1.map")`, because a Java expression cannot
+  // access a field of an expression whose type is a type variable.
   <T extends KeyForSuperFieldHidden> Object containsKeyHidingFieldOnTypeVariable(
       T other, String key) {
     if (other.map.containsKey(key)) {

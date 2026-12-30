@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -411,6 +412,46 @@ public abstract class JavaExpression {
   }
 
   /**
+   * Returns the given expression with the receiver of every access to a static field replaced by
+   * the class that declares the field.
+   *
+   * <p>A static field can be written in several ways, such as {@code global}, {@code Node.global},
+   * and {@code p.global}, all of which denote the same location. In the results for these
+   * expressions, the field accesses are {@linkplain #syntacticEquals syntactically equal}, and the
+   * result for {@code p.global} does not contain {@code p}.
+   *
+   * @param expr an expression
+   * @param types the type utilities
+   * @return the expression, with every static field access written in terms of its declaring class
+   */
+  @SideEffectFree
+  public static JavaExpression qualifyStaticFieldsByDeclaringClass(
+      JavaExpression expr, Types types) {
+    if (!expr.containsOfClass(FieldAccess.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
+            if (!fieldAccessExpr.isStatic()) {
+              return super.visitFieldAccess(fieldAccessExpr, unused);
+            }
+            VariableElement field = fieldAccessExpr.getField();
+            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
+            if (declaringClass == null) {
+              return fieldAccessExpr;
+            }
+            return new FieldAccess(
+                new ClassName(types.erasure(declaringClass.asType())),
+                fieldAccessExpr.getType(),
+                field);
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
    * Returns {@code atDeclaration} rewritten so that it can be viewpoint-adapted to a call of {@code
    * method}, or null if no rewriting allows that. This method does not perform the viewpoint
    * adaptation: the result is still in the scope of {@code method}, and the caller viewpoint-adapts
@@ -692,6 +733,31 @@ public abstract class JavaExpression {
   @Pure
   public final @Nullable Unknown containedUnknown() {
     return containedOfClass(Unknown.class);
+  }
+
+  /**
+   * Returns true if some subexpression is the literal {@code null} cast to a reference type, such
+   * as {@code (Box) null}.
+   *
+   * <p>The printed form of such an expression contains a cast. {@link JavaExpressionParseUtil}
+   * cannot parse some casts, such as {@code (List<?>) null}, whose type has type arguments.
+   * Therefore, a client should not write the expression in an annotation that it infers.
+   *
+   * @return true if some subexpression is the literal {@code null} cast to a reference type
+   * @see ValueLiteral#isCastNull
+   */
+  public final boolean containsCastNull() {
+    AtomicBoolean found = new AtomicBoolean(false);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitValueLiteral(ValueLiteral literalExpr, Void unused) {
+        if (literalExpr.isCastNull()) {
+          found.set(true);
+        }
+        return super.visitValueLiteral(literalExpr, unused);
+      }
+    }.scan(this, null);
+    return found.get();
   }
 
   //
