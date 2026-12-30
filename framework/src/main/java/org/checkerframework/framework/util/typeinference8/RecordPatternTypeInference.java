@@ -330,6 +330,14 @@ public class RecordPatternTypeInference {
         && !declaredType1.asElement().equals(declaredType2.asElement())) {
       return true;
     }
+    // The type arguments of an inner class type do not include those of its enclosing type.
+    AbstractType enclosingType1 = type1.getEnclosingType();
+    AbstractType enclosingType2 = type2.getEnclosingType();
+    if (enclosingType1 != null
+        && enclosingType2 != null
+        && haveConflictingJavaTypes(enclosingType1, enclosingType2)) {
+      return true;
+    }
     List<AbstractType> typeArgs1 = type1.getTypeArguments();
     List<AbstractType> typeArgs2 = type2.getTypeArguments();
     if (typeArgs1 == null || typeArgs2 == null || typeArgs1.size() != typeArgs2.size()) {

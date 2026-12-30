@@ -147,6 +147,27 @@ public class ImpossibleNestedMatch {
     if (s instanceof Outer<?>(SetArrayHasT(var x))) {}
   }
 
+  static class GenericOuter<A> {
+    class InnerClass<B> {}
+  }
+
+  record InnerClassHasT<U>(U u) implements HasT<GenericOuter<Integer>.InnerClass<U>> {
+    public U u(@Untainted InnerClassHasT<U> this) {
+      return u;
+    }
+  }
+
+  // No GenericOuter<String>.InnerClass<String> is a GenericOuter<Integer>.InnerClass<U>, for any U.
+  void conflictingEnclosingType(
+      Supplier<@Tainted HasT<GenericOuter<String>.InnerClass<String>>> s) {
+    if (s instanceof Outer<?>(InnerClassHasT(var x))) {}
+  }
+
+  void sameEnclosingType(Supplier<@Tainted HasT<GenericOuter<Integer>.InnerClass<String>>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(InnerClassHasT(var x))) {}
+  }
+
   interface HasTwo<A, B> {}
 
   record Same<U>(U u) implements HasTwo<U, U> {
