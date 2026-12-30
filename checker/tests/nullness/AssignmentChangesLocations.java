@@ -86,6 +86,15 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // `s.length()` is a call of `String.length()`, even though the type of `s` is a type variable.
+  static <T extends String> void arrayIndexedByStringLengthTypeVariable(
+      @Nullable String[] a, int[] counts, T s) {
+    if (a[s.length() - 1] != null) {
+      counts[0] = 1;
+      a[s.length() - 1].toString();
+    }
+  }
+
   static class Named {
     int count;
     String name = "";
