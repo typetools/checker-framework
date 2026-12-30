@@ -2218,6 +2218,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       if (infer) {
         // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+        // If the purity of `inherited` has not been inferred yet, this records too little purity
+        // for `methods`.  That is not permanent:  each round of inference computes purity anew, so
+        // a later round uses the purity that an earlier round inferred for `inherited`.
         EnumSet<PurityKind> inheritedKinds = PurityUtils.getPurityKinds(atypeFactory, inherited);
         for (ExecutableElement method : methods) {
           inferFunctionalMethodPurity(method, EnumSet.copyOf(inheritedKinds), classTree);
@@ -2286,11 +2289,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       checker.reportErrorOnce(
           classTree,
           "purity.inherited",
-          ElementUtils.getSimpleDescription(inherited),
-          ElementUtils.getSimpleDescription(declaration),
+          descriptionWithParameterTypes(inherited),
+          descriptionWithParameterTypes(declaration),
           purityKindsToString(inheritedPurity),
           purityKindsToString(required));
     }
+  }
+
+  /**
+   * Returns a description of the given method, including its parameter types.
+   *
+   * <p>If an error is reported at a class rather than at a method, its message needs the parameter
+   * types. Otherwise, the messages for two overloads would be identical, and {@code
+   * reportErrorOnce()} would discard one of them.
+   *
+   * @param method a method, not a constructor
+   * @return the simple name of the enclosing type, the method name, and the simple names of the
+   *     parameter types
+   */
+  private static String descriptionWithParameterTypes(ExecutableElement method) {
+    return ElementUtils.getSimpleDescription((TypeElement) method.getEnclosingElement())
+        + "."
+        + ElementUtils.getSimpleSignature(method);
   }
 
   /**
