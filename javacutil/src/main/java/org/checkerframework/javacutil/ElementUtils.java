@@ -1226,26 +1226,7 @@ public final class ElementUtils {
         result.add(t);
       }
     }
-    // Two unrelated type variables, or a type variable and a class, can denote the same exception
-    // class at run time if their erasures are related.  So, unlike javac, retain each checked type
-    // in the intersection of the erased throws clauses, unless the result already covers it.  This
-    // adds nothing if no throws clause contains a type variable, because an exception class is not
-    // generic and so is its own erasure.
-    com.sun.tools.javac.util.List<Type> erasedIntersection =
-        javacTypes.erasure(allThrownTypes.get(0));
-    for (com.sun.tools.javac.util.List<Type> clause :
-        allThrownTypes.subList(1, allThrownTypes.size())) {
-      erasedIntersection =
-          intersectThrownTypes(erasedIntersection, javacTypes.erasure(clause), javacTypes);
-    }
-    com.sun.tools.javac.util.List<Type> erasedResult =
-        javacTypes.erasure(com.sun.tools.javac.util.List.from(result));
-    for (Type t : erasedIntersection) {
-      if (!isUncheckedException(t, symtab, javacTypes)
-          && !isSubtypeOfAny(t, erasedResult, javacTypes)) {
-        addIfAbsent(t, result, javacTypes);
-      }
-    }
+    result.addAll(uncoveredCheckedTypes(allThrownTypes, result, symtab, javacTypes));
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
         if (isUncheckedException(t, symtab, javacTypes)) {
@@ -1254,6 +1235,151 @@ public final class ElementUtils {
       }
     }
     return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns the exception types that an explicit call may throw: those in the type of the method at
+   * the call site, plus the checked ones that javac drops when it merges several declarations.
+   *
+   * <p>If the receiver's type inherits several abstract methods with the same signature, none of
+   * which overrides another, then javac gives the call the intersection of their throws clauses. As
+   * {@link #getThrownTypesOfNoArgumentCall} explains, javac drops a type that is not a subtype of
+   * some type in each other throws clause, even if the types can denote the same exception class at
+   * run time. For example, suppose that {@code R<E extends Exception, F extends Exception>} inherits
+   * {@code void m() throws E} and {@code void m() throws F}. If {@code r} has type {@code R<?, ?>},
+   * then javac computes an empty throws clause for {@code r.m()}, but the result of this method is
+   * {@code [Exception]}.
+   *
+   * <p>Unlike {@link #getThrownTypesOfNoArgumentCall}, this method permits the call to have
+   * arguments, and its result reflects method type inference.
+   *
+   * @param callSiteThrownTypes the thrown types in the type of the method at the call site
+   * @param method the method that javac chose for the call
+   * @param receiverType the type of the call's receiver
+   * @param env the processing environment
+   * @return the exception types that the call may throw
+   */
+  public static List<? extends TypeMirror> withMergedCheckedThrownTypes(
+      List<? extends TypeMirror> callSiteThrownTypes,
+      ExecutableElement method,
+      TypeMirror receiverType,
+      ProcessingEnvironment env) {
+    // When javac merges methods, it might create a new symbol whose throws clause is the
+    // intersection.  Its base symbol is the declaration.
+    MethodSymbol chosen = (MethodSymbol) ((MethodSymbol) method).baseSymbol();
+    // javac merges only abstract and default methods.  If any of the throws clauses is empty, then
+    // the call throws no checked exception.
+    if (!isAbstract(chosen) || chosen.getThrownTypes().isEmpty()) {
+      return callSiteThrownTypes;
+    }
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
+    if (upperBound.getKind() != TypeKind.DECLARED
+        && upperBound.getKind() != TypeKind.INTERSECTION) {
+      return callSiteThrownTypes;
+    }
+    Context ctx = InternalUtils.getJavacContext(env);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    Symbol.TypeSymbol origin = ((Type) upperBound).tsym;
+    Type site = javacTypes.capture((Type) upperBound);
+    Type chosenType = javacTypes.memberType(site, chosen);
+
+    // The abstract and default methods that the call might invoke, including `chosen`.
+    List<MethodSymbol> methods = new ArrayList<>();
+    methods.add(chosen);
+    for (Type supertype : javacTypes.closure((Type) upperBound)) {
+      for (Symbol member : supertype.tsym.members().getSymbolsByName(chosen.name)) {
+        if (member instanceof MethodSymbol m
+            && !m.equals(chosen)
+            && isAbstract(m)
+            && (m.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
+            && m.isInheritedIn(origin, javacTypes)
+            && javacTypes.isSubSignature(chosenType, javacTypes.memberType(site, m))) {
+          methods.add(m);
+        }
+      }
+    }
+    if (methods.size() == 1) {
+      return callSiteThrownTypes;
+    }
+
+    List<com.sun.tools.javac.util.List<Type>> clauses = new ArrayList<>(methods.size());
+    for (MethodSymbol m : methods) {
+      if (isOverriddenByAny(m, methods, javacTypes)) {
+        continue;
+      }
+      Type mType = javacTypes.memberType(site, m);
+      com.sun.tools.javac.util.List<Type> clause = mType.getThrownTypes();
+      if (!chosenType.getTypeArguments().isEmpty()) {
+        // `chosen` is generic, so every method in `methods` is, and so is every implementation.  An
+        // implementation cannot assume that its own type parameter is related to any type other than
+        // the parameter's bounds, so javac's intersection is right about the type parameter.  The
+        // call-site type contains the type argument, which might be inferred to be
+        // RuntimeException, so do not use the type parameter's erasure.
+        List<Type> withoutTypeParameters = new ArrayList<>(clause.size());
+        for (Type t : clause) {
+          if (!t.containsAny(mType.getTypeArguments())) {
+            withoutTypeParameters.add(t);
+          }
+        }
+        clause = com.sun.tools.javac.util.List.from(withoutTypeParameters);
+      }
+      clauses.add(clause);
+    }
+    if (clauses.size() <= 1) {
+      return callSiteThrownTypes;
+    }
+
+    List<Type> covered = new ArrayList<>(callSiteThrownTypes.size());
+    for (TypeMirror t : callSiteThrownTypes) {
+      covered.add((Type) t);
+    }
+    List<Type> uncovered =
+        uncoveredCheckedTypes(clauses, covered, Symtab.instance(ctx), javacTypes);
+    if (uncovered.isEmpty()) {
+      return callSiteThrownTypes;
+    }
+    List<TypeMirror> result = new ArrayList<>(callSiteThrownTypes);
+    result.addAll(uncovered);
+    return result;
+  }
+
+  /**
+   * Returns each checked exception type that is in the intersection of the erasures of the given
+   * throws clauses, but that {@code covered} does not cover.
+   *
+   * <p>Two unrelated type variables, or a type variable and a class, can denote the same exception
+   * class at run time if their erasures are related. javac's intersection of the throws clauses
+   * lacks such a type. The result is empty if no throws clause contains a type variable and {@code
+   * covered} contains the intersection of the throws clauses, because an exception class is not
+   * generic and so is its own erasure.
+   *
+   * @param clauses the throws clauses of merged methods; must be non-empty
+   * @param covered exception types; the result contains no subtype of the erasure of any of them
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return the checked exception types that all the erased clauses permit and that {@code covered}
+   *     does not cover, without duplicates
+   */
+  private static List<Type> uncoveredCheckedTypes(
+      List<com.sun.tools.javac.util.List<Type>> clauses,
+      List<Type> covered,
+      Symtab symtab,
+      com.sun.tools.javac.code.Types javacTypes) {
+    com.sun.tools.javac.util.List<Type> erasedIntersection = javacTypes.erasure(clauses.get(0));
+    for (com.sun.tools.javac.util.List<Type> clause : clauses.subList(1, clauses.size())) {
+      erasedIntersection =
+          intersectThrownTypes(erasedIntersection, javacTypes.erasure(clause), javacTypes);
+    }
+    com.sun.tools.javac.util.List<Type> erasedCovered =
+        javacTypes.erasure(com.sun.tools.javac.util.List.from(covered));
+    List<Type> result = new ArrayList<>();
+    for (Type t : erasedIntersection) {
+      if (!isUncheckedException(t, symtab, javacTypes)
+          && !isSubtypeOfAny(t, erasedCovered, javacTypes)) {
+        addIfAbsent(t, result, javacTypes);
+      }
+    }
+    return result;
   }
 
   /**
