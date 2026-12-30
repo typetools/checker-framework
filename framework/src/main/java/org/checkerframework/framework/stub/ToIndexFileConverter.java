@@ -2837,8 +2837,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     {@code identifiers} name, such as {@code p.Host} for the identifiers {@code Host} and
    *     {@code N} and an {@code end} of 1
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @param end the number of elements of {@code identifiers} that name the class {@code
-   *     prefixName}
+   * @param end the number of elements of {@code identifiers} that name the class {@code prefixName}
    * @param usePackage the package in which the name is written, as for {@link
    *     #classMemberBinaryName}
    * @param cu the stub file's compilation unit in which the name is written, or null
