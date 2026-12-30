@@ -388,7 +388,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     if (tree instanceof NewClassTree && otherDeclaredPrefixTree(type, tree) != null) {
       // In a class instance creation such as `new Outer<String>.Inner<Integer>()`, the enclosing
       // type is the type of the implicit receiver, not the type that the prefix writes.
-      // `scanOtherDeclaredPrefix` already scanned the prefix.  Do not report its errors again.
+      // `scanOtherDeclaredPrefix` handles the prefix.  Do not report its errors again.
     } else {
       ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
       if (prefixTree != null) {
@@ -629,10 +629,18 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * enclosing type of {@code type}; see {@link #otherDeclaredPrefixTree}. The prefix is validated
    * as a separate written type, because it is not part of {@code type}.
    *
+   * <p>Does nothing if {@code tree} is a class instance creation with a class body, such as {@code
+   * new Outer<@Nullable String>.Inner() {}}. The type that it writes is also the {@code extends} or
+   * {@code implements} clause of the anonymous class, which {@link
+   * BaseTypeVisitor#processClassTree} validates.
+   *
    * @param type a declared type
    * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
    */
   private void scanOtherDeclaredPrefix(AnnotatedDeclaredType type, Tree tree) {
+    if (tree instanceof NewClassTree newClassTree && newClassTree.getClassBody() != null) {
+      return;
+    }
     ExpressionTree prefixTree = otherDeclaredPrefixTree(type, tree);
     if (prefixTree == null) {
       return;
