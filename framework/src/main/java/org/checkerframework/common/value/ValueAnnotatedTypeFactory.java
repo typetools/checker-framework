@@ -989,11 +989,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * does not have type {@code castType}, such as {@code (Integer) o} where {@code o} is a
    * {@code @StringVal("a") Object}.
    *
-   * <p>A cast of an integer to {@code float} or {@code double} converts the run-time value, even if
-   * the annotation writes a negative value as an unsigned number. For example, if {@code exprAnno}
-   * is {@code @IntVal(200)}, {@code exprType} is {@code byte}, and {@code castType} is {@code
-   * double}, the result is {@code @DoubleVal(-56)}.
-   *
    * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
@@ -1008,7 +1003,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return UNKNOWNVAL;
     }
     exprAnno = saturateToInt(exprAnno, exprType, castType);
-    exprAnno = toRunTimeValuesIfCastToFloatingPoint(exprAnno, exprType, castType);
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
@@ -1018,72 +1012,13 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       if (castClass == String.class) {
         return UNKNOWNVAL;
       } else {
-        return createIntRangeAnnotation(convertRange(range, exprType, castType));
+        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
     }
-  }
-
-  /**
-   * Returns the range of the values that casting each value in {@code range} from {@code exprType}
-   * to {@code castType} produces. A cast to {@code float} or {@code double} rounds a value that the
-   * type cannot represent. For example, if {@code range} is [16777217, 16777300], then a cast from
-   * {@code int} to {@code float} produces [16777216, 16777300], but a cast from {@code float} to
-   * {@code float} or {@code double} produces {@code range}, because that cast changes no value.
-   *
-   * <p>If {@code exprType} is a boxed primitive or a type variable whose bound is a boxed
-   * primitive, then the cast unboxes the value and converts the result. If {@code exprType} is any
-   * other reference type, such as {@code Object}, then a cast to {@code float} succeeds only if the
-   * value is a {@code Float}, so the cast changes no value; likewise for {@code double}.
-   *
-   * @param range the range of a value that a cast converts
-   * @param exprType the type of the value that the cast converts
-   * @param castType the numeric type that the cast converts the value to
-   * @return the range of the values that casting each value in {@code range} from {@code exprType}
-   *     to {@code castType} produces
-   */
-  private static Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
-    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
-    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-    if (exprKind == null) {
-      // The cast is a checked cast followed by unboxing, neither of which changes a value.
-      return NumberUtils.castRange(castType, range);
-    } else if (castKind == TypeKind.FLOAT && exprKind != TypeKind.FLOAT) {
-      return range.floatRange();
-    } else if (castKind == TypeKind.DOUBLE
-        && exprKind != TypeKind.FLOAT
-        && exprKind != TypeKind.DOUBLE) {
-      return range.doubleRange();
-    } else {
-      return NumberUtils.castRange(castType, range);
-    }
-  }
-
-  /**
-   * Returns an annotation that writes each value that {@code exprAnno} permits as the run-time
-   * value (see {@link #toRunTimeValues}), if a cast from {@code exprType} to {@code castType}
-   * converts an integer to {@code float} or {@code double}; otherwise returns {@code exprAnno}.
-   *
-   * @param exprAnno an annotation of a value that a cast converts
-   * @param exprType the type of the value that the cast converts
-   * @param castType the type that the cast converts the value to
-   * @return an annotation for the run-time values that {@code exprAnno} permits, or {@code
-   *     exprAnno} if the cast does not convert an integer to a floating-point type
-   */
-  private AnnotationMirror toRunTimeValuesIfCastToFloatingPoint(
-      AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType) {
-    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
-    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-    if (exprKind == null
-        || castKind == null
-        || !TypeKindUtils.isIntegral(exprKind)
-        || !TypeKindUtils.isFloatingPoint(castKind)) {
-      return exprAnno;
-    }
-    return toRunTimeValues(convertSpecialIntRangeToStandardIntRange(exprAnno, exprKind), exprKind);
   }
 
   /**
