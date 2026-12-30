@@ -1,5 +1,6 @@
 // An inherited method implements an interface method only with the type arguments that a subclass
-// gives its superclass, or only as a member of a raw superclass.  The superclass already has the interface as a supertype, but the
+// gives its superclass, or only as a member of a raw superclass.  The superclass already has the
+// interface as a supertype, but the
 // inherited method does not implement the interface method there, so the subclass is checked.
 
 import java.util.function.IntSupplier;

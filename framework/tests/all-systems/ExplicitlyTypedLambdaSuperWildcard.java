@@ -81,6 +81,26 @@ public class ExplicitlyTypedLambdaSuperWildcard {
     Pair<? super Recursive> raw = (Recursive a, Recursive b) -> {};
   }
 
+  // A type that is not raw, whose type parameter's bound is that type itself.  The extends bound of
+  // `?` in `SelfBounded<?>` is `SelfBounded<?>`, so following the extends bounds never terminates.
+
+  interface SelfBounded<E extends SelfBounded<?>> {}
+
+  interface SelfBoundedChild<E extends SelfBounded<?>> extends SelfBounded<E> {}
+
+  interface ListSink<T> {
+    void take(List<? super T> list);
+  }
+
+  void selfBoundedWildcard() {
+    // The greatest lower bound of the two lambda parameter types.
+    Pair<? super SelfBounded<?>> p = (SelfBounded<?> a, SelfBounded<?> b) -> {};
+    // The lambda parameter constrains `T` at a contravariant position, where the ground type
+    // argument is a least upper bound.  `ExplicitlyTypedLambdaSuperWildcardNullness.java` tests
+    // operands neither of which is a subtype of the other.
+    ListSink<? super SelfBoundedChild<?>> s = (List<? super SelfBounded<?>> list) -> {};
+  }
+
   static <F> void supply(Iterable<? extends F> iterable, Supplier<? super F> supplier) {}
 
   static <F, T> Iterable<T> transform(
