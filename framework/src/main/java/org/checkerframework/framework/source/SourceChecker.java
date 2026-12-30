@@ -2592,9 +2592,9 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   /**
    * Returns the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
    * commas, or null if there is no such argument. An argument applies to this checker if the option
-   * has no prefix, or if its prefix names this checker or an ancestor of this checker, as in {@code
-   * -AIndexChecker_suppressWarnings}. The value is cached in field {@link
-   * #suppressWarningsStringsFromOption}.
+   * has no prefix, or if its prefix names this checker or a checker that has this checker as a
+   * subchecker (directly or transitively), as in {@code -AIndexChecker_suppressWarnings}. The value
+   * is cached in field {@link #suppressWarningsStringsFromOption}.
    *
    * @return the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
    *     commas, or null if there is no such argument
@@ -2606,13 +2606,19 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       // Read `-AsuppressWarnings` directly because `getOptions()` does not contain its value if
       // `-ACheckerName_suppressWarnings` or an override of `getOptions()` replaces the value.
       optionValues.add(processingEnv.getOptions().get("suppressWarnings"));
-      for (SourceChecker checker = this; checker != null; checker = checker.parentChecker) {
-        // Call `getOptions()` because a checker can override it to supply a default value.
-        optionValues.add(checker.getOptions().get("suppressWarnings"));
+      SourceChecker ultimateParent = getUltimateParentChecker();
+      // Call `getOptions()` because a checker can override it to supply a default value.
+      optionValues.add(ultimateParent.getOptions().get("suppressWarnings"));
+      // Do not just follow `parentChecker`.  If multiple checkers share a subchecker, then the
+      // subchecker's `parentChecker` is only the one that instantiated the subchecker.
+      for (SourceChecker checker : ultimateParent.getSubcheckers()) {
+        if (checker.isOrHasSubchecker(this)) {
+          optionValues.add(checker.getOptions().get("suppressWarnings"));
+        }
       }
 
       Set<String> swStrings = new LinkedHashSet<>();
-      for (@Nullable String optionValue : optionValues) {
+      for (String optionValue : optionValues) {
         if (optionValue != null) {
           Collections.addAll(swStrings, optionValue.split(","));
         }
@@ -2623,6 +2629,26 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     }
 
     return this.suppressWarningsStringsFromOption;
+  }
+
+  /**
+   * Returns true if {@code other} is this checker or is a subchecker of this checker, directly or
+   * transitively.
+   *
+   * @param other a checker
+   * @return true if {@code other} is this checker or is a direct or transitive subchecker of this
+   *     checker
+   */
+  private boolean isOrHasSubchecker(@FindDistinct SourceChecker other) {
+    if (this == other) {
+      return true;
+    }
+    for (SourceChecker subchecker : immediateSubcheckers) {
+      if (subchecker.isOrHasSubchecker(other)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
