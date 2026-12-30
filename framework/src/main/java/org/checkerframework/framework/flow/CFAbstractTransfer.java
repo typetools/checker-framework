@@ -1925,14 +1925,15 @@ public abstract class CFAbstractTransfer<
    * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
    * field access or static method call, which is evaluated before the field or method reads
    * anything, as {@code qualify()} is in {@code qualify().f} and in {@code qualify().holder.item}
-   * for a static field {@code holder}. The writes that a candidate performs itself, such as those
-   * of the call in {@code x.g()}, precede its value, and so do the writes of a call that is the
-   * innermost receiver of a chain of field accesses and array accesses, such as {@code holder()} in
-   * {@code holder().item} and {@code s.array()} in {@code s.array()[0]}. So the result omits a
-   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
-   * they might write a variable, field, or array element that an operand of the candidate or of the
-   * call reads, or an index of the chain, as when the call in {@code x.g()} writes {@code x}: a
-   * later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * for a static field {@code holder} and in {@code qualify().items[0]} for a static field {@code
+   * items}. The writes that a candidate performs itself, such as those of the call in {@code
+   * x.g()}, precede its value, and so do the writes of a call that is the innermost receiver of a
+   * chain of field accesses and array accesses, such as {@code holder()} in {@code holder().item}
+   * and {@code s.array()} in {@code s.array()[0]}. So the result omits a candidate that is {@code
+   * node} or the rhs of the innermost assignment because of them only if they might write a
+   * variable, field, or array element that an operand of the candidate or of the call reads, or an
+   * index of the chain, as when the call in {@code x.g()} writes {@code x}: a later evaluation of
+   * {@code x.g()} reads {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -2040,15 +2041,23 @@ public abstract class CFAbstractTransfer<
           // its qualifier, such as `qualify()` in `qualify().f` or `qualify().get()`, is evaluated
           // before the field or method reads anything, and `expr` (`C.f` or `C.get()`) does not
           // contain it, so its writes do not matter. The arguments of a static method call do. So
-          // is a chain of field accesses that starts with a static field, as in
-          // `qualify().holder.item` (see `isFieldAccessesOfStaticField`).
+          // is a chain of field accesses and array accesses that starts with a static field, as in
+          // `qualify().holder.item` and `qualify().items[i]`, except that the writes of its
+          // indices matter (see `indexTreesOfStaticFieldAccesses`).
           Tree tree = node.getTree();
-          if (!(node instanceof AssignmentNode)
-              && tree != null
-              && !isFieldAccessesOfStaticField(expr)) {
+          if (!(node instanceof AssignmentNode) && tree != null) {
+            List<ExpressionTree> staticFieldIndexTrees =
+                indexTreesOfStaticFieldAccesses(expr, tree);
             MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
-            receiverCall = staticCall == null ? receiverCallOfAccesses(expr, tree) : null;
-            if (staticCall != null) {
+            receiverCall =
+                staticFieldIndexTrees == null && staticCall == null
+                    ? receiverCallOfAccesses(expr, tree)
+                    : null;
+            if (staticFieldIndexTrees != null) {
+              for (ExpressionTree indexTree : staticFieldIndexTrees) {
+                locationsWrittenUntilComparison.scan(indexTree, null);
+              }
+            } else if (staticCall != null) {
               for (ExpressionTree argument : staticCall.getArguments()) {
                 locationsWrittenUntilComparison.scan(argument, null);
               }
@@ -2063,7 +2072,10 @@ public abstract class CFAbstractTransfer<
             } else {
               tree.accept(locationsWrittenUntilComparison, null);
             }
-            ownWrites.addOwnWrites(tree);
+            if (staticFieldIndexTrees == null) {
+              // Field accesses and array accesses perform no writes themselves.
+              ownWrites.addOwnWrites(tree);
+            }
           }
         }
         if (locationsWrittenUntilComparison.mayChange(
@@ -2277,24 +2289,51 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if the given expression is a static field access, or a chain of accesses of
-   * non-static fields whose innermost receiver is a static field access, as {@code C.holder.item}
-   * is for a static field {@code holder}. The qualifier of the static field, such as {@code
-   * qualify()} in {@code qualify().holder.item}, is evaluated before any field is read, and the
-   * expression does not contain it. The field accesses themselves perform no writes.
+   * If the given expression is a static field access, or a chain of accesses of non-static fields
+   * and of array elements whose innermost receiver is a static field access, returns the trees for
+   * the indices of the array accesses in the chain. Otherwise returns null. For example, for a
+   * static field {@code holder}, the result for {@code C.holder.item} is empty and the result for
+   * {@code C.holder.items[i]} contains just {@code i}.
+   *
+   * <p>The qualifier of the static field, such as {@code qualify()} in {@code
+   * qualify().holder.item}, is evaluated before any field, array element, or index is read, and the
+   * expression does not contain it. So the writes of the qualifier do not matter for the value of
+   * the expression. The field accesses and array accesses themselves perform no writes, but an
+   * index might.
    *
    * @param expr an expression
-   * @return true if {@code expr} is a chain of field accesses that starts with a static field
+   * @param tree the tree for {@code expr}, or null if there is none
+   * @return the trees for the indices in {@code expr}, if it is a chain of accesses that starts
+   *     with a static field, or null if it is not or if the tree for an index cannot be determined
    */
-  private static boolean isFieldAccessesOfStaticField(JavaExpression expr) {
+  private static @Nullable List<ExpressionTree> indexTreesOfStaticFieldAccesses(
+      JavaExpression expr, @Nullable Tree tree) {
+    List<ExpressionTree> indexTrees = new ArrayList<>();
     JavaExpression current = expr;
-    while (current instanceof FieldAccess fa) {
-      if (fa.isStatic()) {
-        return true;
+    Tree currentTree = tree;
+    while (true) {
+      // This is null if no tree is known for `current`, which matters only if `current` contains an
+      // array access.
+      ExpressionTree withoutParens =
+          currentTree instanceof ExpressionTree currentExpressionTree
+              ? TreeUtils.withoutParens(currentExpressionTree)
+              : null;
+      if (current instanceof FieldAccess fa) {
+        if (fa.isStatic()) {
+          return indexTrees;
+        }
+        current = fa.getReceiver();
+        currentTree =
+            withoutParens instanceof MemberSelectTree select ? select.getExpression() : null;
+      } else if (current instanceof ArrayAccess aa
+          && withoutParens instanceof ArrayAccessTree accessTree) {
+        indexTrees.add(accessTree.getIndex());
+        current = aa.getArray();
+        currentTree = accessTree.getExpression();
+      } else {
+        return null;
       }
-      current = fa.getReceiver();
     }
-    return false;
   }
 
   /**
@@ -2386,7 +2425,10 @@ public abstract class CFAbstractTransfer<
     // `written` before the targets are checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
     JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
-    boolean rhsIsStaticFieldAccess = isFieldAccessesOfStaticField(rhsExpr);
+    // Non-null if `rhs` is a chain of field accesses and array accesses that starts with a static
+    // field, such as `qualify().f` or `qualify().items[i]`.
+    List<ExpressionTree> rhsStaticFieldIndexTrees =
+        indexTreesOfStaticFieldAccesses(rhsExpr, rhsTree);
     MethodInvocationTree rhsStaticCall =
         rhsTree == null ? null : staticMethodInvocation(rhsExpr, rhsTree);
     // The call that is the innermost receiver of `rhs`, if `rhs` is a chain of field accesses and
@@ -2395,7 +2437,7 @@ public abstract class CFAbstractTransfer<
     // fields and elements, so they matter for `rhs` only if they change an operand of the call or
     // an index.
     ReceiverCall rhsReceiverCall =
-        rhsTree == null || rhsStaticCall != null || rhsIsStaticFieldAccess
+        rhsTree == null || rhsStaticCall != null || rhsStaticFieldIndexTrees != null
             ? null
             : receiverCallOfAccesses(rhsExpr, rhsTree);
     WrittenLocations rhsReceiverCallWrites = new WrittenLocations();
@@ -2417,7 +2459,12 @@ public abstract class CFAbstractTransfer<
           written.scan(indexTree, null);
         }
         rhsReceiverCallWrites.addOwnWrites(rhsReceiverCall.tree());
-      } else if (!rhsIsStaticFieldAccess) {
+      } else if (rhsStaticFieldIndexTrees != null) {
+        // The qualifier of the static field is evaluated before the indices.
+        for (ExpressionTree indexTree : rhsStaticFieldIndexTrees) {
+          written.scan(indexTree, null);
+        }
+      } else {
         rhsTree.accept(written, null);
       }
       rhsOwnWrites.addOwnWrites(rhsTree);
@@ -2449,7 +2496,7 @@ public abstract class CFAbstractTransfer<
     if (rhsTree != null) {
       // The writes of the qualifier of a static field or static method, and of the receiver call
       // of a chain of accesses, follow the evaluation of the receivers and indices of the targets.
-      if (rhsIsStaticFieldAccess || rhsStaticCall != null || rhsReceiverCall != null) {
+      if (rhsStaticFieldIndexTrees != null || rhsStaticCall != null || rhsReceiverCall != null) {
         written.scan(rhsTree, null);
       } else {
         written.addOwnWrites(rhsTree);
