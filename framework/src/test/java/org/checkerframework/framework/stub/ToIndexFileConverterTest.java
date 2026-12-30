@@ -6444,6 +6444,70 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * If the stub file omits the access modifier of a member type, then the class file of the class
+   * that declares the member type determines whether the member type is accessible, even if that
+   * class cannot be linked because its superclass is not on the classpath. This holds for an import
+   * on demand and for an inherited member type, whether or not the member type can be loaded.
+   */
+  @Test
+  public void testOmittedAccessModifierOfMemberTypeOfUnlinkableClass() throws Exception {
+    for (boolean loadable : new boolean[] {false, true}) {
+      // Use a different package each time, because the class loader retains the classes it loads.
+      String pkg =
+          "org.checkerframework.framework.stub.unlinkableomittedaccess"
+              + (loadable ? "loadable" : "unloadable");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class Missing {} public class Outer { public static class Owner extends Missing {"
+                + " private static class String {}"
+                + " static class Integer {}"
+                + " public static class Long {} } }",
+            loadable
+                ? new String[] {
+                  "Outer",
+                  "Outer$Owner",
+                  "Outer$Owner$String",
+                  "Outer$Owner$Integer",
+                  "Outer$Owner$Long"
+                }
+                : new String[] {"Outer", "Outer$Owner"});
+        String jaif =
+            convert(
+                "package q;",
+                "import " + pkg + ".Outer.Owner.*;",
+                "class C {",
+                "  void m(String x) {}",
+                "  void n(Integer x) {}",
+                "  void o(Long x) {}",
+                "}",
+                "class D extends " + pkg + ".Outer.Owner {",
+                "  void m(String x) {}",
+                "  void n(Integer x) {}",
+                "  void o(Long x) {}",
+                "}",
+                "package " + pkg + ";",
+                "public class Outer {",
+                "  public static class Owner {",
+                "    static class String {}",
+                "    static class Integer {}",
+                "    static class Long {}",
+                "  }",
+                "}");
+        for (String className : new String[] {"C", "D"}) {
+          assertMethod(jaif, className, "m(Ljava/lang/String;)V");
+          assertMethod(jaif, className, "n(Ljava/lang/Integer;)V");
+          assertMethod(jaif, className, "o(L" + pkg.replace('.', '/') + "/Outer$Owner$Long;)V");
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
    * A fully qualified name whose qualifying type is on the classpath can name a member type that
    * the stub file declares in a supertype of the qualifying type, as a simple name can. So can a
    * name whose qualifying type is a classpath type of the current package.
