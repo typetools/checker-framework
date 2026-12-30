@@ -465,6 +465,8 @@ public class BoundSet implements ReductionResult {
    */
   public void reduceDeferred() {
     while (!containsFalse && !deferred.isEmpty()) {
+      // This leaves the inference variables in the right-hand side of each deferred constraint, so
+      // that reducing the constraint gives them bounds; see Typing#applyInstantiations.
       deferred.applyInstantiations();
       ConstraintSet next = new ConstraintSet(deferred.pop());
       incorporateToFixedPoint(next.reduce(context));

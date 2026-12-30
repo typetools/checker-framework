@@ -203,9 +203,22 @@ public class Typing extends TypeConstraint {
     return new ArrayList<>(vars);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If this constraint has been deferred, then this method does not change {@code T}. The
+   * reduction of a deferred constraint chooses a view of {@code S} that is consistent with the
+   * bounds of the inference variables in {@code T}, and gives those variables the bounds that the
+   * view implies. If {@code T} became a proper type, then the reduction would instead compare two
+   * proper types. The type hierarchy compares a type variable whose upper bound is an intersection
+   * type with an interface by their primary annotations alone, so that comparison can succeed even
+   * if no view is consistent with the bounds.
+   */
   @Override
   public void applyInstantiations() {
-    super.applyInstantiations();
+    if (!deferred) {
+      super.applyInstantiations();
+    }
     S = S.applyInstantiations();
   }
 
