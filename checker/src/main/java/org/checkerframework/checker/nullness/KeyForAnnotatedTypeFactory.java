@@ -454,7 +454,8 @@ public class KeyForAnnotatedTypeFactory
    * <p>A {@code super} within a larger expression is not rewritten. In particular, {@code
    * super.map} is not rewritten as {@code this.map}: the two strings differ if a field of the
    * current class hides {@code map}, and the string {@code this.map} would then name the hiding
-   * field.
+   * field. The lookup of a map in {@code NullnessTransfer} also writes such an expression as {@code
+   * super.map}.
    *
    * @param mapExpr an expression that denotes a map
    * @return {@code this} if {@code mapExpr} is {@code super}, and otherwise {@code mapExpr}

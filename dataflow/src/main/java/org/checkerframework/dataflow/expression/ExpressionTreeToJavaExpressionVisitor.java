@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.BinaryTree;
@@ -9,6 +10,7 @@ import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.Tree;
@@ -845,8 +847,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     // unqualified super does.  `SuperReference.toString()` prints it this way.  A class-qualified
     // super, such as Outer.super, might denote an enclosing instance and is not supported.
     if (name.equals("super")) {
-      ClassName className = typeTreeToClassName(scope);
-      if (className == null || !JavaExpression.isInterfaceType(className.getType())) {
+      TypeMirror qualifierType = referenceTypeNamedBy(scope);
+      if (qualifierType == null || !JavaExpression.isInterfaceType(qualifierType)) {
         throw new JavaExpressionParseExceptionUnchecked(
             JavaExpressionParseException.construct(
                 exprTree.toString(), "\".super\" is supported only after an interface name"));
@@ -856,7 +858,14 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
             JavaExpressionParseException.construct(
                 exprTree.toString(), "\"super\" is not allowed here"));
       }
-      return new SuperReference(className.getType());
+      if (!types.isSubtype(types.erasure(enclosingType), types.erasure(qualifierType))) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), enclosingType + " does not implement " + qualifierType));
+      }
+      // `qualifierType` is a raw type.  Use the declaration's type, such as `I<T>` for `interface
+      // I<T>`, so that the type of a member of `I.super` is not erased.
+      return new SuperReference(((DeclaredType) qualifierType).asElement().asType());
     }
 
     // Check if the expression refers to a fully-qualified non-nested class name.
@@ -935,70 +944,114 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   public JavaExpression visitTypeCast(TypeCastTree exprTree, Void unused) {
     JavaExpression operand = exprTree.getExpression().accept(this, null);
     if (operand instanceof ValueLiteral literal && literal.getValue() == null) {
-      // The cast's type is looked up only as a type, not as a variable.
-      ClassName castType = typeTreeToClassName(exprTree.getType());
-      if (castType != null
-          && !castType.getType().getKind().isPrimitive()
-          && castType.getType().getKind() != TypeKind.VOID) {
-        TypeMirror type = castType.getType();
-        // A cast's type has no type arguments, because this visitor does not parse a
-        // parameterized type.  The bare name of a generic class denotes its raw type, but
-        // resolving the name yields the declaration's type, such as `G<T>` for `class G<T>`.
-        if (type.getKind() != TypeKind.TYPEVAR) {
-          type = types.erasure(type);
-        }
+      // The cast type is looked up as a type, not visited as an expression.  For example, in a
+      // class that has a field named `String`, `(String) null` is still a cast to a class.
+      TypeMirror castType = referenceTypeNamedBy(exprTree.getType());
+      if (castType != null) {
         // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor.
-        return new ValueLiteral(type, (Object) null);
+        return new ValueLiteral(castType, (Object) null);
       }
     }
     return defaultAction(exprTree, unused);
   }
 
   /**
-   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a {@link
-   * ClassName}. A name in such a position names a type even if a variable of the same name is in
-   * scope, so this method, unlike visiting the tree with this visitor, looks the name up only as a
-   * type. For example, {@code String} in {@code (String) null} names a type even in a class that
-   * has a field named {@code String}.
+   * Returns the reference type that {@code typeTree} names, or null if it names none that this
+   * method can determine. Unlike visiting {@code typeTree} as an expression, this method looks up
+   * each name only as the name of a type or package (JLS 6.5.1), so a variable that has the same
+   * name as a type does not obscure the type. The bare name of a generic class yields its raw type.
+   * This method does not handle wildcards, and it handles type variables only if {@link
+   * #localVarPath} is non-null.
    *
-   * @param typeTree a tree that appears where Java expects a type
-   * @return the {@code ClassName} for {@code typeTree}, or null if it does not name a type
-   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} is a kind of type that this
-   *     visitor does not handle, such as a parameterized type
+   * @param typeTree a tree that is used as a type, such as the type of a cast
+   * @return the reference type that {@code typeTree} names, or null
    */
-  private @Nullable ClassName typeTreeToClassName(Tree typeTree) {
-    if (typeTree instanceof IdentifierTree idTree) {
-      String name = idTree.getName().toString();
-      if (localVarPath != null) {
-        setResolverField();
-        Element classElem = resolver.findClass(name, localVarPath);
-        // If no type is found, `classElem` is javac's error symbol.
-        if (ElementUtils.isTypeDeclaration(classElem)) {
-          return new ClassName(ElementUtils.getType(classElem));
+  private @Nullable TypeMirror referenceTypeNamedBy(Tree typeTree) {
+    setResolverField();
+    switch (typeTree.getKind()) {
+      case IDENTIFIER -> {
+        String name = ((IdentifierTree) typeTree).getName().toString();
+        if (localVarPath != null) {
+          Element classElem = resolver.findClass(name, localVarPath);
+          // If no type is found, `classElem` is javac's error symbol.
+          if (ElementUtils.isTypeDeclaration(classElem)) {
+            return typeOfBareName(classElem.asType());
+          }
         }
+        ClassName className = getIdentifierAsUnqualifiedClassName(name);
+        return className == null ? null : typeOfBareName(className.getType());
       }
-      return getIdentifierAsUnqualifiedClassName(name);
-    } else if (typeTree instanceof MemberSelectTree memberSelect) {
-      // A qualified name, such as `java.lang.String` or `Outer.Inner`.
-      setResolverField();
-      Tree scope = memberSelect.getExpression();
-      String name = memberSelect.getIdentifier().toString();
-      PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
-      if (packageSymbol != null) {
+      case MEMBER_SELECT -> {
+        MemberSelectTree memberSelect = (MemberSelectTree) typeTree;
+        Tree scope = memberSelect.getExpression();
+        String name = memberSelect.getIdentifier().toString();
+        // The qualifier is a type if a type of that name is in scope, and a package otherwise
+        // (JLS 6.5.5.2).
+        TypeMirror outerType = referenceTypeNamedBy(scope);
+        if (outerType != null) {
+          ClassName innerClass = getIdentifierAsInnerClassName(outerType, name);
+          return innerClass == null ? null : typeOfBareName(innerClass.getType());
+        }
+        PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
+        if (packageSymbol == null) {
+          return null;
+        }
         ClassSymbol classSymbol =
             resolver.findClassInPackage(name, packageSymbol, pathToCompilationUnit);
-        return classSymbol == null ? null : new ClassName(classSymbol.asType());
+        return classSymbol == null ? null : typeOfBareName(classSymbol.asType());
       }
-      ClassName outer = typeTreeToClassName(scope);
-      return outer == null ? null : getIdentifierAsInnerClassName(outer.getType(), name);
-    } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
-      ClassName elementType = typeTreeToClassName(arrayTypeTree.getType());
-      return elementType == null ? null : new ClassName(types.getArrayType(elementType.getType()));
-    } else {
-      // A primitive type, or a kind of type that this visitor does not handle.
-      JavaExpression result = typeTree.accept(this, null);
-      return result instanceof ClassName className ? className : null;
+      case ARRAY_TYPE -> {
+        Tree componentTree = ((ArrayTypeTree) typeTree).getType();
+        TypeMirror componentType;
+        if (componentTree instanceof PrimitiveTypeTree primitiveTypeTree) {
+          componentType = types.getPrimitiveType(primitiveTypeTree.getPrimitiveTypeKind());
+        } else {
+          componentType = referenceTypeNamedBy(componentTree);
+        }
+        return componentType == null ? null : types.getArrayType(componentType);
+      }
+      case PARAMETERIZED_TYPE -> {
+        ParameterizedTypeTree parameterized = (ParameterizedTypeTree) typeTree;
+        TypeMirror rawType = referenceTypeNamedBy(parameterized.getType());
+        if (rawType == null || rawType.getKind() != TypeKind.DECLARED) {
+          return null;
+        }
+        List<? extends Tree> typeArgumentTrees = parameterized.getTypeArguments();
+        TypeMirror[] typeArguments = new TypeMirror[typeArgumentTrees.size()];
+        for (int i = 0; i < typeArguments.length; i++) {
+          TypeMirror typeArgument = referenceTypeNamedBy(typeArgumentTrees.get(i));
+          if (typeArgument == null) {
+            return null;
+          }
+          typeArguments[i] = typeArgument;
+        }
+        TypeElement typeElement = (TypeElement) ((DeclaredType) rawType).asElement();
+        if (typeElement.getTypeParameters().size() != typeArguments.length) {
+          return null;
+        }
+        return types.getDeclaredType(typeElement, typeArguments);
+      }
+      case ANNOTATED_TYPE -> {
+        return referenceTypeNamedBy(((AnnotatedTypeTree) typeTree).getUnderlyingType());
+      }
+      default -> {
+        return null;
+      }
     }
+  }
+
+  /**
+   * Returns the type that the bare name of a type denotes, given the type of its declaration. The
+   * bare name of a generic class denotes its raw type, but resolving the name yields the
+   * declaration's type, such as {@code G<T>} for {@code class G<T>}.
+   *
+   * @param declarationType the type of the declaration of a class, interface, or type variable
+   * @return {@code declarationType} if it is a type variable; otherwise, its erasure
+   */
+  private TypeMirror typeOfBareName(TypeMirror declarationType) {
+    return declarationType.getKind() == TypeKind.TYPEVAR
+        ? declarationType
+        : types.erasure(declarationType);
   }
 
   @Override
