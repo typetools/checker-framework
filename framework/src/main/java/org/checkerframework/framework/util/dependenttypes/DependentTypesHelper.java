@@ -2190,7 +2190,7 @@ public class DependentTypesHelper {
    * @return true if {@code expression} and each of its subexpressions are deterministic and
    *     side-effect-free, and {@code expression} contains no array creation
    */
-  private boolean isPureThroughout(JavaExpression expression) {
+  public boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
       return false;
     }
@@ -2269,7 +2269,7 @@ public class DependentTypesHelper {
    * @param node a node
    * @return the tree of the source code that {@code node} represents, or null if none
    */
-  private @Nullable Tree sourceTree(Node node) {
+  public @Nullable Tree sourceTree(Node node) {
     Tree tree = node.getTree();
     // The control flow graph unboxes a value by a synthetic call such as `tmp.intValue()`.  If its
     // receiver is a synthetic variable, examine the variable.
@@ -2784,7 +2784,7 @@ public class DependentTypesHelper {
         // `field`, and a later block might declare a `String h`.
         JavaExpression receiver = methodCallExpr.getReceiver();
         LocalVariable rootLocal = rootLocalVariable(receiver);
-        if (!isStringLength(methodCallExpr)
+        if (!methodCallExpr.isStringLength()
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
           found = true;
@@ -3163,7 +3163,7 @@ public class DependentTypesHelper {
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
         // String.length() reads only the string's own state.  Its receiver is scanned.
-        if (!(target instanceof LocalVariable) && !isStringLength(methodCallExpr)) {
+        if (!(target instanceof LocalVariable) && !methodCallExpr.isStringLength()) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -3376,21 +3376,6 @@ public class DependentTypesHelper {
       rest = assignment.getExpression();
     }
     return false;
-  }
-
-  /**
-   * Returns true if {@code methodCall} is a call of {@code String.length()}.
-   *
-   * @param methodCall a method call
-   * @return true if {@code methodCall} is a call of {@code String.length()}
-   */
-  private static boolean isStringLength(MethodCall methodCall) {
-    ExecutableElement method = methodCall.getElement();
-    // String is final, so a method `length()` of a String receiver is String.length().
-    return method.getSimpleName().contentEquals("length")
-        && method.getParameters().isEmpty()
-        && !ElementUtils.isStatic(method)
-        && TypesUtils.isString(methodCall.getReceiver().getType());
   }
 
   /**
