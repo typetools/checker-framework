@@ -67,6 +67,7 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
@@ -617,8 +618,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
-      // The method that javac's resolution chooses, which determines the type of the iterator.
-      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCallObeyingAll(
@@ -638,16 +637,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // reveals a modification of `this.backing`, which might be an object that existed before the
       // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
       // caller can observe a modification of the new iterator.
-      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
-      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
-      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
-      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
-      // reaches.
-      TypeMirror iteratorType =
-          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
-              ? iteratorMethod.getReturnType()
-              : TypesUtils.substituteMethodReturnType(
-                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
+      TypeMirror iteratorType = implicitCallResultType(iteratorMethods, iterableType);
       // The method that runs is, or overrides, each `hasNext()` or `next()` that
       // `mostSpecificContractMethods` returns, so it obeys each of their contracts.  The method
       // that resolution chooses might have no contract, or a less informative one than another
@@ -667,6 +657,82 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns the type of the result of an implicit call that might invoke any of the given
+   * declarations. The method that runs overrides each of them, so its result is an instance of the
+   * return type of each of them.
+   *
+   * <p>Usually, this is the return type of the first declaration, which is the most specific one.
+   * However, a return type whose erasure is less specific can have a bound that the first
+   * declaration's return type lacks. For example, if a type inherits both {@code Iterator<String>
+   * iterator()} and {@code <I extends Iterator<String> & Special> I iterator()}, then resolution
+   * chooses the former, but the result is also a {@code Special}. In that case, this method returns
+   * an intersection type that includes each such bound.
+   *
+   * @param declarations the declarations that the implicit call might invoke, as returned by {@link
+   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   * @param receiverType the type of the receiver of the call
+   * @return the type of the call's result
+   */
+  protected TypeMirror implicitCallResultType(
+      List<ExecutableElement> declarations, TypeMirror receiverType) {
+    ProcessingEnvironment env = checker.getProcessingEnvironment();
+    Types types = env.getTypeUtils();
+    TypeMirror firstType = null;
+    List<DeclaredType> bounds = new ArrayList<>(2);
+    boolean addedBound = false;
+    for (ExecutableElement declaration : declarations) {
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
+      TypeMirror returnType =
+          TypesUtils.isRawCall(receiverType, declaration, env)
+              ? declaration.getReturnType()
+              : TypesUtils.substituteMethodReturnType(declaration, receiverType, env);
+      if (firstType == null) {
+        firstType = returnType;
+        addDeclaredBounds(returnType, bounds);
+        continue;
+      }
+      List<DeclaredType> otherBounds = new ArrayList<>(2);
+      addDeclaredBounds(returnType, otherBounds);
+      for (DeclaredType otherBound : otherBounds) {
+        // Compare erasures, because only the class or interface determines which methods the result
+        // has, and because an intersection type may not contain two parameterizations of one type.
+        TypeMirror otherErased = types.erasure(otherBound);
+        boolean isImplied = false;
+        for (DeclaredType bound : bounds) {
+          if (types.isSubtype(types.erasure(bound), otherErased)) {
+            isImplied = true;
+            break;
+          }
+        }
+        if (!isImplied) {
+          bounds.add(otherBound);
+          addedBound = true;
+        }
+      }
+    }
+    if (firstType == null) {
+      throw new BugInCF("implicitCallResultType: no declarations for receiver " + receiverType);
+    }
+    if (!addedBound) {
+      return firstType;
+    }
+    // Any class among the bounds is first, as an intersection type requires.  The erasure of the
+    // first declaration's return type is a subtype of the erasure of every other return type, which
+    // is that of its leftmost bound, so every bound that was added is an interface.
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    List<Type> javacBounds = new ArrayList<>(bounds.size());
+    for (DeclaredType bound : bounds) {
+      javacBounds.add((Type) bound);
+    }
+    return javacTypes.makeIntersectionType(com.sun.tools.javac.util.List.from(javacBounds));
   }
 
   /**
@@ -719,8 +785,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     // The class or interface of each declared type that bounds `type`.  The receiver is an
     // instance of each of them.
+    List<DeclaredType> declaredBounds = new ArrayList<>(2);
+    addDeclaredBounds(type, declaredBounds);
     Set<TypeElement> origins = new LinkedHashSet<>(2);
-    addOrigins(type, origins);
+    for (DeclaredType declaredBound : declaredBounds) {
+      origins.add((TypeElement) declaredBound.asElement());
+    }
     TypeMirror upperBound = TypesUtils.upperBound(type);
     IntersectionType intersectionBound =
         upperBound.getKind() == TypeKind.INTERSECTION ? (IntersectionType) upperBound : null;
@@ -921,22 +991,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Adds to {@code result} the class or interface of {@code type}, if it is a declared type. For an
-   * intersection type or a type variable, adds those of each of its bounds instead.
+   * Adds {@code type} to {@code result}, if it is a declared type. For an intersection type or a
+   * type variable, adds the declared types of each of its bounds instead.
    *
    * @param type a type
-   * @param result the set to which to add the classes and interfaces
+   * @param result the list to which to add the declared types
    */
-  private static void addOrigins(TypeMirror type, Set<TypeElement> result) {
+  private static void addDeclaredBounds(TypeMirror type, List<DeclaredType> result) {
     TypeMirror upperBound = TypesUtils.upperBound(type);
     switch (upperBound.getKind()) {
-      case DECLARED -> result.add((TypeElement) ((DeclaredType) upperBound).asElement());
+      case DECLARED -> result.add((DeclaredType) upperBound);
       case INTERSECTION -> {
         for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
-          addOrigins(bound, result);
+          addDeclaredBounds(bound, result);
         }
       }
-      case TYPEVAR -> addOrigins(((TypeVariable) upperBound).getUpperBound(), result);
+      case TYPEVAR -> addDeclaredBounds(((TypeVariable) upperBound).getUpperBound(), result);
       default -> {}
     }
   }

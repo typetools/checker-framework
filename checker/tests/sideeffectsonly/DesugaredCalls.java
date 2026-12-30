@@ -497,6 +497,37 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `MixedIterable` inherits a generic and a non-generic `iterator()`.  Resolution chooses the
+  // non-generic one, whose return type is `Iterator<String>`.  The iterator is also an instance of
+  // the generic one's return type, so the check uses `LoggingNext.next()`.
+  interface GenericMethodIterable {
+    @SideEffectFree
+    <I extends Iterator<String> & LoggingNext> I iterator();
+  }
+
+  interface MixedIterable extends GenericMethodIterable, UnannotatedIterableInterface {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMixedIterable(MixedIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.log")
+  void enhancedForOverMixedIterablePermitted(MixedIterable r) {
+    for (String s : r) {}
+  }
+
+  // The same, where the `iterator()` that resolution does not choose is a member of a raw type.
+  @SuppressWarnings("rawtypes")
+  interface RawAndPlainIterable extends IntersectionIterableInterface, PlainIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawAndPlainIterable(RawAndPlainIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // `CombinedIterator` inherits `LoggingNextBase.next()`, which overrides `ThisObjectNext.next()`
   // in `CombinedIterator`, though not in `LoggingNextBase`.  The method that runs is
   // `LoggingNextBase.next()` or an override of it.  `LoggingNextBase.next()` need not obey the
