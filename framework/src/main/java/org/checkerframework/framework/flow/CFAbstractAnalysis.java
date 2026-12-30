@@ -1,6 +1,8 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -10,6 +12,7 @@ import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -44,6 +47,8 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreePathUtil;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
@@ -382,13 +387,18 @@ public abstract class CFAbstractAnalysis<
             // receiver or in an argument into `this.get()`, which conflates the two calls.  That
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
+            boolean isSuper = exprJe instanceof SuperReference;
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
             if (exprJe instanceof ThisReference thisReference) {
               // The callee may also modify the enclosing instances, which are reached through
               // `this`.  They have different types than `this`, so different expressions might be
               // aliases of them.
-              seOnlyExpressions.addAll(DisallowedSideEffects.enclosingInstances(thisReference));
+              seOnlyExpressions.addAll(
+                  DisallowedSideEffects.enclosingInstances(
+                      isSuper
+                          ? thisAtSuperCall(methodInvocationNode, thisReference)
+                          : thisReference));
             }
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
@@ -430,6 +440,25 @@ public abstract class CFAbstractAnalysis<
     }
 
     return seOnlyExpressions;
+  }
+
+  /**
+   * Returns {@code this} at a call of the form {@code super.m()}, with the type of the class that
+   * contains the call. The type of {@code super} is the superclass, which might have no enclosing
+   * instance even though the class that contains the call has one. The callee can reach that
+   * enclosing instance by calling a method that the class overrides.
+   *
+   * @param superCall a call whose receiver is {@code super}
+   * @param superclassThis {@code this}, with the type of the superclass
+   * @return {@code this}, with the type of the class that contains the call, or {@code
+   *     superclassThis} if that class cannot be determined
+   */
+  private static ThisReference thisAtSuperCall(
+      MethodInvocationNode superCall, ThisReference superclassThis) {
+    TreePath path = superCall.getTreePath();
+    ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+    TypeElement classElt = classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+    return classElt == null ? superclassThis : new ThisReference(classElt.asType());
   }
 
   /**

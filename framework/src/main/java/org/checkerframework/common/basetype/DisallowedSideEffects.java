@@ -49,6 +49,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -57,6 +58,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -1753,8 +1755,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns {@code expr} with the callee's {@code this}, its enclosing instances, and its formal
    * parameters replaced. If the call site creates an array for a formal parameter, as when it
    * passes several arguments to a varargs formal parameter, then an access to a known element of
-   * that array, such as {@code #1[0]}, is replaced by the element; see {@link
-   * ArrayAccess#resolveInitializer}.
+   * that array, such as {@code #1[0]}, is replaced by the element. So is such an array access
+   * within a replacement, such as the argument {@code (new Object[] {x, y})[0]}. See {@link
+   * ArrayAccess#resolveInitializers}.
    *
    * @param expr an expression written at the declaration of a method or constructor
    * @param calleeThisType the type of {@code this} in {@code expr}
@@ -1770,26 +1773,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression ownThis,
       UnaryOperator<JavaExpression> enclosingInstance,
       List<JavaExpression> arguments) {
-    return new JavaExpressionConverter() {
-      @Override
-      protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
-        return isPossiblyEnclosingInstance(thisExpr.getType(), calleeThisType)
-            ? enclosingInstance.apply(thisExpr)
-            : ownThis;
-      }
+    JavaExpression replaced =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+            return isPossiblyEnclosingInstance(thisExpr.getType(), calleeThisType)
+                ? enclosingInstance.apply(thisExpr)
+                : ownThis;
+          }
 
-      @Override
-      protected JavaExpression visitFormalParameter(FormalParameter parameterExpr, Void unused) {
-        // `FormalParameter.getIndex` is 1-based.
-        int index = parameterExpr.getIndex() - 1;
-        return index < arguments.size() ? arguments.get(index) : parameterExpr;
-      }
-
-      @Override
-      protected JavaExpression visitArrayAccess(ArrayAccess arrayAccessExpr, Void unused) {
-        return ((ArrayAccess) super.visitArrayAccess(arrayAccessExpr, unused)).resolveInitializer();
-      }
-    }.convert(expr);
+          @Override
+          protected JavaExpression visitFormalParameter(
+              FormalParameter parameterExpr, Void unused) {
+            // `FormalParameter.getIndex` is 1-based.
+            int index = parameterExpr.getIndex() - 1;
+            return index < arguments.size() ? arguments.get(index) : parameterExpr;
+          }
+        }.convert(expr);
+    // Do this after the replacement, to also resolve array accesses within the replacements.
+    return ArrayAccess.resolveInitializers(replaced);
   }
 
   /**
@@ -1939,8 +1941,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * array may also modify the objects in it.
    *
    * <p>A class has an enclosing instance if the class itself or one of its superclasses is an inner
-   * class. A type variable has one if its upper bound does, and an intersection type has one if any
-   * of its bounds does.
+   * class. A type variable has one if its upper bound does, a wildcard has one if its extends bound
+   * or the type parameter that it is a type argument for does, and an intersection type has one if
+   * any of its bounds does.
    *
    * @param valueType a type
    * @return true if a value of type {@code valueType} is known to have an enclosing instance, or is
@@ -1952,6 +1955,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (valueType instanceof TypeVariable typeVariable) {
       return typeHasEnclosingInstance(typeVariable.getUpperBound());
+    }
+    // An expression in an annotation can have a wildcard type, because its type is not captured.
+    // For example, if `#1` has type `Box<? extends Inner>`, then `#1.get()` has type `? extends
+    // Inner`.
+    if (valueType instanceof WildcardType wildcardType) {
+      TypeMirror extendsBound = wildcardType.getExtendsBound();
+      if (extendsBound != null && typeHasEnclosingInstance(extendsBound)) {
+        return true;
+      }
+      TypeParameterElement typeParameter = TypesUtils.wildcardToTypeParam(wildcardType);
+      return typeParameter != null && typeHasEnclosingInstance(typeParameter.asType());
     }
     // In javac, an intersection type is also a `DeclaredType`, so test for it first.
     if (valueType instanceof IntersectionType intersectionType) {
@@ -2253,8 +2267,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         continue;
       }
       if (call != null && call.getMethodSelect() instanceof MemberSelectTree methodSelect) {
-        // The qualifier must be `Outer.this`, where `Outer` is `enclosingClass`.
-        if (!(TreeUtils.withoutParens(methodSelect.getExpression())
+        // The qualifier must be `Outer.this`, where `Outer` is `enclosingClass`.  A cast in the
+        // qualifier is a reference cast, which preserves the object's identity.  Do not call
+        // `withoutParensOrReferenceCasts`, because class `c` might not have been attributed.
+        if (!(TreeUtils.withoutParensOrCasts(methodSelect.getExpression())
                 instanceof MemberSelectTree qualifier)
             || !qualifier.getIdentifier().contentEquals("this")) {
           return false;
