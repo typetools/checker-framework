@@ -7,27 +7,11 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter) or a
-field is discarded when the variable is reassigned.  Assigning an array element,
-as in `maps[0] = other`, does not discard a refined type that names the element,
-such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
-`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
-kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
-`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
-`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
-the whole refined type, including its fact about `b`.  A self-assignment such as
-`a = a` does not discard the refined type.  Within a lambda expression or a
-local or anonymous class, the refined type of a captured effectively final local
-variable is discarded if the code that declares the variable reassigns a
-variable that the type names, before or after the lambda expression or class.
-This affects every type system with expressions in its annotations, such as the
-Index Checker and `@KeyFor`.  Because a method call might read any field,
-assigning a field also discards a refined type that contains a method call other
-than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
-manual section "Reassigning a variable that a type names".
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
 
 ### Changes for type system implementers
 
@@ -54,9 +38,10 @@ cast.
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
 `visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitTypeCast()`; for the target of an unboxing call, when the input has a
+then-store and an else-store, `visitMethodAccess()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
@@ -64,6 +49,12 @@ reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
 that overrides `visitNode()` must also override these methods to keep its
 behavior for them.
+
+For an unboxing call that the CFG inserts, such as `b.booleanValue()`, the input
+to `CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
+merged store, so an override that modifies the input's store must modify both
+the then-store and the else-store.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node

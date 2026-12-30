@@ -3003,6 +3003,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
+   * <p>If {@code expression} is a multi-catch parameter, whose type is a union type, the result is
+   * the least upper bound of the element types of the alternatives. That is a supertype of each of
+   * them if they differ only in their primary qualifiers, as for elements of type {@code @NonNull
+   * String} and {@code @Nullable String}. However, it is only an approximation if they differ in an
+   * invariant type argument: for elements of type {@code List<@NonNull String>} and {@code
+   * List<@Nullable String>}, the result might be {@code List<@Nullable String>}, which is not a
+   * supertype of {@code List<@NonNull String>}. A caller that checks assignment compatibility, as
+   * for the variable of an enhanced {@code for} loop, should also check the element type of each
+   * alternative, which {@link #getIterableElementTypeOfAlternative} returns.
+   *
    * @param expression an expression whose type is an array or implements {@link Iterable}
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
@@ -3504,10 +3514,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * that it omits for the declared return type or for the store's value, dataflow gives that
    * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
    * declared return type and the store's value). In each hierarchy that it omits for the value
-   * being boxed, dataflow gives the adapted value being boxed the qualifier of the more specific of
-   * the adapted declared return type and the adapted store value. Dataflow limits each adapted
-   * value and compares the adapted values as described below. So, omitting a hierarchy does not
-   * necessarily omit a qualifier in that hierarchy from the result of the boxing conversion.
+   * being boxed, dataflow gives the adapted value being boxed the qualifier of the result of the
+   * first comparison above if that result exists, and otherwise the qualifier of the call's
+   * unadapted value. For example, if this method maps the declared return type's {@code @A} to
+   * {@code @B} but omits that hierarchy for the value being boxed, then the adapted value being
+   * boxed gets {@code @B}, not {@code @A}. Dataflow limits each adapted value and compares the
+   * adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the boxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
@@ -3638,10 +3651,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * that it omits for the declared return type or for the store's value, dataflow gives that
    * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
    * declared return type and the store's value). In each hierarchy that it omits for the receiver,
-   * dataflow gives the adapted receiver the qualifier of the more specific of the adapted declared
-   * return type and the adapted store value. Dataflow limits each adapted value and compares the
-   * adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the unboxing conversion.
+   * dataflow gives the adapted receiver the qualifier of the result of the first comparison above
+   * if that result exists, and otherwise the qualifier of the call's unadapted value. For example,
+   * if this method maps the declared return type's {@code @A} to {@code @B} but omits that
+   * hierarchy for the receiver, then the adapted receiver gets {@code @B}, not {@code @A}. Dataflow
+   * limits each adapted value and compares the adapted values as described below. So, omitting a
+   * hierarchy does not necessarily omit a qualifier in that hierarchy from the result of the
+   * unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from

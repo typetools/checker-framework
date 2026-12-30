@@ -1076,6 +1076,12 @@ public final class ElementUtils {
    * Every method that the call dispatches to at run time overrides each of them, so it obeys the
    * specification of each of them. Otherwise, the result has one element.
    *
+   * <p>That a method obeys the specification of each method that it overrides is an assumption, as
+   * it is for an explicit call. It can be violated if a class inherits an implementation from a
+   * superclass that does not implement an interface that the class implements: the implementation
+   * overrides the interface's method only in the class, where no declaration is checked against the
+   * interface's specification.
+   *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
    * type as members of {@code receiverType}. A caller that reads declaration annotations must not
@@ -1121,6 +1127,14 @@ public final class ElementUtils {
    * declare {@code throws Exception, IOException}, then the result is {@code [Exception,
    * IOException]}, and if both declare {@code throws RuntimeException, IllegalStateException}, then
    * the result is {@code [RuntimeException, IllegalStateException]}.
+   *
+   * <p>Also unlike javac, if several methods are merged, the result covers each checked exception
+   * type that is in the intersection of the erasures of their throws clauses, as members of the
+   * receiver's type. For example, suppose that {@code R<E extends Exception, F extends Exception>}
+   * inherits {@code void close() throws E} and {@code void close() throws F}. If the receiver's
+   * type is {@code R<?, ?>}, then javac computes an empty intersection, because the two captured
+   * type variables are unrelated. But both might denote {@code IOException}, so the result is
+   * {@code [Exception]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1173,14 +1187,12 @@ public final class ElementUtils {
     // not a subtype of some type in the other throws clause, even if the two types can denote the
     // same exception class at run time.  For example, if the receiver's type is `R<?, ?>`, where
     // `R<E extends Exception, F extends Exception>` inherits `void close() throws E` and
-    // `void close() throws F`, then the two captured type variables are unrelated, and the result
-    // contains no checked exception.  That is unsound, because an implementation of
-    // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
-    // permits such a call where no handler for `IOException` exists.  A client that needs a bound
-    // on the exceptions that the call might throw at run time can use
-    // getRuntimeThrownTypesBoundOfNoArgumentCall.
+    // `void close() throws F`, then the two captured type variables are unrelated, and
+    // `thrownTypes` contains no checked exception.  javac permits such a call where no handler for
+    // `IOException` exists, but an implementation of `R<IOException, IOException>` can throw
+    // `IOException`.  The code after the loop adds the types that javac drops for that reason.
     for (MethodSymbol other : candidates) {
-      if (other == method) {
+      if (other.equals(method)) {
         continue;
       }
       Type otherType = javacTypes.memberType(site, other);
@@ -1216,13 +1228,39 @@ public final class ElementUtils {
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
     // retain every unchecked exception type that some merged method declares, even if a type in
-    // the result is a supertype of it.
-    List<Type> result = new ArrayList<>(thrownTypes);
+    // the result is a supertype of it.  Take the unchecked types only from `allThrownTypes`, not
+    // from the intersection, which might contain the erasure of a type variable of the receiver's
+    // class, such as `RuntimeException` for `F extends RuntimeException`.
     Symtab symtab = Symtab.instance(ctx);
+    List<Type> result = new ArrayList<>();
+    for (Type t : thrownTypes) {
+      if (!isUncheckedException(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
+    // Two unrelated type variables, or a type variable and a class, can denote the same exception
+    // class at run time if their erasures are related.  So, unlike javac, retain each checked type
+    // in the intersection of the erased throws clauses, unless the result already covers it.  This
+    // adds nothing if no throws clause contains a type variable, because an exception class is not
+    // generic and so is its own erasure.
+    com.sun.tools.javac.util.List<Type> erasedIntersection =
+        javacTypes.erasure(allThrownTypes.get(0));
+    for (com.sun.tools.javac.util.List<Type> clause :
+        allThrownTypes.subList(1, allThrownTypes.size())) {
+      erasedIntersection =
+          intersectThrownTypes(erasedIntersection, javacTypes.erasure(clause), javacTypes);
+    }
+    com.sun.tools.javac.util.List<Type> erasedResult =
+        javacTypes.erasure(com.sun.tools.javac.util.List.from(result));
+    for (Type t : erasedIntersection) {
+      if (!isUncheckedException(t, symtab, javacTypes)
+          && !isSubtypeOfAny(t, erasedResult, javacTypes)) {
+        addIfAbsent(t, result, javacTypes);
+      }
+    }
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
-        if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
-            || javacTypes.isSubtype(t, symtab.errorType)) {
+        if (isUncheckedException(t, symtab, javacTypes)) {
           addIfAbsent(t, result, javacTypes);
         }
       }
@@ -1231,27 +1269,40 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns true if {@code t} is an unchecked exception type: a subtype of {@code RuntimeException}
+   * or {@code Error}.
+   *
+   * @param t an exception type
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return true if {@code t} is an unchecked exception type
+   */
+  private static boolean isUncheckedException(
+      Type t, Symtab symtab, com.sun.tools.javac.code.Types javacTypes) {
+    return javacTypes.isSubtype(t, symtab.runtimeExceptionType)
+        || javacTypes.isSubtype(t, symtab.errorType);
+  }
+
+  /**
    * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
    * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
-   * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
-   * check the call, the result generally does not depend on the type arguments of {@code
-   * receiverType}. Each type variable in a declared throws clause is replaced by its erasure,
-   * because the method that runs might throw any subtype of that erasure. For example, the type
-   * variables of a captured wildcard type such as {@code R<?, ?>} might denote the same exception
-   * class, and an override that javac accepts with an unchecked warning, such as {@code close()
-   * throws IOException} in {@code class Impl<E extends Exception> implements R<E>}, might throw an
-   * exception that the substituted throws clause, such as {@code Other} for a receiver of type
-   * {@code R<Other>}, does not permit. If the receiver's type inherits several abstract methods
-   * with the same signature, the result is the intersection of their erased throws clauses: if the
-   * receiver's type inherits {@code void close() throws IOException} and {@code void close() throws
-   * SQLException}, the result is empty.
+   * {@link #getThrownTypesOfNoArgumentCall}, which trusts the throws clauses as members of {@code
+   * receiverType}, the result does not depend on the type arguments of {@code receiverType}. Each
+   * type variable in a declared throws clause is replaced by its erasure, because the method that
+   * runs might throw any subtype of that erasure. For example, an override that javac accepts with
+   * an unchecked warning, such as {@code close() throws IOException} in {@code class Impl<E extends
+   * Exception> implements R<E>}, might throw an exception that the substituted throws clause, such
+   * as {@code Other} for a receiver of type {@code R<Other>}, does not permit. If the receiver's
+   * type inherits several abstract methods with the same signature, the result is the intersection
+   * of their erased throws clauses: if the receiver's type inherits {@code void close() throws
+   * IOException} and {@code void close() throws SQLException}, the result is empty.
    *
-   * <p>If the call resolves to a single method that no method can override, because the method or
-   * the class that declares it is final, then the method that runs is that method, and the result
-   * is the substituted throws clause, which {@link #getThrownTypesOfNoArgumentCall} returns. For
-   * example, if a final class {@code R<E extends IOException>} declares {@code void close() throws
-   * E}, the result for a receiver of type {@code R<FileNotFoundException>} is {@code
-   * [FileNotFoundException]}, not {@code [IOException]}.
+   * <p>The erasure is necessary even if no method can override the invoked method, because the
+   * method or the class that declares it is final. For example, if a final class {@code R<E extends
+   * IOException>} declares {@code void close() throws E}, then its body might call a method that is
+   * declared to throw {@code E} but whose override, which javac accepts with an unchecked warning,
+   * throws any {@code IOException}. So the result for a receiver of type {@code
+   * R<FileNotFoundException>} is {@code [IOException]}, not {@code [FileNotFoundException]}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.
@@ -1268,13 +1319,6 @@ public final class ElementUtils {
     if (methods == null) {
       return null;
     }
-    if (methods.size() == 1) {
-      MethodSymbol method = methods.get(0);
-      if ((method.flags() & Flags.FINAL) != 0 || (method.owner.flags() & Flags.FINAL) != 0) {
-        // No override can widen the throws clause.
-        return getThrownTypesOfNoArgumentCall(receiverType, methodName, env);
-      }
-    }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
     com.sun.tools.javac.util.List<Type> result = null;
@@ -1283,6 +1327,70 @@ public final class ElementUtils {
       result = result == null ? erased : intersectThrownTypes(result, erased, javacTypes);
     }
     return result == null ? new ArrayList<>() : new ArrayList<>(result);
+  }
+
+  /**
+   * Returns the exception types that the implicit {@code close()} call of a try-with-resources
+   * statement may throw, for a resource of the given type, as javac's Flow computes them, except
+   * for the differences from javac that {@link #getThrownTypesOfNoArgumentCall} describes.
+   *
+   * <p>This is the result of {@link #getThrownTypesOfNoArgumentCall}, unless the resource's type is
+   * an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
+   * javac resolves {@code close()} separately on each component of the intersection type that is a
+   * subtype of {@link AutoCloseable}, and the call may throw every exception that any of those
+   * resolutions permits. For example, if the interface {@code A} extends {@link AutoCloseable} and
+   * declares {@code close() throws IOException}, and the interface {@code C} extends {@link
+   * AutoCloseable} and declares {@code close() throws FileNotFoundException}, then the result
+   * contains {@code IOException}, though {@link #getThrownTypesOfNoArgumentCall} returns the
+   * intersection of the two {@code throws} clauses, {@code FileNotFoundException}. The result also
+   * contains {@code FileNotFoundException}: it contains a type even if it is a subtype of another
+   * type in the result, because each type labels its own exceptional edge in a CFG. A type variable
+   * is not an intersection type, even if its bound is, so for a type variable the result is that of
+   * {@link #getThrownTypesOfNoArgumentCall}.
+   *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives, which might
+   * be an intersection type.
+   *
+   * @param resourceType the type of a resource of a try-with-resources statement
+   * @param env the processing environment
+   * @return the exception types that the implicit {@code close()} call is declared to throw, or
+   *     null if {@link #resolveNoArgumentCall} finds no {@code close()} method for the resource
+   */
+  public static @Nullable List<TypeMirror> resolveTryWithResourcesCloseThrownTypes(
+      TypeMirror resourceType, ProcessingEnvironment env) {
+    Type type = (Type) resourceType;
+    if (type.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I & J` by its intersection bound.
+      type = ((Type.UnionClassType) type).getLub();
+    }
+    if (!type.isCompound()) {
+      return getThrownTypesOfNoArgumentCall(type, "close", env);
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    TypeElement autoCloseable = env.getElementUtils().getTypeElement("java.lang.AutoCloseable");
+    assert autoCloseable != null : "@AssumeAssertion(nullness): AutoCloseable is in java.base";
+    List<Type> result = new ArrayList<>();
+    boolean anyCloseable = false;
+    // As in javac's Flow.visitTry, the components are the superclass and the interfaces.
+    for (Type component : javacTypes.interfaces(type).prepend(javacTypes.supertype(type))) {
+      if (javacTypes.asSuper(component, (Symbol) autoCloseable) != null) {
+        List<TypeMirror> thrownTypes = getThrownTypesOfNoArgumentCall(component, "close", env);
+        if (thrownTypes == null) {
+          continue;
+        }
+        anyCloseable = true;
+        for (TypeMirror thrown : thrownTypes) {
+          addIfAbsent((Type) thrown, result, javacTypes);
+        }
+      }
+    }
+    if (!anyCloseable) {
+      return null;
+    }
+    return new ArrayList<>(result);
   }
 
   /**
@@ -1383,7 +1491,7 @@ public final class ElementUtils {
     List<MethodSymbol> methods = new ArrayList<>(candidates.size());
     methods.add(merged);
     for (MethodSymbol method : candidates) {
-      if (method != merged) {
+      if (!method.equals(merged)) {
         methods.add(method);
       }
     }
@@ -1731,7 +1839,7 @@ public final class ElementUtils {
       if (otherOwner.equals(owner) || (otherOwner.isInterface() && !owner.isInterface())) {
         continue;
       }
-      if (otherOwner.isSubClass(owner, javacTypes)
+      if (isSubClass(otherOwner, owner, javacTypes)
           && other.overrides(method, (Symbol.TypeSymbol) otherOwner, javacTypes, false)) {
         return true;
       }
@@ -1775,10 +1883,10 @@ public final class ElementUtils {
     boolean isInterface1 = owner1.isInterface();
     boolean isInterface2 = owner2.isInterface();
     if (isInterface1 == isInterface2) {
-      if (owner1.isSubClass(owner2, javacTypes)) {
+      if (isSubClass(owner1, owner2, javacTypes)) {
         return true;
       }
-      if (owner2.isSubClass(owner1, javacTypes)) {
+      if (isSubClass(owner2, owner1, javacTypes)) {
         return false;
       }
     } else {
@@ -1788,13 +1896,38 @@ public final class ElementUtils {
       MethodSymbol classMethod = isInterface1 ? m2 : m1;
       MethodSymbol interfaceMethod = isInterface1 ? m1 : m2;
       if (!isAbstract(classMethod)
-          || classMethod.owner.isSubClass(interfaceMethod.owner, javacTypes)) {
+          || isSubClass(classMethod.owner, interfaceMethod.owner, javacTypes)) {
         return !isInterface1;
       }
     }
     // Of two concrete methods, neither of which overrides the other, neither takes precedence;
     // the call is ambiguous.  Of two abstract methods, neither takes precedence.
     return isAbstract(m2) && !isAbstract(m1);
+  }
+
+  /**
+   * Returns true if {@code sub} is {@code sup} or a subclass or subinterface of it, as javac's
+   * {@code Symbol.isSubClass} does. Unlike {@code Symbol.isSubClass}, which visits a superinterface
+   * once for each path to it and so takes time exponential in the depth of a chain of interface
+   * diamonds when the result is false, this method searches the closure of {@code sub}, which lists
+   * each supertype once and which javac caches.
+   *
+   * @param sub a class or interface
+   * @param sup a class or interface
+   * @param javacTypes the javac type utilities
+   * @return true if {@code sub} is {@code sup} or a subtype of it
+   */
+  private static boolean isSubClass(
+      Symbol sub, Symbol sup, com.sun.tools.javac.code.Types javacTypes) {
+    if (sub.equals(sup)) {
+      return true;
+    }
+    for (Type supertype : javacTypes.closure(sub.type)) {
+      if (supertype.tsym.equals(sup)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

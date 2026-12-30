@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -54,6 +55,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.AssertionErrorNode;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -65,7 +67,9 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -471,6 +475,11 @@ public class NullnessTransfer
    *
    * <p>Any other method invocation tests its receiver for nullness after it evaluates its
    * arguments, and {@link #visitMethodInvocation} refines the receiver.
+   *
+   * <p>If the method has no parameters and its receiver is a reference cast or an assignment, as in
+   * {@code ((Boolean) b).booleanValue()} or the unboxing of the condition of {@code if (b =
+   * other)}, then this method also refines the cast's operand and the assignment's target to
+   * non-null.
    */
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitMethodAccess(
@@ -485,7 +494,141 @@ public class NullnessTransfer
         && !(receiver instanceof SuperNode)) {
       makeNonNull(result, receiver);
     }
+    // If the receiver is a reference cast, as in `((Boolean) b).booleanValue()` or the unboxing
+    // of `(Boolean) b` in `((Boolean) b) && flag`, then the cast's operand is non-null too:  a
+    // reference cast does not change the reference, and the method access immediately follows
+    // the cast.  Likewise for the targets of an assignment in the receiver.
+    // Do this only for a method without parameters, such as an unboxing method.  The method access
+    // follows the arguments, and evaluating an argument might reassign an assignment's target, as
+    // in `(a = x).m(a = null)`.
+    // Refine a cast's operand only if evaluating the operand cannot change what it denotes, as
+    // evaluating the operand of `(Boolean) h.values[(h = other).ZERO]` does.
+    if (!n.isStatic() && n.getMethod().getParameters().isEmpty()) {
+      // The exceptional successors of the invocation see these refinements, so the invoked method
+      // must not be able to undo them.
+      boolean mayHaveSideEffects =
+          !nonNullAssumptionAfterInvocation && !atypeFactory.isSideEffectFree(n.getMethod());
+      while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
+        receiver = cast.getOperand();
+        JavaExpression operandExpr = JavaExpression.fromNode(receiver);
+        if (isVariableOrFieldPath(operandExpr)
+            && !(mayHaveSideEffects && mayChangeByOtherCode(operandExpr))) {
+          makeNonNull(result, receiver);
+        }
+      }
+      makeAssignmentTargetsNonNull(result, receiver, mayHaveSideEffects);
+    }
     return result;
+  }
+
+  /**
+   * If {@code node}, whose value is non-null, is an assignment, then makes its target non-null, and
+   * likewise for each assignment nested in its right-hand side, as in {@code (b = (c =
+   * other)).booleanValue()} or the unboxing of the condition of {@code if (b = other)}. Each such
+   * target holds the value of {@code node}, provided that it is stable: no evaluation follows the
+   * assignment except that of the enclosing assignments, and those write the same value. This
+   * method does not refine a right-hand side that is not an assignment, because the enclosing
+   * assignments might change what it denotes, as in {@code (x = x.next).hashCode()}.
+   *
+   * <p>After an enclosing assignment to a static field, this method refines only local variables.
+   * Such an assignment might initialize the field's class, whose initializer might write a field
+   * that a nested assignment wrote, as in {@code (Lazy.value = (Inner.value = other))}.
+   *
+   * @param result the transfer result to update
+   * @param node a node whose value is non-null
+   * @param mayHaveSideEffects true if code with side effects runs next; then this method does not
+   *     refine a target that other code can assign
+   */
+  private void makeAssignmentTargetsNonNull(
+      TransferResult<NullnessValue, NullnessStore> result, Node node, boolean mayHaveSideEffects) {
+    // True if an enclosing assignment writes a static field.
+    boolean afterStaticFieldAssignment = false;
+    while (true) {
+      if (node instanceof TypeCastNode cast && isReferenceCast(cast)) {
+        node = cast.getOperand();
+      } else if (node instanceof AssignmentNode assignment) {
+        Node target = assignment.getTarget();
+        JavaExpression targetJe = JavaExpression.fromNode(target);
+        if ((afterStaticFieldAssignment
+                ? targetJe instanceof LocalVariable
+                : isStableAssignmentTarget(target))
+            && !(mayHaveSideEffects && mayChangeByOtherCode(targetJe))) {
+          makeNonNull(result, target);
+        }
+        if (targetJe instanceof FieldAccess fieldAccess && fieldAccess.isStatic()) {
+          afterStaticFieldAssignment = true;
+        }
+        node = assignment.getExpression();
+      } else {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code cast} converts a reference to a reference type, so that its value is the
+   * same reference as its operand.
+   *
+   * @param cast a cast
+   * @return true if {@code cast} is a reference cast
+   */
+  private static boolean isReferenceCast(TypeCastNode cast) {
+    return !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if {@code je} is a local variable, a static field, or a (possibly nested) field of
+   * a local variable, a static field, {@code this}, or {@code super}, as in {@code p.next.flag}.
+   * Evaluating such an expression only reads variables, so it does not change what the expression
+   * denotes.
+   *
+   * <p>Unlike {@link #isStableAssignmentTarget}, this method permits a field of any variable. It is
+   * for an expression whose value is used immediately, whereas the right-hand side of an assignment
+   * is evaluated after the assignment's target.
+   *
+   * @param je an expression
+   * @return true if {@code je} is a variable or a sequence of field accesses that starts at a
+   *     variable, {@code this}, {@code super}, or a class name
+   */
+  private static boolean isVariableOrFieldPath(JavaExpression je) {
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName
+          || isVariableOrFieldPath(fieldReceiver);
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code target}, the target of an assignment, denotes the same variable after
+   * the assignment as when it was evaluated. That is the case for a local variable, and for a field
+   * of {@code this} or {@code super} or a static field. It might not be the case for another
+   * target, because the right-hand side of the assignment might change what the target denotes. For
+   * example, in {@code p.f = (p = q).g}, the assignment writes the field {@code f} of the original
+   * value of {@code p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
+   *
+   * @param target the target of an assignment
+   * @return true if {@code target} denotes the same variable after the assignment as when it was
+   *     evaluated
+   */
+  private static boolean isStableAssignmentTarget(Node target) {
+    JavaExpression je = JavaExpression.fromNode(target);
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName;
+    }
+    return false;
   }
 
   @Override
@@ -659,8 +802,9 @@ public class NullnessTransfer
       result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
     }
 
-    // The refinements below examine the arguments in the tree.  A synthetic invocation without a
-    // tree is not refined.
+    // The refinements below examine the arguments in the tree.  A call in a custom CFG, such as an
+    // unboxing call, might have no tree; it is not refined.  An unboxing call has no arguments and
+    // is not a call to Map.get.
     if (tree == null) {
       return result;
     }
@@ -699,7 +843,8 @@ public class NullnessTransfer
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(n.getTree());
+        @SuppressWarnings("nullness:assignment") // Map.get has a receiver
+        @NonNull AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
@@ -821,6 +966,9 @@ public class NullnessTransfer
    * expr}, as {@code this} might be {@code other} in {@code other.f}. It is also the case for a
    * {@linkplain #containsStaticFieldAccess static field that {@code expr} accesses} through a
    * different qualifier, as {@code this.f} and {@code B.f} might denote the same static field.
+   * Finally, it is the case if an expression of the annotation {@linkplain
+   * #sideEffectsOnlyMentionsEnclosingInstance refers to an enclosing instance}, such as {@code
+   * Outer.this.f}, which viewpoint adaptation replaces by the receiver of the call.
    *
    * @param n a method invocation
    * @param expr an expression
@@ -833,6 +981,9 @@ public class NullnessTransfer
       // The store's handling of the side effects of a method without a @SideEffectsOnly
       // annotation is sound.
       return false;
+    }
+    if (sideEffectsOnlyMentionsEnclosingInstance(n.getTarget().getMethod())) {
+      return true;
     }
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     for (JavaExpression seOnlyExpr : seOnlyExprs) {
@@ -861,19 +1012,46 @@ public class NullnessTransfer
    * seOnlyExpr}: a method that may modify {@code a[0]} might change {@code row[1]} if {@code row}
    * is {@code a[0]}.
    *
+   * <p>An element of primitive type, such as {@code counts[0]} of an {@code int[]}, refers to no
+   * object, so modifying it can change only that element. So an array access in {@code seOnlyExpr}
+   * whose type is primitive overlaps only an array access in {@code expr} of the same primitive
+   * type: an {@code int[]} is never the same array as an array of another type.
+   *
+   * <p>Only the location that is written matters, not the array accesses that locate it. If {@code
+   * seOnlyExpr} is a field access, such as {@code a[i].count}, then modifying it writes a field,
+   * not the element {@code a[i]}, so it cannot change {@code a[i]} or {@code a[0]}. The store
+   * handles an access of the same field through a receiver that might be the same object, such as
+   * {@code a[0].count}, and {@link #mayWriteThroughAliasedBase} handles a write through the field's
+   * value.
+   *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
    * @return true if an array access in {@code expr} might denote the same element as an array
    *     access in {@code seOnlyExpr}
    */
-  private static boolean mayAccessSameArrayElement(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean mayAccessSameArrayElement(JavaExpression expr, JavaExpression seOnlyExpr) {
     List<ArrayAccess> exprAccesses = arrayAccesses(expr);
     if (exprAccesses.isEmpty()) {
       return false;
     }
-    for (ArrayAccess seOnlyAccess : arrayAccesses(seOnlyExpr)) {
+    // The array elements that modifying seOnlyExpr writes.
+    List<ArrayAccess> writtenAccesses;
+    if (seOnlyExpr instanceof ArrayAccess seOnlyArrayAccess) {
+      writtenAccesses = List.of(seOnlyArrayAccess);
+    } else if (seOnlyExpr instanceof FieldAccess) {
+      writtenAccesses = List.of();
+    } else {
+      writtenAccesses = arrayAccesses(seOnlyExpr);
+    }
+    javax.lang.model.util.Types types = analysis.getTypes();
+    for (ArrayAccess seOnlyAccess : writtenAccesses) {
       Long seOnlyIndex = constantIndex(seOnlyAccess);
+      TypeMirror seOnlyElementType = seOnlyAccess.getType();
       for (ArrayAccess exprAccess : exprAccesses) {
+        if (seOnlyElementType.getKind().isPrimitive()
+            && !types.isSameType(exprAccess.getType(), seOnlyElementType)) {
+          continue;
+        }
         Long exprIndex = constantIndex(exprAccess);
         if (seOnlyIndex == null
             || exprIndex == null
@@ -950,14 +1128,19 @@ public class NullnessTransfer
 
   /**
    * Returns true if the object that {@code base} denotes might be the object that {@code from}
-   * denotes or an object that is reachable from it through fields and array elements, judging by
-   * their types.
+   * denotes or an object that is reachable from it through fields, array elements, and the results
+   * of side-effect-free methods, judging by their types.
    *
    * <p>The result is true unless every object that is reachable from {@code from} has a type that
-   * is known. That is the case for a final class whose instance fields have such types, as for
-   * {@code String} and the boxed primitive types, and for an array whose elements have such types.
-   * An object of any other type might be an instance of a subclass whose fields refer to any
-   * object, and an object of an inner class refers to its enclosing instance.
+   * is known. That is the case for a final class whose instance fields and side-effect-free
+   * instance methods have such types, as for {@code String} and the boxed primitive types, and for
+   * an array whose elements have such types. A side-effect-free method counts because its result is
+   * treated as reached through its receiver (see {@code MethodCall.containsAsReceiver}), so a
+   * method annotated {@code @SideEffectsOnly("#1")} may write {@code holder.child().f}. Methods
+   * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
+   * count; their results are new objects or are not part of the receiver's state. An object of any
+   * other type might be an instance of a subclass whose fields refer to any object, and an object
+   * of an inner class, or of a subclass of one, refers to an enclosing instance.
    *
    * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
    * method uses to compare types, is not conservative when an interface type is involved. This
@@ -1002,6 +1185,12 @@ public class NullnessTransfer
           continue;
         }
         for (TypeElement c = typeElement; c != null; ) {
+          if (c.getNestingKind() != NestingKind.TOP_LEVEL
+              && !c.getModifiers().contains(Modifier.STATIC)) {
+            // An instance of a subclass of an inner class refers to an enclosing instance, which
+            // no field lists.
+            return true;
+          }
           for (VariableElement field : ElementFilter.fieldsIn(c.getEnclosedElements())) {
             if (!ElementUtils.isStatic(field)) {
               referencedTypes.add(field.asType());
@@ -1012,6 +1201,19 @@ public class NullnessTransfer
               superclass.getKind() == TypeKind.DECLARED
                   ? (TypeElement) ((DeclaredType) superclass).asElement()
                   : null;
+        }
+        // The result of a side-effect-free method counts as reached through its receiver (see
+        // MethodCall.containsAsReceiver), so a method that may modify `from` may write through
+        // `from.getter()`.
+        for (ExecutableElement method :
+            ElementFilter.methodsIn(atypeFactory.getElementUtils().getAllMembers(typeElement))) {
+          TypeMirror returnType = method.getReturnType();
+          if (!ElementUtils.isStatic(method)
+              && returnType.getKind() != TypeKind.VOID
+              && !isDeclaredInJdk(method)
+              && atypeFactory.isSideEffectFree(method)) {
+            referencedTypes.add(returnType);
+          }
         }
       } else {
         // A type variable, an intersection type, or another type whose objects are not known.
@@ -1028,6 +1230,36 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given resource of a try-with-resources statement is definitely null: it is
+   * a variable declaration whose initializer is the literal {@code null}, possibly parenthesized or
+   * cast. A try-with-resources statement does not call {@code close()} on a null resource (JLS
+   * 14.20.3.1).
+   *
+   * @param resource a resource of a try-with-resources statement
+   * @return true if the resource is definitely null
+   */
+  private static boolean isDefinitelyNullResource(Tree resource) {
+    if (!(resource instanceof VariableTree variableTree)) {
+      return false;
+    }
+    ExpressionTree initializer = variableTree.getInitializer();
+    return initializer != null
+        && TreeUtils.withoutParensOrCasts(initializer).getKind() == Tree.Kind.NULL_LITERAL;
+  }
+
+  /**
+   * Returns true if {@code method} is declared in a class or interface of the JDK, in a package
+   * whose name starts with {@code java.}.
+   *
+   * @param method a method
+   * @return true if {@code method} is declared in the JDK
+   */
+  private static boolean isDeclaredInJdk(ExecutableElement method) {
+    TypeElement declaringType = ElementUtils.enclosingTypeElement(method);
+    return declaringType != null && declaringType.getQualifiedName().toString().startsWith("java.");
   }
 
   /**
@@ -1059,6 +1291,42 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if an expression of the {@code @SideEffectsOnly} annotation that applies to {@code
+   * method} refers to an enclosing instance (see {@link #containsEnclosingInstance}), or cannot be
+   * parsed. Viewpoint adaptation to a call site replaces such an instance, such as {@code
+   * Outer.this}, by the receiver of the call, which is not that instance, so the adapted expression
+   * does not denote what the method may modify.
+   *
+   * @param method a method
+   * @return true if the {@code @SideEffectsOnly} annotation of {@code method} refers to an
+   *     enclosing instance or cannot be parsed
+   */
+  private boolean sideEffectsOnlyMentionsEnclosingInstance(ExecutableElement method) {
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        atypeFactory.getSideEffectsOnlyExpressionMap(method);
+    if (seOnlyExpressionStrings == null) {
+      return false;
+    }
+    for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+      for (String exprString : entry.getValue()) {
+        JavaExpression atDeclaration;
+        try {
+          atDeclaration =
+              StringToJavaExpression.atMethodDecl(
+                  exprString, entry.getKey(), nullnessTypeFactory.getChecker());
+        } catch (JavaExpressionParseException e) {
+          return true;
+        }
+        if (containsEnclosingInstance(
+            atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the given expression refers to an enclosing instance of the given class, as
    * {@code Outer.this} or an unqualified field of an outer class does, in the body of a method of
    * an inner class. Such an expression is a {@link ThisReference} whose type is not the class.
@@ -1074,7 +1342,8 @@ public class NullnessTransfer
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitThisReference(ThisReference thisExpr, Void unused) {
-        if (thisClass == null || !thisClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+        if (thisClass == null
+            || !Objects.equals(thisClass, TypesUtils.getTypeElement(thisExpr.getType()))) {
           result[0] = true;
         }
         return super.visitThisReference(thisExpr, unused);
@@ -1224,8 +1493,11 @@ public class NullnessTransfer
             boolean foundInvocation = false;
             for (Node node : nodes) {
               if (node instanceof MethodInvocationNode invocation) {
-                if (!seOnlyExpressionsCannotChangeReceiver(
-                    analysis.getSideEffectsOnlyExpressions(invocation))) {
+                // As for an implicit invocation (see implicitCallSideEffectsOnlyExpressions),
+                // viewpoint adaptation would replace an enclosing instance by the receiver.
+                if (sideEffectsOnlyMentionsEnclosingInstance(invocation.getTarget().getMethod())
+                    || !seOnlyExpressionsCannotChangeReceiver(
+                        analysis.getSideEffectsOnlyExpressions(invocation))) {
                   return false;
                 }
                 foundInvocation = true;
@@ -1390,10 +1662,14 @@ public class NullnessTransfer
                 || super.visitAssert(tree, p);
           }
 
-          // A try-with-resources statement implicitly invokes close() on each resource.
+          // A try-with-resources statement implicitly invokes close() on each resource that is not
+          // null.  super.visitTry scans the resources' initializers and the blocks.
           @Override
           public Boolean visitTry(TryTree tree, Void p) {
             for (Tree resource : tree.getResources()) {
+              if (isDefinitelyNullResource(resource)) {
+                continue;
+              }
               // A resource is a variable declaration or an expression.  The type of a variable
               // declaration tree is the type of the variable.
               JavaExpression resourceExpr =
@@ -1727,16 +2003,17 @@ public class NullnessTransfer
            * method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
            *
            * <p>Second, one of the methods is a method of an interface and the other is an
-           * abstract public method of a class, and the contract of {@code method} is at least as
-           * restrictive as that of {@code other} (see {@link #contractRestrictiveness}).  The
+           * abstract public method of a class, and the contract of {@code method} is more
+           * restrictive than that of {@code other} (see {@link #contractRestrictiveness}).  The
            * abstract method has no implementation, so the method that an invocation dispatches
            * to implements both methods, and it must obey both contracts, in particular that of
            * {@code method}.  For example, for {@code T extends Base & PureClose}, where the class
            * {@code Base} declares {@code public abstract void close()} and the interface {@code
            * PureClose} declares a side-effect-free {@code close()}, every implementation of
            * {@code close()} is side-effect-free; the same holds if the abstract method is the
-           * side-effect-free one.  If the contracts are equally restrictive, the interface
-           * method's contract is the one that is used.
+           * side-effect-free one.  If the contracts are equally restrictive, as for two {@code
+           * @SideEffectsOnly} annotations with different expressions, this method returns false
+           * for both orders of the arguments, so both contracts are kept.
            *
            * @param method a method of a component of an intersection type
            * @param other a method of another component of the intersection type
@@ -1759,10 +2036,9 @@ public class NullnessTransfer
             }
             int methodRestrictiveness = contractRestrictiveness(method);
             int otherRestrictiveness = contractRestrictiveness(other);
-            if (methodRestrictiveness != otherRestrictiveness) {
-              return methodRestrictiveness > otherRestrictiveness;
-            }
-            return methodIsInterface;
+            // If the contracts are equally restrictive, keep both, so that a caller uses the
+            // effects that either permits.
+            return methodRestrictiveness > otherRestrictiveness;
           }
 
           /*

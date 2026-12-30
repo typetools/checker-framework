@@ -30,6 +30,11 @@ public class ReceiverRefinementSideEffectsOnly {
     }
 
     @SideEffectsOnly("this.count")
+    int bumpAndGet() {
+      return ++count;
+    }
+
+    @SideEffectsOnly("this.count")
     void bumpIf(boolean b) {
       if (b) {
         count++;
@@ -53,6 +58,22 @@ public class ReceiverRefinementSideEffectsOnly {
       if (holder.child != null) {
         holder.child.f = null;
       }
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
+    @SideEffectsOnly("#1")
+    void clearThroughGetterOrThrow(FinalHolder holder) throws IOException {
+      holder.child().f = null;
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
+    // The contract permits a modification of `inner`'s enclosing instance.
+    @SideEffectsOnly("#1")
+    void modifyInnerOrThrow(InnerSubclass inner) throws IOException {
       if (count > 10) {
         throw new IOException();
       }
@@ -93,6 +114,84 @@ public class ReceiverRefinementSideEffectsOnly {
       // :: error: (dereference.of.nullable)
       other.f.toString();
     }
+  }
+
+  static final class FinalChild {
+    @Nullable Counter f;
+  }
+
+  static final FinalChild SHARED_CHILD = new FinalChild();
+
+  // A FinalHolder has no instance fields, but a side-effect-free method's result counts as reached
+  // through its receiver, so a method that may modify a FinalHolder may modify the FinalChild that
+  // child() returns.
+  static final class FinalHolder {
+    @SideEffectFree
+    FinalChild child() {
+      return SHARED_CHILD;
+    }
+  }
+
+  static final class Clearer {
+    @SideEffectsOnly("#1")
+    int clearThroughGetterAndReturn(FinalHolder holder) {
+      holder.child().f = null;
+      return 0;
+    }
+  }
+
+  // `other` might be `holder.child()`, so the call might make its receiver null, though `other`
+  // and `holder` have unrelated final types and FinalHolder has no instance fields.
+  void sideEffectsOnlyReceiverReachableThroughGetter(FinalChild other, FinalHolder holder)
+      throws IOException {
+    // :: error: (dereference.of.nullable)
+    other.f.clearThroughGetterOrThrow(holder);
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  void sideEffectsOnlyReceiverReachableThroughGetterInHandler(
+      FinalChild other, FinalHolder holder) {
+    try {
+      // :: error: (dereference.of.nullable)
+      other.f.clearThroughGetterOrThrow(holder);
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+  }
+
+  // The argument might make the receiver null.  Its int result is widened to a long.
+  void sideEffectsOnlyReceiverReachableThroughGetterInArgument(
+      FinalChild other, FinalHolder holder, Clearer clearer) {
+    // :: error: (dereference.of.nullable)
+    other.f.sefAcceptLong(clearer.clearThroughGetterAndReturn(holder));
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  static class Enclosing {
+    @Nullable Counter f;
+
+    class Inner {}
+  }
+
+  // InnerSubclass is a final static class with no fields, but each of its instances refers to an
+  // enclosing instance of Enclosing, which it inherits from the inner class Inner.
+  static final class InnerSubclass extends Enclosing.Inner {
+    InnerSubclass(Enclosing enclosing) {
+      enclosing.super();
+    }
+  }
+
+  // `other` might be the enclosing instance of `inner`, so the call might make its receiver null,
+  // though `other` and `inner` have unrelated types.
+  void sideEffectsOnlyReceiverIsInheritedEnclosingInstance(Enclosing other, InnerSubclass inner)
+      throws IOException {
+    // :: error: (dereference.of.nullable)
+    other.f.modifyInnerOrThrow(inner);
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
   }
 
   // `a[i]` and `a[0]` are the same element if `i` is 0, so the call might make its receiver null.
@@ -142,6 +241,30 @@ public class ReceiverRefinementSideEffectsOnly {
       // :: error: (dereference.of.nullable)
       a[i].toString();
     }
+  }
+
+  // bump() writes the scalar field `a[i].count`, not the element `a[i]`, so it cannot make its
+  // receiver null.
+  void sideEffectsOnlyScalarFieldOfArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable)
+    a[i].bump();
+    a[i].toString();
+  }
+
+  void sideEffectsOnlyScalarFieldOfArrayElementInHandler(@Nullable Counter[] a, int i) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[i].bumpOrThrow();
+    } catch (IOException e) {
+      a[i].toString();
+    }
+  }
+
+  // The argument writes `a[i].count`, which is not the element `a[0]`, even if `i` is 0.
+  void sideEffectsOnlyArgumentScalarFieldOfArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable) :: error: (dereference.of.nullable)
+    a[0].sefAccept(a[i].bumpAndGet());
+    a[0].toString();
   }
 
   @Nullable Counter f;
