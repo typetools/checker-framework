@@ -2,6 +2,7 @@
 // try-with-resources statement.
 
 import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class PurityTryWithResources {
@@ -146,10 +147,38 @@ public class PurityTryWithResources {
     try (r) {}
   }
 
-  // `close()` returns no value, so calling it does not make a method nondeterministic.
+  // The implicit call to `close()` affects determinism exactly as an explicit call does.  A
+  // `close()` method that has a side effect might store a nondeterministic value.
+
   @Deterministic
-  int deterministic(ImpureResource r) {
+  int deterministicImpure(ImpureResource r) {
+    // :: error: [purity.call]
     try (r) {}
+    // :: error: [purity.call]
+    r.close();
+    return 0;
+  }
+
+  @Pure
+  int pureImpure(ImpureResource r) {
+    // :: error: [purity.call]
+    try (r) {}
+    return 0;
+  }
+
+  // A side-effect-free method that returns no value is deterministic.
+  @Deterministic
+  int deterministicFree(FreeResource r) {
+    try (r) {}
+    r.close();
+    return 0;
+  }
+
+  // Every caller was required to supply deterministic code.
+  @Deterministic
+  int deterministicFunctionalParameter(Closer r) {
+    try (r) {}
+    r.close();
     return 0;
   }
 
