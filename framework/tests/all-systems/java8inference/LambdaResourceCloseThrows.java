@@ -249,4 +249,40 @@ public class LambdaResourceCloseThrows {
                 })
             .get();
   }
+
+  interface ThrowsException extends AutoCloseable {
+    @Override
+    @SuppressWarnings("lock:override.receiver") // True positive.
+    void close() throws Exception;
+  }
+
+  // For a resource whose type is an intersection type, javac behaves as if it called `close()` on
+  // each bound.
+  static void closeOfIntersectionCast(ThrowsException r) {
+    var both = (ThrowsException & ThrowsIO) r;
+    // This call is legal only if `E` is inferred to be `Exception` rather than `IOException`.
+    wrap(
+            () -> {
+              try (both) {
+                return "";
+              }
+            })
+        .set(new Exception());
+  }
+
+  interface ThrowsExceptionNotAutoCloseable {
+    void close() throws Exception;
+  }
+
+  // javac disregards a bound that is not an AutoCloseable.
+  static void closeOfIntersectionCastNotAutoCloseable(ThrowsIO r) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (var both = (ThrowsExceptionNotAutoCloseable & ThrowsIO) r) {
+                    return "";
+                  }
+                })
+            .get();
+  }
 }

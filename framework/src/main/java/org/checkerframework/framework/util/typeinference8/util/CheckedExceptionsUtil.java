@@ -239,16 +239,45 @@ public final class CheckedExceptionsUtil {
      * Adds to {@code result} each checked exception that the implicit call to {@code close()} on
      * {@code resource} can throw.
      *
-     * <p>If the resource's type inherits multiple abstract declarations of {@code close()}, then
-     * the call can throw only the exceptions that all of their throws clauses permit (JLS
-     * 15.12.2.5).
+     * <p>If the resource's type is an intersection type, as in {@code var r = (A & B) a;}, then
+     * javac behaves as if there were a separate call to {@code close()} on each bound that is an
+     * {@code AutoCloseable}. This method does the same. (By contrast, javac makes one call if the
+     * resource's type is a type variable whose bound is an intersection type.)
      *
      * @param resource a resource of a try-with-resources statement: a variable declaration or an
      *     expression
      * @param result the list to add to; side-effected by this method
      */
     private void addCheckedExceptionsOfClose(Tree resource, List<ThrownCheckedException> result) {
-      TypeMirror resourceType = TreeUtils.typeOf(resource);
+      AnnotatedTypeMirror resourceType = context.typeFactory.getAnnotatedType(resource);
+      if (resourceType instanceof AnnotatedIntersectionType intersection) {
+        TypeMirror autoCloseable =
+            context.env.getElementUtils().getTypeElement("java.lang.AutoCloseable").asType();
+        for (AnnotatedTypeMirror bound : intersection.getBounds()) {
+          if (context.env.getTypeUtils().isSubtype(bound.getUnderlyingType(), autoCloseable)) {
+            addCheckedExceptionsOfClose(resource, bound, result);
+          }
+        }
+      } else {
+        addCheckedExceptionsOfClose(resource, resourceType, result);
+      }
+    }
+
+    /**
+     * Adds to {@code result} each checked exception that a call to {@code close()} on an expression
+     * of type {@code annotatedType} can throw.
+     *
+     * <p>If the type inherits multiple abstract declarations of {@code close()}, then the call can
+     * throw only the exceptions that all of their throws clauses permit (JLS 15.12.2.5).
+     *
+     * @param resource a resource of a try-with-resources statement; used for diagnostics.
+     * @param annotatedType the type of {@code resource}, or one of the type's bounds if the type is
+     *     an intersection type
+     * @param result the list to add to; side-effected by this method
+     */
+    private void addCheckedExceptionsOfClose(
+        Tree resource, AnnotatedTypeMirror annotatedType, List<ThrownCheckedException> result) {
+      TypeMirror resourceType = annotatedType.getUnderlyingType();
       ExecutableElement closeMethod =
           ElementUtils.resolveNoArgumentCall(resourceType, "close", context.env);
       if (closeMethod == null) {
@@ -256,8 +285,7 @@ public final class CheckedExceptionsUtil {
       }
       // Capture only once, because each capture creates distinct type variables. Thrown types that
       // mention type variables from different captures would be unrelated.
-      AnnotatedTypeMirror annotatedResourceType =
-          captureReceiver(context.typeFactory.getAnnotatedType(resource));
+      AnnotatedTypeMirror annotatedResourceType = captureReceiver(annotatedType);
       List<? extends AnnotatedTypeMirror> thrownTypes =
           thrownTypesAsMemberOf(annotatedResourceType, closeMethod);
       if (closeMethod.getModifiers().contains(Modifier.ABSTRACT)) {
