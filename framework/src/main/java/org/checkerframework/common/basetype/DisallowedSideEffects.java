@@ -1835,7 +1835,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // An expression that is reached through it, such as `Owner.this.f`, gets no such
           // exemption, nor do the enclosing instances of the new object, nor the pre-existing
           // values
-          // that its constructor might have stored in it, as in `(new Owner(n)).super()`.
+          // that its constructor might have stored in it, as in `(new Owner(n)).super()`; `report`
+          // checks the latter.
           List<JavaExpression> reachedThroughQualifier =
               enclosingInstancesOfFreshValue(newQualifier, null, node, invokedElem);
           if (reachedThroughQualifier == null) {
@@ -7782,12 +7783,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * assignment is a simple assignment or initializer, as opposed to a compound assignment such as
    * {@code x += 1} or the variable of an enhanced {@code for} loop.
    *
-   * <p>A write through such a local variable is treated like a write through the expression that is
-   * assigned to it. In particular, if the annotation lists {@code items[index]} and the method
-   * reassigns {@code index}, then both {@code items[index].n++} and {@code Item item =
-   * items[index]; item.n++;} are reported, because each might modify a different element than the
-   * annotation denotes; see {@link #mightChangeIndexWithin}.
-   *
    * @param localAssignments the assignments to local variables in the code being checked
    * @param mightHoldNewObject the set to which to add the returned local variables that might hold
    *     an object that a {@code new} expression assigned to them created. Such an object is not
@@ -7833,6 +7828,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>For example, given {@code @SideEffectsOnly("this")}, {@code cur} is in both lists for {@code
    * Node cur = this.head; ... cur = cur.next;}: {@code this.head} is reached through {@code this},
    * and {@code cur.next} is reached through {@code cur}.
+   *
+   * <p>A write through such a local variable is treated like a write through the expression that is
+   * assigned to it. In particular, if the annotation lists {@code items[index]} and the method
+   * reassigns {@code index}, then both {@code items[index].n++} and {@code Item item =
+   * items[index]; item.n++;} are reported, because each might modify a different element than the
+   * annotation denotes; see {@link #mightChangeIndexWithin}.
    */
   private void initSideEffectsOnlyLocals() {
     Map<LocalVariable, List<JavaExpression>> candidates = aliasValues;
