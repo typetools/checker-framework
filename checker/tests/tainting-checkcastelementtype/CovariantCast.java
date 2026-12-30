@@ -530,6 +530,23 @@ public class CovariantCast {
     ReadOnly<@Tainted S> r = (ReadOnly<@Tainted S>) v;
   }
 
+  @Covariant(0)
+  static class ReadOnlyOuter<X> {
+    class Child implements View<CovList<? super X>> {}
+  }
+
+  // As for covariantTargetNestedLowerBound, but the covariant type parameter is that of an
+  // enclosing class.
+  void covariantEnclosingTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    Object c = (ReadOnlyOuter<@Tainted String>.Child) v;
+  }
+
+  // The value of `v` can be a `ReadOnlyOuter<@Tainted String>.Child`.
+  void unsafeCovariantEnclosingTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ReadOnlyOuter<@Untainted String>.Child) v;
+  }
+
   // S can be `Box<@Untainted String>`, and the value of `v` can be a
   // `ReadOnly<@Tainted Box<@Tainted String>>`.
   <S> void unsafeCovariantTargetTypeVariable(View<CovList<? super @Tainted S>> v) {
