@@ -20,6 +20,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -52,6 +53,7 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -69,6 +71,7 @@ import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -324,9 +327,10 @@ public abstract class AccumulationAnnotatedTypeFactory
    *   <li>The values in the declared return type of the invoked method, if it is an accumulator,
    *       and the values that postconditions of the invoked method accumulate into the receiver
    *       have been accumulated into the receiver during the invocation. A postcondition applies to
-   *       the receiver if its expression is {@code this} (possibly parenthesized) or a formal
-   *       parameter whose argument is the same expression as the receiver, provided that evaluating
-   *       the receiver and the earlier arguments cannot change the value of that expression.
+   *       the receiver if its expression is {@code this} (possibly parenthesized), {@code super},
+   *       or a formal parameter whose argument is the same expression as the receiver, provided
+   *       that evaluating the receiver and the earlier arguments cannot change the value of that
+   *       expression.
    *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
    *       whose annotation is a predicate might apply to the receiver, then the invocation might
    *       have accumulated values that this class cannot determine. In that case, too, the result
@@ -391,10 +395,13 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
    * of {@code tree}. It does if the postcondition's expression is {@code this} (but not a qualified
-   * {@code Outer.this} that denotes an enclosing instance) or a formal parameter whose argument is
-   * the same expression as the receiver. In the latter case, whether it does is not known if the
-   * expression is not deterministic or if evaluating the receiver or an earlier argument might
-   * change its value, as in {@code r.touch(r = s, r)} or {@code arr[i++].touch(arr[i++])}. The
+   * {@code Outer.this} that denotes an enclosing instance), {@code super}, or a formal parameter
+   * whose argument is the same expression as the receiver. In the last case, the answer is unknown
+   * if the expression is not deterministic or if evaluating the receiver or an earlier argument
+   * might change its value, as in {@code r.touch(r = s, r)} or {@code arr[i++].touch(arr[i++])}. It
+   * is also unknown if the receiver or the argument contains an expression that {@link
+   * JavaExpression} cannot represent, as in {@code r.touch(b ? r : s)}. A cast of the receiver or of
+   * the argument is ignored, because it does not change which object the expression denotes. The
    * expressions {@code this} and {@code Outer.this} are not the same.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
@@ -419,6 +426,10 @@ public abstract class AccumulationAnnotatedTypeFactory
       return types.isSameType(
           types.erasure(expr.getType()), types.erasure(methodElt.getEnclosingElement().asType()));
     }
+    if (expr instanceof SuperReference) {
+      // `super` denotes the same object as `this`.
+      return true;
+    }
     if (expr instanceof FormalParameter formal) {
       int index = formal.getIndex() - 1;
       if (methodElt.isVarArgs() && index >= methodElt.getParameters().size() - 1) {
@@ -429,8 +440,13 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (index < 0 || index >= args.size()) {
         return null;
       }
-      JavaExpression receiverExpr = JavaExpression.fromTree(receiverTree);
-      JavaExpression argExpr = JavaExpression.fromTree(args.get(index));
+      JavaExpression receiverExpr =
+          JavaExpression.fromTree(TreeUtils.withoutParensOrReferenceCasts(receiverTree));
+      JavaExpression argExpr =
+          JavaExpression.fromTree(TreeUtils.withoutParensOrReferenceCasts(args.get(index)));
+      if (receiverExpr.containsUnknown() || argExpr.containsUnknown()) {
+        return null;
+      }
       if (!receiverExpr.syntacticEquals(argExpr)) {
         return false;
       }
@@ -615,8 +631,8 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
 
     /**
-     * Returns true if {@code tree} assigns a local variable to itself, as in {@code r = r}. Such an
-     * assignment does not change which object the variable denotes.
+     * Returns true if {@code tree} assigns a local variable to itself, as in {@code r = r} or
+     * {@code r = (C) r}. Such an assignment does not change which object the variable denotes.
      *
      * @param tree an assignment
      * @return true if {@code tree} assigns a local variable to itself
@@ -625,7 +641,20 @@ public abstract class AccumulationAnnotatedTypeFactory
       JavaExpression variableExpr = JavaExpression.fromTree(tree.getVariable());
       return variableExpr instanceof LocalVariable
           && variableExpr.syntacticEquals(
-              JavaExpression.fromTree(TreeUtils.withoutParens(tree.getExpression())));
+              JavaExpression.fromTree(
+                  TreeUtils.withoutParensOrReferenceCasts(tree.getExpression())));
+    }
+
+    /**
+     * Returns true if a method or constructor invocation that is not side-effect-free might change
+     * the value of {@link #expr}. The result of a method call might depend on any field, even if
+     * the method call has no receiver or arguments that are modifiable, as in a static method that
+     * returns the value of a static field.
+     *
+     * @return true if an invocation might change the value of {@link #expr}
+     */
+    private boolean invocationMightChange() {
+      return expr.isAssignableByOtherCode() || expr.containsOfClass(MethodCall.class);
     }
 
     // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
@@ -659,7 +688,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     @Override
     public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
       if (includeInvocations
-          && expr.isAssignableByOtherCode()
+          && invocationMightChange()
           && !isSideEffectFree(TreeUtils.elementFromUse(tree))) {
         return true;
       }
@@ -668,7 +697,7 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitNewClass(NewClassTree tree, Void p) {
-      if (includeInvocations && expr.isAssignableByOtherCode()) {
+      if (includeInvocations && invocationMightChange()) {
         return true;
       }
       if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
@@ -731,6 +760,83 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
+   * Returns the annotation, in this hierarchy, on the upper bound of the declared type of {@code
+   * expr}, if the declared type is a type variable or wildcard that has no primary annotation. For
+   * example, if {@code arr} has type {@code T[]} and the upper bound of {@code T} is annotated as
+   * {@code @CalledMethodsPredicate("a && !b")}, then the result for {@code arr[0]} is that
+   * annotation.
+   *
+   * @param expr an expression
+   * @return the annotation on the upper bound of the declared type of {@code expr}, or null if it
+   *     is not known or if {@link #declaredAnnotation} returns an annotation
+   */
+  /*package-private*/ @Nullable AnnotationMirror declaredUpperBoundAnnotation(JavaExpression expr) {
+    AnnotatedTypeMirror declared = declaredType(expr);
+    return declared == null || declared.getPrimaryAnnotationInHierarchy(top) != null
+        ? null
+        : upperBoundAnnotation(declared);
+  }
+
+  /**
+   * Returns the annotation, in this hierarchy, on the upper bound of a type variable or wildcard.
+   *
+   * @param type a type that has no primary annotation in this hierarchy
+   * @return the annotation on the upper bound of {@code type}, or null if there is none or if
+   *     {@code type} is neither a type variable nor a wildcard
+   */
+  private @Nullable AnnotationMirror upperBoundAnnotation(AnnotatedTypeMirror type) {
+    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD
+        ? AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true)
+        : null;
+  }
+
+  /**
+   * Returns an annotation that describes an expression whose type is a type variable or wildcard
+   * with the given upper bound, given what dataflow has inferred about the expression. The inferred
+   * value of a type variable can record accumulated values even if it has no annotation.
+   *
+   * <p>If dataflow has inferred that values have been accumulated, then the result is the result of
+   * accumulating them into the upper bound. If dataflow has inferred a predicate, then values that
+   * neither the upper bound nor the predicate determines might have been accumulated, so the result
+   * combines the predicate with only what the upper bound says about values having been
+   * accumulated.
+   *
+   * @param upperBound the upper bound of the type of the expression; it must be a predicate
+   * @param value the inferred value of the expression
+   * @return an annotation that describes the expression, or null if dataflow has inferred nothing
+   *     about accumulated values, in which case the upper bound describes the expression
+   */
+  /*package-private*/ @Nullable AnnotationMirror refineUpperBound(
+      AnnotationMirror upperBound, AccumulationValue value) {
+    AnnotationMirror valueAnno =
+        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), top);
+    AnnotationMirror base = upperBound;
+    boolean isRefined = false;
+    Set<String> accumulated = new LinkedHashSet<>();
+    if (valueAnno != null) {
+      if (isPredicate(valueAnno)) {
+        base =
+            qualHierarchy.greatestLowerBoundQualifiersOnly(
+                valueAnno, forgetNegativeFacts(upperBound));
+        if (base == null) {
+          throw new BugInCF("no glb of %s and %s", valueAnno, upperBound);
+        }
+        isRefined = true;
+      } else if (isAccumulatorAnnotation(valueAnno)) {
+        accumulated.addAll(getAccumulatedValues(valueAnno));
+      } else {
+        // The value is bottom.
+        return null;
+      }
+    }
+    Set<String> valueAccumulated = value.getAccumulatedValues();
+    if (valueAccumulated != null) {
+      accumulated.addAll(valueAccumulated);
+    }
+    return isRefined || !accumulated.isEmpty() ? accumulateIntoPredicate(base, accumulated) : null;
+  }
+
+  /**
    * Returns the declared type of {@code expr}: the declared type of a variable or field, the
    * declared return type of a method, or the declared component type of an array. The declared type
    * of an instance field, or the declared return type of an instance method, that might contain a
@@ -784,7 +890,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * expression that is accessed through an expression of type {@code type}. That is the case if
    * {@code type} is a type variable or a wildcard, as for a field of type {@code T}; if it is a
    * parameterized type, as for a field of type {@code Box<T>}, whose own fields might have type
-   * {@code T}; or if it is an array of such a type, as for a field of type {@code T[]}.
+   * {@code T}; if a type that encloses it is a parameterized type, as for a field whose type is an
+   * inner class of {@code Outer<T>}; or if it is an array of such a type, as for a field of type
+   * {@code T[]}.
    *
    * @param type a type
    * @return true if {@code type} might contain a type variable
@@ -793,17 +901,25 @@ public abstract class AccumulationAnnotatedTypeFactory
     while (type instanceof AnnotatedArrayType arrayType) {
       type = arrayType.getComponentType();
     }
-    return type.getKind() == TypeKind.TYPEVAR
-        || type.getKind() == TypeKind.WILDCARD
-        || (type instanceof AnnotatedDeclaredType declaredType
-            && !declaredType.getTypeArguments().isEmpty());
+    if (type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD) {
+      return true;
+    }
+    if (type instanceof AnnotatedDeclaredType declaredType) {
+      for (AnnotatedDeclaredType t = declaredType; t != null; t = t.getEnclosingType()) {
+        if (!t.getTypeArguments().isEmpty()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
    * Returns the declared type of {@code receiver}, for viewpoint-adapting the type of a member to
    * it. If {@code receiver} is {@code this}, the result is the type of its class, because the
    * member might be inherited from a generic superclass, as in a class that extends {@code
-   * Box<@CalledMethodsPredicate("a && !b") Req>}.
+   * Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if {@code receiver} is {@code super},
+   * whose class is the innermost class that encloses the code that dataflow is analyzing.
    *
    * @param receiver the receiver of a field access or a method call
    * @return the declared type of {@code receiver}, or null if it is not known or if it is neither a
@@ -815,6 +931,11 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (receiver instanceof ThisReference) {
       TypeElement thisClass = TypesUtils.getTypeElement(receiver.getType());
       receiverType = thisClass == null ? null : getAnnotatedType(thisClass);
+    } else if (receiver instanceof SuperReference) {
+      // The type of `super` is the superclass, without the annotations on its type arguments, so
+      // use the type of the subclass.
+      TypeElement thisClass = classBeingAnalyzed();
+      receiverType = thisClass == null ? null : getAnnotatedType(thisClass);
     } else {
       receiverType = declaredType(receiver);
     }
@@ -824,6 +945,19 @@ public abstract class AccumulationAnnotatedTypeFactory
       return receiverType;
     }
     return null;
+  }
+
+  /**
+   * Returns the innermost class that encloses the code that dataflow is currently analyzing.
+   *
+   * @return the innermost class that encloses the code that dataflow is currently analyzing, or
+   *     null if dataflow is not running or the class cannot be determined
+   */
+  private @Nullable TypeElement classBeingAnalyzed() {
+    Tree tree = analysis.getCurrentNodeTree();
+    TreePath path = tree == null ? null : getPath(tree);
+    ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+    return classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
   }
 
   /**
@@ -976,7 +1110,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * this implementation gives {@code type} the primary annotation that results from accumulating
    * those values into the upper bound. For example, after {@code b} is accumulated into a value
    * whose type is a type variable with upper bound {@code "a && !b"}, its type is {@code "b &&
-   * (a)"}, which does not satisfy {@code "!b"}.
+   * (a)"}, which does not satisfy {@code "!b"}. See {@link #refineUpperBound}.
    */
   @Override
   protected void applyInferredAnnotations(AnnotatedTypeMirror type, AccumulationValue inferred) {
@@ -988,22 +1122,13 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (inferredAnno != null && (isPredicate(inferredAnno) || isPredicate(primary))) {
         type.replaceAnnotation(inferredAnno);
       }
-    } else if ((type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD)
-        && (inferredAnno == null || isAccumulatorAnnotation(inferredAnno))) {
-      // The inferred value of a type variable can record accumulated values even if it has no
-      // annotation.
-      Set<String> accumulated = new LinkedHashSet<>();
-      if (inferredAnno != null) {
-        accumulated.addAll(getAccumulatedValues(inferredAnno));
-      }
-      Set<String> inferredAccumulated = inferred.getAccumulatedValues();
-      if (inferredAccumulated != null) {
-        accumulated.addAll(inferredAccumulated);
-      }
-      AnnotationMirror upperBound =
-          AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true);
-      if (!accumulated.isEmpty() && upperBound != null && isPredicate(upperBound)) {
-        type.replaceAnnotation(accumulateIntoPredicate(upperBound, accumulated));
+    } else {
+      AnnotationMirror upperBound = upperBoundAnnotation(type);
+      if (upperBound != null && isPredicate(upperBound)) {
+        AnnotationMirror refined = refineUpperBound(upperBound, inferred);
+        if (refined != null) {
+          type.replaceAnnotation(refined);
+        }
       }
     }
   }
