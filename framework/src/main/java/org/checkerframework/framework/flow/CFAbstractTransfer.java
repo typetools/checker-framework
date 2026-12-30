@@ -2360,17 +2360,18 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call or an object creation
    * @param store a store; is side-effected by this method
    * @param executableElement the method or constructor being called
-   * @param invocationTree the tree for the method call or the object creation
+   * @param invocationTree the tree for the method call or the object creation; may be null for a
+   *     method call in a custom CFG
    */
   protected void processPostconditions(
       Node invocationNode,
       S store,
       ExecutableElement executableElement,
-      ExpressionTree invocationTree) {
+      @Nullable ExpressionTree invocationTree) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<Postcondition> postconditions = contractsUtils.getPostconditions(executableElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, store, null, postconditions);
+        invocationNode, executableElement, invocationTree, store, store, postconditions);
   }
 
   /**
@@ -2379,21 +2380,26 @@ public abstract class CFAbstractTransfer<
    *
    * @param invocationNode a method call
    * @param methodElement the method being called
-   * @param invocationTree the tree for the method call
+   * @param invocationTree the tree for the method call; may be null in a custom CFG
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    */
   protected void processConditionalPostconditions(
       MethodInvocationNode invocationNode,
       ExecutableElement methodElement,
-      ExpressionTree invocationTree,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<ConditionalPostcondition> conditionalPostconditions =
         contractsUtils.getConditionalPostconditions(methodElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, thenStore, elseStore, conditionalPostconditions);
+        invocationNode,
+        methodElement,
+        invocationTree,
+        thenStore,
+        elseStore,
+        conditionalPostconditions);
   }
 
   /**
@@ -2423,14 +2429,21 @@ public abstract class CFAbstractTransfer<
    * stores after an invocation.
    *
    * @param invocationNode a method call node or an object creation node
-   * @param invocationTree the tree for the method call or for the object creation
+   * @param executableElement the method or constructor whose contracts are {@code postconditions}
+   * @param invocationTree the tree for the method call or for the object creation; may be null for
+   *     a method call in a custom CFG. It is passed to {@link
+   *     #postconditionExpressionMightHaveBeenReassigned}, which a subclass can override to reject a
+   *     postcondition whose expression an argument or the receiver reassigns; a subclass might skip
+   *     that check if the tree is null. It is also the location of diagnostics; if it is null,
+   *     diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions
    */
   private void processPostconditionsAndConditionalPostconditions(
       Node invocationNode,
-      ExpressionTree invocationTree,
+      ExecutableElement executableElement,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore,
       Set<? extends Contract> postconditions) {
@@ -2440,11 +2453,11 @@ public abstract class CFAbstractTransfer<
       stringToJavaExpr =
           stringExpr ->
               StringToJavaExpression.atMethodInvocation(stringExpr, min, analysis.checker);
-    } else if (invocationNode instanceof ObjectCreationNode) {
+    } else if (invocationNode instanceof ObjectCreationNode ocn) {
       stringToJavaExpr =
           stringExpr ->
               StringToJavaExpression.atConstructorInvocation(
-                  stringExpr, (NewClassTree) invocationTree, analysis.checker);
+                  stringExpr, ocn.getTree(), analysis.checker);
     } else {
       throw new BugInCF(
           "CFAbstractTransfer.processPostconditionsAndConditionalPostconditions received "
@@ -2482,15 +2495,15 @@ public abstract class CFAbstractTransfer<
         }
       } catch (JavaExpressionParseException e) {
         // report errors here
+        // A call in a custom CFG might have no tree; then, report at the called method.
+        Object errorSource = invocationTree != null ? invocationTree : executableElement;
         if (e.isFlowParseError()) {
           Object[] args = new Object[e.args.length + 1];
-          args[0] =
-              ElementUtils.getSimpleSignature(
-                  (ExecutableElement) TreeUtils.elementFromUse(invocationTree));
+          args[0] = ElementUtils.getSimpleSignature(executableElement);
           System.arraycopy(e.args, 0, args, 1, e.args.length);
-          analysis.checker.reportError(invocationTree, "flowexpr.parse.error.postcondition", args);
+          analysis.checker.reportError(errorSource, "flowexpr.parse.error.postcondition", args);
         } else {
-          analysis.checker.report(invocationTree, new DiagMessage(e));
+          analysis.checker.report(errorSource, new DiagMessage(e));
         }
       }
     }
