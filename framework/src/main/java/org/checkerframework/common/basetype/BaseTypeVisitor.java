@@ -4391,7 +4391,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               withDeterminedCovariantTypeArgumentsOf(
                   exprSuper, castSuperCopy, castType, determinedByOtherBounds))
           && areInnermostComponentTypeArgumentsContained(
-              exprSuper, castSuper, castType, determinedByOtherBounds);
+              exprSuper, castSuper, castType, determinedByOtherBounds, covariantComparison);
     }
     if (exprSuper.getKind() == TypeKind.INTERSECTION) {
       // The type variable has an intersection upper bound, as for a cast from T[] to
