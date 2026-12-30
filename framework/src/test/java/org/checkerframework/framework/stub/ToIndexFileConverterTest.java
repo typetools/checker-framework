@@ -3892,6 +3892,56 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An unrelated top-level class is not the classpath counterpart of a stub member type, even if
+   * neither it nor the counterpart of the enclosing type can be linked. The classpath classes
+   * {@code Outer} and {@code Outer$Inner} are top-level and extend {@code Missing}, which is not on
+   * the classpath. The stub class {@code Outer.Inner} implements the stub interface {@code I},
+   * which declares {@code N}, so {@code N}, written in the body of {@code Inner}, is {@code I.N}.
+   * As a control, the class file of {@code Outer2} lists a member type {@code Inner}, whose own
+   * class file is missing and so might declare {@code N}, so {@code N} is unresolved.
+   */
+  @Test
+  public void testUnlinkableTopLevelClassIsNotCounterpartOfMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkabletoplevel";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Outer extends Missing {} class Outer$Inner extends Missing {}"
+              + " class Outer2$Inner extends Missing {}",
+          "Outer",
+          "Outer$Inner",
+          "Outer2$Inner");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Outer2 extends Missing { static class Inner {} }",
+          "Outer2");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {",
+              "  static class Inner implements I {",
+              "    void m(N x) {}",
+              "  }",
+              "}",
+              "class Outer2 {",
+              "  static class Inner implements I {",
+              "    void m(N x) {}",
+              "  }",
+              "}",
+              "interface I {",
+              "  class N {}",
+              "}");
+      assertMethod(jaif, "Outer$Inner", "m(L" + pkg.replace('.', '/') + "/I$N;)V");
+      assertMethod(jaif, "Outer2$Inner", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type that a classpath class declares, but that cannot be loaded, is the type that its
    * simple name denotes via an import on demand of that class, so a later import on demand does not
    * supply the name. The classpath class {@code Owner} declares {@code N}, which cannot be loaded

@@ -3610,7 +3610,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *   <li>{@code declaration} is a member type, and the {@linkplain #classpathClass classpath
    *       counterpart} of its enclosing type is known not to declare a member type with its simple
    *       name. For example, {@code declaration} is a member type {@code p.Outer.Inner}, and the
-   *       class file is that of a top-level class {@code p.Outer$Inner}.
+   *       class file is that of a top-level class {@code p.Outer$Inner}. If the enclosing type has
+   *       no usable counterpart, such as because it cannot be linked, then the class file must show
+   *       that its class is top-level, and the class file of the enclosing type, if it can be read,
+   *       must not list such a member type.
    * </ul>
    *
    * @param declaration a type declaration in the stub file
@@ -3626,12 +3629,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return entries != null
           && entries.stream().anyMatch(entry -> binaryName.equals(entry.innerClassName()));
     }
-    Class<?> enclosingClass = classpathClass(enclosing);
-    if (enclosingClass == null) {
-      return false;
-    }
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
     @Identifier String simpleName = declaration.getNameAsString();
+    Class<?> enclosingClass = classpathClass(enclosing);
+    if (enclosingClass == null) {
+      // The enclosing type has no usable counterpart, but class files can be read without loading
+      // their classes.
+      DeclaredMemberTypes enclosingMemberTypes =
+          classFileMemberTypeNames(qualifiedStubBinaryName(enclosing));
+      if (enclosingMemberTypes.accessFlags().containsKey(simpleName)
+          || enclosingMemberTypes.misnamed().contains(simpleName)) {
+        // The classpath might have a counterpart of `declaration`, whose members are unknown.
+        return false;
+      }
+      @BinaryName String memberBinaryName = qualifiedStubBinaryName(declaration);
+      List<InnerClassEntry> memberEntries = readInnerClasses(memberBinaryName);
+      // The class file of a top-level class has no entry for the class itself (JVMS 4.7.6).
+      return memberEntries != null
+          && memberEntries.stream()
+              .noneMatch(entry -> memberBinaryName.equals(entry.innerClassName()));
+    }
     try {
       return !declaresMemberTypeNamed(enclosingClass, simpleName);
     } catch (LinkageError | SecurityException e) {
