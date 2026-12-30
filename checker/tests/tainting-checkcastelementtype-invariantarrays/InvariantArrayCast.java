@@ -24,8 +24,8 @@ public class InvariantArrayCast {
     ArrayChild<@Untainted String> c = (ArrayChild<@Untainted String>) v;
   }
 
-  // Structural equality does not compare the lower bound of a wildcard, so the component of E[] does
-  // not determine E.
+  // Structural equality does not compare the lower bound of a wildcard, so the component of E[]
+  // does not determine E.
   void unsafeNestedLowerBound(View<List<? super @Untainted String>[]> v) {
     ArrayChild<List<? super @Tainted String>> c =
         // :: warning: [cast.unsafe]

@@ -4803,10 +4803,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Adds to {@code result} the element of each type variable that {@code type} mentions at a
    * position that determines it. A position is determined if it is within an invariant type
-   * argument of a declared type, or within an array component if array components are invariant (see
-   * {@link TypeHierarchy#hasInvariantArrayComponents}), other than within a wildcard. For example,
-   * for {@code interface Both<T> extends View2<T, T>}, where only the first type parameter of
-   * {@code View2} is declared {@link org.checkerframework.framework.qual.Covariant}, the second
+   * argument of a declared type, or within an array component if array components are invariant
+   * (see {@link TypeHierarchy#hasInvariantArrayComponents}), other than within a wildcard. For
+   * example, for {@code interface Both<T> extends View2<T, T>}, where only the first type parameter
+   * of {@code View2} is declared {@link org.checkerframework.framework.qual.Covariant}, the second
    * type argument of {@code View2<T, T>} determines {@code T}: {@link TypeHierarchy#isSubtype}
    * compares it invariantly, so every {@code Both} that is a {@code View2<A, B>} is a {@code
    * Both<B>}.
