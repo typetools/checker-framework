@@ -3219,11 +3219,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the canonical name of a type declaration of the stub file: the fully qualified name of a
-   * top-level type, or the canonical name of the enclosing type of a member type followed by {@code
-   * .} and the member type's simple name. For example, if the stub file declares, in package {@code
-   * p}, a top-level class {@code A$B} containing a nested class {@code N}, then this method maps the
-   * declaration of {@code N} to {@code "p.A$B.N"}.
+   * Returns the canonical name of a type declaration of the stub file: the fully qualified name of
+   * a top-level type, or the canonical name of the enclosing type of a member type followed by
+   * {@code .} and the member type's simple name. For example, if the stub file declares, in package
+   * {@code p}, a top-level class {@code A$B} containing a nested class {@code N}, then this method
+   * maps the declaration of {@code N} to {@code "p.A$B.N"}.
    *
    * @param declaration a type declaration in the stub file
    * @return the canonical name of {@code declaration}
