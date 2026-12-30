@@ -635,8 +635,256 @@ public class Reassignment {
   Reassignment owner = this;
 
   //
-  // Reassignments that must be accepted
+  // Reassignments that must be accepted, and similar ones that must not be
   //
+
+  // The index of the target reads `rows[0]`, which the assignment might assign:  if `rows[0]` is
+  // empty, then the assignment assigns `rows[0]`, and afterward `rows[rows[0].length]` denotes a
+  // different element.  So no bound on the length of the new array is established.
+  void targetIndexReadsAssignedElement(int @MinLen(1) [][] rows, int n) {
+    if (n >= 0 && rows[0].length < rows.length) {
+      rows[rows[0].length] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[rows[0].length]") int k = n;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @NonNegative int index() {
+    return 0;
+  }
+
+  // The index of the target calls `index()`, which might read the element that the assignment
+  // assigns, so no bound on the length of the new array is established.
+  void targetIndexCallsMethod(int @MinLen(1) [][] rows, int n) {
+    if (n >= 0 && index() < rows.length) {
+      rows[index()] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[index()]") int k = n;
+    }
+  }
+
+  // An operand of an equality test assigns an element of `cube[0]`, but reassigns neither
+  // `cube[0]` nor the index, so afterward `cube[0][0]` denotes the element that was assigned, and
+  // the equality gives it the same length as `saved`.
+  void equalityOperandAssignsStableNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming, int[] saved) {
+    if ((cube[0][0] = incoming) == saved) {
+      int @SameLen("saved") [] c = cube[0][0];
+    }
+  }
+
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0].length]` might denote a different element than the one that was compared.
+  void equalityOperandChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] incoming, int[] saved) {
+    if (rows[0].length < rows.length) {
+      if ((rows[rows[0].length] = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("rows[rows[0].length]") [] c = saved;
+      }
+    }
+  }
+
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0][0]]` might denote a different element than the one that was assigned.
+  void assignmentChangesItsOwnIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b) {
+    rows[rows[0][0]] = b;
+    // :: error: [assignment]
+    int @SameLen("b") [] c = rows[rows[0][0]];
+  }
+
+  // The same, where the SameLen fact comes from the refined type of the right-hand side.
+  void assignmentChangesItsOwnIndexRefinedValue(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b,
+      int[] d) {
+    if (b.length == d.length) {
+      rows[rows[0][0]] = b;
+      // :: error: [assignment]
+      int @SameLen("d") [] c = rows[rows[0][0]];
+      // The fact about `b` and `d` is kept.
+      int @SameLen("d") [] e = b;
+    }
+  }
+
+  // The same, where the right-hand side is a new array.
+  void newArrayAssignmentChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] b) {
+    if (rows[0].length < rows.length) {
+      rows[rows[0].length] = new int[b.length];
+      // :: error: [assignment]
+      int @SameLen("rows[rows[0].length]") [] c = b;
+    }
+  }
+
+  // The same, where the index calls a method that might read the assigned element.
+  void assignmentTargetIndexCallsMethod(int[][] rows, int[] b) {
+    if (index() < rows.length) {
+      rows[index()] = b;
+      // :: error: [assignment]
+      int @SameLen("rows[index()]") [] c = b;
+    }
+  }
+
+  // The declared type of this method makes its result an index of any array of length 2 or more,
+  // even after an assignment of an array element, which discards facts about method calls.
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 1) int smallIndex(int x) {
+    return 0;
+  }
+
+  // The assignment writes back the value that the element already holds, so it does not change the
+  // value of `smallIndex(0)`, and the fact about `rows[smallIndex(0)]` is kept.
+  void selfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if (rows[smallIndex(0)].length == saved.length) {
+      rows[smallIndex(0)] = rows[smallIndex(0)];
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The cast might make the assignment assign a different element than the one it reads, so it is
+  // not a self-assignment.
+  void narrowedTargetIndexIsNotSelfAssignment(int @MinLen(2) [][] rows, int x, int[] saved) {
+    if (rows[smallIndex(x)].length == saved.length) {
+      rows[smallIndex((short) x)] = rows[smallIndex(x)];
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(x)];
+    }
+  }
+
+  // The index of the target calls `smallIndex(0)`, which might read the element that the assignment
+  // assigns, so afterward `rows[smallIndex(0)]` might denote a different element than the one that
+  // was compared.
+  void equalityOperandTargetIndexCallsMethod(
+      int @MinLen(2) [][] rows, int[] incoming, int[] saved) {
+    if ((rows[smallIndex(0)] = incoming) == saved) {
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // A self-assignment does not change the value of `smallIndex(0)`, so the equality gives
+  // `rows[smallIndex(0)]` the same length as `saved`.
+  void equalityOperandSelfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if ((rows[smallIndex(0)] = rows[smallIndex(0)]) == saved) {
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The same as `equalityOperandTargetIndexCallsMethod`, where the elements are primitive, so the
+  // equality does not give `cells[smallIndex(0)]` the refined type of `i`.
+  void equalityOperandPrimitiveTargetIndexCallsMethod(
+      int @MinLen(2) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[smallIndex(0)] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[smallIndex(0)];
+      }
+    }
+  }
+
+  // The same as `assignmentTargetIndexCallsMethod`, where the target is a field whose receiver
+  // reads the assigned field.
+  void assignmentChangesItsOwnReceiver(Reassignment[] boxes, Reassignment h, int[] b) {
+    if (h.f.length < boxes.length) {
+      boxes[h.f.length].f = b;
+      // :: error: [assignment]
+      int @SameLen("boxes[h.f.length].f") [] c = b;
+    }
+  }
+
+  // The assignment does not change `cube[0]`, so the fact about `cube[0][0]` is established.
+  void assignmentToStableNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming) {
+    cube[0][0] = incoming;
+    int @SameLen("incoming") [] c = cube[0][0];
+  }
+
+  // The same as `equalityOperandChangesItsOwnIndex`, where the target is a field whose receiver
+  // reads the field `f` of `h`, which might be `boxes[0]`.
+  void equalityOperandChangesItsOwnReceiver(
+      Reassignment[] boxes, Reassignment h, int[] incoming, int[] saved) {
+    if (h.f.length < boxes.length) {
+      if ((boxes[h.f.length].f = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("boxes[h.f.length].f") [] c = saved;
+      }
+    }
+  }
+
+  // Assigning an `int` element does not change `cells[0]`, so the equality gives `cells[0][0]` the
+  // refined type of `i`.
+  void equalityOperandAssignsPrimitiveElement(
+      int @MinLen(1) [] @MinLen(1) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[0][0] = n) == i) {
+        @LTLengthOf("stable") int k = cells[0][0];
+      }
+    }
+  }
+
+  // The assignment might change `cells[0]`, which is the index of its target, so the equality does
+  // not give `cells[cells[0]]` the refined type of `i`.
+  void equalityOperandChangesItsOwnPrimitiveIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] cells,
+      @IntRange(from = 0, to = 1) int n,
+      int i,
+      int[] stable) {
+    if (i < stable.length) {
+      if ((cells[cells[0]] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[cells[0]];
+      }
+    }
+  }
+
+  // The same, where the call of `String.length()` is the index of the target.
+  void targetIndexIsStringLength(int[][] out, String s, int n) {
+    if (n >= 0 && s.length() < out.length) {
+      out[s.length()] = new int[n + 1];
+      @LTLengthOf("out[s.length()]") int k = n;
+    }
+  }
+
+  // The array of the target is an element of an `int[][][]`, so assigning an element of an
+  // `int[][]` does not change it.
+  void targetIsStableNestedArrayElement(int @MinLen(1) [] @MinLen(1) [][] cube, int n) {
+    if (n >= 0) {
+      cube[0][0] = new int[n];
+      @LTEqLengthOf("cube[0][0]") int k = n;
+    }
+  }
+
+  static class Base {
+    int[] arr = new int[0];
+  }
+
+  static final class Left extends Base {}
+
+  static final class Right extends Base {}
+
+  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.  The
+  // second test establishes the bound of `h.arr.length` again, because assigning `arr` discards it.
+  void selectorReadsFieldOfNonAliasingReceiver(Left[] boxes, Right h, int[] b) {
+    if (h.arr.length < boxes.length) {
+      boxes[h.arr.length].arr = b;
+      if (h.arr.length < boxes.length) {
+        int @SameLen("b") [] c = boxes[h.arr.length].arr;
+      }
+    }
+  }
+
+  // `h` might be an element of `boxes`, so the assignment might change `h.arr`.
+  void selectorReadsFieldOfAliasingReceiver(Left[] boxes, Base h, int[] b) {
+    if (h.arr.length < boxes.length) {
+      boxes[h.arr.length].arr = b;
+      if (h.arr.length < boxes.length) {
+        // :: error: [assignment]
+        int @SameLen("b") [] c = boxes[h.arr.length].arr;
+      }
+    }
+  }
 
   // Reassigning `n` does not discard a refined type that names `a𐐀n`, in which the character
   // before `n` is a supplementary character (U+10400).  The identifier does not start with the
