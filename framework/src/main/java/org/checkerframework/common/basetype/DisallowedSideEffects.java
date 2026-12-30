@@ -7381,7 +7381,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     public Void visitClass(ClassTree node, Void aVoid) {
       // See the class Javadoc and `DisallowedSideEffects.visitClass`.  The body is scanned only for
       // `storedValues`, but the variables that a named local class captures are recorded, because
-      // creating an object of the class might store them into the object.  A local class can be used
+      // creating an object of the class might store them into the object.  A local class can be
+      // used
       // only after its declaration, which this scanner therefore visits first.
       TypeElement classElt = TreeUtils.elementFromDeclaration(node);
       if (classElt != null && classElt.getNestingKind() == NestingKind.LOCAL) {
