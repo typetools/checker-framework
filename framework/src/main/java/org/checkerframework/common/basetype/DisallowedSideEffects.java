@@ -364,7 +364,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * call that {@linkplain #mightBeObjectUnderConstruction might return it}, as {@code alias} is in
    * {@code Inner alias = this;} and in {@code Inner alias = self();}. Each is mapped to true if it
    * is known to always hold that object (or {@code null}), and to false if it might also hold
-   * another object. Empty if the code being checked is not a constructor. See {@link
+   * another object.
+   *
+   * <p>Also contains, mapped to false, each other variable in which the constructor might store the
+   * object under construction: a field, as in {@code self = this;}, a formal parameter, and a
+   * variable that holds an array, as in {@code cells[0] = this;}. A field is treated the same no
+   * matter which object it is a field of.
+   *
+   * <p>Empty if the code being checked is not a constructor. See {@link
    * #resolveObjectUnderConstruction}.
    */
   private final Map<VariableElement, Boolean> objectUnderConstructionAliases;
@@ -657,14 +664,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the local variables that might hold the object under construction, as described for
-   * {@link #objectUnderConstructionAliases}.
+   * Returns the variables that might hold the object under construction, as described for {@link
+   * #objectUnderConstructionAliases}.
    *
-   * @param localAssignments the assignments to local variables in the constructor being checked
+   * @param localAssignments the assignments in the constructor being checked
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
    * @param types the type utilities
-   * @return each local variable that might hold the object under construction, mapped to true if it
-   *     is known to always hold that object or {@code null}
+   * @return each variable that might hold the object under construction, or an array that holds it,
+   *     mapped to true if it is a local variable that is known to always hold that object or {@code
+   *     null}
    */
   private static Map<VariableElement, Boolean> objectUnderConstructionAliases(
       LocalAssignmentScanner localAssignments, TypeMirror thisType, Types types) {
@@ -687,33 +695,44 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       values.put(entry.getKey(), localValues);
     }
-    // A least fixed point: the local variables that might hold the object under construction.
+    // The values that are stored in each field, formal parameter, and array.
+    Map<VariableElement, List<JavaExpression>> storedValues = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+        localAssignments.storedValues.entrySet()) {
+      List<JavaExpression> variableValues = new ArrayList<>(entry.getValue().size());
+      for (ExpressionTree value : entry.getValue()) {
+        addPossibleValues(value, variableValues, thisType);
+      }
+      storedValues.put(entry.getKey(), variableValues);
+    }
+    // A least fixed point: the variables that might hold the object under construction.
     Set<VariableElement> mightHold = new HashSet<>(1);
     boolean changed = true;
     while (changed) {
       changed = false;
-      for (Map.Entry<VariableElement, List<JavaExpression>> entry : values.entrySet()) {
-        if (mightHold.contains(entry.getKey())) {
-          continue;
-        }
-        for (JavaExpression value : entry.getValue()) {
-          if (mightBeObjectUnderConstruction(value, thisType, mightHold, types)) {
+      for (Map<VariableElement, List<JavaExpression>> assignments : List.of(values, storedValues)) {
+        for (Map.Entry<VariableElement, List<JavaExpression>> entry : assignments.entrySet()) {
+          if (!mightHold.contains(entry.getKey())
+              && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
             mightHold.add(entry.getKey());
             changed = true;
-            break;
           }
         }
       }
     }
-    // A greatest fixed point: those that hold nothing else.  A method call might return another
-    // object, so a local variable that is assigned one is not in the result.
+    // A greatest fixed point: the local variables that hold nothing else.  A method call might
+    // return another object, so a local variable that is assigned one is not in the result.  Nor is
+    // a variable in `storedValues`:  a field or formal parameter might hold another object at other
+    // times, and an array is not itself the object under construction.
     Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
+    alwaysHold.retainAll(values.keySet());
+    alwaysHold.removeAll(storedValues.keySet());
     changed = true;
     while (changed) {
       changed = false;
       for (Iterator<VariableElement> iter = alwaysHold.iterator(); iter.hasNext(); ) {
         List<JavaExpression> localValues = values.get(iter.next());
-        assert localValues != null : "@AssumeAssertion(nullness): mightHold is a subset of keys";
+        assert localValues != null : "@AssumeAssertion(nullness): alwaysHold is a subset of keys";
         for (JavaExpression value : localValues) {
           if (!isObjectUnderConstruction(value, thisType, alwaysHold)) {
             iter.remove();
@@ -724,8 +743,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     Map<VariableElement, Boolean> result = new HashMap<>(mightHold.size());
-    for (VariableElement local : mightHold) {
-      result.put(local, alwaysHold.contains(local));
+    for (VariableElement variable : mightHold) {
+      result.put(variable, alwaysHold.contains(variable));
     }
     return result;
   }
@@ -752,20 +771,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if the given expression {@linkplain #isObjectUnderConstruction is the object under
    * construction}, is a method call that might return it, as {@code self()} does if its body is
    * {@code return this;}, is an expression such as {@code flag ? this : p} one of whose {@linkplain
-   * UnknownAlternatives possible values} might be it, or is a new array that might hold it, as in
-   * {@code new Inner[] {this}}.
+   * UnknownAlternatives possible values} might be it, is a field in {@code aliases}, is a new array
+   * that might hold it, as in {@code new Inner[] {this}}, or is an element of an array that might
+   * hold it.
    *
-   * <p>A method call might return the object under construction if its receiver or an argument
-   * might be that object and if its type is a supertype or a subtype of the class being
-   * constructed. This is a heuristic. It does not consider an object that the call reaches through
-   * a field, nor a call whose type is an interface that only a subclass of the class being
-   * constructed implements.
+   * <p>A method call might return the object under construction, or an array that holds it, if its
+   * receiver or an argument might be that object and if its type (or, for an array, its innermost
+   * component type) is a supertype or a subtype of the class being constructed. This is a
+   * heuristic. It does not consider an object that the call reaches through a field, nor a call
+   * whose type is an interface that only a subclass of the class being constructed implements.
+   *
+   * <p>An array is known to hold the object only through the variable that the constructor uses to
+   * store it there, and through variables that are assigned that variable. For example, after
+   * {@code Inner[] b = a; b[0] = this;}, this method returns true for {@code b} but not for {@code
+   * a}.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
-   * @param aliases local variables that might hold the object under construction
+   * @param aliases variables that might hold the object under construction or an array that holds
+   *     it
    * @param types the type utilities
-   * @return true if {@code expr} might evaluate to the object under construction or to a new array
+   * @return true if {@code expr} might evaluate to the object under construction or to an array
    *     that holds it
    */
   private static boolean mightBeObjectUnderConstruction(
@@ -777,10 +803,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return anyMightBeObjectUnderConstruction(
           arrayCreation.getInitializers(), thisType, aliases, types);
     }
+    if (expr instanceof ArrayAccess arrayAccess) {
+      return mightBeObjectUnderConstruction(arrayAccess.getArray(), thisType, aliases, types);
+    }
+    if (expr instanceof FieldAccess fieldAccess) {
+      return aliases.contains(fieldAccess.getField());
+    }
     if (!(expr instanceof MethodCall methodCall)) {
       return isObjectUnderConstruction(expr, thisType, aliases);
     }
-    TypeMirror callType = types.erasure(methodCall.getType());
+    TypeMirror callType = methodCall.getType();
+    if (callType instanceof ArrayType arrayType) {
+      callType = TypesUtils.getInnermostComponentType(arrayType);
+    }
+    callType = types.erasure(callType);
     TypeMirror erasedThisType = types.erasure(thisType);
     if (!types.isSubtype(erasedThisType, callType) && !types.isSubtype(callType, erasedThisType)) {
       return false;
@@ -798,9 +834,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param exprs expressions
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
-   * @param aliases local variables that might hold the object under construction
+   * @param aliases variables that might hold the object under construction or an array that holds
+   *     it
    * @param types the type utilities
-   * @return true if any of {@code exprs} might evaluate to the object under construction
+   * @return true if any of {@code exprs} might evaluate to the object under construction or to an
+   *     array that holds it
    */
   private static boolean anyMightBeObjectUnderConstruction(
       List<JavaExpression> exprs, TypeMirror thisType, Set<VariableElement> aliases, Types types) {
@@ -1612,16 +1650,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The expression is the enclosing instance of the superclass part, which the call site
           // creates, as in `(new Owner()).super()`.  No caller can observe a modification of it.
           // An expression that is reached through it, such as `Owner.this.f`, gets no such
-          // exemption, nor do the enclosing instances of the new object or a pre-existing object
-          // that the new object might hold, as in `(new Owner(n)).super()`.
-          List<JavaExpression> farther =
-              enclosingInstancesOfCreatedObject(newQualifier, false, node, invokedElem);
-          if (farther == null) {
+          // exemption, nor do the enclosing instances of the new object, nor the pre-existing values
+          // that its constructor might have stored in it, as in `(new Owner(n)).super()`.
+          List<JavaExpression> reachedThroughQualifier =
+              enclosingInstancesOfFreshValue(newQualifier, null, node, invokedElem);
+          if (reachedThroughQualifier == null) {
             // The error has been reported.
             return Collections.emptyList();
           }
-          result.addAll(farther);
-          addUnpermittedContents(newQualifier, result);
+          result.addAll(reachedThroughQualifier);
           continue;
         }
         ExpressionTree denotedTree =
@@ -2786,6 +2823,61 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if a callee that may modify the given expression may also modify an enclosing
+   * instance that no expression at the call site is known to denote.
+   *
+   * <p>A method whose {@link SideEffectsOnly} annotation lists {@code this} or a formal parameter
+   * may modify the enclosing instances of that object, which are reached through it; see {@link
+   * #containsAsReceiverSameInstances}. For example, if {@code Inner.clear()} is annotated
+   * {@code @SideEffectsOnly("this")}, then the call {@code inner.clear()} may modify the {@code
+   * Outer} that encloses {@code inner}. If instead the object is {@code this} at the call site,
+   * then the enclosing instance is {@code Outer.this}, which dataflow does not distinguish from
+   * {@code this}.
+   *
+   * <p>This method examines only the declared class of the object. If that is a class or interface
+   * that has no enclosing instance, such as {@code Iterator}, then the result is false, even though
+   * the object's run-time class might be an inner class.
+   *
+   * @param atDeclaration an expression from a {@link SideEffectsOnly} annotation, written at the
+   *     declaration of a method
+   * @param declaringThisType the type of {@code this} in {@code atDeclaration}
+   * @param method the invoked method, which might inherit the annotation
+   * @param atCallSite {@code atDeclaration}, viewpoint-adapted to the call site
+   * @return true if a method that may modify {@code atDeclaration} may also modify an enclosing
+   *     instance that no expression at the call site is known to denote
+   */
+  public static boolean coversUnknownEnclosingInstance(
+      JavaExpression atDeclaration,
+      TypeMirror declaringThisType,
+      ExecutableElement method,
+      JavaExpression atCallSite) {
+    if (atCallSite instanceof ThisReference || atCallSite instanceof SuperReference) {
+      return false;
+    }
+    TypeMirror type;
+    if (atDeclaration instanceof ThisReference thisReference
+        && !isPossiblyEnclosingInstance(thisReference.getType(), declaringThisType)) {
+      type = method.getEnclosingElement().asType();
+    } else if (atDeclaration instanceof FormalParameter formalParameter) {
+      type = formalParameter.getType();
+      if (type instanceof ArrayType arrayType) {
+        // A callee that may modify an array may also modify the objects in it.
+        type = TypesUtils.getInnermostComponentType(arrayType);
+      }
+    } else {
+      return false;
+    }
+    while (type instanceof DeclaredType declaredType
+        && declaredType.asElement() instanceof TypeElement c) {
+      if (LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c) != null) {
+        return true;
+      }
+      type = c.getSuperclass();
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the given expression is {@code this} or an enclosing instance, or is reached
    * through one of them by field accesses, array accesses, and method calls.
    *
@@ -2906,8 +2998,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the given enclosing instance of the {@code superclass} part of {@code this}, written in
    * the code of {@code subclass}. The result is {@code enclosing} itself if the two classes are
-   * known to have the same enclosing instances, and otherwise a {@link
-   * SuperclassPartEnclosingInstance}.
+   * known to have the same enclosing instances.
+   *
+   * <p>Otherwise, the immediately enclosing instance of the {@code superclass} part might be that
+   * of {@code this}, but under a different name. In {@code class Owner { class Parent {} }} and
+   * {@code class Derived extends Owner { class Child extends Parent {} }}, the code of {@code
+   * Child} calls {@code Derived.this} what the code of {@code Parent} calls {@code Owner.this}.
+   * Then the result is {@code Derived.this}.
+   *
+   * <p>In all other cases, the result is a {@link SuperclassPartEnclosingInstance}.
    *
    * @param enclosing an enclosing instance, such as {@code Outer.this}, written in the code of
    *     {@code superclass}
@@ -2923,9 +3022,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       AnnotatedTypeFactory atypeFactory) {
     TypeElement partClass =
         mostDerivedClassWithSameEnclosingInstances(superclass, subclass, atypeFactory);
-    return partClass.equals(subclass)
-        ? enclosing
-        : new SuperclassPartEnclosingInstance(enclosing.getType(), partClass);
+    if (partClass.equals(subclass)) {
+      return enclosing;
+    }
+    TypeElement subclassEnclosingClass =
+        LocalAssignmentScanner.immediatelyEnclosingInstanceClass(subclass);
+    if (subclassEnclosingClass != null
+        && superclass.getEnclosingElement() instanceof TypeElement superclassEnclosingClass
+        && isSameClass(enclosing.getType(), superclassEnclosingClass.asType())
+        && partHasSameImmediatelyEnclosingInstance(subclass, superclass, atypeFactory)) {
+      return new ThisReference(subclassEnclosingClass.asType());
+    }
+    return new SuperclassPartEnclosingInstance(enclosing.getType(), partClass);
   }
 
   /**
@@ -3989,7 +4097,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (createdClass == null
         || partClass == null
         || !(partClass.getEnclosingElement() instanceof TypeElement partEnclosingClass)
-        || !partHasSameImmediatelyEnclosingInstance(createdClass, partClass)) {
+        || !partHasSameImmediatelyEnclosingInstance(
+            createdClass, partClass, checker.getTypeFactory())) {
       return null;
     }
     TypeElement createdEnclosingClass =
@@ -4020,11 +4129,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param createdClass the class of an object
    * @param partClass a class
+   * @param atypeFactory the type factory, used to find the declarations of constructors
    * @return true if {@code partClass} is a superclass of {@code createdClass}, and its part of the
    *     object is known to have the same immediately enclosing instance as the object itself
    */
-  private boolean partHasSameImmediatelyEnclosingInstance(
-      TypeElement createdClass, TypeElement partClass) {
+  private static boolean partHasSameImmediatelyEnclosingInstance(
+      TypeElement createdClass, TypeElement partClass, AnnotatedTypeFactory atypeFactory) {
     for (TypeElement c = createdClass; !c.equals(partClass); ) {
       TypeElement enclosingClass = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c);
       if (enclosingClass == null
@@ -4032,7 +4142,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           || !(declaredSuperclass.asElement() instanceof TypeElement superclass)
           || superclass.getNestingKind() != NestingKind.MEMBER
           || ElementUtils.isStatic(superclass)
-          || !(checker.getTypeFactory().declarationFromElement(c) instanceof ClassTree classTree)
+          || !(atypeFactory.declarationFromElement(c) instanceof ClassTree classTree)
           || !everyConstructorPasses(classTree, c, superclass, enclosingClass)) {
         return false;
       }
@@ -5357,8 +5467,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * callee that may modify an array may modify the enclosing instances of the array's elements,
    * which are reached through the elements; see {@link #containsAsReceiverSameInstances}. A
    * constructor's permission to modify {@code this} does not extend to the enclosing instances,
-   * which existed before the call. So for {@code this}, or a local variable that might hold the
-   * object under construction, the enclosing instances must be permitted too.
+   * which existed before the call. So for {@code this}, or a local variable or method call that
+   * {@linkplain #mightBeObjectUnderConstruction might evaluate to the object under construction},
+   * the enclosing instances must be permitted too.
    *
    * @param expr an expression whose value is stored in an array or object
    * @return true if the {@link SideEffectsOnly} annotation permits modification of the given
@@ -5369,7 +5480,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return false;
     }
     if (thisCoversEnclosingInstances
-        || !isObjectUnderConstruction(expr, thisType, constructionAliases)) {
+        || !mightBeObjectUnderConstruction(
+            expr, thisType, constructionAliases, checker.getTypeUtils())) {
       return true;
     }
     TypeElement thisClass = TypesUtils.getTypeElement(thisType);
@@ -7053,6 +7165,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>For example, given {@code @SideEffectsOnly("this")}, {@code cur} is in both lists for {@code
    * Node cur = this.head; ... cur = cur.next;}: {@code this.head} is reached through {@code this},
    * and {@code cur.next} is reached through {@code cur}.
+   *
+   * <p>A write through such a local variable is treated like a write through the expression that is
+   * assigned to it. In particular, if the annotation lists {@code items[index]} and the method
+   * reassigns {@code index}, then both {@code items[index].n++} and {@code Item item =
+   * items[index]; item.n++;} are reported, because each might modify a different element than the
+   * annotation denotes; see {@link #mightChangeIndexWithin}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    */
@@ -9483,6 +9601,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * captured local variables that an assignment in such a body mentions, as {@code a} in {@code x
    * -> x.saved = a}: the assignment might store the object that the variable holds into
    * pre-existing state.
+   *
+   * <p>This scanner also records, in {@link #storedValues}, the values that are stored in fields,
+   * formal parameters, and arrays, including those that such a body stores, because the body might
+   * run before a call that the store affects. This is conservative: in {@code Runnable r = () ->
+   * p.self = this; p.self.bumpOuter();}, the call to {@code bumpOuter()} is treated as if {@code
+   * p.self} might be {@code this}, even though the lambda never runs. {@link #storedValues} is the
+   * exception to the previous paragraph: it also contains the assignments to the body's own local
+   * variables.
    */
   private static class LocalAssignmentScanner extends TreeScanner<Void, Void> {
 
@@ -9591,6 +9717,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * the body. Empty if {@link #deferredBodyDepth} is 0.
      */
     private Set<VariableElement> deferredBodyCaptures = Collections.emptySet();
+
+    /**
+     * The non-primitive values that are stored other than in a local variable. Each key is a field
+     * or formal parameter to which the values are assigned, as in {@code self = v} and {@code x.f =
+     * v}, or is a field, formal parameter, or local variable that holds an array to whose elements
+     * (or nested elements) the values are assigned, as in {@code a[0] = v} and {@code x.f[0][1] =
+     * v}. The receiver of a field is disregarded.
+     *
+     * <p>Also contains the values that are assigned to each local variable that is declared in the
+     * body of a lambda or of a local or anonymous class, because {@link #assignedValues} omits
+     * them. A store in the body might store the value of such a variable, as in {@code () -> { Inner
+     * i = this; p.self = i; }}.
+     */
+    final Map<VariableElement, List<ExpressionTree>> storedValues = new HashMap<>(2);
 
     /**
      * The values stored into an element or field of the object that each local variable holds, as
@@ -11092,6 +11232,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // an object of that class, not of the `this` of the code being checked.
           recordNonLocalAssignment(JavaExpression.fromVariableTree(node), initializer, node);
         }
+        if (declared != null
+            && (declared.getKind() == ElementKind.FIELD || deferredBodyDepth > 0)) {
+          // `record` ignores a local variable that is declared in a lambda body or class body.
+          addStoredValue(declared, initializer);
+        }
       }
       return null;
     }
@@ -11519,6 +11664,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // the object that `scratch` holds.
         recordNonLocalAssignment(locationFromTree(target, thisType), value, node);
       }
+      recordStore(target, value, deferredBodyDepth > 0);
       if (assigned == null && !isStaticField(target)) {
         // The assignment stores into the contents of an object, as in `a[0] = v` or `a.f = v`.
         // A store into a static field, as in `a.staticField = v`, changes no object.
@@ -12373,6 +12519,54 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             indirectStorePairs.add(pair);
           }
         }
+      }
+    }
+
+    /**
+     * Records one assignment in {@link #storedValues}. Does nothing if the target is of primitive
+     * type or is an element of an array that is not held by a variable. Also does nothing if the
+     * target is a local variable, unless {@code inBody} is true.
+     *
+     * <p>Here, unlike in {@link #localVariable}, a formal parameter, a {@code catch} parameter, and
+     * a pattern binding are not local variables. {@link #record} puts them in {@link
+     * #otherwiseAssigned}, so {@link DisallowedSideEffects#objectUnderConstructionAliases} learns
+     * the values that are assigned to them only from {@link #storedValues}.
+     *
+     * @param target the left-hand side of an assignment
+     * @param value the assigned value
+     * @param inBody true if the assignment is in the body of a lambda or of a local or anonymous
+     *     class
+     */
+    private void recordStore(ExpressionTree target, ExpressionTree value, boolean inBody) {
+      if (TreeUtils.typeOf(target).getKind().isPrimitive()) {
+        return;
+      }
+      ExpressionTree stored = TreeUtils.withoutParensOrReferenceCasts(target);
+      boolean isElement = false;
+      while (stored instanceof ArrayAccessTree arrayAccess) {
+        stored = TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression());
+        isElement = true;
+      }
+      if ((stored instanceof IdentifierTree || stored instanceof MemberSelectTree)
+          && TreeUtils.elementFromTree(stored) instanceof VariableElement variable
+          && (isElement
+              || inBody
+              || (variable.getKind() != ElementKind.LOCAL_VARIABLE
+                  && variable.getKind() != ElementKind.RESOURCE_VARIABLE))) {
+        storedValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
+      }
+    }
+
+    /**
+     * Records the initializer of a variable in {@link #storedValues}. Does nothing if the variable
+     * is of primitive type.
+     *
+     * @param variable a variable
+     * @param initializer the variable's initializer
+     */
+    private void addStoredValue(VariableElement variable, ExpressionTree initializer) {
+      if (!variable.asType().getKind().isPrimitive()) {
+        storedValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(initializer);
       }
     }
 
