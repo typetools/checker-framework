@@ -22,6 +22,10 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Name;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.IndexMethodIdentifier;
 import org.checkerframework.checker.index.IndexUtil;
@@ -38,7 +42,9 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -53,6 +59,7 @@ import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -424,8 +431,12 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
       // An array creation does not appear in a @SameLen annotation that a programmer writes, but it
       // appears in `sequences` if it was substituted for the reassigned variable.
-      if (mayAppearInSameLen(rhsExpr)
-          || (rhsExpr instanceof ArrayCreation && !rhsExpr.containsUnknown())) {
+      // The loop below looks up a field access by its string.  It does not use the type of the field
+      // access, which might come from the declared type of a field that is not yet assigned, or
+      // might contain an expression whose text denotes something else at the reassignment.
+      if (!(rhsExpr instanceof FieldAccess)
+          && (mayAppearInSameLen(rhsExpr)
+              || (rhsExpr instanceof ArrayCreation && !rhsExpr.containsUnknown()))) {
         rhsString = rhsExpr.toString();
       }
     }
@@ -437,14 +448,12 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         !worklist.isEmpty() && examined < MAX_SAME_LEN_CLOSURE_SIZE;
         examined++) {
       String sequence = worklist.remove();
-      boolean mightBeUnassigned = inConstructor && isFieldOfCurrentObject(sequence, currentPath);
+      // A field of the current object might not yet be assigned in a constructor.
       List<String> sameLens =
-          mightBeUnassigned
+          inConstructor && isFieldOfCurrentObject(sequence, currentPath)
               ? getSameLensInStore(sequence, reassignmentTree, currentPath)
               : getAdaptedSameLens(sequence, reassignmentTree, currentPath);
-      // The type of the right-hand side is viewpoint-adapted, but it might come from the declared
-      // type of a field that is not yet assigned.
-      if (rhs != null && sequence.equals(rhsString) && !mightBeUnassigned) {
+      if (rhs != null && sequence.equals(rhsString)) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
           sameLens = new ArrayList<>(sameLens);
@@ -468,8 +477,11 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * value. But the declared annotation of a field is written with respect to the field's
    * declaration: if the declared type of the field {@code items} is {@code @SameLen("ref")}, then
    * for {@code other.items}, the annotation means {@code other.ref}, not {@code this.ref}. So this
-   * method viewpoint-adapts the declared annotation to the receiver of the field access, and it
-   * omits an expression that cannot be adapted.
+   * method viewpoint-adapts the declared annotation to the receiver of the field access. It omits an
+   * expression that cannot be adapted, that might refer to a hidden field of an enclosing instance
+   * (see {@link #mightNameEnclosingInstance}), or whose text denotes something else at {@code tree}.
+   * An example of the last is "this.ref", if the class that contains {@code tree} declares a field
+   * {@code ref} that hides the inherited field that the annotation names.
    *
    * @param sequenceExpression a Java expression for a sequence
    * @param tree the tree before which to look up the facts
@@ -498,17 +510,20 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     } else if (expr instanceof FieldAccess fa) {
       List<String> declared =
           sameLenValues(getAnnotatedType(fa.getField()).getPrimaryAnnotations());
-      JavaExpression receiver = fa.getReceiver();
-      if (declared.isEmpty() || receiver instanceof ThisReference) {
-        return declared;
-      }
       List<String> adapted = new ArrayList<>(declared.size());
-      for (String declaredExpr : declared) {
+      for (String declaredString : declared) {
         try {
-          adapted.add(
-              StringToJavaExpression.atFieldDecl(declaredExpr, fa.getField(), checker)
-                  .atFieldAccess(receiver)
-                  .toString());
+          JavaExpression declaredExpr =
+              StringToJavaExpression.atFieldDecl(declaredString, fa.getField(), checker);
+          if (mightNameEnclosingInstance(declaredExpr, fa.getField())) {
+            continue;
+          }
+          JavaExpression adaptedExpr = declaredExpr.atFieldAccess(fa.getReceiver());
+          String adaptedString = adaptedExpr.toString();
+          // Because of field hiding, the text might denote a different field at `currentPath`.
+          if (parseJavaExpressionString(adaptedString, currentPath).syntacticEquals(adaptedExpr)) {
+            adapted.add(adaptedString);
+          }
         } catch (JavaExpressionParseException e) {
           // Omit an expression that cannot be adapted; that only loses precision.
         }
@@ -517,6 +532,82 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     } else {
       return Collections.emptyList();
     }
+  }
+
+  /**
+   * Returns true if {@code expr}, which was parsed from the standardized declared annotation of
+   * {@code field}, might have been written as a reference to a different object than the one that it
+   * denotes. A standardized annotation prints both {@code this} and {@code Outer.this} as "this".
+   * So if a class {@code Inner} and its enclosing class {@code Outer} both have a field {@code
+   * ref}, then "this.ref" in the annotation of a field of {@code Inner} might have been written as
+   * {@code Outer.this.ref}.
+   *
+   * @param expr an expression in the declared annotation of {@code field}, parsed at the
+   *     declaration of {@code field}
+   * @param field a field
+   * @return true if {@code expr} might have been written as a reference to a different object
+   */
+  private boolean mightNameEnclosingInstance(JavaExpression expr, VariableElement field) {
+    // The classes whose instances "this" might denote.
+    List<TypeElement> classes = new ArrayList<>();
+    TypeElement enclosing = ElementUtils.enclosingTypeElement(field);
+    while (enclosing != null) {
+      classes.add(enclosing);
+      enclosing =
+          ElementUtils.isStatic(enclosing)
+              ? null
+              : ElementUtils.strictEnclosingTypeElement(enclosing);
+    }
+    if (classes.size() <= 1) {
+      return false;
+    }
+    /* Sets {@code found} if the scanned expression contains an ambiguous reference. */
+    class AmbiguousReferenceFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains an ambiguous reference. */
+      boolean found = false;
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+          return super.visitFieldAccess(fieldAccessExpr, p);
+        }
+        // The reference is unambiguous if only one of the classes has a field with this name.
+        Name name = fieldAccessExpr.getField().getSimpleName();
+        int classesWithField = 0;
+        for (TypeElement classElement : classes) {
+          for (VariableElement member :
+              ElementFilter.fieldsIn(elements.getAllMembers(classElement))) {
+            if (member.getSimpleName().contentEquals(name)) {
+              classesWithField++;
+              break;
+            }
+          }
+        }
+        if (classesWithField > 1) {
+          found = true;
+        }
+        return null;
+      }
+
+      // `visitThisReference` and `visitSuperReference` are called only for a reference that is not
+      // the receiver of a field access, such as the receiver of a method call.
+
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void p) {
+        found = true;
+        return null;
+      }
+
+      @Override
+      protected Void visitSuperReference(SuperReference superExpr, Void p) {
+        found = true;
+        return null;
+      }
+    }
+    AmbiguousReferenceFinder finder = new AmbiguousReferenceFinder();
+    finder.scan(expr, null);
+    return finder.found;
   }
 
   /**

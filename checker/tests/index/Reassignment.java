@@ -1482,6 +1482,65 @@ public class Reassignment {
     a = c;
   }
 
+  // The offset `s.length()` is equal to the offset `a.length`, though `s` is a string and `a` is an
+  // array.
+  void sameLenArrayAndStringInOffset(
+      int n,
+      int[] a,
+      @SameLen("#2") String s,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#4", "#4"},
+              offset = {"#1", "#2.length"})
+          int i) {
+    n = s.length();
+  }
+
+  // `a.length + b.length` is equal to `rows[0].length + rows[1].length`, but the terms can be paired
+  // only by pairing `b` with `rows[0]` and `a` with `rows[1]`.
+  void sameLenOffsetPairing(
+      int n,
+      int[][] rows,
+      int @SameLen({"#2[0]", "#2[1]"}) [] a,
+      int @SameLen("#2[0]") [] b,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#5", "#5"},
+              offset = {"#1 + #4.length", "#2[0].length + #2[1].length"})
+          int i) {
+    n = a.length;
+  }
+
+  // Like `sameLenOffsetPairing`, but `rows[0]` and `rows[1]` are in the other order.
+  void sameLenOffsetPairingOtherOrder(
+      int n,
+      int[][] rows,
+      int @SameLen({"#2[1]", "#2[0]"}) [] a,
+      int @SameLen("#2[0]") [] b,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#5", "#5"},
+              offset = {"#1 + #4.length", "#2[1].length + #2[0].length"})
+          int i) {
+    n = a.length;
+  }
+
+  // `b` has the same length as `c`, but the offset `x + y + y` for `c` does not imply the offset
+  // `x + x + y` for `b`.
+  void notSameLenRepeatedTermInOffset(
+      int x,
+      int y,
+      int[] a,
+      int @SameLen("#5") [] b,
+      int[] c,
+      @LTLengthOf(
+              value = {"#3", "#5"},
+              offset = {"#1 + #1 + #2", "#1 + #2 + #2"})
+          int i) {
+    // :: error: [reassignment.invalidates.type]
+    a = b;
+  }
+
   // The refined type of `i` is a bound for `d`, which has the same length as `c`.  Only the
   // declared type of `i` is a bound for `b`.
   void sameLenRefinedAndDeclared(
@@ -1523,6 +1582,56 @@ public class Reassignment {
         // :: error: [reassignment.invalidates.type]
         a = this.items;
       }
+    }
+  }
+
+  static class SameLenHidingFields extends SameLenFields {
+    // This field hides the inherited field `ref`, which the declared type of `items` names.
+    int[] ref;
+    int @SameLen("this.ref") [] k;
+
+    SameLenHidingFields(int[] a) {
+      super(a, -1);
+    }
+
+    // `b` has the length of `SameLenHidingFields.ref`, but `items` has the length of
+    // `SameLenFields.ref`.
+    void inheritedFieldInBound(
+        int[] a, @LTLengthOf({"this.items", "#1"}) int i, int @SameLen("this.ref") [] b) {
+      // :: error: [reassignment.invalidates.type]
+      a = b;
+    }
+
+    // `k` and `b` both have the length of `SameLenHidingFields.ref`.
+    void ownFieldInBound(
+        int[] a, @LTLengthOf({"this.k", "#1"}) int i, int @SameLen("this.ref") [] b) {
+      a = b;
+    }
+
+    // `a` has the length of `SameLenHidingFields.ref`, but `items` has the length of
+    // `SameLenFields.ref`.
+    void inheritedFieldAssigned(int[] a, @LTLengthOf("#1") int i) {
+      if (a == this.k) {
+        // :: error: [reassignment.invalidates.type]
+        a = this.items;
+      }
+    }
+  }
+
+  class SameLenInner {
+    // This field has the same name as a field of the enclosing class.
+    int[] f;
+    int @SameLen("Reassignment.this.f") [] items;
+
+    // `other.items` has the length of the enclosing object's `f`, but `b` has the length of
+    // `other.f`.
+    void enclosingInstanceInDeclaredType(
+        SameLenInner other,
+        int[] a,
+        int @SameLen("#1.f") [] b,
+        @LTLengthOf({"#1.items", "#2"}) int i) {
+      // :: error: [reassignment.invalidates.type]
+      a = b;
     }
   }
 

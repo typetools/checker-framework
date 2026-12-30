@@ -1,6 +1,7 @@
 package org.checkerframework.checker.index.upperbound;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -256,11 +257,13 @@ public class OffsetEquation {
    */
   /*package-private*/ boolean lessThanOrEqualUpToSameLen(
       OffsetEquation other, BiPredicate<String, String> haveSameLength) {
-    if (lessThanOrEqual(other)) {
-      return true;
+    // Do not call `lessThanOrEqual` if there is no error.  It calls `equals`, which ignores how many
+    // times each term occurs: it treats `x + x + y` and `x + y + y` as equal.
+    if (hasError() || other.hasError()) {
+      return this.equals(other);
     }
     // Compare the int parts directly, because their difference might overflow.
-    if (hasError() || other.hasError() || intValue > other.intValue) {
+    if (intValue > other.intValue) {
       return false;
     }
     // The terms of `difference` are those of other - this.  This is less than or equal to other if
@@ -271,7 +274,9 @@ public class OffsetEquation {
 
   /**
    * Returns true if the terms in the two lists can be paired such that the terms in each pair are
-   * equal, according to {@link #termsAreEqual}.
+   * equal, according to {@link #termsAreEqual}. That relation is not transitive, so pairing each
+   * term with the first unpaired term that is equal to it might fail even though a complete pairing
+   * exists. Therefore, this method computes a bipartite matching.
    *
    * @param terms1 a list of terms
    * @param terms2 a list of terms
@@ -284,17 +289,12 @@ public class OffsetEquation {
     if (terms1.size() != terms2.size()) {
       return false;
     }
-    List<String> unmatched = new ArrayList<>(terms2);
-    for (String term1 : terms1) {
-      boolean matched = false;
-      for (int i = 0; i < unmatched.size(); i++) {
-        if (termsAreEqual(term1, unmatched.get(i), haveSameLength)) {
-          unmatched.remove(i);
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) {
+    // For each term in `terms2`, the index in `terms1` of its partner, or -1 if it has none.
+    int[] partners = new int[terms2.size()];
+    Arrays.fill(partners, -1);
+    for (int i = 0; i < terms1.size(); i++) {
+      boolean[] visited = new boolean[terms2.size()];
+      if (!findPartner(i, terms1, terms2, haveSameLength, partners, visited)) {
         return false;
       }
     }
@@ -302,8 +302,46 @@ public class OffsetEquation {
   }
 
   /**
+   * Pairs the term at {@code index1} in {@code terms1} with a term in {@code terms2}, if possible.
+   * Might change the partners of other terms in {@code terms1}, but each of them still has a
+   * partner.
+   *
+   * @param index1 the index in {@code terms1} of a term that needs a partner
+   * @param terms1 a list of terms
+   * @param terms2 a list of terms
+   * @param haveSameLength returns true if its two arguments, a sequence in {@code terms1} and a
+   *     sequence in {@code terms2}, have the same length
+   * @param partners for each term in {@code terms2}, the index in {@code terms1} of its partner, or
+   *     -1 if it has none; is side-effected by this method
+   * @param visited for each term in {@code terms2}, whether this search has already tried it; is
+   *     side-effected by this method
+   * @return true if the term at {@code index1} now has a partner
+   */
+  private static boolean findPartner(
+      int index1,
+      List<String> terms1,
+      List<String> terms2,
+      BiPredicate<String, String> haveSameLength,
+      int[] partners,
+      boolean[] visited) {
+    for (int i = 0; i < terms2.size(); i++) {
+      if (visited[i] || !termsAreEqual(terms1.get(index1), terms2.get(i), haveSameLength)) {
+        continue;
+      }
+      visited[i] = true;
+      if (partners[i] == -1
+          || findPartner(partners[i], terms1, terms2, haveSameLength, partners, visited)) {
+        partners[i] = index1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the two terms are the same expression, or if they are the lengths of two
-   * sequences that have the same length.
+   * sequences that have the same length. One sequence may be an array and the other a string, as in
+   * {@code a.length} and {@code s.length()}.
    *
    * @param term1 a term
    * @param term2 a term
@@ -316,14 +354,31 @@ public class OffsetEquation {
     if (term1.equals(term2)) {
       return true;
     }
+    String receiver1 = lengthReceiver(term1);
+    String receiver2 = lengthReceiver(term2);
+    return receiver1 != null
+        && receiver2 != null
+        // If the terms differ but their receivers do not, then the terms are a field `length` and a
+        // method `length()` of the same object, which is not a sequence.
+        && !receiver1.equals(receiver2)
+        && haveSameLength.test(receiver1, receiver2);
+  }
+
+  /**
+   * Returns the receiver of a length access. For example, returns "a" for both "a.length" and
+   * "a.length()".
+   *
+   * @param term a term
+   * @return the receiver of the length access {@code term}, or null if {@code term} is not a length
+   *     access
+   */
+  private static @Nullable String lengthReceiver(String term) {
     for (String suffix : new String[] {".length", ".length()"}) {
-      if (term1.endsWith(suffix) && term2.endsWith(suffix)) {
-        return haveSameLength.test(
-            term1.substring(0, term1.length() - suffix.length()),
-            term2.substring(0, term2.length() - suffix.length()));
+      if (term.endsWith(suffix)) {
+        return term.substring(0, term.length() - suffix.length());
       }
     }
-    return false;
+    return null;
   }
 
   /**
