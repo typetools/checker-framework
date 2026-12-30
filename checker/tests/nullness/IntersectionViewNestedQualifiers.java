@@ -199,4 +199,28 @@ public class IntersectionViewNestedQualifiers {
       void testArrayOfSubclassReversed(H h) {
     getPairArray(h).toString();
   }
+
+  static <B extends @Nullable Object> void takePlainInner(
+      IHolder<Outer<B>.PlainInner> h, Box<B> b) {}
+
+  // Both bounds of H extend OuterHolder<O>, with different annotations on O.  Within OuterHolder,
+  // viewing them as an IHolder substitutes O for itself, so javac can use the same type object for
+  // the type argument Outer<O>.PlainInner of both views.  Those type arguments differ only in the
+  // annotations in their enclosing types.  The second argument determines B, so inference must
+  // defer its choice of a bound.
+  interface OuterHolder<O extends @Nullable Object> extends IHolder<Outer<O>.PlainInner> {
+    default <H extends NullableOuterHolder<O> & NonNullOuterHolder<O>> void testSharedJavaType(
+        H h, Box<@NonNull O> b) {
+      takePlainInner(h, b);
+    }
+
+    default <H extends NonNullOuterHolder<O> & NullableOuterHolder<O>>
+        void testSharedJavaTypeReversed(H h, Box<@Nullable O> b) {
+      takePlainInner(h, b);
+    }
+  }
+
+  interface NullableOuterHolder<U extends @Nullable Object> extends OuterHolder<@Nullable U> {}
+
+  interface NonNullOuterHolder<U extends @Nullable Object> extends OuterHolder<@NonNull U> {}
 }
