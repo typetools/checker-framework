@@ -116,6 +116,11 @@ before it checks membership in the result.  New method
 `CFAbstractTransfer.withoutValuePreservingWidening()` returns a node without
 the value-preserving widening conversions that wrap it.
 
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
@@ -158,6 +163,16 @@ already computed.
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to return true if either
+`CFAbstractAnalysis.canAlias()` or the new method
+`TypesUtils.classBoundsAreRelated()` does.  It determines which refinements an
+assignment to a field or array element discards.  Therefore, a checker that
+overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
+also override `CFAbstractStore.canAliasConservatively()`.
 
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
@@ -265,6 +280,11 @@ of `lv` from the store, instead of keeping its old value.
 If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
+
+New method `DependentTypesHelper.isPureThroughout()` returns true if a Java
+expression and each of its subexpressions are deterministic and side-effect-free.
+New method `CFAbstractTransfer.isSelfAssignment()` returns true if an assignment
+does not change the value of its target, as in `a = a`.
 
 New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
 array type is a subtype of another only if their component types have the same

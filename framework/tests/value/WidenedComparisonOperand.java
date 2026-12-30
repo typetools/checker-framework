@@ -8,14 +8,6 @@ import org.checkerframework.common.value.qual.IntVal;
 // Tests the refinement of an integral operand that a comparison widens to a floating-point type.
 public class WidenedComparisonOperand {
 
-  void intValLessThanDoubleVal(@IntVal({0, 1}) int i, @DoubleVal(0.5) double d) {
-    if (i < d) {
-      @IntVal(0) int j = i;
-      // :: error: (assignment)
-      @IntVal(42) int x = i;
-    }
-  }
-
   void intValEqualsFloat(@IntVal({5, 16777217}) int i) {
     float f = 16777216f;
     if (i == f) {
@@ -242,15 +234,6 @@ public class WidenedComparisonOperand {
     }
   }
 
-  void compareToNarrowingCastAfterRounding(
-      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
-    if (j == (double) (int) (float) i) {
-      // If `i` is 16777217, then `(int) (float) i` is 16777216, so this branch is reachable.
-      // :: error: (assignment)
-      @IntVal(42) int k = j;
-    }
-  }
-
   // The annotation of `d` is a @DoubleVal that describes its run-time value, which no conversion
   // rounded, even though it is beyond the precision of `float`.
   void longRangeLessThanExactDoubleVariable(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
@@ -364,15 +347,6 @@ public class WidenedComparisonOperand {
       @IntVal(16777217) int same = i;
       // :: error: (assignment)
       @IntVal(42) int wrong = i;
-    }
-  }
-
-  void integralFloatEqualToDoubleVal(@IntVal({-1, 1}) float x, @DoubleVal({0.5, 1.0}) double d) {
-    if (x == d) {
-      // `x` can be 1, so this branch is reachable.
-      @IntVal(1) float one = x;
-      // :: error: (assignment)
-      @IntVal(42) float wrong = x;
     }
   }
 

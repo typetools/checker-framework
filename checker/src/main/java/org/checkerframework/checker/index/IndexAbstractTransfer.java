@@ -23,10 +23,12 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -323,6 +325,74 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
     Tree tree = node.getTree();
     return tree == null ? null : ValueCheckerUtils.getMinValue(tree, valueFactory);
+  }
+
+  /**
+   * Returns true if {@code operandJe}, the Java expression for {@code operand}, might name a
+   * variable that is reassigned after {@code operand} reads it: a variable that {@code operand}
+   * itself reassigns, or that {@code other} reassigns, unless {@code other} is evaluated before
+   * {@code operand}. For example, in {@code i + j < (j = n)}, the right operand reassigns {@code j}
+   * after the left operand reads it. But in {@code bound(a, i = start) > i}, the left operand
+   * reassigns {@code i} before the right operand reads it, so {@code i} names the value that was
+   * compared.
+   *
+   * <p>Do not call this method if {@code operand} is an assignment, possibly converted (see {@link
+   * #isPossiblyConvertedAssignment}), which reassigns its own target before the comparison: use
+   * {@link #nodesWithValueOf}, which determines which sides of the assignment have the compared
+   * value afterward.
+   *
+   * @param operandJe the Java expression for {@code operand}
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if {@code operandJe} might name a variable that is reassigned after {@code
+   *     operand} reads it
+   */
+  protected boolean mightBeReassignedAfterRead(JavaExpression operandJe, Node operand, Node other) {
+    return mightBeReassignedAfterRead(operandJe.toString(), operand, other);
+  }
+
+  /**
+   * Returns true if {@code expression}, which is the Java expression for {@code operand} or is in
+   * an annotation of {@code operand}, might name a variable that is reassigned after {@code
+   * operand} reads it or after the annotation is computed. See {@link
+   * #mightBeReassignedAfterRead(JavaExpression, Node, Node)}.
+   *
+   * @param expression a Java expression
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if {@code expression} might name a variable that {@code operand} reassigns, or
+   *     that {@code other} reassigns, unless {@code other} is evaluated before {@code operand}
+   */
+  protected boolean mightBeReassignedAfterRead(String expression, Node operand, Node other) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (dependentTypesHelper.mightNameVariableAssignedIn(expression, operand)) {
+      return true;
+    }
+    return !IndexUtil.isEvaluatedBefore(other, operand, analysis.getTypeFactory())
+        && dependentTypesHelper.mightNameVariableAssignedIn(expression, other);
+  }
+
+  /**
+   * Returns true if {@code operand} is an assignment, or is a widening conversion or a
+   * value-preserving cast (see {@link #isValuePreservingCast}) of an assignment, possibly through
+   * several of them. For example, returns true for {@code (long) (i = j)}. For such an operand,
+   * {@link #nodesWithValueOf} omits each side of the assignment that does not have the compared
+   * value when the comparison completes.
+   *
+   * @param operand an operand of a comparison, or a part of one
+   * @return true if {@code operand} is an assignment, possibly converted
+   */
+  protected static boolean isPossiblyConvertedAssignment(Node operand) {
+    Node node = operand;
+    while (true) {
+      if (node instanceof WideningConversionNode widening) {
+        node = widening.getOperand();
+      } else if (node instanceof TypeCastNode cast && isValuePreservingCast(cast)) {
+        node = cast.getOperand();
+      } else {
+        return node instanceof AssignmentNode;
+      }
+    }
   }
 
   /**
