@@ -303,4 +303,45 @@ public class OverridingMethodSeonly {
       }
     }
   }
+
+  interface Inner1 {
+    @Pure
+    Object inner();
+  }
+
+  interface Inner2 {
+    @Pure
+    Box inner();
+  }
+
+  interface Inner12 extends Inner1, Inner2 {}
+
+  interface GenericI<X extends Inner2> {
+    @Pure
+    X box();
+  }
+
+  interface GenericC<X extends Inner2> extends GenericI<X> {
+    @Override
+    @Pure
+    X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearInner(GenericI<Inner12> c) {
+    c.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearInner(GenericC<Inner12> c) {
+    clearInner(c);
+  }
+
+  // The type of `c.box()` is `Inner12`, the type argument in the bound of `T`, rather than
+  // `Inner2`, the bound of `GenericC`'s type parameter.  The method that represents `inner()`
+  // depends on that type.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends GenericC<Inner12>> void callsClearInnerTypeVariable(T c) {
+    clearInner(c);
+  }
 }
