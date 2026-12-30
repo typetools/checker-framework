@@ -258,13 +258,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
       // Update this value.
       // `thisValue` is the abstract value of the expression `this`.  A callee with a
-      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself.
+      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself or
+      // an
+      // expression that might denote the same object.
       // (At call site `x.m()`, the callee's `this` corresponds to `x`.)
-      boolean thisIsSideEffected =
-          seOnlyExpressions == null
-              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference);
       if (sideEffectsUnrefineAliases
-          && thisIsSideEffected
+          && thisValue != null
+          && (seOnlyExpressions == null
+              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference)
+              || mightDenoteSideEffectedObject(
+                  new ThisReference(thisValue.getUnderlyingType()),
+                  unrefinableReceiverJe,
+                  seOnlyExpressions))
           && !(unrefinableReceiverJe instanceof ThisReference)
           && !(unrefinableReceiverJe instanceof SuperReference)) {
         thisValue = null;
@@ -302,12 +307,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
-   * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
-   * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
-   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. It treats
-   * accesses of a static field through different qualifiers as the same expression. This is the
-   * counterpart of the exact-equality test used at the declaration site in {@code
-   * DisallowedSideEffects}, which checks what the method body actually modifies.
+   * #mayChangeValue} holds of it and one of those expressions, or if side effects unrefine aliases
+   * and {@link #mightDenoteSideEffectedObject} holds of it and those expressions. Those expressions
+   * use {@code this} rather than {@code super}, so this method first replaces every {@code super}
+   * in {@code expr} by {@code this}; for example, it compares a stored {@code super.f} as {@code
+   * this.f}. It treats accesses of a static field through different qualifiers as the same
+   * expression. This is the counterpart of the exact-equality test used at the declaration site in
+   * {@code DisallowedSideEffects}, which checks what the method body actually modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -338,9 +344,47 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     if (sideEffectsOnlyExpressions != null) {
-      return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions);
+      return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions)
+          || (analysis.atypeFactory.sideEffectsUnrefineAliases
+              && mightDenoteSideEffectedObject(
+                  expr, notSideEffectedExpression, sideEffectsOnlyExpressions));
     }
     return true;
+  }
+
+  /**
+   * Returns true if a call that side-effects only the given expressions might modify the object
+   * that {@code expr} denotes, because that object might be the same object as one of those
+   * expressions, or might be reached from such an object through final instance fields (see {@link
+   * #mayBeReachedFromAlias}).
+   *
+   * <p>Such a call does not change which object {@code expr} denotes, so this matters only if
+   * {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases} is true. For example, after a
+   * call that clears the list {@code list}, a local variable {@code alias} that might hold the same
+   * list is no longer known to hold a non-empty list.
+   *
+   * @param expr an expression
+   * @param notSideEffectedExpression an expression whose object's type qualifiers the call does not
+   *     change, or null
+   * @param sideEffectsOnlyExpressions the expressions that the call might side-effect
+   * @return true if the call might modify the object that {@code expr} denotes
+   */
+  private boolean mightDenoteSideEffectedObject(
+      JavaExpression expr,
+      @Nullable JavaExpression notSideEffectedExpression,
+      List<JavaExpression> sideEffectsOnlyExpressions) {
+    if (!denotesModifiableObject(expr)) {
+      return false;
+    }
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
+      if (!seOnly.equals(notSideEffectedExpression)
+          && denotesModifiableObject(seOnly)
+          && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -814,7 +858,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
-        if (!areDifferentIntLiterals(arrayAccess.getIndex(), seOnlyIndex)
+        if (!areDifferentLiteralIndices(arrayAccess.getIndex(), seOnlyIndex)
             && analysis.canAlias(arrayAccess.getArray(), seOnlyArray)) {
           found[0] = true;
         }
@@ -825,18 +869,40 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if the given expressions are {@code int} literals with different values.
+   * Returns true if the given array indices are integral or character literals with different
+   * numeric values, as {@code 0} and {@code '\1'} are.
    *
    * @param index1 an array index
    * @param index2 an array index
-   * @return true if the given expressions are {@code int} literals with different values
+   * @return true if {@code index1} and {@code index2} are integral or character literals with
+   *     different numeric values
    */
-  private static boolean areDifferentIntLiterals(JavaExpression index1, JavaExpression index2) {
-    return index1 instanceof ValueLiteral literal1
-        && index2 instanceof ValueLiteral literal2
-        && literal1.getValue() instanceof Integer value1
-        && literal2.getValue() instanceof Integer value2
-        && !value1.equals(value2);
+  private static boolean areDifferentLiteralIndices(JavaExpression index1, JavaExpression index2) {
+    Long value1 = literalIndexValue(index1);
+    Long value2 = literalIndexValue(index2);
+    return value1 != null && value2 != null && !value1.equals(value2);
+  }
+
+  /**
+   * Returns the numeric value of the given array index if it is an integral or character literal,
+   * or null otherwise. For example, the result for {@code '\1'} is 1.
+   *
+   * @param index an array index
+   * @return the numeric value of {@code index} if it is an integral or character literal, or null
+   */
+  private static @Nullable Long literalIndexValue(JavaExpression index) {
+    if (index instanceof ValueLiteral literal) {
+      Object value = literal.getValue();
+      if (value instanceof Integer
+          || value instanceof Long
+          || value instanceof Short
+          || value instanceof Byte) {
+        return ((Number) value).longValue();
+      } else if (value instanceof Character c) {
+        return (long) c.charValue();
+      }
+    }
+    return null;
   }
 
   /**
