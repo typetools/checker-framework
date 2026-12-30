@@ -989,6 +989,41 @@ public class EnclosingInstanceSeonly {
     }
   }
 
+  static class ArrayOwner {
+    int[] contents;
+
+    @SideEffectsOnly("this")
+    ArrayOwner(int[] contents) {
+      this.contents = contents;
+    }
+
+    class ArrayPart {
+      @SideEffectsOnly("ArrayOwner.this")
+      ArrayPart() {
+        contents[0]++;
+      }
+    }
+  }
+
+  // The new qualifier might hold an object that existed before the call.
+  static class SuperWithNewArrayOwner extends ArrayOwner.ArrayPart {
+    @SideEffectsOnly("this")
+    SuperWithNewArrayOwner(int[] a) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      (new ArrayOwner(a)).super();
+    }
+
+    @SideEffectsOnly("#1")
+    SuperWithNewArrayOwner(int[] a, int unused) {
+      (new ArrayOwner(a)).super();
+    }
+
+    @SideEffectsOnly("this")
+    SuperWithNewArrayOwner() {
+      (new ArrayOwner(new int[1])).super();
+    }
+  }
+
   // The enclosing instance of the new qualifier existed before the call.
   static class SuperWithNewMiddle extends Middle.InMiddle {
     @SideEffectsOnly("#1")

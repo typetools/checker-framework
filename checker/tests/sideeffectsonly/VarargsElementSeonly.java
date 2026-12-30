@@ -1,6 +1,7 @@
 // At a call that passes several arguments to a varargs formal parameter, an element of the
 // parameter, such as `#1[0]`, is the corresponding argument.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class VarargsElementSeonly {
@@ -65,6 +66,35 @@ public class VarargsElementSeonly {
     new Holder(c, other);
     // :: error: (purity.incorrect.sideeffectsonly)
     new Holder(other, c);
+  }
+
+  @Pure
+  static int slot(boolean b) {
+    return b ? 1 : 0;
+  }
+
+  @SideEffectsOnly("#1[slot(#2[0] == #2[1])]")
+  static void clearSlot(Cell[] cells, float... f) {
+    cells[slot(f[0] == f[1])] = null;
+  }
+
+  // The call converts each `int` to a `float`, so the callee might compare different values.
+  @SideEffectsOnly("#1[slot(#2 == #3)]")
+  static void convertedElements(Cell[] cells, int i, int j) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    clearSlot(cells, i, j);
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirstNumber(float... f) {
+    f[0] = 0;
+  }
+
+  // The callee modifies only the array that the call creates.
+  @SideEffectsOnly("#1")
+  static void modifiesOnlyNewArray(Cell unused, int i, float f) {
+    clearFirstNumber(i);
+    clearFirstNumber(f);
   }
 
   int count;

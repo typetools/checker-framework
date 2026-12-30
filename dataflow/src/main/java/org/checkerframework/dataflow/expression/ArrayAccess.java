@@ -1,6 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
 import java.util.Objects;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -72,6 +73,12 @@ public class ArrayAccess extends JavaExpression {
    * postcondition about {@code #1[1]} says nothing about {@code y}, because the callee might have
    * assigned to the array element.
    *
+   * <p>Returns this if creating the array converts the initializer to a different primitive type,
+   * because the initializer might not denote the converted value. For example, if {@code i} is an
+   * {@code int}, then {@code new float[] {i}[0]} is not resolved: its value might differ from that
+   * of {@code i}. By contrast, an initializer that is boxed is returned: a boxed value cannot be
+   * modified, so the difference does not matter for determining side effects.
+   *
    * @return the initializer that this array access denotes, or this if there is none
    */
   public JavaExpression resolveInitializer() {
@@ -80,7 +87,11 @@ public class ArrayAccess extends JavaExpression {
         && literal.getValue() instanceof Integer i
         && i >= 0
         && i < arrayCreation.getInitializers().size()) {
-      return arrayCreation.getInitializers().get(i);
+      JavaExpression initializer = arrayCreation.getInitializers().get(i);
+      TypeKind elementKind = getType().getKind();
+      if (!elementKind.isPrimitive() || initializer.getType().getKind() == elementKind) {
+        return initializer;
+      }
     }
     return this;
   }

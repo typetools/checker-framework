@@ -89,6 +89,40 @@ public class InheritsFromEnclosingSeonly {
       super(i);
     }
 
+    // A constructor may modify the object under construction, but not the enclosing instance, which
+    // existed before the call.  That is so even though the enclosing instance's class is a
+    // superclass of the class of the object under construction.
+    @SideEffectsOnly("this")
+    Inner(Cell unused) {
+      counter = 1;
+      this.counter = 1;
+      super.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.cell.val++;
+    }
+
+    @SideEffectsOnly("#1")
+    Inner(Cell allowed, int unused) {
+      counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
+    @SideEffectsOnly("this.counter")
+    Inner(Cell unused1, boolean unused2) {
+      counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this")
+    Inner(Cell unused1, String unused2) {
+      counter = 1;
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
     // The inherited annotation's `this` is the receiver of this method, not the enclosing instance.
     @Override
     void editCell() {
@@ -403,6 +437,12 @@ public class InheritsFromEnclosingSeonly {
 
   static class CounterParent {
     int n;
+    int[] array;
+
+    @Pure
+    final int[] getArray() {
+      return array;
+    }
 
     @SideEffectFree
     CounterParent() {}
@@ -465,6 +505,21 @@ public class InheritsFromEnclosingSeonly {
       @SideEffectsOnly("this")
       void bumpViaInterface() {
         DefaultBumper.super.bumpDefault();
+      }
+
+      // `CounterChild.super.getArray()` is reached through `CounterChild.this`, not through
+      // `this.n`.
+      @SideEffectsOnly("this.n")
+      void writeViaQualifiedSuperGetter() {
+        int[] a = CounterChild.super.getArray();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        a[0]++;
+      }
+
+      @SideEffectsOnly("CounterChild.this")
+      void writeViaQualifiedSuperGetterPermitted() {
+        int[] a = CounterChild.super.getArray();
+        a[0]++;
       }
 
       // A constructor may modify the object under construction, but not its enclosing instance.
