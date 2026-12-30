@@ -5446,6 +5446,58 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type of a class that cannot be linked does not stop the search for an inherited member
+   * type if it is not accessible where the name is written, or is protected in another package. The
+   * classpath class {@code Bad} extends {@code Missing}, which is not on the classpath, and
+   * declares a package-private or protected member type {@code Inner}, whose class file might be
+   * missing. The stub class {@code Sub} extends {@code Bad} and implements {@code I}, which
+   * declares {@code Inner}. In package {@code q}, {@code Sub.Inner} names {@code I.Inner}. In the
+   * package of {@code Bad}, where {@code Bad.Inner} is accessible, the name is unresolved.
+   */
+  @Test
+  public void testInaccessibleMemberTypeOfUnlinkableClassDoesNotStopSearch() throws Exception {
+    for (boolean isProtected : new boolean[] {false, true}) {
+      for (boolean innerExists : new boolean[] {false, true}) {
+        // Use a different package each time, because the class loader retains the classes it loads.
+        String pkg =
+            "org.checkerframework.framework.stub.unlinkableaccess"
+                + (isProtected ? "protected" : "package")
+                + (innerExists ? "present" : "absent");
+        Path packageDir = testClassesDirectory(pkg);
+        try {
+          writeClassFiles(
+              packageDir,
+              pkg,
+              "class Missing {} class Bad extends Missing { "
+                  + (isProtected ? "protected " : "")
+                  + "static class Inner {} }",
+              innerExists ? new String[] {"Bad", "Bad$Inner"} : new String[] {"Bad"});
+          String jaif =
+              convert(
+                  "package q;",
+                  "import " + pkg + ".*;",
+                  "class C {",
+                  "  void m(Sub.Inner x) {}",
+                  "}",
+                  "package " + pkg + ";",
+                  "public class Sub extends Bad implements I {}",
+                  "class Bad {}",
+                  "public interface I {",
+                  "  class Inner {}",
+                  "}",
+                  "class D {",
+                  "  void m(Sub.Inner x) {}",
+                  "}");
+          assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/I$Inner;)V");
+          assertMethod(jaif, "D", "m(LSub/Inner;)V");
+        } finally {
+          deleteRecursively(packageDir);
+        }
+      }
+    }
+  }
+
+  /**
    * A fully qualified name whose qualifying type is on the classpath can name a member type that
    * the stub file declares in a supertype of the qualifying type, as a simple name can. So can a
    * name whose qualifying type is a classpath type of the current package.

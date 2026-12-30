@@ -5104,6 +5104,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // supertype can be the result instead, as for a loadable member type below.
       // `classpathClass` returns null if the classpath class cannot be linked.
       Class<?> classpathDeclaringType = classpathClass(superTypeDecl);
+      Integer accessFlags = e.accessFlags;
+      if (classpathDeclaringType == null && accessFlags != null) {
+        return unlinkableClassInheritedMemberType(
+            accessFlags, stubPackage(superTypeDecl), pathPackage, usePackage);
+      }
       if (e.isKnownNotInherited(
               classpathDeclaringType, stubPackage(superTypeDecl).equals(pathPackage))
           || (classpathDeclaringType != null
@@ -5127,16 +5132,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (classpathNestedType instanceof Class<?> unlinkableClassMember
         && unlinkableClasspathClasses.contains(superTypeDecl)) {
       // The class that declares the member type cannot be linked, so do not call
-      // `getDeclaringClass`.  In a class file, a member type of an interface is explicitly public.
-      int modifiers = unlinkableClassMember.getModifiers();
-      boolean inherited =
-          java.lang.reflect.Modifier.isPublic(modifiers)
-              || java.lang.reflect.Modifier.isProtected(modifiers)
-              || (!java.lang.reflect.Modifier.isPrivate(modifiers)
-                  && unlinkableClassMember.getPackageName().equals(pathPackage));
-      // As for a member type that cannot be loaded, an inherited one is undetermined.  One that is
-      // not inherited does not hide a member type of another supertype.
-      return inherited ? UndeterminedMemberType.INSTANCE : null;
+      // `getDeclaringClass`.
+      return unlinkableClassInheritedMemberType(
+          unlinkableClassMember.getModifiers(),
+          unlinkableClassMember.getPackageName(),
+          pathPackage,
+          usePackage);
     }
     if (classpathNestedType instanceof UndeterminedMemberType) {
       // The classpath class might declare a member type named `identifier`, which would hide the
@@ -5173,6 +5174,42 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     return undeterminedIfUnlinkable(superTypeDecl, inherited);
+  }
+
+  /**
+   * Returns the result of {@link #stubSupertypeMemberType} for a member type that a classpath class
+   * that cannot be linked declares, according to class files.
+   *
+   * @param accessFlags the access flags of the member type, from a class file, in which a member
+   *     type of an interface is explicitly public
+   * @param declaringPackage the package of the class that declares the member type
+   * @param pathPackage the package of every subtype of the declaring class along the inheritance
+   *     path, or {@link #MIXED_PACKAGES} if they are not all in one package
+   * @param usePackage the package in which the name of the member type is written, or null not to
+   *     check whether the member type is accessible there; the unnamed package is {@code ""}
+   * @return null if the member type is not inherited along the path or is not accessible in {@code
+   *     usePackage}, so that it does not hide a member type of another supertype; {@link
+   *     UndeterminedMemberType#PROTECTED_FALLBACK} if it is protected and {@code usePackage} is
+   *     another package; and otherwise {@link UndeterminedMemberType#INSTANCE}
+   */
+  private static @Nullable UndeterminedMemberType unlinkableClassInheritedMemberType(
+      int accessFlags, String declaringPackage, String pathPackage, @Nullable String usePackage) {
+    if (java.lang.reflect.Modifier.isPublic(accessFlags)) {
+      return UndeterminedMemberType.INSTANCE;
+    }
+    if (java.lang.reflect.Modifier.isPrivate(accessFlags)) {
+      return null;
+    }
+    boolean usedInOtherPackage = usePackage != null && !declaringPackage.equals(usePackage);
+    if (java.lang.reflect.Modifier.isProtected(accessFlags)) {
+      return usedInOtherPackage
+          ? UndeterminedMemberType.PROTECTED_FALLBACK
+          : UndeterminedMemberType.INSTANCE;
+    }
+    // The member type is package-private.
+    return declaringPackage.equals(pathPackage) && !usedInOtherPackage
+        ? UndeterminedMemberType.INSTANCE
+        : null;
   }
 
   /**
