@@ -114,6 +114,60 @@ class ResetFieldInRhs {
       this.f = this.refillAndClean();
     }
 
+    // The postcondition of a side-effect-free method satisfies the obligation, but calls before the
+    // invocation do not.
+
+    @SideEffectFree
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    Foo finishAndReturn() {
+      this.f.a();
+      return null;
+    }
+
+    @SideEffectFree
+    @CreatesMustCallFor("this")
+    Foo resetWithoutPostcondition() {
+      return null;
+    }
+
+    @SideEffectFree
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "#1", methods = "a")
+    Foo finishArgumentAndReturn(Foo foo) {
+      foo.a();
+      return null;
+    }
+
+    @CreatesMustCallFor("this")
+    void finishInRhs() {
+      this.f = finishAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void finishInRhsThroughCast() {
+      ((Sub) this).f = this.finishAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void finishArgumentInRhs() {
+      this.f = finishArgumentAndReturn(this.f);
+    }
+
+    @CreatesMustCallFor("this")
+    void finishOtherArgumentInRhs(Foo other) {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = finishArgumentAndReturn(other);
+    }
+
+    @CreatesMustCallFor("this")
+    void resetWithoutPostconditionInRhs() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = resetWithoutPostcondition();
+    }
+
     @CreatesMustCallFor("this")
     void refillOtherObjectInRhs(@Owning Sub other) {
       this.f.a();

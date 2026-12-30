@@ -2340,7 +2340,7 @@ public class MustCallConsistencyAnalyzer {
       cmStore =
           switch (resetOfField(rhsInvocation, lhs, currentPath)) {
             case NONE -> cmAtf.getStoreBefore(rhs);
-            case CONTAINING_OBJECT -> storeAfterSideEffects(rhsInvocation);
+            case CONTAINING_OBJECT -> storeAfterReset(rhsInvocation, lhsExpr);
             case FIELD -> null;
           };
     } else {
@@ -2491,18 +2491,25 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns the Called Methods store after {@code invocation}, or null if the invoked method is
-   * side-effect-free. If the invoked method might assign a field, then the store retains no fact
-   * about the field from before the invocation, so every fact about the field comes from the
-   * method's postconditions. By contrast, the store after a side-effect-free method retains the
-   * earlier facts, so it does not show what the postconditions guarantee.
+   * Returns a Called Methods store that shows what {@code invocation} guarantees about a field.
    *
-   * @param invocation a method invocation
-   * @return the store after {@code invocation}, or null if the invoked method is side-effect-free
+   * <p>If the invoked method might assign a field, then the result is the store after {@code
+   * invocation}. That store retains no fact about the field from before the invocation, so every
+   * fact about the field comes from the method's postconditions.
+   *
+   * <p>By contrast, the store after a side-effect-free method retains the earlier facts, so it does
+   * not show what the postconditions guarantee. In that case, the result is a store whose facts
+   * about {@code field} come only from the postconditions.
+   *
+   * @param invocation a method invocation that resets an object that contains the field
+   * @param field the expression that a store uses for the field
+   * @return a store that shows what {@code invocation} guarantees about {@code field}, or null if
+   *     there is none
    */
-  private @Nullable AccumulationStore storeAfterSideEffects(MethodInvocationNode invocation) {
+  private @Nullable AccumulationStore storeAfterReset(
+      MethodInvocationNode invocation, JavaExpression field) {
     return cmAtf.isSideEffectFree(invocation.getTarget().getMethod())
-        ? null
+        ? cmAtf.getStoreWithOnlyPostconditionsAbout(invocation, field)
         : cmAtf.getStoreAfter(invocation);
   }
 
