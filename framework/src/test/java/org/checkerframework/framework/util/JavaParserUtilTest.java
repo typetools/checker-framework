@@ -70,6 +70,24 @@ public class JavaParserUtilTest {
   }
 
   /**
+   * Tests that {@link JavaParserUtil#clearAnnotations} removes an annotation that is a modifier
+   * within an annotation that it keeps.
+   */
+  @Test
+  public void testClearAnnotationsWithinKeptAnnotation() {
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            "@interface A { B value() default @B((@D int) 1);"
+                + " B[] array() default {@B(x = (@D int) 1, y = @C)}; }");
+    JavaParserUtil.clearAnnotations(cu);
+    Assert.assertEquals(
+        StaticJavaParser.parse(
+            "@interface A { B value() default @B((int) 1);"
+                + " B[] array() default {@B(x = (int) 1, y = @C)}; }"),
+        cu);
+  }
+
+  /**
    * Tests that {@link JavaParserUtil#resolveTypeNameAsTypeElement} resolves the simple name of an
    * inherited member type only when the subtype really inherits it.
    */

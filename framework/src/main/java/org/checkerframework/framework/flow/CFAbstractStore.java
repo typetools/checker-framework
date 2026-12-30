@@ -373,30 +373,30 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
     // field that hides `f`.
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    if (sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly ->
+            sideEffectsOnlyContentsOfLocation(analysis, seOnly)
+                ? sideEffectedContentsMayChangeValue(analysis, exprWithThis, seOnly)
+                : mayChangeValue(analysis, exprWithThis, seOnly))) {
+      return true;
+    }
     // `mayChangeValue` compares some expressions syntactically, but `A.f` and `B.f` denote the same
     // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
-    // expressions with each static field qualified by its declaring class.  The comparison of the
-    // original expressions is necessary too:  only it relates the static call `A.m(x)` to a
-    // side-effected `A.f`.
+    // expressions with each static field qualified by its declaring class.  The comparison above
+    // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
     JavaExpression exprWithDeclaringClass =
         JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
-    for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
-      JavaExpression seOnlyWithDeclaringClass =
-          JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes());
-      // Pass the original expression to `sideEffectsOnlyContentsOfLocation`, which looks it up by
-      // identity (see `CFAbstractAnalysis.designatesSideEffectedObject`).
-      if (sideEffectsOnlyContentsOfLocation(analysis, seOnly)) {
-        if (sideEffectedContentsMayChangeValue(analysis, exprWithThis, seOnly)
-            || sideEffectedContentsMayChangeValue(
-                analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass)) {
-          return true;
-        }
-      } else if (mayChangeValue(analysis, exprWithThis, seOnly)
-          || mayChangeValue(analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass)) {
-        return true;
-      }
-    }
-    return false;
+    return sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> {
+          JavaExpression seOnlyWithDeclaringClass =
+              JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes());
+          // Pass `seOnly` itself to `sideEffectsOnlyContentsOfLocation`, which looks it up by
+          // identity (see `CFAbstractAnalysis.designatesSideEffectedObject`).
+          return sideEffectsOnlyContentsOfLocation(analysis, seOnly)
+              ? sideEffectedContentsMayChangeValue(
+                  analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass)
+              : mayChangeValue(analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass);
+        });
   }
 
   /**
@@ -441,7 +441,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr a field access or an array access for which {@link
-   *     #sideEffectsOnlyContentsOfLocation} returns true
+   *     #sideEffectsOnlyContentsOfLocation} returns true, possibly with its static fields qualified
+   *     by their declaring classes
    * @return true if modifying only the object that {@code seOnlyExpr} denotes might change the
    *     value of {@code expr}
    */
@@ -508,12 +509,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       throw new BugInCF("Not a field access or an array access: " + location);
     }
     holder = JavaExpression.superToThis(holder);
-    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
-    boolean seOnlyIsObject =
-        !(isStaticField
-            || seOnlyKind.isPrimitive()
-            || seOnlyKind == TypeKind.NULL
-            || seOnlyExpr instanceof ClassName);
+    boolean seOnlyIsObject = !isStaticField && denotesModifiableObject(seOnlyExpr);
     // `mayChangeValue` determines whether `holder` might be reached through `seOnlyExpr`
     // syntactically or through a non-final field of an alias, and `mayBeReachedFromAlias` whether
     // `holder` itself might be an alias or be reached from one through final fields.  The receiver
@@ -649,10 +645,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean containsAccessOfAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
-    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
-    if (seOnlyKind.isPrimitive()
-        || seOnlyKind == TypeKind.NULL
-        || seOnlyExpr instanceof ClassName) {
+    if (!denotesModifiableObject(seOnlyExpr)) {
       return false;
     }
     boolean[] found = {false};
@@ -727,22 +720,25 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * creation stores in the fresh array. A fresh array is not the same object as any existing
    * object, but a call that side-effects it might modify the objects that its initializers supply.
    *
+   * <p>If {@code seOnlyExpr} is an element of an array creation, as in {@code (new Object[]
+   * {b})[0]}, then the only existing objects that it might denote are those that the initializers
+   * supply, so this method treats {@code seOnlyExpr} like the array creation.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param object an expression that denotes an object
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation, one of
-   *     its initializers
+   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation or an
+   *     element of one, one of the array creation's initializers
    */
   private static boolean mayBeSameObject(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
-    if (seOnlyExpr instanceof ArrayCreation arrayCreation) {
+    JavaExpression seOnlyArray =
+        seOnlyExpr instanceof ArrayAccess arrayAccess ? arrayAccess.getArray() : seOnlyExpr;
+    if (seOnlyArray instanceof ArrayCreation arrayCreation) {
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
-        TypeKind initializerKind = initializer.getType().getKind();
         // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand
         // (`Box`), but it denotes a `Class` object, which the call cannot modify.
-        if (!initializerKind.isPrimitive()
-            && initializerKind != TypeKind.NULL
-            && !(initializer instanceof ClassName)
+        if (denotesModifiableObject(initializer)
             && mayBeSameObject(analysis, object, initializer)) {
           return true;
         }
@@ -901,11 +897,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
    *
    * <p>That is the case if {@code input} might be the same object as {@code seOnlyExpr} or be
-   * reached from it through final fields (see {@link #mayBeReachedFromAlias}), even when neither
-   * expression contains the other: a call that side-effects {@code b} might write a field of {@code
-   * b} that a stored call {@code a.get()} reads, if {@code a} might be {@code b}. This does not
-   * hold if either object is immutable, such as a {@code String} (see {@link
-   * CFAbstractTransfer#isImmutableWithSubtypes}): the call cannot modify an immutable {@code
+   * reached from it through final instance fields (see {@link #mayBeReachedFromAlias}), even when
+   * neither expression contains the other. For example, after a call to a method that is annotated
+   * as {@code @SideEffectsOnly("#1")} with argument {@code b}, the refinement of {@code a.get()} is
+   * discarded because {@code a} might be {@code b}, and {@code get()} might read a field that the
+   * call writes. This does not hold if either object is immutable, such as a {@code String} (see
+   * {@link CFAbstractTransfer#isImmutableWithSubtypes}): the call cannot modify an immutable {@code
    * seOnlyExpr}, and the stored call reads no mutable state through an immutable {@code input}. For
    * example, a call that side-effects only a {@code String} {@code otherKey} does not change {@code
    * a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
@@ -929,10 +926,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         || mayChangeValue(analysis, input, seOnlyExpr)) {
       return true;
     }
-    TypeMirror inputType = input.getType();
-    if (inputType.getKind() == TypeKind.NULL
-        || input instanceof ClassName
-        || CFAbstractTransfer.isImmutableWithSubtypes(inputType)) {
+    if (!denotesModifiableObject(input)
+        || CFAbstractTransfer.isImmutableWithSubtypes(input.getType())) {
       return false;
     }
     // This does not depend on the type of `seOnlyExpr`, because the call might write the location
@@ -940,10 +935,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (isReachedFromAliasOf(analysis, input, seOnlyExpr)) {
       return true;
     }
-    TypeMirror seOnlyType = seOnlyExpr.getType();
-    return seOnlyType.getKind() != TypeKind.NULL
-        && !(seOnlyExpr instanceof ClassName)
-        && !CFAbstractTransfer.isImmutableWithSubtypes(seOnlyType)
+    return denotesModifiableObject(seOnlyExpr)
+        && !CFAbstractTransfer.isImmutableWithSubtypes(seOnlyExpr.getType())
         && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
   }
 
@@ -1002,12 +995,23 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean isOrIsReachedFromAliasOf(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression source) {
-    TypeKind sourceKind = source.getType().getKind();
-    if (source instanceof ClassName || sourceKind.isPrimitive() || sourceKind == TypeKind.NULL) {
-      return false;
-    }
-    return mayBeSameObject(analysis, input, source)
-        || isReachedFromAliasOf(analysis, input, source);
+    return denotesModifiableObject(source)
+        && (mayBeSameObject(analysis, input, source)
+            || isReachedFromAliasOf(analysis, input, source));
+  }
+
+  /**
+   * Returns true if {@code expr} might denote an object that a call can modify: that is, if it does
+   * not have a primitive type, is not the null literal, and is not a class name. A class name, such
+   * as the receiver of a static call or a class literal such as {@code Box.class}, has the type of
+   * the class it names, but it denotes no object that a call can modify.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} might denote an object that a call can modify
+   */
+  private static boolean denotesModifiableObject(JavaExpression expr) {
+    TypeKind kind = expr.getType().getKind();
+    return !kind.isPrimitive() && kind != TypeKind.NULL && !(expr instanceof ClassName);
   }
 
   /**
