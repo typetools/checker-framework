@@ -197,12 +197,11 @@ public class LambdaResourceCloseThrows {
             .get();
   }
 
+  // javac ignores a warning suppression for "unchecked" that is written on `close()`.
+  @SuppressWarnings("unchecked") // The throws clause of `close()` requires unchecked conversion.
   interface UncheckedOverride<E extends Exception> extends ThrowsTypeArgument<E> {
     @Override
-    @SuppressWarnings({
-      "unchecked", // The throws clause requires unchecked conversion.
-      "lock:override.receiver" // True positive.
-    })
+    @SuppressWarnings("lock:override.receiver") // True positive.
     void close() throws Exception;
   }
 
