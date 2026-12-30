@@ -44,6 +44,11 @@ public class InheritedInnerInTypeParameterBound {
   }
 
   // The qualifier is written in the extends clause rather than in the bound.
+  // TODO: The type.argument error is a false positive.  The bound of U is obtained from javac's
+  // element annotations, which describe the prefix `ClauseSub<@NonNull String, U>`.  The Checker
+  // Framework applies them to the enclosing type, yielding `Super<@NonNull String>` rather than
+  // `Super<@Nullable String>`.
+  // :: error: [type.argument]
   static class ClauseSub<S extends @Nullable Object, U extends ClauseSub<@NonNull String, U>.Inner>
       extends Super<@Nullable S> {
     void use(U u) {
