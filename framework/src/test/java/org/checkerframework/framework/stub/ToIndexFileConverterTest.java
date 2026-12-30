@@ -2059,10 +2059,11 @@ public class ToIndexFileConverterTest {
 
   /**
    * A guessed binary name does not confirm a type that an import on demand of a classpath class
-   * makes available. Via {@code import java.util.*;}, {@code AbstractMap.N} would name a member type
-   * {@code N} of {@code java.util.AbstractMap}, which declares and inherits none. The stub file's
-   * unrelated top-level class {@code java.util.AbstractMap$N} has the guessed binary name, but it
-   * is not that member type, so the later {@code import r.*;} supplies {@code AbstractMap.N}.
+   * makes available. Via {@code import java.util.*;}, {@code AbstractMap.N} would name a member
+   * type {@code N} of {@code java.util.AbstractMap}, which declares and inherits none. The stub
+   * file's unrelated top-level class {@code java.util.AbstractMap$N} has the guessed binary name,
+   * but it is not that member type, so the later {@code import r.*;} supplies {@code
+   * AbstractMap.N}.
    */
   @Test
   public void testGuessedMemberOfImportedClasspathTypeDoesNotMatchUnrelatedStubType()
