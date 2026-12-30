@@ -497,7 +497,9 @@ public abstract class AbstractType {
    * <p>The bound of {@code superArg} and {@code viewArg} can be of different classes: {@code ?
    * extends Pair<B, C>} can contain a subclass of {@code Pair}, and {@code ? super Pair<B, C>} can
    * contain a superclass of {@code Pair}. So this method first views the subtype as the class of
-   * the supertype, as the reduction of the containment constraint does.
+   * the supertype, as the reduction of the containment constraint does. The same holds for the
+   * component types of arrays, such as in {@code ? extends Pair<B, C>[]}; see {@link
+   * #replaceInferencePositionsInBound}.
    *
    * <p>If the bound of {@code superArg} is a use of an inference variable, or if {@code viewArg}
    * has no corresponding bound, then the result is {@code viewArg}'s annotated type.
@@ -526,27 +528,81 @@ public abstract class AbstractType {
       return viewArg.getAnnotatedType();
     }
 
-    // View the subtype as the class of the supertype, so that their type arguments correspond.
-    if (isLowerBounded) {
-      if (viewBound.getTypeKind() == TypeKind.DECLARED) {
-        superBound = superBound.asSuper(viewBound.getJavaType());
-      }
-    } else if (superBound.getTypeKind() == TypeKind.DECLARED) {
-      viewBound = viewBound.asSuper(superBound.getJavaType());
-    }
-    if (superBound == null || viewBound == null) {
+    AnnotatedTypeMirror newBound =
+        replaceInferencePositionsInBound(superBound, viewBound, isLowerBounded);
+    if (newBound == null) {
       return viewArg.getAnnotatedType();
     }
 
     AnnotatedWildcardType result = (AnnotatedWildcardType) superArg.getAnnotatedType().deepCopy();
     // Copy the bound, because setting a wildcard's bound can change the bound's annotations.
-    AnnotatedTypeMirror newBound = replaceInferencePositions(superBound, viewBound).deepCopy();
+    newBound = newBound.deepCopy();
     if (isLowerBounded) {
       result.setSuperBound(newBound);
     } else {
       result.setExtendsBound(newBound);
     }
     return result;
+  }
+
+  /**
+   * Implements {@link #replaceInferencePositionsInWildcard} for the bound of a wildcard, or for a
+   * component type of such a bound. First views the subtype as the class of the supertype, so that
+   * their type arguments correspond. For example, if {@code superBound} is {@code
+   * Pair<B, @Nullable String>[]} for an inference variable B, and {@code viewBound} is {@code
+   * SubPair<@NonNull U, @NonNull String>[]}, where {@code SubPair<X, Y>} extends {@code Pair<X,
+   * Y>}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}.
+   *
+   * @param superBound the bound of a wildcard type argument of a parameterized type, or a component
+   *     type of that bound
+   * @param viewBound the corresponding part of a view of a type as the class of that parameterized
+   *     type
+   * @param isLowerBounded true if {@code superBound} is from a lower bound, so that it must be a
+   *     subtype of {@code viewBound}; false if it must be a supertype of {@code viewBound}
+   * @return {@code superBound} with the positions that contain inference variables replaced by
+   *     those of {@code viewBound}; or null if the subtype cannot be viewed as the class of the
+   *     supertype
+   */
+  private static @Nullable AnnotatedTypeMirror replaceInferencePositionsInBound(
+      AbstractType superBound, AbstractType viewBound, boolean isLowerBounded) {
+    if (superBound.isUseOfVariable()) {
+      return viewBound.getAnnotatedType();
+    }
+    if (superBound.getTypeKind() == TypeKind.ARRAY && viewBound.getTypeKind() == TypeKind.ARRAY) {
+      // Recur on the component types rather than calling `asSuper` on the arrays, because javac's
+      // Types#asSuper does not find a supertype that is an array type.
+      AbstractType superComponent = superBound.getComponentType();
+      AbstractType viewComponent = viewBound.getComponentType();
+      if (superComponent == null || viewComponent == null) {
+        return null;
+      }
+      AnnotatedTypeMirror newComponent =
+          replaceInferencePositionsInBound(superComponent, viewComponent, isLowerBounded);
+      if (newComponent == null) {
+        return null;
+      }
+      // The component type of the result has the class of the component type of the supertype.
+      AbstractType supertype = isLowerBounded ? viewBound : superBound;
+      AnnotatedArrayType result = (AnnotatedArrayType) supertype.getAnnotatedType().deepCopy();
+      result.setComponentType(newComponent);
+      result.replaceAnnotations(viewBound.getAnnotatedType().getPrimaryAnnotations());
+      result.replaceAnnotations(superBound.getAnnotatedType().getPrimaryAnnotations());
+      return result;
+    }
+
+    AbstractType projectedSuperBound = superBound;
+    AbstractType projectedViewBound = viewBound;
+    if (isLowerBounded) {
+      if (viewBound.getTypeKind() == TypeKind.DECLARED) {
+        projectedSuperBound = superBound.asSuper(viewBound.getJavaType());
+      }
+    } else if (superBound.getTypeKind() == TypeKind.DECLARED) {
+      projectedViewBound = viewBound.asSuper(superBound.getJavaType());
+    }
+    if (projectedSuperBound == null || projectedViewBound == null) {
+      return null;
+    }
+    return replaceInferencePositions(projectedSuperBound, projectedViewBound);
   }
 
   /**
@@ -620,17 +676,22 @@ public abstract class AbstractType {
 
   /**
    * Returns true if {@code type1} and {@code type2} are proper types with the same Java type and
-   * the same annotations, including those of their enclosing types. Unlike {@link #equals}, this
-   * does not require the underlying Java types to be the same object, so it can compare views
+   * the same annotations, including those nested in their enclosing types. Unlike {@link #equals},
+   * this does not require the underlying Java types to be the same object, so it can compare views
    * through different bounds, such as two occurrences of {@code Pair<U, String>}. This does not use
    * the type hierarchy, which ignores enclosing types: it does not distinguish {@code
    * Outer<@Nullable U>.Inner} from {@code Outer<@NonNull U>.Inner}, but those give different bounds
    * to B when compared with {@code Outer<B>.Inner}. Returns false for two wildcards that are not
    * equal according to {@link #equals}, because no wildcard is the same type as another.
    *
+   * <p>This method ignores the primary annotations of enclosing types, such as {@code @Nullable} in
+   * {@code @Nullable Outer<U>.Inner}. An enclosing type is never a use of an inference variable, so
+   * its primary annotations give no inference variable a bound.
+   *
    * @param type1 a type
    * @param type2 a type
-   * @return true if {@code type1} and {@code type2} are the same proper type
+   * @return true if {@code type1} and {@code type2} are the same proper type, ignoring the primary
+   *     annotations of enclosing types
    */
   private boolean isSameAnnotatedType(AbstractType type1, AbstractType type2) {
     if (type1.equals(type2)) {
@@ -640,7 +701,7 @@ public abstract class AbstractType {
         && type2 instanceof ProperType proper2
         && proper1.getTypeKind() != TypeKind.WILDCARD
         && proper2.getTypeKind() != TypeKind.WILDCARD
-        && new SameTypeAtmComparer(typeFactory.getProcessingEnv())
+        && new SameTypeAtmComparer(typeFactory.getProcessingEnv(), true)
             .visit(proper1.getAnnotatedType(), proper2.getAnnotatedType(), null);
   }
 
