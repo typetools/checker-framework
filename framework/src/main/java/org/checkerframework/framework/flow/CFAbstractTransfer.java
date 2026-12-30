@@ -6,7 +6,6 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
-import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -1169,12 +1168,12 @@ public abstract class CFAbstractTransfer<
    * Returns a TransferResult whose value is the literal's value according to the type factory.
    *
    * <p>If {@code n} is a boolean literal that is the right operand of {@code ==}, {@code !=},
-   * {@code &}, {@code |}, or {@code ^} (possibly within parentheses, {@code !} operators, casts,
-   * and explicit calls to {@code booleanValue()}), the result's then-store and else-store are the
-   * then-store and else-store of {@code in}. These describe the operator's left operand, and {@link
-   * #createTransferResultOfBooleanOperator} uses them to compute the operator's then-store and
-   * else-store. Otherwise, the result's stores are those of {@code in}, merged as by {@link
-   * #createTransferResult(CFAbstractValue, TransferInput)}.
+   * {@code &}, {@code |}, or {@code ^} (possibly within parentheses, {@code !} operators, and
+   * casts), the result's then-store and else-store are the then-store and else-store of {@code in}.
+   * These describe the operator's left operand, and {@link #createTransferResultOfBooleanOperator}
+   * uses them to compute the operator's then-store and else-store. Otherwise, the result's stores
+   * are those of {@code in}, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
    */
   @Override
   public TransferResult<V, S> visitValueLiteral(ValueLiteralNode n, TransferInput<V, S> in) {
@@ -1188,8 +1187,7 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns true if the given tree is the right operand of {@code ==}, {@code !=}, {@code &},
-   * {@code |}, or {@code ^}, possibly within parentheses, {@code !} operators, casts, and explicit
-   * calls to {@code Boolean.booleanValue()}.
+   * {@code |}, or {@code ^}, possibly within parentheses, {@code !} operators, and casts.
    *
    * @param tree a tree
    * @return true if the tree is the right operand of a boolean operator
@@ -1206,23 +1204,6 @@ public abstract class CFAbstractTransfer<
       Tree parent = parentPath.getLeaf();
       switch (parent.getKind()) {
         case PARENTHESIZED, TYPE_CAST, LOGICAL_COMPLEMENT -> operand = parent;
-        case MEMBER_SELECT -> {
-          // An explicit unboxing call, such as `((Boolean) true).booleanValue()`, has no side
-          // effects and equals its receiver.  Skip over both the method access and the call.
-          TreePath invocationPath = parentPath.getParentPath();
-          if (invocationPath == null
-              || !(invocationPath.getLeaf() instanceof MethodInvocationTree invocation)) {
-            return false;
-          }
-          @SuppressWarnings("interning:not.interned") // reference equality of trees
-          boolean isMethodSelect = invocation.getMethodSelect() == parent;
-          if (!isMethodSelect
-              || !isBooleanValueMethod(TreeUtils.elementFromUse((MemberSelectTree) parent))) {
-            return false;
-          }
-          operand = invocation;
-          parentPath = invocationPath;
-        }
         case EQUAL_TO, NOT_EQUAL_TO, AND, OR, XOR -> {
           @SuppressWarnings("interning:not.interned") // reference equality of trees
           boolean isRightOperand = ((BinaryTree) parent).getRightOperand() == operand;
@@ -1234,24 +1215,6 @@ public abstract class CFAbstractTransfer<
       }
     }
     return false;
-  }
-
-  /**
-   * Returns true if the given element is the method {@code Boolean.booleanValue()}.
-   *
-   * @param elt an element
-   * @return true if the element is {@code Boolean.booleanValue()}
-   */
-  private static boolean isBooleanValueMethod(Element elt) {
-    if (!(elt instanceof ExecutableElement method
-        && !ElementUtils.isStatic(method)
-        && method.getParameters().isEmpty()
-        && method.getSimpleName().contentEquals("booleanValue"))) {
-      return false;
-    }
-    TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
-    return enclosingType != null
-        && enclosingType.getQualifiedName().contentEquals("java.lang.Boolean");
   }
 
   /**
@@ -2305,10 +2268,10 @@ public abstract class CFAbstractTransfer<
 
   /**
    * The transfer function for an unboxing call, such as {@code booleanValue()}, that the CFG
-   * inserts or that is written explicitly. Such a call has no side effects, and its result equals
-   * its receiver. Therefore, the call keeps its receiver's stores, including any separate
-   * then-store and else-store. For a {@code Boolean} receiver, those hold the facts that are true
-   * when the receiver is true or false, respectively.
+   * inserts. Such a call has no side effects, and its result equals its receiver. Therefore, the
+   * call keeps its receiver's stores, including any separate then-store and else-store. For a
+   * {@code Boolean} receiver, those hold the facts that are true when the receiver is true or
+   * false, respectively.
    *
    * <p>There is no whole-program inference, because the unboxing method is a JDK method of a boxed
    * primitive type.
@@ -2354,57 +2317,52 @@ public abstract class CFAbstractTransfer<
             ? null
             : thenStoreValue.leastUpperBound(elseStoreValue);
     V resValue = moreSpecificValue(factoryValue, storeValue);
-    // An explicit call such as `x.intValue()` is an ordinary method call, not an unboxing
-    // conversion (JLS 5.1.8), so its value is not adapted for unboxing.  Only an unboxing
-    // conversion that the CFG builder inserted, which is not in the source code, is adapted.
-    if (!n.getInSource()) {
-      // For an unboxing conversion such as the `x.intValue()` that the CFG builder inserts for `x`,
-      // `factoryValue` (the type that the type factory computes for the call) comes from the
-      // declared return type of `intValue()`, which lacks the qualifiers of `x`.  So also use the
-      // qualifiers of `x`, the value being unboxed.  Where the two are incomparable, the qualifier
-      // of `x` wins, because the declared return type, such as `@FenumUnqualified int`, says
-      // nothing about `x`.
-      V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
-      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
-      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
-      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
-      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
-      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
-      // `storeValue` as well:  the unboxing conversion has the same key in the store as an
-      // explicit call such as `x.intValue()`, whose stored value has not been adapted for
-      // unboxing.  (A conversion does not store its adapted value; see below.)
-      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
-      // of `fallback`.
-      V fallback = resValue;
-      if (n.getIterableExpression() != null) {
-        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
-        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
-        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
-        // declared return type of the unboxing method.
-        V declaredValue =
-            analysis.createAbstractValue(
-                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
-        if (fallback == null) {
-          fallback = declaredValue;
-        } else if (declaredValue != null) {
-          V completedFallback =
-              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
-          if (completedFallback != null) {
-            fallback = completedFallback;
-          }
+    // For an unboxing conversion such as the `x.intValue()` that the CFG builder inserts for `x`,
+    // `factoryValue` (the type that the type factory computes for the call) comes from the
+    // declared return type of `intValue()`, which lacks the qualifiers of `x`.  So also use the
+    // qualifiers of `x`, the value being unboxed.  Where the two are incomparable, the qualifier
+    // of `x` wins, because the declared return type, such as `@FenumUnqualified int`, says
+    // nothing about `x`.
+    V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+    // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+    // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+    // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+    // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+    // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+    // `storeValue` as well:  the unboxing conversion has the same key in the store as an
+    // explicit call such as `x.intValue()`, whose stored value has not been adapted for
+    // unboxing.  (A conversion does not store its adapted value; see below.)
+    // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
+    // of `fallback`.
+    V fallback = resValue;
+    if (n.getIterableExpression() != null) {
+      // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
+      // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
+      // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
+      // declared return type of the unboxing method.
+      V declaredValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      if (fallback == null) {
+        fallback = declaredValue;
+      } else if (declaredValue != null) {
+        V completedFallback =
+            createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+        if (completedFallback != null) {
+          fallback = completedFallback;
         }
       }
-      resValue =
-          moreSpecificValue(
-              getUnboxedValue(n.getType(), factoryValue, fallback),
-              getUnboxedValue(n.getType(), storeValue, fallback));
-      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
-      // receiver value.  Otherwise, as for an enhanced for loop's element, `fallback` does.
-      resValue =
-          moreSpecificValue(
-              getUnboxedValue(n.getType(), receiverValue, resValue != null ? resValue : fallback),
-              resValue);
     }
+    resValue =
+        moreSpecificValue(
+            getUnboxedValue(n.getType(), factoryValue, fallback),
+            getUnboxedValue(n.getType(), storeValue, fallback));
+    // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+    // receiver value.  Otherwise, as for an enhanced for loop's element, `fallback` does.
+    resValue =
+        moreSpecificValue(
+            getUnboxedValue(n.getType(), receiverValue, resValue != null ? resValue : fallback),
+            resValue);
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read
     // it from the store and adapt it again, and a later explicit call such as `x.intValue()` would
@@ -2412,7 +2370,7 @@ public abstract class CFAbstractTransfer<
     // that a postcondition about the call, such as one about `#1.intValue()`, can read it.  For the
     // unboxing of an enhanced for loop's element, `factoryValue` is the element before unboxing,
     // which is not the call's value, so keep just the store's value.
-    boolean factoryValueIsCallValue = n.getInSource() || n.getIterableExpression() == null;
+    boolean factoryValueIsCallValue = n.getIterableExpression() == null;
     JavaExpression callExpr = JavaExpression.fromNode(n);
     thenStore.replaceValue(
         callExpr,
