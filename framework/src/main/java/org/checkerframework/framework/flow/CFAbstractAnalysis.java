@@ -298,6 +298,11 @@ public abstract class CFAbstractAnalysis<
     SideEffectsOnlyExpression representable = null;
     SideEffectsOnlyExpression unrepresentable = null;
 
+    // True if the method might modify an enclosing instance that no expression at the call site is
+    // known to denote.  This does not lead to a warning about viewpoint adaptation, because every
+    // expression that the annotation lists might be representable.
+    boolean coversUnknownEnclosingInstance = false;
+
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is `method`
       // itself, unless `method` inherits the annotation.
@@ -353,10 +358,7 @@ public abstract class CFAbstractAnalysis<
               // `@SideEffectsOnly("this")`, may modify the enclosing instance of `inner`, which is
               // reached through `inner` but which no expression at the call site is known to
               // denote.
-              exprJe =
-                  new Unknown(
-                      atDeclaration.getType(),
-                      "an unknown value (it might have an enclosing instance)");
+              coversUnknownEnclosingInstance = true;
             }
           }
 
@@ -410,7 +412,7 @@ public abstract class CFAbstractAnalysis<
               ElementUtils.getSimpleDescription(unrepresentable.declaringMethod()),
               unrepresentable.callExpr()));
     }
-    if (unrepresentable != null) {
+    if (unrepresentable != null || coversUnknownEnclosingInstance) {
       return null;
     }
 
