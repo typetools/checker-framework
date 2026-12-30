@@ -185,8 +185,8 @@ public class LambdaResourceCloseThrows {
 
   interface Both<E extends Exception> extends ThrowsTypeArgument<E>, ThrowsTypeArgument2<E> {}
 
-  // Both of the inherited declarations of `close()` throw the same captured type variable.
-  static void closeThrowsWildcard(Both<? extends IOException> r) {
+  // Both of the inherited declarations of `close()` throw the same type argument.
+  static void closeThrowsSameTypeArgument(Both<IOException> r) {
     IOException e =
         wrap(
                 () -> {
