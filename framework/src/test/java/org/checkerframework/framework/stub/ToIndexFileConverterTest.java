@@ -4340,6 +4340,64 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The {@code @Target} of an unrelated top-level annotation interface {@code C$N} is not that of
+   * the member annotation interface {@code C.N}. The classpath class {@code C} declares {@code N}
+   * and cannot be linked, because its superclass is not on the classpath, and the class file named
+   * {@code C$N} is that of the unrelated annotation interface.
+   */
+  @Test
+  public void testTargetOfUnrelatedTopLevelAnnotationIsNotUsed() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unrelatedtarget";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Missing {} class C extends Missing { @interface N {} }", "C");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface C$N {}",
+          "C$N");
+      AScene scene = sceneOfStub("package " + pkg + ";", "class C {", "  @N String f;", "}");
+      AField f = scene.classes.get(pkg + ".C").fields.get("f");
+      Assert.assertNotNull("@N was not recorded on the field", f.lookup("N"));
+      Assert.assertNull("@N was recorded on the type", f.type.lookup("N"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The member types of an unrelated top-level class {@code A$N} are not those of the member type
+   * {@code A.N}. The classpath class {@code A} declares {@code N}, but the class file named {@code
+   * A$N} is that of the unrelated class, which cannot be loaded because its superclass is not on
+   * the classpath, and which declares {@code X}.
+   */
+  @Test
+  public void testMemberTypeOfUnrelatedUnloadableTopLevelClassIsNotUsed() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unrelatedunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class A { static class N {} }", "A");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class A$N extends Missing { static class X {} }",
+          "A$N",
+          "A$N$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";", "class A {", "  void m(N x) {}", "  void n(N.X x) {}", "}");
+      String prefix = "L" + pkg.replace('.', '/') + "/";
+      assertMethod(jaif, "A", "m(" + prefix + "A$N;)V");
+      // The converter emits `A.n`, with the unresolved name.
+      assertMethod(jaif, "A", "n(LN/X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A top-level class whose binary name is that of a member type is not that member type. The
    * classpath class {@code A} cannot be linked, and its class file lists the member type {@code N}.
    * The class file {@code A$N} is that of an unrelated top-level class, which inherits {@code X}
@@ -5385,6 +5443,82 @@ public class ToIndexFileConverterTest {
             owner + ": whether @A was recorded on the type", isMember, f.type.lookup("A") != null);
         Assert.assertEquals(
             owner + ": whether @A was recorded on the field", !isMember, f.lookup("A") != null);
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A top-level type of the stub file whose name contains {@code $}, such as {@code Outer$Base}, is
+   * not the type {@code Outer.Base} that a static import imports from. As a control, it is the type
+   * {@code Outer$Base} that a static import imports from.
+   */
+  @Test
+  public void testStubTopLevelDollarTypeIsNotStaticImportOwner() throws Exception {
+    for (String imported : new String[] {"*", "String"}) {
+      for (String owner : new String[] {"Outer.Base", "Outer$Base"}) {
+        String jaif =
+            convert(
+                "package r;",
+                "import static p." + owner + "." + imported + ";",
+                "class C {",
+                "  void m(String x) {}",
+                "}",
+                "package p;",
+                "public class Outer {}",
+                "public class Outer$Base {",
+                "  public static class String {}",
+                "}");
+        assertMethod(
+            jaif,
+            "C",
+            owner.equals("Outer$Base") ? "m(Lp/Outer$Base$String;)V" : "m(Ljava/lang/String;)V");
+      }
+    }
+  }
+
+  /**
+   * A static import does not import a member type that is not accessible to the import, even if the
+   * member type cannot be loaded, because the class file of the class that declares the member type
+   * records its access flags. As a control, whether the import makes available an accessible member
+   * type that cannot be loaded is undetermined.
+   */
+  @Test
+  public void testStaticImportOfInaccessibleUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inaccessiblestaticunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner {"
+              + " private static class String {}"
+              + " static class Integer {}"
+              + " public static class Long {} }",
+          "Owner");
+      for (String[] imports :
+          new String[][] {
+            {"import static " + pkg + ".Owner.*;"},
+            {
+              "import static " + pkg + ".Owner.String;",
+              "import static " + pkg + ".Owner.Integer;",
+              "import static " + pkg + ".Owner.Long;"
+            }
+          }) {
+        String jaif =
+            convert(
+                "package p;",
+                String.join(System.lineSeparator(), imports),
+                "class C {",
+                "  void m(String x) {}",
+                "  void n(Integer x) {}",
+                "  void o(Long x) {}",
+                "}");
+        assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+        assertMethod(jaif, "C", "n(Ljava/lang/Integer;)V");
+        assertMethodNamed(jaif, "C", "o");
+        assertNoMethod(jaif, "C", "o(Ljava/lang/Long;)V");
       }
     } finally {
       deleteRecursively(packageDir);
