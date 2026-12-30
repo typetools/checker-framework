@@ -99,8 +99,77 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f.toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static void clearElement(Inner... inners) {
+    inners[0].clearThroughThis();
+  }
+
+  static void callWithElement(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearElement(inner);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1.inner")
+  static void clearFieldValue(Nested nested) {
+    nested.inner.clearThroughThis();
+  }
+
+  static void callWithFieldValue(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
+    outer.f = new Object();
+    clearFieldValue(nested);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1.g")
+  static void clearOtherFieldValue(Nested nested) {
+    nested.g = null;
+  }
+
+  // The type of `nested.g` has no enclosing instance.
+  static void callWithOtherFieldValue(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
+    outer.f = new Object();
+    clearOtherFieldValue(nested);
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends Inner> void clearTypeVariable(T value) {
+    value.clearThroughThis();
+  }
+
+  static void callWithTypeVariable(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearTypeVariable(inner);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends Inner & Marker> void clearIntersection(T[] values) {
+    values[0].clearThroughThis();
+  }
+
+  static <T extends Inner & Marker> void callWithIntersection(
+      SideEffectsOnlyEnclosingInstance outer, T[] values) {
+    outer.f = new Object();
+    clearIntersection(values);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  interface Marker {}
+
   static class Nested {
+    final Inner inner;
+
     @Nullable Object g;
+
+    Nested(Inner inner) {
+      this.inner = inner;
+    }
 
     @SideEffectsOnly("this")
     void clearOwn() {
