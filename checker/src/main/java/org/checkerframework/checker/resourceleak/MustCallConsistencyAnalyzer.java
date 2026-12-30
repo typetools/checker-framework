@@ -109,6 +109,7 @@ import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.StringToJavaExpression;
@@ -1180,7 +1181,8 @@ public class MustCallConsistencyAnalyzer {
               // return.
               if (TreeUtils.isConstructor(enclosingMethodTree)
                   && receiverNode instanceof FieldAccessNode receiverField
-                  && receiverField.getReceiver() instanceof ThisNode) {
+                  && (receiverField.getReceiver() instanceof ThisNode
+                      || receiverField.getReceiver() instanceof SuperNode)) {
                 toClear = MethodExitKind.ONLY_NORMAL_RETURN;
               }
             }
@@ -2432,8 +2434,8 @@ public class MustCallConsistencyAnalyzer {
       Set<Obligation> obligations, ControlFlowGraph cfg, ReturnNode node) {
     boolean transfersObject = isTransferOwnershipAtReturn(cfg, node);
     // The elements' obligations transfer even with -AnoLightweightOwnership, because the caller
-    // does not track the elements of a @NotOwningCollection result.  The return of a lambda
-    // transfers neither kind of obligation.
+    // does not track the elements of a @NotOwningCollection result.  Without
+    // -AnoLightweightOwnership, the return of a lambda transfers neither kind of obligation.
     boolean transfersElements =
         (transfersObject || cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGMethod)
             && !isNotOwningCollectionReturn(cfg);
@@ -2467,21 +2469,26 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true if the given CFG is for a method whose return type is
-   * {@code @NotOwningCollection}.
+   * Returns true if the given CFG is for a method or lambda whose return type is
+   * {@code @NotOwningCollection}. The return type of a lambda is that of its function type.
    *
    * @param cfg a CFG
-   * @return true if {@code cfg} is for a method whose return type is {@code @NotOwningCollection}
+   * @return true if {@code cfg} is for a method or lambda whose return type is
+   *     {@code @NotOwningCollection}
    */
   private boolean isNotOwningCollectionReturn(ControlFlowGraph cfg) {
-    if (!(cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGMethod cfgMethod)) {
+    AnnotatedExecutableType executableType;
+    if (cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGMethod cfgMethod) {
+      ExecutableElement executableElement = TreeUtils.elementFromDeclaration(cfgMethod.getMethod());
+      assert executableElement != null
+          : "@AssumeAssertion(nullness): a method has an element as the CFG is already built";
+      executableType = coAtf.getAnnotatedType(executableElement);
+    } else if (cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGLambda cfgLambda) {
+      executableType = coAtf.getFunctionTypeFromTree(cfgLambda.getLambdaTree());
+    } else {
       return false;
     }
-    ExecutableElement executableElement = TreeUtils.elementFromDeclaration(cfgMethod.getMethod());
-    assert executableElement != null
-        : "@AssumeAssertion(nullness): a method has an element as the CFG is already built";
-    return coAtf.getCoType(
-            coAtf.getAnnotatedType(executableElement).getReturnType().getAnnotations())
+    return coAtf.getCoType(executableType.getReturnType().getAnnotations())
         == CollectionOwnershipType.NotOwningCollection;
   }
 
