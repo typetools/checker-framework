@@ -957,13 +957,20 @@ public class Typing extends TypeConstraint {
 
     Typing typing = (Typing) o;
 
+    // `isCovarTypeArg` and `keepsVariables` affect how a containment constraint is reduced (see
+    // #reduceContained).  Without comparing them, a ConstraintSet that contains a constraint for a
+    // covariant type argument would discard the stronger constraint, between the same two types,
+    // for an invariant type argument.
     return S.equals(typing.S)
         && kind == typing.kind
-        && qualifiersMustMatch == typing.qualifiersMustMatch;
+        && isCovarTypeArg == typing.isCovarTypeArg
+        && qualifiersMustMatch == typing.qualifiersMustMatch
+        && keepsVariables == typing.keepsVariables;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), S, kind, qualifiersMustMatch);
+    return Objects.hash(
+        super.hashCode(), S, kind, isCovarTypeArg, qualifiersMustMatch, keepsVariables);
   }
 }
