@@ -404,7 +404,8 @@ public class NullnessTransfer
     if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
     }
-    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+    return new ConditionalTransferResult<>(
+        result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
   }
 
   @Override

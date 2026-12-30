@@ -131,6 +131,17 @@ public class RecordAccessorSideEffects {
     }
   }
 
+  // An instanceof throws MatchException if an accessor throws an exception.
+  void accessorClearsFieldThenThrowsInInstanceof(Object o) {
+    f = "";
+    try {
+      if (o instanceof Throwing(int x)) {}
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      f.hashCode();
+    }
+  }
+
   // An impure accessor might reassign a @MonotonicNonNull selector field, but cannot make it null.
 
   record Reassigning(int x) implements Shape3 {

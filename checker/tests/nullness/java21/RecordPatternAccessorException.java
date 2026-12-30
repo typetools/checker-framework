@@ -6,9 +6,9 @@
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// Test that a record pattern in a case other than the last one can throw MatchException.  A record
-// pattern calls accessor methods, and the switch wraps any exception that an accessor throws in a
-// MatchException (JLS 14.30.2).
+// Test that a record pattern, in an instanceof or in a case other than the last one, can throw
+// MatchException.  A record pattern calls accessor methods, and the switch or instanceof wraps any
+// exception that an accessor throws in a MatchException (JLS 14.30.2).
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -61,6 +61,56 @@ public class RecordPatternAccessorException {
       x = "";
     } catch (MatchException e) {
       // :: error: [dereference.of.nullable]
+      x.hashCode();
+    }
+  }
+
+  void accessorThrowsInInstanceof(Object o) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      if (o instanceof Circle(int r)) {}
+      x = "";
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      x.hashCode();
+    }
+  }
+
+  void sideEffectFreeAccessorThrowsInInstanceof(Object o) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      if (o instanceof Dividing(int quotient)) {}
+      x = "";
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      x.hashCode();
+    }
+  }
+
+  // A type pattern calls no accessor method.
+  void typePatternInInstanceof(Object o) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      if (o instanceof Circle c) {}
+      x = "";
+    } catch (MatchException e) {
+      // The catch block is unreachable.
+      x.hashCode();
+    }
+  }
+
+  // A record pattern with no components calls no accessor method.
+  void zeroComponentRecordPatternInInstanceof(Object o) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      if (o instanceof Empty()) {}
+      x = "";
+    } catch (MatchException e) {
+      // The catch block is unreachable.
       x.hashCode();
     }
   }

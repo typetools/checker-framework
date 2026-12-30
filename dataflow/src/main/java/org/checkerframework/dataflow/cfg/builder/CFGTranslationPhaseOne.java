@@ -388,7 +388,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * The type of the exception that a switch throws when no case matches: MatchException if the
    * source version is 21 or later, and IncompatibleClassChangeError otherwise. Null if the type is
-   * not available.
+   * not available. A switch or an {@code instanceof} also throws MatchException if a record
+   * accessor that a record pattern invokes throws an exception. A record pattern requires source
+   * version 21 or later.
    */
   protected final @Nullable TypeMirror matchExceptionType;
 
@@ -2744,10 +2746,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (!isDefaultCase) {
         ArrayList<Node> exprs = new ArrayList<>();
         boolean labelsMightHaveSideEffects = false;
-        // True if a label contains a record pattern with at least one component.  Matching it
-        // invokes record accessors, which might throw an exception even if they are
-        // side-effect-free.  A record pattern with no components, such as `Empty()`, invokes no
-        // accessor.
+        // True if matching a label invokes record accessors, which might throw an exception even if
+        // they are side-effect-free.
         boolean labelsInvokeAccessors = false;
         for (Tree exprTree : CaseUtils.getLabels(caseTree)) {
           exprs.add(scan(exprTree, null));
@@ -2758,8 +2758,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             // even if the match fails.  SideEffectScanner also examines nested record patterns.
             labelsMightHaveSideEffects = true;
           }
-          if (TreeUtils.isDeconstructionPatternTree(exprTree)
-              && !DeconstructionPatternUtils.getNestedPatterns(exprTree).isEmpty()) {
+          if (invokesRecordAccessor(exprTree)) {
             labelsInvokeAccessors = true;
           }
         }
@@ -4814,6 +4813,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     return node;
   }
 
+  /**
+   * Returns true if matching {@code pattern} invokes a record accessor. That is the case if {@code
+   * pattern} is a record pattern with at least one component. A record pattern with no components,
+   * such as {@code Empty()}, invokes no accessor.
+   *
+   * @param pattern a pattern or a case label
+   * @return true if matching {@code pattern} invokes a record accessor
+   */
+  private static boolean invokesRecordAccessor(Tree pattern) {
+    return TreeUtils.isDeconstructionPatternTree(pattern)
+        && !DeconstructionPatternUtils.getNestedPatterns(pattern).isEmpty();
+  }
+
   @Override
   public Node visitInstanceOf(InstanceOfTree tree, Void p) {
     InstanceOfNode instanceOfNode;
@@ -4826,7 +4838,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror refType = TreeUtils.typeOf(tree.getType());
       instanceOfNode = new InstanceOfNode(tree, operand, refType, types);
     }
-    extendWithNode(instanceOfNode);
+    if (matchExceptionType != null && patternTree != null && invokesRecordAccessor(patternTree)) {
+      // If a record accessor throws an exception, the instanceof throws MatchException (JLS
+      // 14.30.2).  That can happen whether or not the accessor is side-effect-free.
+      extendWithNodeWithException(instanceOfNode, matchExceptionType);
+    } else {
+      extendWithNode(instanceOfNode);
+    }
     return instanceOfNode;
   }
 

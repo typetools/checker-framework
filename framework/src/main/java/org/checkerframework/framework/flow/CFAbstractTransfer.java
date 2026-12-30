@@ -2302,12 +2302,12 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns a store for each exceptional path out of the block that contains {@code node}.
    *
-   * @param node a method invocation
+   * @param node a node that might throw an exception
    * @param store the store that holds if {@code node} throws an exception
    * @return a map from each exception type that {@code node} might throw to a copy of {@code
    *     store}. The keys are those of {@link ExceptionBlock#getExceptionalSuccessors()}.
    */
-  private Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S store) {
+  private Map<TypeMirror, S> makeExceptionalStores(Node node, S store) {
     if (!(node.getBlock() instanceof ExceptionBlock block)) {
       // This can happen in some weird (buggy?) cases:
       // see https://github.com/typetools/checker-framework/issues/3585
@@ -2906,11 +2906,15 @@ public abstract class CFAbstractTransfer<
     // with a conditional postcondition, not this instanceof, so this method merges them.  In that
     // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
+    // Non-null if a record accessor might have side effects.  These stores, for a MatchException,
+    // contain the effect of the accessor calls but not the facts implied by a successful match.
+    Map<TypeMirror, S> exceptionalStores = null;
     if (recordPatternMightHaveSideEffects(node.getPatternNode())) {
       // Matching a record pattern invokes record accessors, which the CFG does not represent.  The
       // accessors run only if the operand has the record type, but the else store also reflects
       // their effect, because a nested pattern can fail to match after they run.
       store.updateForUnknownSideEffect();
+      exceptionalStores = makeExceptionalStores(node, store);
     }
     // This method refines only the variable of a top-level binding pattern by the expression's
     // type.  The binding variables of a deconstruction (record) pattern hold record components, not
@@ -2927,7 +2931,7 @@ public abstract class CFAbstractTransfer<
               ? parameterizedTypeTree.getType()
               : refTypeTree;
       if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
-        return new RegularTransferResult<>(result.getResultValue(), store);
+        return new RegularTransferResult<>(result.getResultValue(), store, exceptionalStores);
       }
     }
 
@@ -2943,7 +2947,7 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
     if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
-      return new RegularTransferResult<>(result.getResultValue(), store);
+      return new RegularTransferResult<>(result.getResultValue(), store, exceptionalStores);
     }
 
     // The facts below hold only when the instanceof is true.
@@ -2958,7 +2962,8 @@ public abstract class CFAbstractTransfer<
         thenStore.insertOrRefine(expr, anno);
       }
     }
-    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+    return new ConditionalTransferResult<>(
+        result.getResultValue(), thenStore, elseStore, exceptionalStores);
   }
 
   /**
