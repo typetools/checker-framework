@@ -339,10 +339,7 @@ public abstract class CFAbstractTransfer<
 
       // The method might run more than once, so an assignment in its body might precede a use.
       addFinalLocalValues(
-          store,
-          methodElem,
-          methodDeclTree,
-          enclosingScopes(atypeFactory.getPath(methodDeclTree)));
+          store, methodElem, methodDeclTree, enclosingScopes(atypeFactory.getPath(methodDeclTree)));
 
       if (shouldPerformWholeProgramInference(methodDeclTree, methodElem)) {
         Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
