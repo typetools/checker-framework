@@ -297,15 +297,16 @@ public class RecordPatternTypeInference {
   /**
    * Returns true if {@code type1} and {@code type2} cannot be the same Java type, whatever the
    * instantiations of the inference variables that they mention, because a part of {@code type1}
-   * and the corresponding part of {@code type2} are different proper types. For example, returns
-   * true for {@code Map<alpha, String>} and {@code Map<beta, Integer>}, where {@code alpha} and
-   * {@code beta} are inference variables. This method does not compare wildcards, and it does not
-   * detect that a type and an inference variable's bounds conflict.
+   * and the corresponding part of {@code type2} are different proper types or have different
+   * erasures. For example, returns true for {@code Map<alpha, String>} and {@code Map<beta,
+   * Integer>}, and for {@code List<String>} and {@code Set<alpha>}, where {@code alpha} and {@code
+   * beta} are inference variables. This method does not compare wildcards, and it does not detect
+   * that a type and an inference variable's bounds conflict.
    *
    * @param type1 a type
    * @param type2 a type
    * @return true if {@code type1} and {@code type2} have corresponding parts that are different
-   *     proper types
+   *     proper types or have different erasures
    */
   private boolean haveConflictingJavaTypes(AbstractType type1, AbstractType type2) {
     if (type1.getTypeKind() == TypeKind.WILDCARD || type2.getTypeKind() == TypeKind.WILDCARD) {
@@ -313,6 +314,21 @@ public class RecordPatternTypeInference {
     }
     if (type1.isProper() && type2.isProper()) {
       return !typeFactory.types.isSameType(type1.getJavaType(), type2.getJavaType());
+    }
+    if (type1.isUseOfVariable() || type2.isUseOfVariable()) {
+      return false;
+    }
+    AbstractType componentType1 = type1.getComponentType();
+    AbstractType componentType2 = type2.getComponentType();
+    if (componentType1 != null && componentType2 != null) {
+      return haveConflictingJavaTypes(componentType1, componentType2);
+    }
+    // The reduction of an equality constraint assumes that two parameterized types have the same
+    // erasure, so it does not detect that the classes differ.
+    if (type1.getJavaType() instanceof DeclaredType declaredType1
+        && type2.getJavaType() instanceof DeclaredType declaredType2
+        && !declaredType1.asElement().equals(declaredType2.asElement())) {
+      return true;
     }
     List<AbstractType> typeArgs1 = type1.getTypeArguments();
     List<AbstractType> typeArgs2 = type2.getTypeArguments();
