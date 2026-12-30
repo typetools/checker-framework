@@ -858,23 +858,6 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The two switches share only the non-final `field`.  The guard of the inner switch makes `inner`
-  // non-empty and then empties `xs`, which is the same object.
-  void sideEffectsOnlyNestedSwitchSharedFieldSelector(List<String> xs) {
-    switch (field = xs) {
-      case List<String> outer
-          when switch (field) {
-            case List<String> inner when ensureOnly(inner) || clearOnly(xs) -> false;
-            case List<String> last -> {
-              // :: error: (argument)
-              requireNonEmpty(last);
-              yield false;
-            }
-          } -> {}
-      case List<String> other -> {}
-    }
-  }
-
   // The same, but the body of a case of the inner switch, rather than its guard, empties `inner`.
   void sideEffectsOnlyNestedSwitchBodyLastCase(List<String> xs) {
     if (xs.isEmpty()) {
@@ -903,6 +886,23 @@ public class SwitchGuardEmptiesSelector {
           } -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The two switches share only the non-final `field`.  The guard of the inner switch makes `inner`
+  // non-empty and then empties `xs`, which is the same object.
+  void sideEffectsOnlyNestedSwitchSharedFieldSelector(List<String> xs) {
+    switch (field = xs) {
+      case List<String> outer
+          when switch (field) {
+            case List<String> inner when ensureOnly(inner) || clearOnly(xs) -> false;
+            case List<String> last -> {
+              // :: error: (argument)
+              requireNonEmpty(last);
+              yield false;
+            }
+          } -> {}
+      case List<String> other -> {}
     }
   }
 
