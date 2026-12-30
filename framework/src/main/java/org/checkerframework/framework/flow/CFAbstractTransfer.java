@@ -2533,55 +2533,33 @@ public abstract class CFAbstractTransfer<
       return result;
     }
 
-    // Determine which groups the call might affect:  a group that contains an expression that the
-    // call might change, and, transitively, a group that shares a stable expression with an
-    // affected group.  For example, in `switch (xs) { case List<String> outer when switch (outer) {
-    // case List<String> inner when clearOnly(inner) -> ...`, the call changes `inner`, which is the
-    // same object as `outer` and thus as `xs`.  An unstable expression of an affected switch, such
-    // as a non-final field, might also alias an expression of an enclosing switch.  The store
-    // cannot tell whether it still does, so conservatively regard the enclosing switch as affected
-    // if it shares any expression with an affected switch that it encloses.
-    boolean[] affected = new boolean[groups.size()];
-    for (int i = 0; i < groups.size(); i++) {
-      affected[i] = groups.get(i).allExpressions().anyMatch(mightChange);
-    }
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (int i = 0; i < groups.size(); i++) {
-        if (affected[i]) {
-          continue;
-        }
-        for (int j = 0; j < groups.size(); j++) {
-          // The groups are innermost first, so group j is nested in group i if j < i.
-          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
-            affected[i] = true;
-            changed = true;
-            break;
-          }
-        }
-      }
-    }
-
+    boolean[] affected = affectedGroups(groups, mightChange, -1);
     for (int i = 0; i < groups.size(); i++) {
       SelectorAliasGroup group = groups.get(i);
       if (!affected[i] || group.inBody()) {
         // If the call is in the body of a case, then no labels or guard of that switch run after
         // the call.  Also, the body might have reassigned a part, so the parts might no longer be
-        // aliases of one another.  The group's only purpose is to affect enclosing switches.
+        // aliases of one another.  The group's only purpose is to affect enclosing switches.  That
+        // is conservative:  if the body reassigned the binding variable before the call, then a
+        // call that changes the binding variable does not change the tested value.
         continue;
       }
       // If the call might change the tested value through one of the parts, such as the binding
       // variable, then it might change whichever possible alias denotes the tested value.  But if
       // the call changes only a possible alias, such as `xs` in `switch (b ? xs : ys)`, then the
-      // store has already unrefined it, and the other possible aliases do not alias it.
+      // store has already unrefined it, and the other possible aliases do not alias it.  A group
+      // that the call affects only by way of this group, such as a nested switch that tests this
+      // group's binding variable, is no evidence that the call changes a part of this group.
       boolean partMightChange = group.parts().stream().anyMatch(mightChange);
-      for (int j = 0; j < groups.size() && !partMightChange; j++) {
-        if (j != i && affected[j]) {
-          SelectorAliasGroup other = groups.get(j);
-          partMightChange =
-              group.parts().stream()
-                  .anyMatch(part -> other.allExpressions().anyMatch(part::equals));
+      if (!partMightChange && !group.possibleAliases().isEmpty()) {
+        boolean[] affectedWithoutGroup = affectedGroups(groups, mightChange, i);
+        for (int j = 0; j < groups.size() && !partMightChange; j++) {
+          if (affectedWithoutGroup[j]) {
+            SelectorAliasGroup other = groups.get(j);
+            partMightChange =
+                group.parts().stream()
+                    .anyMatch(part -> other.allExpressions().anyMatch(part::equals));
+          }
         }
       }
       if (partMightChange) {
@@ -2640,6 +2618,52 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns, for each group, true if a call might change the value that the group's switch tests.
+   * The call might affect a group that contains an expression that the call might change, and,
+   * transitively, a group that shares a stable expression with an affected group. For example, in
+   * {@code switch (xs) { case List<String> outer when switch (outer) { case List<String> inner when
+   * clearOnly(inner) -> ...}}}, the call changes {@code inner}, which is the same object as {@code
+   * outer} and thus as {@code xs}.
+   *
+   * <p>An unstable expression of an affected switch, such as a non-final field, might also alias an
+   * expression of an enclosing switch. The store cannot tell whether it still does, so this method
+   * conservatively regards the enclosing switch as affected if it shares any expression with an
+   * affected switch that it encloses.
+   *
+   * @param groups the alias groups of the switches in whose cases the call is, innermost first
+   * @param mightChange returns true if the call might change the value of an expression
+   * @param ignoredIndex the index of a group to ignore, or -1 to ignore no group. The result for
+   *     the ignored group is false, and the ignored group does not affect any other group.
+   * @return an array that is parallel to {@code groups}. An element is true if the call might
+   *     change the value that the corresponding group's switch tests.
+   */
+  private static boolean[] affectedGroups(
+      List<SelectorAliasGroup> groups, Predicate<JavaExpression> mightChange, int ignoredIndex) {
+    boolean[] affected = new boolean[groups.size()];
+    for (int i = 0; i < groups.size(); i++) {
+      affected[i] = i != ignoredIndex && groups.get(i).allExpressions().anyMatch(mightChange);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (int i = 0; i < groups.size(); i++) {
+        if (affected[i] || i == ignoredIndex) {
+          continue;
+        }
+        for (int j = 0; j < groups.size(); j++) {
+          // The groups are innermost first, so group j is nested in group i if j < i.
+          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
+            affected[i] = true;
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return affected;
   }
 
   /**
@@ -3333,19 +3357,30 @@ public abstract class CFAbstractTransfer<
             return null;
           }
         };
-    // A cast, as in `switch ((Outer) read())`, is represented as Unknown, which would hide the
-    // method call in its operand.  So also clear the value of the operand of each cast.  Clearing
-    // more values is sound, so this does not distinguish reference casts from primitive ones.
+    // A cast, as in `switch ((Outer) read())`, or a conditional expression, as in `switch (b ?
+    // read() : other)`, is represented as Unknown, which would hide the method call in its operand.
+    // So also clear the value of the operand of each cast and of each branch of each conditional
+    // expression.  Clearing more values is sound, so this does not distinguish reference casts from
+    // primitive ones.
     Deque<Node> parts = new ArrayDeque<>(splitAssignments(n.getSwitchOperand().getExpression()));
     while (!parts.isEmpty()) {
       Node part = parts.removeFirst();
       JavaExpression partExpr = JavaExpression.fromNode(part);
+      V valueAfterSideEffects =
+          clearModifiable ? getFieldValueAfterSideEffects(result, partExpr) : null;
       methodCallClearer.scan(partExpr, null);
       if (clearModifiable && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
       }
+      if (valueAfterSideEffects != null && result.getValue(partExpr) == null) {
+        // The code might assign the field, but it cannot falsify this fact.
+        result.insertValue(partExpr, valueAfterSideEffects);
+      }
       if (part instanceof TypeCastNode cast) {
         parts.addAll(splitAssignments(cast.getOperand()));
+      } else if (part instanceof TernaryExpressionNode ternary) {
+        parts.addAll(splitAssignments(ternary.getThenOperand()));
+        parts.addAll(splitAssignments(ternary.getElseOperand()));
       }
     }
     if (clearModifiable) {
@@ -3363,6 +3398,33 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the part of the value of {@code expr} in {@code store} that code with arbitrary side
+   * effects cannot falsify, if {@code expr} is a field access. For example, if {@code expr} is a
+   * {@code @MonotonicNonNull} field that is non-null, then the field is still non-null after a side
+   * effect that assigns it. This is the value that the store retains for the field at a call to a
+   * method that is not side-effect-free.
+   *
+   * @param store a store; not modified
+   * @param expr an expression
+   * @return the value of {@code expr} after arbitrary side effects; null if {@code expr} is not a
+   *     field access, if {@code store} has no value for it, if its receiver might evaluate to a
+   *     different object after the side effects, or if the side effects might falsify the entire
+   *     value
+   */
+  private @Nullable V getFieldValueAfterSideEffects(S store, JavaExpression expr) {
+    if (analysis.atypeFactory.sideEffectsUnrefineAliases
+        || !(expr instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return null;
+    }
+    V value = store.getValue(fieldAccess);
+    return value == null
+        ? null
+        : store.newFieldValueAfterMethodCall(fieldAccess, analysis.atypeFactory, value);
   }
 
   /**

@@ -20,6 +20,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -33,6 +34,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -505,7 +507,23 @@ public class NullnessTransfer
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
         if (storeBeforeInvocation != null) {
+          // This call has no effect on the array of variable arguments, which the next `if`
+          // statement handles, because the store cannot contain an array creation expression.
           preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+        }
+      }
+    }
+    if (storeBeforeInvocation != null && TreeUtils.isVarargsCall(tree)) {
+      // The CFG packs the variable arguments into an array.  Handle each of them.  Only the
+      // nullness of the array's component type matters, not that of the array itself, which is
+      // nullable in `void m(Object @Nullable ... args)`.
+      int varargsIndex = methodParams.size() - 1;
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) methodParams.get(varargsIndex)).getComponentType();
+      if (componentType.hasPrimaryAnnotation(NONNULL)
+          && n.getArgument(varargsIndex) instanceof ArrayCreationNode varargsArray) {
+        for (Node vararg : varargsArray.getInitializers()) {
+          preserveNonNullInExceptionalStores(result, vararg, storeBeforeInvocation);
         }
       }
     }

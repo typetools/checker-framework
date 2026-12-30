@@ -1129,6 +1129,29 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard of the inner switch empties `xs`, which might be the same object as `outer`.  The
+  // switches do not make `ys` an alias of `xs`, so `ys` remains non-empty.
+  void sideEffectsOnlyNestedSwitchConditionalSelectorOtherBranch(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner when clearOnly(xs) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        requireNonEmpty(ys);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard of the outer switch contains an inner switch on `outer`, which is the same object as
   // `xs`.  The guard of the inner switch empties `inner`, which is that object too.
   void sideEffectsOnlyNestedSwitchLastCase(List<String> xs) {
