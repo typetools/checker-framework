@@ -45,13 +45,13 @@ and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
-`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
-the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
-that overrides `visitNode()` must also override these methods to keep its
-behavior for them.
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, casts, and
+explicit calls to `booleanValue()`), when the input has a then-store and an
+else-store, `visitValueLiteral()`.  A subclass that overrides `visitNode()` must
+also override these methods to keep its behavior for them.
 
-For an unboxing call that the CFG inserts, such as `b.booleanValue()`, the input
-to `CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+For an unboxing call such as `b.booleanValue()`, the input to
+`CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
 else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
 merged store, so an override that modifies the input's store must modify both
 the then-store and the else-store.
