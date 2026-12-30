@@ -58,8 +58,10 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -2199,17 +2201,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if a callee that may modify the given expression may also modify an enclosing
    * instance that no expression at the call site is known to denote.
    *
-   * <p>A method whose {@link SideEffectsOnly} annotation lists {@code this} or a formal parameter
-   * may modify the enclosing instances of that object, which are reached through it; see {@link
+   * <p>A method whose {@link SideEffectsOnly} annotation lists an expression that denotes an
+   * object, such as {@code this}, {@code #1}, {@code #1[0]}, or {@code #1.f}, may modify the
+   * enclosing instances of that object, which are reached through it; see {@link
    * #containsAsReceiverSameInstances}. For example, if {@code Inner.clear()} is annotated
    * {@code @SideEffectsOnly("this")}, then the call {@code inner.clear()} may modify the {@code
    * Outer} that encloses {@code inner}. If instead the object is {@code this} at the call site,
    * then the enclosing instance is {@code Outer.this}, which dataflow does not distinguish from
    * {@code this}.
    *
-   * <p>This method examines only the declared class of the object. If that is a class or interface
-   * that has no enclosing instance, such as {@code Iterator}, then the result is false, even though
-   * the object's run-time class might be an inner class.
+   * <p>This method examines only the declared type of the object. If that type {@linkplain
+   * #typeHasEnclosingInstance has no enclosing instance}, as is the case for {@code Iterator}, then
+   * the result is false, even though the object's run-time class might be an inner class.
    *
    * @param atDeclaration an expression from a {@link SideEffectsOnly} annotation, written at the
    *     declaration of a method
@@ -2227,19 +2230,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (atCallSite instanceof ThisReference || atCallSite instanceof SuperReference) {
       return false;
     }
-    TypeMirror type;
-    if (atDeclaration instanceof ThisReference thisReference
-        && !isPossiblyEnclosingInstance(thisReference.getType(), declaringThisType)) {
-      type = method.getEnclosingElement().asType();
-    } else if (atDeclaration instanceof FormalParameter formalParameter) {
-      type = formalParameter.getType();
-      if (type instanceof ArrayType arrayType) {
-        // A callee that may modify an array may also modify the objects in it.
-        type = TypesUtils.getInnermostComponentType(arrayType);
+    if (atDeclaration instanceof ThisReference thisReference) {
+      return !isPossiblyEnclosingInstance(thisReference.getType(), declaringThisType)
+          && typeHasEnclosingInstance(method.getEnclosingElement().asType());
+    }
+    return (atDeclaration instanceof FormalParameter
+            || atDeclaration instanceof ArrayAccess
+            || atDeclaration instanceof FieldAccess
+            || atDeclaration instanceof MethodCall)
+        && typeHasEnclosingInstance(atDeclaration.getType());
+  }
+
+  /**
+   * Returns true if a value of the given type is known to have an enclosing instance, or is an
+   * array whose elements (or nested elements) are known to have one. A callee that may modify an
+   * array may also modify the objects in it.
+   *
+   * <p>A class has an enclosing instance if the class itself or one of its superclasses is an inner
+   * class. A type variable has one if its upper bound does, and an intersection type has one if any
+   * of its bounds does.
+   *
+   * @param valueType a type
+   * @return true if a value of type {@code valueType} is known to have an enclosing instance, or is
+   *     an array whose elements are known to have one
+   */
+  private static boolean typeHasEnclosingInstance(TypeMirror valueType) {
+    if (valueType instanceof ArrayType arrayType) {
+      return typeHasEnclosingInstance(arrayType.getComponentType());
+    }
+    if (valueType instanceof TypeVariable typeVariable) {
+      return typeHasEnclosingInstance(typeVariable.getUpperBound());
+    }
+    // In javac, an intersection type is also a `DeclaredType`, so test for it first.
+    if (valueType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (typeHasEnclosingInstance(bound)) {
+          return true;
+        }
       }
-    } else {
       return false;
     }
+    TypeMirror type = valueType;
     while (type instanceof DeclaredType declaredType
         && declaredType.asElement() instanceof TypeElement c) {
       if (LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c) != null) {
