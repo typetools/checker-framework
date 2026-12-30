@@ -172,9 +172,76 @@ public class KeyForReassignedMap {
     }
   }
 
+  static class StaticMapBase {
+    static Map<String, Object> map = new HashMap<>();
+
+    static Map<String, Object> otherMap = new HashMap<>();
+  }
+
+  static class StaticMapSub extends StaticMapBase {}
+
+  static class StaticMapHiding extends StaticMapBase {
+    // This field hides `StaticMapBase.map`.
+    static Map<String, Object> map = new HashMap<>();
+  }
+
+  // `StaticMapSub.map` is the field `StaticMapBase.map`, and `k` might not be a key for `other`.
+  void inheritedStaticField(@KeyFor("StaticMapBase.map") String k, Map<String, Object> other) {
+    // :: error: [reassignment.invalidates.type]
+    StaticMapSub.map = other;
+  }
+
+  // `StaticMapHiding.map` and `StaticMapBase.map` are different fields.
+  void assignedFromHidingStaticField(
+      @KeyFor({"StaticMapBase.map", "StaticMapBase.otherMap"}) String k) {
+    // :: error: [reassignment.invalidates.type]
+    StaticMapBase.otherMap = StaticMapHiding.map;
+  }
+
+  // The field `b` of `Inner` is not the field `b` of the enclosing object.
+  static class EnclosingMaps {
+    Map<String, Object> a = new HashMap<>();
+    Map<String, Object> b = new HashMap<>();
+
+    class Inner {
+      Map<String, Object> b = new HashMap<>();
+
+      void explicitReceiver(@KeyFor({"EnclosingMaps.this.a", "EnclosingMaps.this.b"}) String k) {
+        // :: error: [reassignment.invalidates.type]
+        EnclosingMaps.this.a = this.b;
+      }
+
+      void implicitReceiver(@KeyFor({"EnclosingMaps.this.a", "EnclosingMaps.this.b"}) String k) {
+        // :: error: [reassignment.invalidates.type]
+        a = b;
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
+
+  // `StaticMapSub.map` is the field `StaticMapBase.map`, and `k` is a key for the new value.
+  void inheritedStaticFieldKeyForNewValue(
+      @KeyFor({"StaticMapBase.map", "#2"}) String k, Map<String, Object> replacement) {
+    StaticMapSub.map = replacement;
+    StaticMapBase.map.get(k).toString();
+  }
+
+  // The same, where the new value is also an inherited static field.
+  void inheritedStaticFieldKeyForInheritedNewValue(
+      @KeyFor({"StaticMapBase.map", "StaticMapBase.otherMap"}) String k) {
+    StaticMapSub.map = StaticMapSub.otherMap;
+    StaticMapBase.map.get(k).toString();
+  }
+
+  // The assigned field hides the one that the declared type names.
+  void hidingStaticFieldIsUnrelated(
+      @KeyFor("StaticMapBase.map") String k, Map<String, Object> other) {
+    StaticMapHiding.map = other;
+    StaticMapBase.map.get(k).toString();
+  }
 
   // The resource `r` has no value yet when its initializer reassigns the map.
   void reassignmentInResourceInitializer(Map<Resource, Object> other) {
