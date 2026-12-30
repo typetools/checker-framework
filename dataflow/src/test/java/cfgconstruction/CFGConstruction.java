@@ -384,14 +384,22 @@ public class CFGConstruction {
             inputFile, "selfSuppressionSealedSplitBound", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSplitLeft", "E", false);
-    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but a bound of E is
-    // Tag<String> (in selfSuppressionSealedGeneric).
+    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but close() throws a
+    // non-generic class that implements Tag<String> (in selfSuppressionSealedGenericNonFinal).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGenericNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwGenericRoot", "E", false);
+    // It can if close() throws any IOException and a bound of E is Tag<String> (in
+    // selfSuppressionSealedGeneric):  a class that implements the raw type of the permitted
+    // subclass is assignable to Tag<String> by an unchecked conversion.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionSealedGeneric", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
-        cfg, "throwGenericRootStringTagged", "E", false);
+        cfg, "throwGenericRootStringTagged", "E", true);
     // It can if the bound of E is Tag<Integer> (in selfSuppressionSealedGenericMatching).
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
