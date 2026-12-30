@@ -1148,6 +1148,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (boundMightPrecedeRounding(larger)) {
         return;
       }
+      if (comparesOldValue(smaller, larger)) {
+        return;
+      }
       // Use the types of the expressions, not of the nodes:  JavaExpression.fromNode ignores a
       // widening conversion, such as the one that converts an integral operand to the type of the
       // comparison.
@@ -1211,8 +1214,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     refineSubtrahendWithOffset(larger, smaller, true, in, store, assignedInOperands);
 
-    UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
-    insertRefinedQualifierForComparedNode(store, smaller, refinedRight);
+    if (!comparesOldValue(smaller, larger)) {
+      UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
+      insertRefinedQualifierForComparedNode(store, smaller, refinedRight);
+    }
+  }
+
+  /**
+   * Returns true if a comparison of {@code operand} and {@code other} might be about the old value
+   * of a variable that {@code operand} names, because the comparison reassigns the variable after
+   * {@code operand} reads it (see {@link #mightBeReassignedAfterRead(JavaExpression, Node, Node)}).
+   * Returns false if {@code operand} is an assignment, possibly widened exactly, because {@link
+   * #nodesWithValueOf} omits each side of the assignment that does not have the compared value when
+   * the comparison completes.
+   *
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if the comparison might be about the old value of a variable that {@code operand}
+   *     names
+   */
+  private boolean comparesOldValue(Node operand, Node other) {
+    return !(assignmentThroughExactWidening(operand) instanceof AssignmentNode)
+        && mightBeReassignedAfterRead(JavaExpression.fromNode(operand), operand, other);
   }
 
   /**
@@ -1321,7 +1344,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (isFloatingPointComparison(left, right)) {
       // As in `refineGT`, a bound of a value that might have been rounded to a `float` might not
       // hold for that value.
-      if (!boundMightPrecedeRounding(left)) {
+      if (!boundMightPrecedeRounding(left) && !comparesOldValue(right, left)) {
         insertRefinedQualifierForComparedNode(store, right, refinedRight);
       }
       return;
@@ -1331,9 +1354,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // it.  For example, in `i + j < (j = n)`, the left operand reads the old `j`.  Then a fact that
     // is derived from the comparison describes the old value of the variable, so do not store a
     // fact about an expression that names such a variable, and do not store a fact whose offset
-    // names such a variable.  Except when refining `right` itself (see nodesWithValueOf), the order
-    // of the operands is not taken into account, which is conservative.  The qualifiers of the
-    // operands themselves contain no stale facts; see qualifierWithoutStaleFacts.
+    // names such a variable.  Except when refining `right` itself (see comparesOldValue and
+    // nodesWithValueOf), the order of the operands is not taken into account, which is
+    // conservative.  The qualifiers of the operands themselves contain no stale facts; see
+    // qualifierWithoutStaleFacts.
     Predicate<String> assignedInLeft = mightNameVariableAssignedIn(left);
     Predicate<String> assignedInOperands = mightNameVariableAssignedIn(left, right);
     if (leftQualifier.isLessThanLengthQualifier()) {
@@ -1349,7 +1373,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     refineSubtrahendWithOffset(left, right, false, in, store, assignedInOperands);
 
-    insertRefinedQualifierForComparedNode(store, right, refinedRight);
+    if (!comparesOldValue(right, left)) {
+      insertRefinedQualifierForComparedNode(store, right, refinedRight);
+    }
   }
 
   /**
@@ -1370,11 +1396,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param in input of the transfer function
    * @param store location to store the refined types
    * @param stale true of each expression that might name a variable that the comparison of {@code
-   *     gtNode} and {@code offsetNode} reassigns. The facts in the qualifiers of the minuend and
-   *     the subtrahend that name such an expression are not used. This does not affect which
-   *     expressions are refined, nor whether the new fact names {@code offsetNode}, which depend on
-   *     whether their values might change (see {@link #insertUnlessStale} and {@link
-   *     #offsetByComparedNode}).
+   *     gtNode} and {@code offsetNode} reassigns. No fact is stored for such an expression, unless
+   *     the subtrahend is an assignment, whose sides are refined if they have the compared value
+   *     when the comparison completes (see {@link #insertUnlessStale}). No fact whose offset is
+   *     such an expression is derived (see also {@link #offsetByComparedNode}), and the facts in
+   *     the qualifiers of the minuend and the subtrahend that name such an expression are not used.
    */
   private void refineSubtrahendWithOffset(
       Node gtNode,
@@ -1388,6 +1414,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (gtNode instanceof NumericalSubtractionNode subtractionNode) {
 
       Node minuend = subtractionNode.getLeftOperand();
+      Node subtrahend = subtractionNode.getRightOperand();
+      if (!(assignmentThroughExactWidening(subtrahend) instanceof AssignmentNode)
+          && stale.test(JavaExpression.fromNode(subtrahend).toString())) {
+        return;
+      }
       // The subtrahend or the rest of the comparison might change the minuend, as `i = limit` does
       // in `i - (x = (i = limit) + y) > 0`, and as `x = t` does in `x - y >= limits(x = t).ZERO`
       // where `ZERO` is a static field.  Then `in`, which describes the state after they are
@@ -1398,14 +1429,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
               .apply(
                   qualifierWhenComparisonCompletes(
                       getUBQualifierWhenEvaluated(minuend, in), minuend));
-      Node subtrahend = subtractionNode.getRightOperand();
       UBQualifier subtrahendQual =
           withoutFactsNaming(stale)
               .apply(qualifierWhenComparisonCompletes(getUBQualifier(subtrahend, in), subtrahend));
 
+      // If `offsetNode` might name a variable that the comparison reassigns, then an offset that
+      // mentions it describes the old value of the variable, so omit such an offset.
+      UBQualifier offsetMinuendQual =
+          withoutFactsNaming(stale).apply(offsetByComparedNode(minuendQual, offsetNode, '+'));
       UBQualifier newQual =
-          subtrahendQual.combineFacts(
-              offsetByComparedNode(minuendQual, offsetNode, '+').plusOffset(offsetAddOne ? 1 : 0));
+          subtrahendQual.combineFacts(offsetMinuendQual.plusOffset(offsetAddOne ? 1 : 0));
       Predicate<String> namesAssignedInOffset = mightNameVariableAssignedIn(offsetNode);
       insertUnlessStale(
           store,
@@ -1785,7 +1818,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * <p>Does not refine an expression that might denote a different value after the comparison than
    * the one that was compared (see {@link #mightDenoteOtherValueAfter}).
    *
-   * @param left the left operand of the equality comparison
+   * @param left the left operand of an equality comparison
    * @param leftAnno the upper bound annotation of {@code left}
    * @param right the right operand of the equality comparison
    * @param rightAnno the upper bound annotation of {@code right}

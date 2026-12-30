@@ -350,6 +350,10 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
    * reassigns {@code i} before the right operand reads it, so {@code i} names the value that was
    * compared.
    *
+   * <p>Do not call this method if {@code operand} is an assignment, which reassigns its own target
+   * before the comparison: use {@link #nodesWithValueOf}, which determines which sides of the
+   * assignment have the compared value afterward.
+   *
    * @param operandJe the Java expression for {@code operand}
    * @param operand an operand of a comparison
    * @param other the other operand of the comparison
@@ -357,13 +361,28 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
    *     operand} reads it
    */
   protected boolean mightBeReassignedAfterRead(JavaExpression operandJe, Node operand, Node other) {
+    return mightBeReassignedAfterRead(operandJe.toString(), operand, other);
+  }
+
+  /**
+   * Returns true if {@code expression}, which is the Java expression for {@code operand} or is in
+   * an annotation of {@code operand}, might name a variable that is reassigned after {@code
+   * operand} reads it or after the annotation is computed. See {@link
+   * #mightBeReassignedAfterRead(JavaExpression, Node, Node)}.
+   *
+   * @param expression a Java expression
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if {@code expression} might name a variable that {@code operand} reassigns, or
+   *     that {@code other} reassigns, unless {@code other} is evaluated before {@code operand}
+   */
+  protected boolean mightBeReassignedAfterRead(String expression, Node operand, Node other) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    String operandString = operandJe.toString();
-    if (dependentTypesHelper.mightNameVariableAssignedIn(operandString, operand)) {
+    if (dependentTypesHelper.mightNameVariableAssignedIn(expression, operand)) {
       return true;
     }
     return !IndexUtil.isEvaluatedBefore(other, operand, analysis.getTypeFactory())
-        && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other);
+        && dependentTypesHelper.mightNameVariableAssignedIn(expression, other);
   }
 
   /**

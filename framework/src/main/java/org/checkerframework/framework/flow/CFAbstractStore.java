@@ -1773,8 +1773,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * the receiver of {@code fieldAccess}, and so which variable {@code fieldAccess} denotes. For
    * example, returns true for {@code boxes[holder.arr.length].arr} if {@code holder} might be an
    * element of {@code boxes}, and for {@code boxes[holder.index()].arr}, because {@code index()}
-   * might read the field {@code arr}. If the field is static, then every access of it is the same
-   * location, regardless of the receiver.
+   * might read the field {@code arr}. An access of a static field within an index always counts if
+   * {@code fieldAccess} accesses the same field, because it is the same location regardless of the
+   * receiver.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
