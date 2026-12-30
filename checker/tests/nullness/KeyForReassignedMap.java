@@ -146,9 +146,42 @@ public class KeyForReassignedMap {
     }
   }
 
+  static class Resource implements AutoCloseable {
+    @Override
+    public void close() {}
+  }
+
+  Map<Resource, Object> resources = new HashMap<>();
+
+  @SuppressWarnings("keyfor:return") // the test does not verify the body
+  @KeyFor("this.resources") Resource makeResource(Object o) {
+    return new Resource();
+  }
+
+  // The lambda expression is in the initializer of the resource `r`, but its body might run after
+  // the initializer completes.
+  void lambdaInResourceInitializer(Map<Resource, Object> other) {
+    try (@KeyFor("this.resources") Resource r =
+        makeResource(
+            (Runnable)
+                () -> {
+                  // :: error: [reassignment.invalidates.type]
+                  this.resources = other;
+                })) {
+      this.resources.get(r).toString();
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
+
+  // The resource `r` has no value yet when its initializer reassigns the map.
+  void reassignmentInResourceInitializer(Map<Resource, Object> other) {
+    try (@KeyFor("this.resources") Resource r = makeResource(this.resources = other)) {
+      this.resources.get(r).toString();
+    }
+  }
 
   // No declared type names `other`.
   void declaredTypeNamesOtherMap(

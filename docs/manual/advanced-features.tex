@@ -1542,8 +1542,10 @@ Checker Framework handles a reassignment as follows.
   \code{@IndexFor("a") int i; a = c; i = 0;}, is not checked at \<a = c>,
   because it has no value yet.  Neither is a local variable declared in an
   earlier case of a \<switch> whose code cannot fall through to the
-  reassignment, nor one to which an assignment that contains the
-  reassignment gives its first value, as \code{i = (a = c).length;} does.
+  reassignment, provided that no assignment in a later case might give the
+  variable a value before the reassignment.  Neither is a local variable to
+  which an assignment that contains the reassignment gives its first value,
+  as \code{i = (a = c).length;} does.
 
   If the declared type of the reassigned
   local variable itself names the variable, as in
@@ -1569,6 +1571,8 @@ Checker Framework handles a reassignment as follows.
   call to a method that is not deterministic), or whose right-hand side
   names the reassigned variable (such as \<j = j + 0>, because the
   substituted type still names \<j>).  So is an
+  assignment whose left-hand side refers to an enclosing instance, such as
+  \<Outer.this.a>.  So is an
   assignment whose right-hand side refers to an enclosing instance, such as
   \<Outer.this.b>, is converted in a way that might round it (such as from
   \<long> to \<float>), or has a different static type than the reassigned
@@ -1580,7 +1584,12 @@ Checker Framework handles a reassignment as follows.
   declared type of a local variable or formal parameter of an enclosing
   method might name the field.  The checker does not attempt to prove that
   such a declared type still holds, because the type is not expressed in
-  terms of the class's own variables.
+  terms of the class's own variables.  If the variable is not effectively
+  final, so the class cannot use it, then it is checked only if the
+  assignment is executed directly by an initializer of an anonymous class,
+  which runs when the enclosing code instantiates the class.  It is not
+  checked if the assignment is in a method of the class, or in a lambda
+  expression within the class, which might run later.
 \end{itemize}
 
 In a constructor, a formal parameter's type that names a field refers to

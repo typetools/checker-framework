@@ -3014,29 +3014,32 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if {@code expr} is syntactically equal to {@code target}, or if both are accesses
-   * of the same field of the current object, as {@code super.a} and {@code this.a} are when the
-   * field {@code a} is inherited.
+   * Returns true if {@code expr} is syntactically equal to {@code target}, or if they differ only
+   * in that one uses {@code super} where the other uses {@code this} as the innermost receiver of a
+   * chain of accesses of the same fields. For example, {@code super.a} and {@code this.a} denote
+   * the same variable when the field {@code a} is inherited, and so do {@code super.h.a} and {@code
+   * this.h.a} when the field {@code h} is inherited. If the current class declares a field {@code
+   * h} that hides the inherited one, then {@code super.h.a} and {@code this.h.a} access different
+   * fields {@code h}, so this method returns false.
    *
    * @param expr a Java expression
-   * @param target the Java expression for a variable
-   * @return true if {@code expr} denotes the same variable as {@code target}
+   * @param target the Java expression for a variable, or the receiver in such an expression
+   * @return true if {@code expr} denotes the same variable or object as {@code target}
    */
   private static boolean denotesSameVariable(JavaExpression expr, JavaExpression target) {
-    if (expr.syntacticEquals(target)) {
+    if (expr.syntacticEquals(target) || (isCurrentObject(expr) && isCurrentObject(target))) {
       return true;
     }
     return expr instanceof FieldAccess exprAccess
         && target instanceof FieldAccess targetAccess
         && exprAccess.getField().equals(targetAccess.getField())
-        && isCurrentObject(exprAccess.getReceiver())
-        && isCurrentObject(targetAccess.getReceiver());
+        && denotesSameVariable(exprAccess.getReceiver(), targetAccess.getReceiver());
   }
 
   /**
    * Returns true if {@code receiver} is {@code this} or {@code super}.
    *
-   * @param receiver the receiver of a field access
+   * @param receiver a Java expression, such as the receiver of a field access
    * @return true if {@code receiver} is {@code this} or {@code super}
    */
   private static boolean isCurrentObject(JavaExpression receiver) {

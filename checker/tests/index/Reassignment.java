@@ -281,6 +281,42 @@ public class Reassignment {
     };
   }
 
+  // The same, where the anonymous class is within a lambda expression.  The enclosing method can
+  // use `i` after the lambda body runs.
+  void anonymousClassInitializerInLambdaReassignsField(@IndexFor("this.f") int i) {
+    i = i;
+    Runnable r =
+        () -> {
+          new Object() {
+            {
+              // :: error: [reassignment.invalidates.type]
+              f = new int[0];
+            }
+          };
+        };
+    r.run();
+    f[i] = 0;
+  }
+
+  // `i` is not effectively final, so the anonymous class whose method contains the reassignment
+  // cannot use it.  It does not matter that, within that method, the reassignment is in a lambda
+  // expression and in an initializer of another anonymous class.
+  void notEffectivelyFinalIsNotCapturedByNestedClass(@IndexFor("this.f") int i, int[] c) {
+    i = i;
+    new Object() {
+      void m() {
+        Runnable r =
+            () -> {
+              new Object() {
+                {
+                  f = c;
+                }
+              };
+            };
+      }
+    };
+  }
+
   // The local class assigns its own field `f`, not the field that the declared type of `i` names.
   void localClassFieldIsUnrelated(@IndexFor("this.f") int i, int[] c) {
     class Local {
@@ -893,6 +929,20 @@ public class Reassignment {
       this.g = Reassignment.this.f;
     }
 
+    // The assigned variable is the field `f` of the enclosing object, which `JavaExpression` prints
+    // as "this.f".  The new value is the current object's `g`, but the declared type of `i` says
+    // only that `i` is an index for the enclosing object's `g`.
+    void declaredEnclosingObjectAssigned(
+        @IndexFor({"Reassignment.this.f", "Reassignment.this.g"}) int i) {
+      // :: error: [reassignment.invalidates.type]
+      Reassignment.this.f = this.g;
+    }
+
+    // Both sides refer to the current object, and `i` is an index for the new value.
+    void declaredCurrentObjectAssigned(@IndexFor({"this.f", "this.g"}) int i) {
+      this.f = this.g;
+    }
+
     // A self-assignment of a field of the current object does not discard a refined type that
     // names the field.
     void thisFieldSelfAssignmentKeepsRefinement(int i) {
@@ -994,9 +1044,32 @@ public class Reassignment {
 
   static class SuperFieldBase {
     int[] arr = new int[0];
+
+    Holder h = new Holder();
+
+    Holder hidden = new Holder();
   }
 
   static class SuperFieldSub extends SuperFieldBase {
+    // This field hides `super.hidden`.
+    Holder hidden = new Holder();
+
+    // `super.h.arr` and `this.h.arr` are the same field.
+    void superFieldChainRefinedForNewValue(@IndexFor("super.h.arr") int i, int[] c) {
+      if (i < c.length) {
+        this.h.arr = c;
+      }
+    }
+
+    // `super.hidden` and `this.hidden` are different fields, but they might refer to the same
+    // object.
+    void hiddenFieldChain(@IndexFor("super.hidden.arr") int i, int[] c) {
+      if (i < c.length) {
+        // :: error: [reassignment.invalidates.type]
+        this.hidden.arr = c;
+      }
+    }
+
     // `super.arr` and `this.arr` are the same field, and `i` is less than the length of `c`, so `i`
     // is still an index for `super.arr` after `this.arr = c`.
     void superFieldRefinedForNewValue(@IndexFor("super.arr") int i, int[] c) {
