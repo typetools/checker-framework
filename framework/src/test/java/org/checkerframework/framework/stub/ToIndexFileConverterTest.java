@@ -2380,15 +2380,7 @@ public class ToIndexFileConverterTest {
       writeClassFiles(packageDir, pkg, "class Good {} class Bad {}", "Good", "Bad");
       makeClassFileVersionUnsupported(packageDir.resolve("Bad.class"));
       assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      String jaif;
-      try {
-        jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
-      } catch (ClassFormatError e) {
-        // Reporting that `Bad` cannot be read is acceptable.
-        return;
-      }
-      // The conversion keeps the method, with `Target` unresolved.
-      assertMethod(jaif, "C", "m(LTarget;)V");
+      String jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
       assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
       // The converter emits `C.m`, with the unresolved name.
       assertMethod(jaif, "C", "m(LTarget;)V");
@@ -2430,6 +2422,8 @@ public class ToIndexFileConverterTest {
               "  class Target {}",
               "}");
       assertNoMethod(jaif, "C$D", "m(Lq/I$Target;)V");
+      // The converter emits `C$D.m`, with the unresolved name.
+      assertMethod(jaif, "C$D", "m(LTarget;)V");
     } finally {
       deleteRecursively(packageDir);
     }
