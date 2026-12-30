@@ -2385,6 +2385,54 @@ public class ReassignedFieldSeonly {
     incrementFirstOfFirst(scratch);
   }
 
+  // The initializer puts `SHARED` in `row`, just as an assignment to an element does.
+  @SideEffectsOnly("#1")
+  static void assignInitializedArrayElementOfFreshArrayThenCall(Node p) {
+    Node[] row = new Node[] {SHARED};
+    Node[][] scratch = new Node[1][];
+    scratch[0] = row;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirstOfFirst(scratch);
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignNewlyInitializedArrayElementOfFreshArrayThenCall(Node p) {
+    Node[] row = new Node[] {new Node()};
+    Node[][] scratch = new Node[1][];
+    scratch[0] = row;
+    incrementFirstOfFirst(scratch);
+  }
+
+  // `p.children` and `row` are the same array, so `row` holds `SHARED`, and `scratch` reaches it.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughFieldThenCallWithContainer(Node p) {
+    Node[] row = new Node[1];
+    Node[][] scratch = new Node[1][];
+    scratch[0] = row;
+    p.children = row;
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirstOfFirst(scratch);
+  }
+
+  @SideEffectsOnly("#1")
+  static void incrementNext(Node n) {
+    n.next.value++;
+  }
+
+  // The constructor stores `SHARED` in the new object, whether the `new` expression is the
+  // initializer itself or the right-hand side of an assignment expression.
+  @SideEffectsOnly("#1")
+  static void callWithNewObjectThatHoldsShared(Node p) {
+    Node tmp;
+    Node direct = new Node(SHARED);
+    Node assigned = (tmp = new Node(SHARED));
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementNext(direct);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementNext(assigned);
+  }
+
   // A primitive value is not an object, so an array of primitives remains fresh.
   @SideEffectsOnly("#1")
   static void assignPrimitiveElementOfFreshArray(Node p, int i) {
@@ -2868,6 +2916,12 @@ public class ReassignedFieldSeonly {
       void assignInheritedThenWriteThroughRight(Right right) {
         next = SHARED;
         right.next.value++;
+      }
+
+      @SideEffectsOnly({"this", "#1"})
+      void assignRightThenWriteThroughInherited(Right right) {
+        right.next = SHARED;
+        next.value++;
       }
     }
   }
