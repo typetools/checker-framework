@@ -703,12 +703,16 @@ public class Issue3028 {
 
   interface FixedNullable extends Iterable<@Nullable String> {}
 
-  // Javac verifies that the Iterable type argument is String.  `@NonNull String` has no proper
-  // subtype, so the Iterable type argument of the value of `a` is `@NonNull String`.  The value of
+  // Javac verifies that the Iterable type argument is String, but not its qualifiers.  The value of
   // `nullableA` can be an `A<@NonNull String>` or an `A<@Nullable String>`, and Iterable is
-  // invariant, so neither cast from it is safe.
+  // invariant, so neither cast from it is safe.  `@NonNull String` has no proper subtype in the
+  // nullness hierarchy, but it does in the hierarchy of the Map Key Checker, which the Nullness
+  // Checker runs.  The value of `a` can be an `A<@KeyFor("m") String>`, so the Map Key Checker
+  // reports the cast to `Fixed`, which is an `Iterable<@UnknownKeyFor String>`.  See
+  // SidecastFromWildcardUpperBound.java in directory tainting-checkcastelementtype for a safe cast.
   void sidecastToNonGenericFromUpperBound(
       A<? extends @NonNull String> a, A<? extends @Nullable String> nullableA) {
+    // :: warning: [cast.unsafe]
     Fixed f = (Fixed) a;
     // :: warning: [cast.unsafe]
     FixedNullable f2 = (FixedNullable) a;

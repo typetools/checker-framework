@@ -4463,10 +4463,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the upper bound has no proper subtype that the declared lower bound of the type parameter
    * permits (see {@link #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}), so that
    * the type argument of the value is the upper bound. For example, in a cast from {@code A<?
-   * extends @NonNull String>} to a non-generic {@code Fixed} when both extend {@code Iterable}, the
-   * result is {@code Iterable<@NonNull String>}. But if both extend an invariant {@code
-   * Mutable<T>}, then a type argument {@code ? extends @Nullable String} is not replaced, because
-   * the value's type argument might be {@code @NonNull String}.
+   * extends @Untainted String>} to a non-generic {@code Fixed} when both extend {@code Iterable},
+   * the result is {@code Iterable<@Untainted String>}. But this method does not replace a type
+   * argument {@code ? extends @Tainted String}, because the value's type argument might be
+   * {@code @Untainted String}.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is not a subtype of that of {@code castSuper}
