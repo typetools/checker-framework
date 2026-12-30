@@ -3085,9 +3085,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // `freshLocalCreationsReaching` scans the statements that precede the call, so avoid calling it
     // for an object that has no enclosing instance, which is the usual case.
+    FreshLocalCreations localCreations = freshLocalCreations.get(localVariable.getElement());
+    if (localCreations == null) {
+      return Collections.emptyList();
+    }
     boolean mightHaveEnclosingInstance = false;
-    for (NewClassTree creation :
-        freshLocalCreations.getOrDefault(localVariable.getElement(), Collections.emptyList())) {
+    for (NewClassTree creation : localCreations.creations()) {
       if (hasEnclosingInstance(TreeUtils.typeOf(creation))) {
         mightHaveEnclosingInstance = true;
         break;
