@@ -5209,8 +5209,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * expression, {@code null}, a value of primitive type or of an immutable JDK type, one of the
    * given local variables, or an object whose modification is permitted. Unlike {@link
    * #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
-   * TypeMirror, boolean, Map, ConstructionAliases)}, this method does not consider what a new object
-   * holds; {@link #localsWithNonFreshContents} accounts for that.
+   * TypeMirror, boolean, Map, ConstructionAliases)}, this method does not consider what a new
+   * object holds; {@link #localsWithNonFreshContents} accounts for that.
    *
    * @param tree an expression tree
    * @param locals the local variables currently believed to hold only fresh, immutable, or
