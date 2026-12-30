@@ -5,6 +5,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
@@ -183,7 +184,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (acNode != null) {
       // Right-hand side of assignment is an array creation expression
       List<Node> nodeList = acNode.getDimensions();
-      if (nodeList.isEmpty()) {
+      // The tree is null only for a varargs array, which is not the right-hand side of an
+      // assignment.
+      if (nodeList.isEmpty() || !(acNode.getTree() instanceof NewArrayTree newArrayTree)) {
         return result;
       }
       Node dim = acNode.getDimension(0);
@@ -202,10 +205,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Tree targetTree = node.getTarget().getTree();
       TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
       Predicate<String> readsHeap = expression -> mightReadHeap(expression, targetPath);
-      if (mightWriteHeap(dims)) {
+      // Use the source code of the dimensions, not the trees of their nodes, because the node for a
+      // postfix increment such as `sizes[0]++` is a use of a synthetic variable.
+      List<? extends ExpressionTree> dimTrees = newArrayTree.getDimensions();
+      if (mightWriteHeap(dimTrees)) {
         namesAssignedInDims = namesAssignedInDims.or(readsHeap);
       }
-      if (mightWriteHeap(laterDims)) {
+      if (mightWriteHeap(dimTrees.subList(1, dimTrees.size()))) {
         namesAssignedInLaterDims = namesAssignedInLaterDims.or(readsHeap);
       }
       if (selectorMightName(
@@ -342,11 +348,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * variable, a field, or an array element.
    *
    * <p>If {@code target} is an array element, the predicate is true of each expression whose value
-   * the assignment might change: each expression that contains an array access or a method call
-   * other than {@code String.length()} (see {@link #mightReadArrayElement}). For example, after
-   * {@code rows[0] = new int[n + 1]}, the text {@code rows[0].length} denotes the length of the new
-   * row, and after {@code rows[rows[0].length] = new int[n + 1]}, the text {@code
-   * rows[rows[0].length]} might denote a different row than the one that was assigned.
+   * the assignment might change: each expression that contains an access of an array that might be
+   * the assigned one, or a method call other than {@code String.length()} (see {@link
+   * #mightReadArrayElement}). For example, after {@code rows[0] = new int[n + 1]}, the text {@code
+   * rows[0].length} denotes the length of the new row, and after {@code rows[rows[0].length] = new
+   * int[n + 1]}, the text {@code rows[rows[0].length]} might denote a different row than the one
+   * that was assigned. But {@code cube[0][0] = new int[n + 1]}, where {@code cube} is an {@code
+   * int[][][]}, does not change {@code cube[0]}.
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
@@ -356,8 +364,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
     Tree targetTree = target.getTree();
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
-    if (targetExpr instanceof ArrayAccess) {
-      return expression -> mightReadArrayElement(expression, path);
+    if (targetExpr instanceof ArrayAccess assignedElement) {
+      return expression -> mightReadArrayElement(expression, path, assignedElement);
     }
     VariableElement variable =
         targetExpr instanceof LocalVariable localVariable
@@ -371,7 +379,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if evaluating one of {@code nodes} might assign an array element or might call a
+   * Returns true if evaluating one of {@code trees} might assign an array element or might call a
    * method or constructor that is not side-effect-free. An array element is assigned via an
    * assignment, a compound assignment, or an increment or decrement whose target is an array
    * access. A method or constructor that is not side-effect-free might assign any field or array
@@ -380,11 +388,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * #mightNameVariableAssignedIn}. This method is conservative: it also examines the bodies of
    * lambda expressions and of classes, which might not be evaluated.
    *
-   * @param nodes nodes
-   * @return true if evaluating one of {@code nodes} might assign an array element or might call a
+   * @param trees expressions in the source code
+   * @return true if evaluating one of {@code trees} might assign an array element or might call a
    *     method or constructor that is not side-effect-free
    */
-  private boolean mightWriteHeap(Node... nodes) {
+  private boolean mightWriteHeap(List<? extends ExpressionTree> trees) {
     /* Sets {@code found} if the scanned tree might write the heap. */
     class HeapWriteFinder extends TreeScanner<Void, Void> {
       /* True if the scanned tree might write an array element or call an impure method. */
@@ -440,27 +448,26 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     HeapWriteFinder finder = new HeapWriteFinder();
-    for (Node node : nodes) {
-      Tree tree = node.getTree();
-      if (tree != null) {
-        finder.scan(tree, null);
-      }
-    }
+    finder.scan(trees, null);
     return finder.found;
   }
 
   /**
-   * Returns true if the value of {@code expression} might depend on an array element: that is, if
-   * {@code expression} contains an array access or a method call other than {@code
-   * String.length()}, or if it cannot be parsed at {@code path}. An assignment to an array element
-   * might change the value of such an expression.
+   * Returns true if an assignment to {@code assignedElement} might change the value of {@code
+   * expression}: that is, if {@code expression} contains an access of an array that might be the
+   * same array as that of {@code assignedElement}, judging by their types, or a method call other
+   * than {@code String.length()}, or if it cannot be parsed at {@code path}.
    *
    * @param expression a Java expression
    * @param path the location at which to parse {@code expression}, or null if it is not known
-   * @return true if the value of {@code expression} might depend on an array element
+   * @param assignedElement the array element that is assigned
+   * @return true if an assignment to {@code assignedElement} might change the value of {@code
+   *     expression}
    */
-  private boolean mightReadArrayElement(String expression, @Nullable TreePath path) {
-    return mightReadHeap(expression, path, false);
+  private boolean mightReadArrayElement(
+      String expression, @Nullable TreePath path, ArrayAccess assignedElement) {
+    JavaExpression assignedArray = assignedElement.getArray();
+    return mightRead(expression, path, array -> analysis.canAlias(array, assignedArray), false);
   }
 
   /**
@@ -475,21 +482,27 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return true if the value of {@code expression} might depend on the heap
    */
   private boolean mightReadHeap(String expression, @Nullable TreePath path) {
-    return mightReadHeap(expression, path, true);
+    return mightRead(expression, path, array -> true, true);
   }
 
   /**
-   * Returns true if {@code expression} contains an array access or a method call other than {@code
-   * String.length()}, or (if {@code includeFields} is true) an access of a field that is not final,
-   * or if it cannot be parsed at {@code path}.
+   * Returns true if {@code expression} contains an access of an element of an array for which
+   * {@code includeArray} is true, a method call other than {@code String.length()}, or (if {@code
+   * includeFields} is true) an access of a field that is not final, or if it cannot be parsed at
+   * {@code path}.
    *
    * @param expression a Java expression
    * @param path the location at which to parse {@code expression}, or null if it is not known
+   * @param includeArray true of each array whose element accesses count
    * @param includeFields if true, an access of a field that is not final also counts
-   * @return true if {@code expression} might read an array element, or (if {@code includeFields} is
-   *     true) a field that is not final
+   * @return true if {@code expression} might read an element of an array for which {@code
+   *     includeArray} is true, or (if {@code includeFields} is true) a field that is not final
    */
-  private boolean mightReadHeap(String expression, @Nullable TreePath path, boolean includeFields) {
+  private boolean mightRead(
+      String expression,
+      @Nullable TreePath path,
+      Predicate<JavaExpression> includeArray,
+      boolean includeFields) {
     if (path == null) {
       return true;
     }
@@ -503,8 +516,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
-        result[0] = true;
-        return null;
+        if (includeArray.test(arrayAccessExpr.getArray())) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
       }
 
       @Override

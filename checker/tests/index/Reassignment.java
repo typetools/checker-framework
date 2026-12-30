@@ -1195,6 +1195,13 @@ public class Reassignment {
     @LTEqLengthOf("out") int n = rows[0].length;
   }
 
+  // The same, where the second dimension is a postfix increment of the array element.
+  void laterDimensionIncrementsArrayElement(@NonNegative int @MinLen(1) [] sizes) {
+    int[][] out = new int[sizes[0]][sizes[0]++];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int checked = sizes[0];
+  }
+
   static @NonNegative int resetSf() {
     sf = new int[10];
     return 1;
@@ -1228,6 +1235,23 @@ public class Reassignment {
   void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
     rows[0] = new int[n + 1];
     @LTLengthOf("rows[0]") int checked = n;
+  }
+
+  // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an
+  // element of an `int[][][]`.
+  void nestedArrayElementTargetStableSelector(
+      int @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new int[n + 1];
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
+  // An `Object[][][]` is also an `Object[][]`, so `cube[0]` might be `cube` itself.  Then the
+  // assignment changes `cube[0]`, and afterward `cube[0][0]` is an element of the new array.
+  void nestedArrayElementTargetAliasedSelector(
+      Object @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new Object[n + 1][0][];
+    // :: error: [assignment]
+    @LTLengthOf("cube[0][0]") int checked = n;
   }
 
   // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
