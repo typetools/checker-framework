@@ -730,8 +730,8 @@ public class SameLenTransfer extends CFTransfer {
    * been evaluated, name the value of {@code value}. {@code value} is {@code operand} or the
    * receiver of its length access. The candidates are the targets of {@code value} if it is an
    * assignment, recursively of its right-hand side, and the innermost right-hand side, as {@code
-   * a}, {@code m}, and {@code x} are in {@code a = m = x}. Looks through value-preserving casts (see
-   * {@link #isValuePreservingCast}), as {@link #sidesOf} does.
+   * a}, {@code m}, and {@code x} are in {@code a = m = x}. Looks through value-preserving casts
+   * (see {@link #isValuePreservingCast}), as {@link #sidesOf} does.
    *
    * <p>A candidate does not name the value if it is not deterministic and side-effect-free (see
    * {@link DependentTypesHelper#isPureThroughout}), or if something that is evaluated after the
