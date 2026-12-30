@@ -2577,10 +2577,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * annotation.
    *
    * @param type annotated type to which default annotations are added
-   * @param scope the element whose declaration determines which defaults apply, or null to use only
+   * @param scope the variable whose declaration determines which defaults apply, or null to use only
    *     the defaults that apply everywhere
    */
-  public void addDefaultAnnotations(AnnotatedTypeMirror type, @Nullable Element scope) {
+  public void addDefaultAnnotations(AnnotatedTypeMirror type, @Nullable VariableElement scope) {
     // Pass.
   }
 

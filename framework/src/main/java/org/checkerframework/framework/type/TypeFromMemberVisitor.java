@@ -383,8 +383,11 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    *
    * <p>A client can store a value of type {@code javacLowerBound} in the matched container, so
    * those qualifiers do not suffice if {@code javacLowerBound} with those qualifiers is not a
-   * subtype of {@code projectedLowerBound}. For example, {@code ArrayList<@Tainted String>} is not
-   * a subtype of {@code List<@Untainted String>}. Then this method returns false.
+   * subtype of {@code projectedLowerBound}. If both are array types, this method then copies the
+   * qualifiers of the component type in the same way: for {@code @Untainted Object[]} and {@code
+   * String[]}, the lower bound is {@code @Untainted String[]}. Otherwise, this method returns
+   * false. For example, {@code ArrayList<@Tainted String>} is not a subtype of {@code
+   * List<@Untainted String>}.
    *
    * @param projectedLowerBound a lower bound whose qualifiers to copy
    * @param javacLowerBound the lower bound into which to copy the qualifiers; side-effected by this
@@ -411,7 +414,19 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // argument, has qualifiers.  Side-effect `javacLowerBound` rather than a copy, so that the
       // binding variable's type contains the qualifiers that `isSubtype` tests.
       f.addDefaultAnnotations(javacLowerBound, bindingVariable);
-      return f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound);
+      if (f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound)) {
+        return true;
+      }
+      // The default qualifier of an array component type might not be a subtype of the qualifier of
+      // the matched component type.  Use the latter qualifier instead.
+      return javacLowerBound.getKind() == TypeKind.ARRAY
+          && projectedLowerBound.getKind() == TypeKind.ARRAY
+          && copyQualifiersToLowerBound(
+              ((AnnotatedArrayType) projectedLowerBound).getComponentType(),
+              ((AnnotatedArrayType) javacLowerBound).getComponentType(),
+              bindingVariable,
+              f)
+          && f.getTypeHierarchy().isSubtype(javacLowerBound, projectedLowerBound);
     }
     return copyQualifiers(projectedLowerBound, javacLowerBound, bindingVariable, f);
   }

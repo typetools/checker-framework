@@ -1976,7 +1976,7 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   @Override
-  public void addDefaultAnnotations(AnnotatedTypeMirror type, @Nullable Element scope) {
+  public void addDefaultAnnotations(AnnotatedTypeMirror type, @Nullable VariableElement scope) {
     addAnnotationsFromDefaultForType(null, type);
     typeAnnotator.visit(type, null);
     defaults.annotate(scope, type);
