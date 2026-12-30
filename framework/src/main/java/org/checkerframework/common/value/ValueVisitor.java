@@ -331,6 +331,61 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     return super.visitTypeCast(tree, p);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation issues no warning for an {@code @Unsigned} cast whose type contains
+   * every value that the unsigned conversion can produce. {@link #isTypeCastSafe} cannot make that
+   * determination, because its arguments do not indicate whether the cast is {@code @Unsigned}.
+   */
+  @Override
+  protected void checkTypecastSafety(TypeCastTree typeCastTree) {
+    if (ValueCheckerUtils.isUnsignedCast(typeCastTree)) {
+      AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
+      AnnotatedTypeMirror exprType = atypeFactory.getAnnotatedType(typeCastTree.getExpression());
+      if (castTypeContainsConvertedValues(castType, exprType, true)) {
+        return;
+      }
+    }
+    super.checkTypecastSafety(typeCastTree);
+  }
+
+  /**
+   * Returns true if {@code castType} and {@code exprType} are numeric types and {@code castType}
+   * contains every value that converting an {@code exprType} to {@code castType} can produce. For
+   * example, {@code (byte) i} where {@code i} is {@code @IntRange(from = 200, to = 210) int}
+   * produces a value in {@code @IntRange(from = -56, to = -46) byte}.
+   *
+   * @param castType the annotated type of a cast
+   * @param exprType the annotated type of the expression being cast
+   * @param isUnsigned true if the cast treats {@code castType} as unsigned, as in {@code (@Unsigned
+   *     byte) i}
+   * @return true if {@code castType} and {@code exprType} are numeric types and {@code castType}
+   *     contains every value that the conversion can produce
+   */
+  private boolean castTypeContainsConvertedValues(
+      AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType, boolean isUnsigned) {
+    TypeMirror castTM = castType.getUnderlyingType();
+    TypeMirror exprTM = exprType.getUnderlyingType();
+    TypeKind castTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castTM);
+    TypeKind exprTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprTM);
+    if (castTypeKind == null
+        || exprTypeKind == null
+        || !TypeKindUtils.isNumericPrimitive(castTypeKind)
+        || !TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
+      return false;
+    }
+    // A type variable use, such as `T` in `<T extends Integer>`, might have no primary annotation.
+    AnnotationMirror castAnno = castType.getPrimaryAnnotation();
+    AnnotationMirror exprAnno = exprType.getPrimaryAnnotation();
+    if (castAnno == null || exprAnno == null) {
+      return false;
+    }
+    AnnotationMirror resultAnno =
+        atypeFactory.getCastResultAnnotation(exprAnno, exprTM, castTM, isUnsigned);
+    return qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM);
+  }
+
   // At this point, types are like: (@IntVal(-1) byte, @IntVal(255) int) and knowledge of
   // signedness is gone.  So, use castType's underlying type to infer correctness of the
   // cast.  This method returns true for (@IntVal(-1), @IntVal(255)) if the underlying type
@@ -356,21 +411,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       return true;
     }
 
-    // The cast is safe if the cast type contains every value that the conversion can produce.  For
-    // example, `(byte) i` where `i` is `@IntRange(from = 200, to = 210) int` produces a value in
-    // `@IntRange(from = -56, to = -46) byte`, which is the cast type that this checker computes.
-    // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
-    // computes the cast type from unsigned values instead, so this check does not show such a cast
-    // to be safe unless the signed and unsigned conversions produce the same values.
-    if (TypeKindUtils.isNumericPrimitive(castTypeKind)
-        && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
-      TypeMirror castTM = castType.getUnderlyingType();
-      AnnotationMirror resultAnno =
-          atypeFactory.getCastResultAnnotation(
-              exprAnno, exprType.getUnderlyingType(), castTM, false);
-      if (qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM)) {
-        return true;
-      }
+    // The cast is safe if the cast type contains every value that the conversion can produce.
+    // This check converts the values as signed values; `checkTypecastSafety` handles an `@Unsigned`
+    // cast.
+    if (castTypeContainsConvertedValues(castType, exprType, false)) {
+      return true;
     }
 
     if (TypeKindUtils.isIntegral(castTypeKind) && TypeKindUtils.isIntegral(exprTypeKind)) {
