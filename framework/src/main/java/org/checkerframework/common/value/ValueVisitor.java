@@ -346,8 +346,12 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
 
     // The cast is from a numeric type and is to a numeric type.
 
+    // A type variable use, such as `T` in `<T extends Integer>`, might have no primary annotation.
     AnnotationMirror castAnno = castType.getPrimaryAnnotation();
     AnnotationMirror exprAnno = exprType.getPrimaryAnnotation();
+    if (castAnno == null || exprAnno == null) {
+      return super.isTypeCastSafe(castType, exprType);
+    }
     if (castAnno.equals(exprAnno)) {
       return true;
     }
@@ -358,8 +362,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
     // computes the cast type from unsigned values instead, so this check does not show such a cast
     // to be safe unless the signed and unsigned conversions produce the same values.
-    if (exprAnno != null
-        && TypeKindUtils.isNumericPrimitive(castTypeKind)
+    if (TypeKindUtils.isNumericPrimitive(castTypeKind)
         && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
       TypeMirror castTM = castType.getUnderlyingType();
       AnnotationMirror resultAnno =
