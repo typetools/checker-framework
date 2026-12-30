@@ -91,8 +91,8 @@ public final class PurityChecker {
    *     required to check, whenever the lambda runs. Pass null for an arbitrary expression, which
    *     no method's contract governs.
    * @param env the processing environment; must be non-null if {@code enclosingMethod} is. If it is
-   *     null, then every try-with-resources statement is treated as having a side effect, because
-   *     the {@code close()} methods that it calls cannot be determined.
+   *     null, then every {@code close()} method that a try-with-resources statement calls is
+   *     treated as having no purity annotation, because the method cannot be determined.
    * @param assumeSideEffectFree true if all methods should be assumed to be @SideEffectFree
    * @param assumeDeterministic true if all methods should be assumed to be @Deterministic
    * @param assumePureGetters true if all getter methods should be assumed to be @Pure
@@ -1191,50 +1191,72 @@ public final class PurityChecker {
      * method being checked, then every caller of the method was required to supply code with the
      * purity that the method promises; see {@link #functionalParameterCallPurity}.
      *
-     * <p>A {@code close()} method returns no value, so calling it does not affect determinism.
-     *
      * @param tree a try statement
      * @param ignore an unused parameter
      * @return null
      */
     @Override
     public Void visitTry(TryTree tree, Void ignore) {
-      if (!assumeSideEffectFree) {
-        for (Tree resource : tree.getResources()) {
-          if (!isCloseSideEffectFree(resource)) {
-            purityResult.addNotSEFreeReason(resource, "call");
-          }
-        }
+      for (Tree resource : tree.getResources()) {
+        checkCallPurity(resource, closePurityKinds(resource));
       }
       return super.visitTry(tree, ignore);
     }
 
     /**
-     * Returns true if the implicit call to {@code close()} on the given resource is known to be
-     * side-effect-free.
+     * Returns the purity that the implicit call to {@code close()} on the given resource is known
+     * or assumed to have.
      *
      * <p>If the resource's type inherits {@code close()} from multiple unrelated interfaces, as an
      * intersection type can, then the method that runs overrides each of those declarations. So it
-     * is side-effect-free if any of them is.
+     * has every kind of purity that any of them has.
      *
      * @param resource a resource of a try-with-resources statement
-     * @return true if closing {@code resource} is known to be side-effect-free
+     * @return the purity of the call that closes {@code resource}
      */
-    private boolean isCloseSideEffectFree(Tree resource) {
-      if (env == null) {
-        // The `close()` method cannot be determined.
-        return false;
+    private EnumSet<PurityKind> closePurityKinds(Tree resource) {
+      EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
+      if (assumeSideEffectFree) {
+        result.add(PurityKind.SIDE_EFFECT_FREE);
       }
-      for (ExecutableElement closeMethod :
-          ElementUtils.mostSpecificNoArgumentMethods(TreeUtils.typeOf(resource), "close", env)) {
-        if (PurityUtils.isSideEffectFree(annoProvider, closeMethod)
-            || (resource instanceof ExpressionTree resourceExpr
-                && functionalParameterCallPurity(resourceExpr, closeMethod)
-                    .contains(PurityKind.SIDE_EFFECT_FREE))) {
-          return true;
+      if (assumeDeterministic) {
+        result.add(PurityKind.DETERMINISTIC);
+      }
+      // If `env` is null, the `close()` method cannot be determined.
+      if (env != null) {
+        for (ExecutableElement closeMethod :
+            ElementUtils.mostSpecificNoArgumentMethods(TreeUtils.typeOf(resource), "close", env)) {
+          result.addAll(PurityUtils.getPurityKinds(annoProvider, closeMethod));
+          if (resource instanceof ExpressionTree resourceExpr) {
+            result.addAll(functionalParameterCallPurity(resourceExpr, closeMethod));
+          }
         }
       }
-      return false;
+      if (result.contains(PurityKind.SIDE_EFFECT_FREE)) {
+        // `close()` returns void; see `PurityUtils.addDeterminismOfVoidCall()`.
+        result.add(PurityKind.DETERMINISTIC);
+      }
+      return result;
+    }
+
+    /**
+     * Records a reason in the purity result if a call is not both side-effect-free and
+     * deterministic.
+     *
+     * @param tree the tree that makes the call: a method invocation, or a resource of a
+     *     try-with-resources statement
+     * @param callPurityKinds the purity of the call
+     */
+    private void checkCallPurity(Tree tree, EnumSet<PurityKind> callPurityKinds) {
+      boolean seFree = callPurityKinds.contains(PurityKind.SIDE_EFFECT_FREE);
+      boolean det = callPurityKinds.contains(PurityKind.DETERMINISTIC);
+      if (!det && !seFree) {
+        purityResult.addNotBothReason(tree, "call");
+      } else if (!det) {
+        purityResult.addNotDetReason(tree, "call");
+      } else if (!seFree) {
+        purityResult.addNotSEFreeReason(tree, "call");
+      }
     }
 
     /**
@@ -1318,15 +1340,7 @@ public final class PurityChecker {
       }
       // The element of a `this()` or `super()` call returns void, too.
       PurityUtils.addDeterminismOfVoidCall(callPurityKinds, elt.getReturnType());
-      boolean seFree = callPurityKinds.contains(PurityKind.SIDE_EFFECT_FREE);
-      boolean det = callPurityKinds.contains(PurityKind.DETERMINISTIC);
-      if (!det && !seFree) {
-        purityResult.addNotBothReason(tree, "call");
-      } else if (!det) {
-        purityResult.addNotDetReason(tree, "call");
-      } else if (!seFree) {
-        purityResult.addNotSEFreeReason(tree, "call");
-      }
+      checkCallPurity(tree, callPurityKinds);
       return super.visitMethodInvocation(tree, ignore);
     }
 
