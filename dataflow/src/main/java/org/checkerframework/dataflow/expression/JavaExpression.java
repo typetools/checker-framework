@@ -412,6 +412,46 @@ public abstract class JavaExpression {
   }
 
   /**
+   * Returns the given expression with the receiver of every access to a static field replaced by
+   * the class that declares the field.
+   *
+   * <p>A static field can be written in several ways, such as {@code global}, {@code Node.global},
+   * and {@code p.global}, all of which denote the same location. In the results for these
+   * expressions, the field accesses are {@linkplain #syntacticEquals syntactically equal}, and the
+   * result for {@code p.global} does not contain {@code p}.
+   *
+   * @param expr an expression
+   * @param types the type utilities
+   * @return the expression, with every static field access written in terms of its declaring class
+   */
+  @SideEffectFree
+  public static JavaExpression qualifyStaticFieldsByDeclaringClass(
+      JavaExpression expr, Types types) {
+    if (!expr.containsOfClass(FieldAccess.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
+            if (!fieldAccessExpr.isStatic()) {
+              return super.visitFieldAccess(fieldAccessExpr, unused);
+            }
+            VariableElement field = fieldAccessExpr.getField();
+            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
+            if (declaringClass == null) {
+              return fieldAccessExpr;
+            }
+            return new FieldAccess(
+                new ClassName(types.erasure(declaringClass.asType())),
+                fieldAccessExpr.getType(),
+                field);
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
    * Returns {@code atDeclaration} rewritten so that it can be viewpoint-adapted to a call of {@code
    * method}, or null if no rewriting allows that. This method does not perform the viewpoint
    * adaptation: the result is still in the scope of {@code method}, and the caller viewpoint-adapts
