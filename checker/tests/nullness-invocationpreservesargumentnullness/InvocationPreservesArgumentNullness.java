@@ -108,6 +108,13 @@ public class InvocationPreservesArgumentNullness {
     }
   }
 
+  void argumentReassignedByLaterArgumentNormalReturn(Object x) {
+    @Nullable Object local = x;
+    takeNonNull(local, local = null);
+    // :: error: (dereference.of.nullable)
+    local.toString();
+  }
+
   // The option does not affect an expression that is neither the receiver nor an argument.
   void otherFieldInCatch() {
     if (f != null) {
