@@ -357,8 +357,12 @@ public class InvocationTypeInference {
               (ProperType) properReturnType.create(unboxed, properReturnType.ignoreAnnotations);
           assignedTo = target;
         }
+        // The check at the invocation's context compares every annotation of the invocation's type,
+        // so do not ignore the annotations that inference ignores.  A new proper type ignores none.
+        ProperType comparedReturnType =
+            new ProperType(properReturnType.getAnnotatedType(), context);
         qualifiersIncompatibleWithTarget =
-            properReturnType.isAssignable(assignedTo) == ConstraintSet.TRUE_ANNO_FAIL;
+            comparedReturnType.isAssignable(assignedTo) == ConstraintSet.TRUE_ANNO_FAIL;
       }
     }
     return new InferenceResult(
