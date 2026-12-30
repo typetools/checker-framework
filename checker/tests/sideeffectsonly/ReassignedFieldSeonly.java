@@ -869,6 +869,32 @@ public class ReassignedFieldSeonly {
     incrementFirst(scratch);
   }
 
+  // `scratch` and `p.children` are the same array, even though the type of the conditional
+  // expression is `Object` rather than an array type.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughWidenedConditionalThenCall(Node p, boolean b) {
+    Node[] scratch = (p.children = (Node[]) (b ? (Object) new Node[1] : new Node[1]));
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  // Only a nested branch is an array of references.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughNestedConditionalThenCall(Node p, boolean b, boolean c) {
+    Node[] scratch = (p.children = (Node[]) (b ? null : (c ? (Object) new Node[1] : null)));
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  // No branch is an array of references.
+  @SideEffectsOnly("#1")
+  static void assignConditionalWithoutReferenceArrayThenCall(ObjectHolder p, boolean b) {
+    Object scratch = (p.data = b ? (Object) new int[1] : new Node());
+    fillObject(scratch);
+  }
+
   // `scratch` is a new array, but it holds `SHARED`, which existed before the call.  Therefore, the
   // checker does not treat `scratch` as fresh.
   @SideEffectsOnly("#1")

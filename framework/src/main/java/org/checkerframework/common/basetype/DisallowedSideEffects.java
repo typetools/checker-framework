@@ -2152,10 +2152,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Integer} that existed before the call. Likewise, this method does not look through a
    * conditional or assignment expression of primitive type.
    *
-   * <p>This method returns false for an assignment expression whose value is an array of
-   * references, such as {@code (x = new Node[1])}. The variable {@code x} is another name for the
-   * array, and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment
-   * to an element of the array through another name.
+   * <p>This method returns false for an assignment expression whose value {@linkplain
+   * #hasReferenceArrayBranch might be an array of references}, such as {@code (x = new Node[1])} or
+   * {@code (x = b ? new Node[1] : null)}. The variable {@code x} is another name for the array,
+   * and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment to an
+   * element of the array through another name.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -2193,15 +2194,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       case ASSIGNMENT -> {
         ExpressionTree value = ((AssignmentTree) t).getExpression();
-        TypeMirror valueType = TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value));
         // As for a conditional expression, boxing the result of an assignment expression of
         // primitive type might yield a cached object.
         yield !TreeUtils.typeOf(t).getKind().isPrimitive()
-            && (valueType.getKind() != TypeKind.ARRAY || isPrimitiveArray(valueType))
+            && !hasReferenceArrayBranch(value)
             && isFreshOrNull(value, freshLocals);
       }
       default -> false;
     };
+  }
+
+  /**
+   * Returns true if the static type of the given expression, ignoring parentheses and reference
+   * casts, is an array of references. For a conditional expression, returns true if this is true of
+   * either branch, and for an assignment expression, returns true if this is true of its right-hand
+   * side. The type of a conditional or assignment expression itself might be less specific: the
+   * type of {@code (b ? (Object) new Node[1] : null)} is {@code Object}.
+   *
+   * @param tree an expression tree
+   * @return true if the given expression, or a branch of it, has a type that is an array of
+   *     references
+   */
+  private static boolean hasReferenceArrayBranch(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (t instanceof ConditionalExpressionTree conditional) {
+      return hasReferenceArrayBranch(conditional.getTrueExpression())
+          || hasReferenceArrayBranch(conditional.getFalseExpression());
+    }
+    if (t instanceof AssignmentTree assignment) {
+      return hasReferenceArrayBranch(assignment.getExpression());
+    }
+    TypeMirror type = TreeUtils.typeOf(t);
+    return type.getKind() == TypeKind.ARRAY && !isPrimitiveArray(type);
   }
 
   /**
