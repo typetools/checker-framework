@@ -3787,20 +3787,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
     // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
-    // wildcard type arguments is a captured type variable.
-    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
-    if (castExpressionType.getKind() != TypeKind.DECLARED) {
-      return castExpressionType;
+    // wildcard type arguments is a captured type variable.  The uncaptured type has the type
+    // arguments as written.  It is computed from the cast expression rather than from the type
+    // tree `typeCastTree.getType()`, so that (as for the captured type) tree annotators such as
+    // PropagationTreeAnnotator set its primary annotations, and the defaults are those of the
+    // lexical scope of the cast.  The defaults of a type tree are those of the declaration of a
+    // member select, such as `Outer<String>.Inner`, and the checker-wide defaults for an annotated
+    // type tree, such as `@NonNull Outer<String>`.
+    AnnotatedTypeMirror uncapturedCastType = atypeFactory.getUncapturedAnnotatedType(typeCastTree);
+    if (uncapturedCastType.getKind() != TypeKind.DECLARED) {
+      return atypeFactory.getAnnotatedType(typeCastTree);
     }
-    // The type of the type tree has the type arguments as written.  Its primary annotations might
-    // differ, because tree annotators such as PropagationTreeAnnotator set the primary
-    // annotations of the cast expression.  Copy them exactly, rather than calling
-    // `replaceAnnotations`, which keeps only one of two conflicting annotations such as `@Tainted
-    // @Untainted`; validateTypeOf must see both in order to report `conflicting.annos`.
-    AnnotatedTypeMirror uncapturedCastType =
-        atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.clearPrimaryAnnotations();
-    uncapturedCastType.addAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -7264,9 +7261,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * primary qualifiers are subtypes of those of {@code upperBound}. This is {@link
    * #hasNoProperSupertype}, except that the primary qualifiers of {@code type} must be those of
    * {@code upperBound} (or supertypes of them) rather than the top qualifiers. {@code upperBound}
-   * does not affect the treatment of array components and of type arguments. For example, within the
-   * upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper supertype in the
-   * Tainting Checker.
+   * does not affect the treatment of array components and of type arguments. For example, within
+   * the upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper supertype in
+   * the Tainting Checker.
    *
    * @param type a type
    * @param upperBound the declared upper bound of a type parameter whose type argument is a
@@ -7364,7 +7361,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * #hasNoProperSupertype}. The primary qualifiers of {@code type} are not examined. The declared
    * upper bound of a type parameter can exclude the proper supertypes of a type argument, as for
    * the type argument {@code @Untainted String} of {@code @Covariant(0) interface Box<E
-   * extends @Untainted Object>}.
+   * extends @Untainted Object>}. The upper bound can mention another type parameter, as for
+   * {@code @Covariant(1) interface Dep<A, B extends A>}, so this method substitutes the type
+   * arguments of {@code type} into it: in {@code Dep<@Untainted String, @Untainted String>}, the
+   * second type argument has no proper supertype. If the type argument for {@code A} can be
+   * replaced too, then this method returns false when it examines that type argument.
    *
    * @param type a declared type
    * @param search the state of the search by {@link #hasNoProperSupertypeWithin}
@@ -7377,22 +7378,31 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // TypeHierarchy#isSubtype ignores the type arguments of Class.
       return true;
     }
+    // Examine every level before substituting any type argument into a declared upper bound, which
+    // can mention a type parameter of an enclosing class.
     for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
       if (level.isUnderlyingTypeRaw()) {
         return false;
       }
-      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
-      List<? extends TypeParameterElement> typeParameters =
-          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
+      for (AnnotatedTypeMirror typeArg : level.getTypeArguments()) {
+        if (typeArg.getKind() == TypeKind.WILDCARD) {
+          return false;
+        }
+      }
+    }
+    for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
       List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
+      if (covariantIndexes.isEmpty()) {
+        continue;
+      }
+      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      List<AnnotatedTypeParameterBounds> bounds =
+          atypeFactory.typeVariablesFromUse(
+              level, (TypeElement) level.getUnderlyingType().asElement());
       for (int i = 0; i < typeArgs.size(); i++) {
-        AnnotatedTypeMirror typeArg = typeArgs.get(i);
-        if (typeArg.getKind() == TypeKind.WILDCARD
-            || (covariantIndexes.contains(i)
-                && !hasNoProperSupertypeWithin(
-                    typeArg,
-                    i < typeParameters.size() ? declaredUpperBound(typeParameters.get(i)) : null,
-                    search))) {
+        if (covariantIndexes.contains(i)
+            && !hasNoProperSupertypeWithin(
+                typeArgs.get(i), bounds.get(i).getUpperBound(), search)) {
           return false;
         }
       }
@@ -8298,21 +8308,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return null;
     }
     return ((AnnotatedTypeVariable) declaredType).getLowerBound().getPrimaryAnnotations();
-  }
-
-  /**
-   * Returns the declared upper bound of {@code typeParameter}, as for {@code @Untainted Object} in
-   * {@code class Box<T extends @Untainted Object>}.
-   *
-   * @param typeParameter the element of a type parameter
-   * @return the declared upper bound of {@code typeParameter}, or null if it is unknown
-   */
-  private @Nullable AnnotatedTypeMirror declaredUpperBound(Element typeParameter) {
-    AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(typeParameter);
-    if (declaredType.getKind() != TypeKind.TYPEVAR) {
-      return null;
-    }
-    return ((AnnotatedTypeVariable) declaredType).getUpperBound();
   }
 
   /**

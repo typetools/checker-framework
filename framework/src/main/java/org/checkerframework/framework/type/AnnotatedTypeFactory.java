@@ -1634,6 +1634,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the annotated type of {@code tree} before capture conversion: each wildcard type
+   * argument is a wildcard, not a captured type variable. {@link #getAnnotatedType(Tree)} returns
+   * the capture of this type. As for {@link #getAnnotatedType(Tree)}, the defaults that apply to
+   * the cast type are those of the lexical scope of {@code tree}.
+   *
+   * @param tree a type cast
+   * @return the annotated type of {@code tree} before capture conversion
+   */
+  public AnnotatedTypeMirror getUncapturedAnnotatedType(TypeCastTree tree) {
+    AnnotatedTypeMirror type = fromExpression(tree);
+    addComputedTypeAnnotations(tree, type);
+    return type;
+  }
+
+  /**
    * Called by {@link BaseTypeVisitor#visitClass(ClassTree, Void)} before the classTree is type
    * checked.
    *

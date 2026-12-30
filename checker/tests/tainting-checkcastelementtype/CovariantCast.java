@@ -287,11 +287,6 @@ public class CovariantCast {
     ViewB<@Untainted String> b = (ViewB<@Untainted String>) x;
   }
 
-  // A cast from T[] to T[] is checked.
-  <T> T[] identityArrayCast(T[] a) {
-    return (T[]) a;
-  }
-
   // The upper bound of Y permits a narrower qualifier.
   <Y extends @Tainted Object> void topBoundedTypeVariable(View<Y> v) {
     // :: warning: [cast.unsafe]
@@ -466,6 +461,38 @@ public class CovariantCast {
       void unsafeTypeVariableWithNestedWiderTypeArgument(View<List<? super @Tainted S>> v) {
     // :: warning: [cast.unsafe]
     NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  @Covariant(1)
+  static final class DependentBound<A, B extends A> {}
+
+  // The type argument for A is invariant, so it is @Untainted String.  It is the upper bound of B,
+  // so the type argument for B cannot be widened.
+  void dependentUpperBoundedTypeArgument(
+      View<List<? super @Tainted DependentBound<@Untainted String, @Untainted String>>> v) {
+    NestedSuperOnly<@Tainted DependentBound<@Untainted String, @Untainted String>> n =
+        (NestedSuperOnly<@Tainted DependentBound<@Untainted String, @Untainted String>>) v;
+  }
+
+  // The type argument for A permits the type argument for B to be widened, so the value of `v` can
+  // be a `NestedSuperOnly<@Tainted DependentBound<@Tainted String, @Tainted String>>`.
+  void unsafeDependentUpperBoundedTypeArgument(
+      View<List<? super @Tainted DependentBound<@Tainted String, @Untainted String>>> v) {
+    NestedSuperOnly<@Tainted DependentBound<@Tainted String, @Untainted String>> n =
+        // :: warning: [cast.unsafe]
+        (NestedSuperOnly<@Tainted DependentBound<@Tainted String, @Untainted String>>) v;
+  }
+
+  @Covariant({0, 1})
+  static final class CovDependentBound<A, B extends A> {}
+
+  // Both type arguments can be widened together, so the value of `v` can be a
+  // `NestedSuperOnly<@Tainted CovDependentBound<@Tainted String, @Tainted String>>`.
+  void unsafeCovariantDependentUpperBoundedTypeArgument(
+      View<List<? super @Tainted CovDependentBound<@Untainted String, @Untainted String>>> v) {
+    NestedSuperOnly<@Tainted CovDependentBound<@Untainted String, @Untainted String>> n =
+        // :: warning: [cast.unsafe]
+        (NestedSuperOnly<@Tainted CovDependentBound<@Untainted String, @Untainted String>>) v;
   }
 
   @Covariant({0, 1})
