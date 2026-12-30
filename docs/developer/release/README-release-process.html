@@ -129,6 +129,11 @@ Answering 'no' to a prompt does not exit the script unless otherwise indicated.
       </li>
       -->
       <li>
+        <b>Replace snapshot dependencies by released versions.</b>
+        In file <code>gradle/libs.versions.toml</code>, no version number should
+        end in <code>-SNAPSHOT</code>.  (Publishing a release fails if any does.)
+      </li>
+      <li>
         <b>Update the Checker Framework changelog</b> by following the instructions
         at <a href="#content_guidelines">content guidelines</a>.
       </li>
