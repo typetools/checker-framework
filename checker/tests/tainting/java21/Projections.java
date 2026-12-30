@@ -378,7 +378,8 @@ public class Projections {
 
   /**
    * An array of {@code @Tainted String} is not an array of {@code @Untainted Object}, so a client
-   * cannot store one in the matched list.
+   * cannot store one in the matched list. The type of {@code x} is {@code List<? super @Untainted
+   * String @Untainted []>}, so a client can assign a list of {@code String[]} to {@code x}.
    */
   static void lowerBoundWithOtherUntaintedComponentType(
       Supplier<List<@Untainted Object @Untainted []>> s,
@@ -388,6 +389,22 @@ public class Projections {
       x.add(u);
       // :: error: [argument]
       x.add(t);
+      x = new ArrayList<@Untainted String @Untainted []>();
+    }
+  }
+
+  /**
+   * Like {@code lowerBoundWithScopedDefault}, but the default that is in scope applies only to
+   * lower bounds.
+   */
+  @DefaultQualifier(value = Untainted.class, locations = TypeUseLocation.LOWER_BOUND)
+  static void lowerBoundWithScopedLowerBoundDefault(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<@Untainted String @Untainted []> u,
+      List<? super String[]> explicit) {
+    explicit = u;
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x = u;
     }
   }
 
