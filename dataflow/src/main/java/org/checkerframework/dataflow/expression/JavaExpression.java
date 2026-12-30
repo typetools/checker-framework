@@ -1025,7 +1025,7 @@ public abstract class JavaExpression {
    * @param type the qualifier of a qualified {@code super}
    * @return true if {@code type} is an interface type
    */
-  /*package-private*/ static boolean isInterfaceType(TypeMirror type) {
+  public static boolean isInterfaceType(TypeMirror type) {
     return type.getKind() == TypeKind.DECLARED
         && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
