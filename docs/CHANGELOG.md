@@ -45,13 +45,13 @@ and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
-`&`, `|`, or `^` (possibly within parentheses, `!` operators, casts, and
-explicit calls to `booleanValue()`), when the input has a then-store and an
-else-store, `visitValueLiteral()`.  A subclass that overrides `visitNode()` must
-also override these methods to keep its behavior for them.
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
 
-For an unboxing call such as `b.booleanValue()`, the input to
-`CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+For an unboxing call that the CFG inserts, such as `b.booleanValue()`, the input
+to `CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
 else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
 merged store, so an override that modifies the input's store must modify both
 the then-store and the else-store.
@@ -86,9 +86,7 @@ method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, for a conversion
-other than of an enhanced for loop's element, suppose that the qualifier upper
-bound of the result type is top (so the limit has no effect), and that
+stage, not the qualifier of the converted value.  For example, suppose that
 the adaptation method maps the type factory's qualifier `@B` to top and returns
 no qualifier for the converted value.  If the adaptation method returns a
 qualifier for the store's value, then the result is that adapted qualifier
