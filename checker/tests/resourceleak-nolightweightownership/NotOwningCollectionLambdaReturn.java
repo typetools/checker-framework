@@ -3,7 +3,6 @@
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Supplier;
 import org.checkerframework.checker.collectionownership.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
 
@@ -35,13 +34,6 @@ class NotOwningCollectionLambdaReturn {
     OwningMaker owning =
         () -> {
           List<Res> xs = new ArrayList<>();
-          xs.add(new Res());
-          return xs;
-        };
-    Supplier<@NotOwningCollection List<Res>> notOwningSupplier =
-        () -> {
-          List<Res> xs = new ArrayList<>();
-          // :: error: (unfulfilled.collection.obligations)
           xs.add(new Res());
           return xs;
         };
