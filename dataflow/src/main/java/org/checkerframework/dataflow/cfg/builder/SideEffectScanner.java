@@ -56,11 +56,12 @@ import org.checkerframework.javacutil.TypesUtils;
  *
  * <p>The CFG does not represent the call of {@code toString()} in string conversion as a method
  * invocation, so a store does not reflect its effect. This class distinguishes such a call that
- * might have a side effect. Conservatively, it treats a constructor call, including the
- * initializers of an anonymous class, in the same way, though the CFG represents it. The CFG does
- * not represent the calls of record accessor methods that a deconstruction pattern makes, either,
- * but the transfer function for the {@code instanceof} or {@code case} that contains the pattern
- * applies their effect to the store, so this class does not distinguish them.
+ * might have a side effect. The CFG represents a constructor call, including the initializers of an
+ * anonymous class, but if the call throws an exception, a store does not apply its side effects, so
+ * this class conservatively treats it the same way. The CFG does not represent the calls of record
+ * accessor methods that a deconstruction pattern makes, either, but the transfer function for the
+ * {@code instanceof} or {@code case} that contains the pattern applies their effect to the store,
+ * so this class does not distinguish them.
  *
  * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}. {@link
  * #nodeMightHaveSideEffects} determines which CFG node of the tree has such a side effect.
@@ -222,8 +223,9 @@ import org.checkerframework.javacutil.TypesUtils;
   @Override
   public Void visitNewClass(NewClassTree tree, Void p) {
     // An anonymous class's initializers run when it is instantiated.  The CFG represents a
-    // constructor call, and a store applies its side effects if it returns normally (see
-    // CFAbstractTransfer.visitObjectCreation), but conservatively treat them as unrepresented.
+    // constructor call, and a store applies its side effects if it returns normally, but not if it
+    // throws an exception (see CFAbstractTransfer.visitObjectCreation), so conservatively treat
+    // them as unrepresented.
     if (tree.getClassBody() != null
         || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
       mightHaveSideEffects = true;

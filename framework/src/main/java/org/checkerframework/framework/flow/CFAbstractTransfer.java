@@ -2410,7 +2410,10 @@ public abstract class CFAbstractTransfer<
    * {@link CFAbstractStore#updateForObjectCreation} does not account for such aliases if the
    * constructor is annotated as {@code @SideEffectsOnly}. This method conservatively ignores that
    * annotation: it unrefines the stable parts and the switch temporary variable of every switch
-   * whose case label or guard contains {@code n}.
+   * whose case label or guard contains {@code n}. If {@code store} is the store after {@code n}
+   * returns normally, this method must be called after {@link
+   * CFAbstractStore#updateForObjectCreation} and before the postconditions of {@code n} refine the
+   * store.
    *
    * @param n an object creation
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
@@ -3366,12 +3369,14 @@ public abstract class CFAbstractTransfer<
    *       might change the selector expression. The CFG does not represent the accessor calls, so
    *       their effect on the selector expression is applied here. The caller passes true for
    *       {@code clearModifiable}, as it does for other code whose side effects might not occur at
-   *       a node that unrefines the selector expression, such as a string conversion, a
-   *       constructor, or a guard whose side effects occur at no known node. If the store applies
-   *       the side effects, as it does for a record accessor, then a field access is not cleared:
-   *       for it, {@code updateForUnknownSideEffect} keeps only facts that an assignment cannot
-   *       falsify, such as a fact about an unassignable field or a monotonic qualifier like
-   *       {@code @MonotonicNonNull}, so those facts remain valid.
+   *       a node that unrefines the selector expression, such as a string conversion, a constructor
+   *       that throws an exception, or a guard whose side effects occur at no known node. If the
+   *       store applies the side effects, as it does for a record accessor, then a field access is
+   *       not cleared: for it, {@code updateForUnknownSideEffect} keeps only facts that an
+   *       assignment cannot falsify, such as a fact about an unassignable field or a monotonic
+   *       qualifier like {@code @MonotonicNonNull}, so those facts remain valid. Otherwise, this
+   *       method clears a field access but retains such facts about it; see {@link
+   *       #getFieldValueAfterSideEffects}.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -3434,11 +3439,17 @@ public abstract class CFAbstractTransfer<
     while (!parts.isEmpty()) {
       Node part = parts.removeFirst();
       JavaExpression partExpr = JavaExpression.fromNode(part);
+      V valueAfterSideEffects =
+          clearModifiable ? getFieldValueAfterSideEffects(result, partExpr) : null;
       methodCallClearer.scan(partExpr, null);
       if (clearModifiable
           && !(storeAppliesSideEffects && partExpr instanceof FieldAccess)
           && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
+      }
+      if (valueAfterSideEffects != null && result.getValue(partExpr) == null) {
+        // The code might assign the field, but it cannot falsify this fact.
+        result.insertValue(partExpr, valueAfterSideEffects);
       }
       if (part instanceof TypeCastNode cast) {
         parts.addAll(splitAssignments(cast.getOperand()));
@@ -3459,6 +3470,33 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the part of the value of {@code expr} in {@code store} that code with arbitrary side
+   * effects cannot falsify, if {@code expr} is a field access. For example, if {@code expr} is a
+   * {@code @MonotonicNonNull} field that is non-null, then the field is still non-null after a side
+   * effect that assigns it. This is the value that the store retains for the field at a call to a
+   * method that is not side-effect-free.
+   *
+   * @param store a store; not modified
+   * @param expr an expression
+   * @return the value of {@code expr} after arbitrary side effects; null if {@code expr} is not a
+   *     field access, if {@code store} has no value for it, if its receiver might evaluate to a
+   *     different object after the side effects, or if the side effects might falsify the entire
+   *     value
+   */
+  private @Nullable V getFieldValueAfterSideEffects(S store, JavaExpression expr) {
+    if (analysis.atypeFactory.sideEffectsUnrefineAliases
+        || !(expr instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return null;
+    }
+    V value = store.getValue(fieldAccess);
+    return value == null
+        ? null
+        : store.newFieldValueAfterMethodCall(fieldAccess, analysis.atypeFactory, value);
   }
 
   /**
@@ -3749,10 +3787,10 @@ public abstract class CFAbstractTransfer<
    *
    * <p>The result is null if code whose effects the store might not reflect might have had a side
    * effect, because the store's values for the switch temporary variable and the selector
-   * expression might both be stale. For example, in {@code case List<?> l when ("" +
-   * o).isEmpty()}, the call to {@code o.toString()} might empty the list that the switch tests.
-   * This does not apply to a record accessor that a record pattern invokes, because {@link
-   * #visitInstanceOf} and {@link #visitCase} apply its effects to the store.
+   * expression might both be stale. For example, in {@code case List<?> l when ("" + o).isEmpty()},
+   * the call to {@code o.toString()} might empty the list that the switch tests. This does not
+   * apply to a record accessor that a record pattern invokes, because {@link #visitInstanceOf} and
+   * {@link #visitCase} apply its effects to the store.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.

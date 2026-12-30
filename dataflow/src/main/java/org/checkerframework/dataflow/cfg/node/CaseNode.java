@@ -200,11 +200,12 @@ public class CaseNode extends Node {
    * Returns true if code that might have side effects, and whose effects a store might not reflect,
    * can run between the evaluation of the switch selector expression and this node. An example is
    * the call to {@code toString()} that a string conversion makes, which the CFG does not
-   * represent. Conservatively, such code also includes a call to a constructor that is not
-   * side-effect-free, even though the CFG represents the call. A store's value for the synthetic
-   * variable (the left-hand side of {@link #getSwitchOperand()}) or for the selector expression
-   * might be stale: for example, {@code toString()} might mutate the object that the switch tests.
-   * If this is true, then {@link #sideEffectSinceSelector()} is also true.
+   * represent. Such code also includes a call to a constructor that is not side-effect-free: the
+   * CFG represents the call, but a store does not apply its side effects if it throws an exception.
+   * A store's value for the synthetic variable (the left-hand side of {@link #getSwitchOperand()})
+   * or for the selector expression might be stale: for example, {@code toString()} might mutate the
+   * object that the switch tests. If this is true, then {@link #sideEffectSinceSelector()} is also
+   * true.
    *
    * <p>Such code does not include a call to a record accessor, which a record pattern makes. The
    * CFG does not represent the call, but the transfer function for the {@code instanceof} or the

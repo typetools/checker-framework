@@ -20,6 +20,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -35,6 +36,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -536,7 +538,19 @@ public class NullnessTransfer
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
         if (storeBeforeInvocation != null) {
-          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+          if (i == methodParams.size() - 1 && TreeUtils.isVarargsCall(tree)) {
+            // The CFG packs the variable arguments into an array.  Handle each of them.
+            AnnotatedTypeMirror componentType =
+                ((AnnotatedArrayType) methodParams.get(i)).getComponentType();
+            if (componentType.hasPrimaryAnnotation(NONNULL)
+                && n.getArgument(i) instanceof ArrayCreationNode varargsArray) {
+              for (Node vararg : varargsArray.getInitializers()) {
+                preserveNonNullInExceptionalStores(result, vararg, storeBeforeInvocation);
+              }
+            }
+          } else {
+            preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+          }
         }
       }
     }

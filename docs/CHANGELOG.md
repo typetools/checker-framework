@@ -7,26 +7,6 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter) or a
-field is discarded when the variable is reassigned.  Assigning an array element,
-as in `maps[0] = other`, does not discard a refined type that names the element,
-such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
-`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
-kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
-`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
-`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
-the whole refined type, including its fact about `b`.  A self-assignment such as
-`a = a` does not discard the refined type.  Within a lambda expression or a
-local or anonymous class, the refined type of a captured effectively final local
-variable is discarded if the code that declares the variable reassigns a
-variable that the type names, before or after the lambda expression or class.
-This affects every type system with expressions in its annotations, such as the
-Index Checker and `@KeyFor`.  Because a method call might read any field,
-assigning a field also discards a refined type that contains a method call other
-than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
-manual section "Reassigning a variable that a type names".
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 A constructor call that returns normally discards type refinements that the
@@ -53,9 +33,10 @@ case expressions and before the `Types` argument:
 * `unrepresentedSideEffectSinceSelector`: code that might have side effects,
   and whose effects the store might not apply, can run between the evaluation
   of the selector expression and the case.  Examples are a `toString()` call in
-  string conversion and, conservatively, an impure constructor, even though the
-  CFG represents the constructor call.  A record accessor that a record pattern
-  invokes is not an example, because the transfer function applies its effects.
+  string conversion and an impure constructor, whose effects the store does not
+  apply if the constructor throws an exception.  A record accessor that a record
+  pattern invokes is not an example, because the transfer function applies its
+  effects.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
@@ -224,10 +205,7 @@ If a transfer function produces no value (null) for a node, then
 instead of keeping it.
 
 The result of `CFAbstractTransfer.visitMethodInvocation()` has a store for each
-exception that the invocation might throw.  An overriding method that creates a
-new `TransferResult` should pass `getExceptionalStores()` to its constructor;
-otherwise, a `catch` block keeps each refinement that the invocation's side
-effects might have invalidated.  Removed
+exception that the invocation might throw.  Removed
 `CalledMethodsTransfer.makeExceptionalStores()`, which is no longer needed.
 
 New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
