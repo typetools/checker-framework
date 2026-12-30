@@ -108,4 +108,31 @@ public class IntersectionViewNestedQualifiers {
       void testPartlyFixedEnclosingType(H h) {
     getPlainInner(h).toString();
   }
+
+  interface SubPair<S1 extends @Nullable Object, S2 extends @Nullable Object>
+      extends Pair<S1, S2> {}
+
+  interface NullableSubPairArray<U extends @Nullable Object>
+      extends IHolder<SubPair<@Nullable U, @NonNull String>[]> {}
+
+  interface NonNullSubPairArray<U extends @Nullable Object>
+      extends IHolder<SubPair<@NonNull U, @Nullable String>[]> {}
+
+  static <B extends @Nullable Object> B getPairArray(
+      IHolder<? extends Pair<B, @Nullable String>[]> h) {
+    throw new Error();
+  }
+
+  // The component types of the arrays are of different classes.  The type argument @Nullable String
+  // is fixed.  Only NonNullSubPairArray<U> agrees with it, so inference views H through that bound,
+  // which makes B @NonNull U.
+  static <U extends @Nullable Object, H extends NullableSubPairArray<U> & NonNullSubPairArray<U>>
+      void testArrayOfSubclass(H h) {
+    getPairArray(h).toString();
+  }
+
+  static <U extends @Nullable Object, H extends NonNullSubPairArray<U> & NullableSubPairArray<U>>
+      void testArrayOfSubclassReversed(H h) {
+    getPairArray(h).toString();
+  }
 }
