@@ -5334,6 +5334,68 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A type that the stub file declares and whose binary name is that of a member annotation
+   * interface that the input JAIF file defines, but that is not that member type, prevents a static
+   * import from treating the definition as a member type. The stub file declares {@code q.Outer},
+   * without members, and the top-level annotation interface {@code q.Outer$String}. As a control,
+   * the definition is that of a member type if the stub file does not declare {@code
+   * q.Outer$String}.
+   */
+  @Test
+  public void testStaticImportDoesNotTreatTopLevelStubTypeAsJaifMember() throws Exception {
+    for (String importDecl :
+        new String[] {"import static q.Outer.String;", "import static q.Outer.*;"}) {
+      for (boolean declareTopLevel : new boolean[] {true, false}) {
+        String jaif =
+            convertWithDefs(
+                new String[] {"package q:", "annotation @Outer$String:"},
+                "package p;",
+                importDecl,
+                "class C {",
+                "  void m(String s) {}",
+                "}",
+                "package q;",
+                "public class Outer {}",
+                declareTopLevel ? "public @interface Outer$String {}" : "");
+        assertMethod(
+            jaif, "C", declareTopLevel ? "m(Ljava/lang/String;)V" : "m(Lq/Outer$String;)V");
+      }
+    }
+  }
+
+  /**
+   * A static import uses the definition, in the input JAIF file, of a member annotation interface
+   * that a class on the classpath declares but that cannot be loaded. The class file of {@code
+   * Holder} lists the member type {@code A}, whose class file is absent.
+   */
+  @Test
+  public void testStaticImportOfUnloadableJaifMember() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablejaifmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Holder { public static @interface A {} }", "Holder");
+      for (String imported : new String[] {"*", "A"}) {
+        AField f =
+            fieldOfStubWithDefs(
+                new String[] {
+                  "package " + pkg + ":",
+                  "annotation @Holder$A: @java.lang.annotation.Target(value={TYPE_USE})"
+                },
+                "package p;",
+                "import static " + pkg + ".Holder." + imported + ";",
+                "class C {",
+                "  @A String f;",
+                "}");
+        Assert.assertNotNull(imported + ": @A was not recorded on the type", f.type.lookup("A"));
+        Assert.assertNull(imported + ": @A was recorded on the field", f.lookup("A"));
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A static import on demand from a class whose class file exists but that cannot be loaded, and
    * that the stub file does not declare, might make available a member type that shadows a type in
    * {@code java.lang}. The classpath class {@code Owner} cannot be loaded, because its superclass

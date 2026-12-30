@@ -2162,23 +2162,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns true if the input JAIF file defines an annotation interface whose binary name is {@code
    * ownerBinaryName} followed by the elements of {@code identifiers} from index {@code start} on,
-   * each preceded by {@code $}, and no class on the classpath contradicts that the annotation
-   * interface is that member type of the type named {@code ownerBinaryName}. A class with that
-   * binary name that can be loaded contradicts it unless the class is that member type: it might be
-   * a top-level class whose name contains {@code $}. The caller checks first that neither the stub
-   * file nor the classpath declares the member type that {@code identifiers[start]} names.
+   * each preceded by {@code $}, and neither the stub file nor a class on the classpath contradicts
+   * that the annotation interface is that member type of the type named {@code ownerBinaryName}. A
+   * stub declaration with that binary name (see {@link #stubContradictsMemberChain}), or a class
+   * with that binary name that can be loaded, contradicts it unless the declaration or class is
+   * that member type: it might be a top-level type whose name contains {@code $}. The caller checks
+   * first that neither the stub file nor the classpath declares the member type that {@code
+   * identifiers[start]} names.
    *
    * @param ownerBinaryName the binary name of a type
    * @param identifiers a type name that has been split at its {@code .} separators
    * @param start the index of the first element of {@code identifiers} that names a member type of
    *     the type named {@code ownerBinaryName}; less than {@code identifiers.length}
-   * @return true if the input JAIF file defines the member type and no class on the classpath
-   *     contradicts it
+   * @return true if the input JAIF file defines the member type and neither the stub file nor a
+   *     class on the classpath contradicts it
    */
   private boolean isJaifMember(
       String ownerBinaryName, @Identifier String[] identifiers, int start) {
     @BinaryName String binaryName = memberBinaryNameGuess(ownerBinaryName, identifiers, start);
-    if (!isJaifDefined(binaryName)) {
+    if (!isJaifDefined(binaryName)
+        || stubContradictsMemberChain(ownerBinaryName, identifiers, start)) {
       return false;
     }
     Class<?> loaded;
@@ -2206,6 +2209,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // How the class is nested cannot be determined, so it does not contradict the JAIF file.
       return true;
     }
+  }
+
+  /**
+   * Returns true if the stub file declares a type whose binary name is {@code ownerBinaryName}
+   * followed by some of the elements of {@code identifiers} from index {@code start} on, each
+   * preceded by {@code $}, but declares no member type that those identifiers name. For example, a
+   * top-level type {@code q.Outer$A} contradicts that {@code q.Outer$A} is the binary name of a
+   * member type {@code A} of {@code q.Outer}. This method does not consider types in the unnamed
+   * package.
+   *
+   * @param ownerBinaryName the binary name of a type
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that names a member type of
+   *     the type named {@code ownerBinaryName}
+   * @return true if a stub declaration is known not to be that of the member type that its binary
+   *     name suggests
+   */
+  @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+  private boolean stubContradictsMemberChain(
+      String ownerBinaryName, @Identifier String[] identifiers, int start) {
+    CompilationUnit noUnit = null;
+    @BinaryName String binaryName = ownerBinaryName;
+    for (int i = start; i < identifiers.length; i++) {
+      String simpleName = identifiers[i];
+      binaryName = binaryName + "$" + simpleName;
+      // The simple name of a type with this binary name is `simpleName` only if the type is a
+      // member of the type that the preceding part of the binary name names.
+      if (stubDeclarationOfBinaryName(noUnit, binaryName) != null
+          && stubDeclarationOfBinaryName(
+                  noUnit, binaryName, decl -> decl.getNameAsString().equals(simpleName))
+              == null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
