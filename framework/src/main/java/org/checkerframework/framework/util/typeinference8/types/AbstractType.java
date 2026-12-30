@@ -550,10 +550,10 @@ public abstract class AbstractType {
   /**
    * Implements {@link #replaceInferencePositionsInWildcard} for the bound of a wildcard, or for a
    * component type of such a bound. First views the subtype as the class of the supertype, so that
-   * their type arguments correspond. For example, if {@code superBound} is {@code
-   * Pair<B, @Nullable String>[]} for an inference variable B, and {@code viewBound} is {@code
-   * SubPair<@NonNull U, @NonNull String>[]}, where {@code SubPair<X, Y>} extends {@code Pair<X,
-   * Y>}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}.
+   * their type arguments correspond. For example, if {@code superBound} is {@code Pair<B, @Nullable
+   * String>[]} for an inference variable B, and {@code viewBound} is {@code SubPair<@NonNull
+   * U, @NonNull String>[]}, where {@code SubPair<X, Y>} extends {@code Pair<X, Y>}, then the result
+   * is {@code Pair<@NonNull U, @Nullable String>[]}.
    *
    * @param superBound the bound of a wildcard type argument of a parameterized type, or a component
    *     type of that bound
