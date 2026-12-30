@@ -1159,14 +1159,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The expression is the enclosing instance of the superclass part, which the call site
           // creates, as in `(new Owner()).super()`.  No caller can observe a modification of it.
           // An expression that is reached through it, such as `Owner.this.f`, gets no such
-          // exemption, nor do the enclosing instances of the new object.
-          List<JavaExpression> farther =
-              enclosingInstancesOfCreatedObject(newQualifier, false, node, invokedElem);
-          if (farther == null) {
+          // exemption, nor do the enclosing instances of the new object, nor the values that its
+          // constructor might have stored in it, as in `(new Owner(n)).super()`.
+          List<JavaExpression> reachedThroughQualifier =
+              enclosingInstancesOfFreshValue(newQualifier, null, node, invokedElem);
+          if (reachedThroughQualifier == null) {
             // The error has been reported.
             return Collections.emptyList();
           }
-          result.addAll(farther);
+          result.addAll(reachedThroughQualifier);
           continue;
         }
         ExpressionTree denotedTree =
@@ -3843,8 +3844,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instances of the array's elements, which are reached through the elements; see {@link
    * #containsAsReceiverSameInstances}. A constructor's permission to modify {@code this} does not
    * extend to the enclosing instances, which existed before the call. So for {@code this}, or a
-   * local variable that might hold the object under construction, the enclosing instances must be
-   * permitted too.
+   * local variable or method call that {@linkplain #mightBeObjectUnderConstruction might evaluate
+   * to the object under construction}, the enclosing instances must be permitted too.
    *
    * @param expr an expression whose value is stored in an array or object
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
@@ -3880,7 +3881,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return false;
     }
     if (thisCoversEnclosingInstances
-        || !isObjectUnderConstruction(expr, thisType, constructionAliases)) {
+        || !mightBeObjectUnderConstruction(
+            expr, thisType, constructionAliases, atypeFactory.getProcessingEnv().getTypeUtils())) {
       return true;
     }
     TypeElement thisClass = TypesUtils.getTypeElement(thisType);
