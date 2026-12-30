@@ -329,6 +329,66 @@ public class EnclosingInstanceSeonly {
     fresh.shrink();
   }
 
+  // A callee that may modify a new object may modify the enclosing instance of the object's
+  // superclass part, which is the one that the `new` expression passes.
+  @SideEffectsOnly("this")
+  void callThisPermissionOnNewSubclassObject(EnclosingInstanceSeonly other) {
+    new SubToucher().touch();
+    SubToucher fresh = new SubToucher();
+    fresh.touch();
+    new SubSubToucher().touch();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    other.new SubToucher().touch();
+    // :: error: (purity.unknown.sideeffectsonly)
+    new ChoosingToucher(other).touch();
+    // :: error: (purity.unknown.sideeffectsonly)
+    new SubChoosingToucher(other).touch();
+  }
+
+  @SideEffectsOnly("#1")
+  void callThisPermissionOnNewSubclassObjectNotPermitted(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new SubToucher().touch();
+    SubToucher fresh = new SubToucher();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fresh.touch();
+  }
+
+  class Toucher {
+    @SideEffectFree
+    Toucher() {}
+
+    @SideEffectsOnly("this")
+    void touch() {
+      size--;
+    }
+  }
+
+  class SubToucher extends Toucher {
+    @SideEffectFree
+    SubToucher() {}
+  }
+
+  class SubSubToucher extends SubToucher {
+    @SideEffectFree
+    SubSubToucher() {}
+  }
+
+  // The enclosing instance of the `Toucher` part is `owner`.
+  class ChoosingToucher extends Toucher {
+    @SideEffectFree
+    ChoosingToucher(EnclosingInstanceSeonly owner) {
+      owner.super();
+    }
+  }
+
+  class SubChoosingToucher extends ChoosingToucher {
+    @SideEffectFree
+    SubChoosingToucher(EnclosingInstanceSeonly owner) {
+      super(owner);
+    }
+  }
+
   @SideEffectsOnly("#1")
   static void callEnclosingPermissionOnNewQualifiedSubclassObject(
       EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {

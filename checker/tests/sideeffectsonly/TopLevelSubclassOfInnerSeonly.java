@@ -3,6 +3,7 @@
 // `this`: it names the enclosing instance of the inner-class part of the receiver, which code in
 // the subclass cannot name.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -61,7 +62,7 @@ public class TopLevelSubclassOfInnerSeonly extends TopLevelSubclassOfInnerSeonly
   }
 
   @SideEffectsOnly("this")
-  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, char c) {
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, double d) {
     outer.super();
     // :: error: (purity.incorrect.sideeffectsonly)
     touchFirst(new TopLevelSubclassOfInnerSeonly[] {this});
@@ -69,6 +70,42 @@ public class TopLevelSubclassOfInnerSeonly extends TopLevelSubclassOfInnerSeonly
 
   @SideEffectsOnly("#1")
   static void touchFirst(TopLevelSubclassOfInnerSeonly[] a) {
+    a[0].touch();
+  }
+
+  // The annotation permits modification of the enclosing instance of the `Parent` part, so it
+  // permits modification of an array that holds the object under construction.
+  @SideEffectsOnly("#1")
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, char c) {
+    outer.super();
+    touchAll(new TopLevelSubclassOfInnerSeonly[] {this});
+    touchAll(new TopLevelSubclassOfInnerSeonly[] {self()});
+  }
+
+  @SideEffectsOnly("this")
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, short s) {
+    outer.super();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchAll(new TopLevelSubclassOfInnerSeonly[] {this});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchAll(new TopLevelSubclassOfInnerSeonly[] {self()});
+  }
+
+  // The enclosing instance of the `Parent` part cannot be written here.
+  @SideEffectsOnly("#1")
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, float f) {
+    this(outer, 0L);
+    // :: error: (purity.unknown.sideeffectsonly)
+    touchAll(new TopLevelSubclassOfInnerSeonly[] {this});
+  }
+
+  @Pure
+  TopLevelSubclassOfInnerSeonly self() {
+    return this;
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchAll(TopLevelSubclassOfInnerSeonly[] a) {
     a[0].touch();
   }
 

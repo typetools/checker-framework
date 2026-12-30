@@ -81,4 +81,28 @@ public class Marks3c {
     } else {
     }
   }
+
+  int counter = 0;
+
+  int next() {
+    return counter++;
+  }
+
+  int doubled() {
+    counter *= 2;
+    return counter;
+  }
+
+  Optional<Customer> lookup(int id) {
+    return Optional.ofNullable(id == 0 ? null : new Customer());
+  }
+
+  @SuppressWarnings("optional:method.invocation") // not relevant to this test
+  String commutedOperands() {
+    // No "prefer.map.and.orelse" warning because the two arguments to `lookup()` evaluate their
+    // operands in different orders, so they can have different values.
+    return lookup(next() & doubled()).isPresent()
+        ? lookup(doubled() & next()).get().getName()
+        : "UNKNOWN";
+  }
 }
