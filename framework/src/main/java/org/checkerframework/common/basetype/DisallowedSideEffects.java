@@ -665,6 +665,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // A method that an interface declares gives no such guarantee:  the method that runs
           // might be inherited from a superclass that does not implement the interface, and no
           // override check relates the two methods.
+          // Still report a malformed contract, as checkImplicitCall does.
+          reportUnparseableSideEffectsOnly(node, iteratorElems);
           continue;
         }
         if (iteratorElem == null
