@@ -5185,7 +5185,64 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  void m(String s) {}",
               "}");
+      assertMethodNamed(jaif, "C", "m");
       assertNoMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype that cannot be linked makes a member type that a static import imports
+   * undetermined, as it does for a qualified name. The classpath class {@code Owner} extends {@code
+   * B} and implements {@code I}, which declares {@code X}. The stub class {@code B} extends the
+   * stub class {@code Bad}, whose classpath counterpart extends {@code Missing}, which is not on
+   * the classpath, so {@code Bad} might inherit a member type {@code X}. The converter must not
+   * resolve {@code X} to {@code I.X}. As a control, it does so if the stub file declares neither
+   * {@code B} nor {@code Bad}.
+   */
+  @Test
+  public void testStaticImportThroughUnlinkableSupertypeIsUndetermined() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkablestaticimport";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class Bad extends Missing {}"
+              + " class B {}"
+              + " interface I { class X {} }"
+              + " public class Owner extends B implements I {}",
+          "Bad",
+          "B",
+          "I",
+          "I$X",
+          "Owner");
+      String[][] importAndTypes = {
+        {"import static " + pkg + ".Owner.X;", "X"},
+        {"import static " + pkg + ".Owner.*;", "X"},
+        {"", pkg + ".Owner.X"}
+      };
+      String resolvedMethod = "m(L" + pkg.replace('.', '/') + "/I$X;)V";
+      for (String[] importAndType : importAndTypes) {
+        String[] stub = {
+          "package p;",
+          importAndType[0],
+          "class C {",
+          "  void m(" + importAndType[1] + " x) {}",
+          "}"
+        };
+        assertMethod(convert(stub), "C", resolvedMethod);
+
+        List<String> stubWithB = new ArrayList<>(Arrays.asList(stub));
+        stubWithB.add("package " + pkg + ";");
+        stubWithB.add("class B extends Bad {}");
+        stubWithB.add("class Bad {}");
+        String jaif = convert(stubWithB.toArray(new String[0]));
+        assertMethodNamed(jaif, "C", "m");
+        assertNoMethod(jaif, "C", resolvedMethod);
+      }
     } finally {
       deleteRecursively(packageDir);
     }
@@ -5195,7 +5252,9 @@ public class ToIndexFileConverterTest {
    * An unrelated top-level class whose name contains {@code $}, such as {@code Mid$Outer}, is not
    * the type {@code Mid.Outer} that a static import imports from. So the static import does not
    * make available a member type of that class, and it does not prevent an import on demand from
-   * supplying the name. This holds whether or not the class can be loaded.
+   * supplying the name. This holds whether or not the class can be loaded. It also holds for a
+   * member type of such a class: the member type {@code Outer} of the top-level class {@code
+   * Literal$Mid} is not the type {@code Literal.Mid.Outer}.
    */
   @Test
   public void testTopLevelDollarClassIsNotStaticImportOwner() throws Exception {
@@ -5208,11 +5267,14 @@ public class ToIndexFileConverterTest {
           pkg,
           "class Missing {}"
               + " class Mid$Outer { public static class A {} }"
-              + " class Mid$Unloadable extends Missing {}",
+              + " class Mid$Unloadable extends Missing {}"
+              + " class Literal$Mid { public static class Outer {} }",
           "Mid$Outer",
           "Mid$Outer$A",
-          "Mid$Unloadable");
-      for (String owner : new String[] {"Mid.Outer", "Mid.Unloadable"}) {
+          "Mid$Unloadable",
+          "Literal$Mid",
+          "Literal$Mid$Outer");
+      for (String owner : new String[] {"Mid.Outer", "Mid.Unloadable", "Literal.Mid.Outer"}) {
         String jaif =
             convert(
                 "package p;",

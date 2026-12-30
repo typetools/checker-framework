@@ -329,13 +329,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       new HashMap<>();
 
   /**
-   * True if the current search by {@link #inheritedMemberType} or {@link #classMemberType(Class,
-   * String, String, CompilationUnit)} has passed a supertype, direct or indirect, that is in {@link
-   * #unlinkableClasspathClasses} and in which it found no member type. The supertype might declare
-   * the member type, so a member type that the search finds later is undetermined. {@link
-   * #stubSupertypeMemberType} sets this field. {@link #inheritedMemberType} and {@link
-   * #classMemberType(Class, String, String, CompilationUnit)} clear it before each search, and
-   * restore it afterward.
+   * True if the current search by {@link #inheritedMemberType}, {@link #staticMemberType}, or
+   * {@link #classMemberType(Class, String, String, CompilationUnit)} has passed a supertype, direct
+   * or indirect, that is in {@link #unlinkableClasspathClasses} and in which it found no member
+   * type. The supertype might declare the member type, so a member type that the search finds later
+   * is undetermined. {@link #stubSupertypeMemberType} sets this field. Each of the three methods
+   * that search clears it before each search, and restores it afterward.
    */
   private boolean skippedUnlinkable = false;
 
@@ -2738,38 +2737,58 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>A class file for a binary name in which some {@code .} separators are {@code $}, such as
    * {@code q$Outer} for {@code q.Outer}, can be that of an unrelated class, such as a top-level
-   * class whose name contains {@code $}. Such a class file counts only if its own nesting metadata
-   * does not identify another type, as {@link #isPossibleMemberClassFile} determines.
+   * class whose name contains {@code $}. Such a class file counts only if no class file contradicts
+   * the nesting that the binary name suggests, as {@link #isPossibleMemberChain} determines.
    *
    * @param fqName the fully qualified name of a type
    * @return true if there is a class file for a type named {@code fqName}
    */
   @SuppressWarnings("signature") // string manipulation of names
   private static boolean ownerClassFileExists(String fqName) {
-    StringBuilder candidate = new StringBuilder(fqName);
-    int dot = candidate.length();
-    // The index of the last `$` that replaces a `.` of `fqName`, which separates the innermost
-    // member type from its enclosing type, or -1 if no `.` has been replaced yet.
-    int innermostDollar = -1;
-    while (true) {
-      String binaryName = candidate.toString();
-      if (hasClassFile(binaryName)
-          && (innermostDollar < 0
-              || isPossibleMemberClassFile(
-                  binaryName,
-                  binaryName.substring(0, innermostDollar),
-                  binaryName.substring(innermostDollar + 1)))) {
+    if (hasClassFile(fqName)) {
+      return true;
+    }
+    @Identifier String[] identifiers = identifiers(fqName);
+    String outermost = fqName;
+    // `outermost` consists of the first `start` identifiers, and the others name member types.
+    for (int start = identifiers.length - 1; start > 0; start--) {
+      outermost = outermost.substring(0, outermost.lastIndexOf('.'));
+      if (hasClassFile(memberBinaryNameGuess(outermost, identifiers, start))
+          && isPossibleMemberChain(outermost, identifiers, start)) {
         return true;
       }
-      dot = candidate.lastIndexOf(".", dot - 1);
-      if (dot < 0) {
+    }
+    return false;
+  }
+
+  /**
+   * Returns true unless the class file of a class whose binary name is {@code ownerBinaryName}
+   * followed by some of the elements of {@code identifiers} from index {@code start} on, each
+   * preceded by {@code $}, records that the class is not the member type that those identifiers
+   * name, as {@link #isPossibleMemberClassFile} determines. For example, for {@code q.Outer} and
+   * the identifiers {@code A} and {@code B}, the class files of {@code q.Outer$A} and {@code
+   * q.Outer$A$B} are checked. A class file that is absent or that cannot be read does not
+   * contradict the nesting.
+   *
+   * @param ownerBinaryName the binary name of a type
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that names a member type of
+   *     the type named {@code ownerBinaryName}
+   * @return false if a class file is known not to be that of the member type that its binary name
+   *     suggests, and true otherwise
+   */
+  @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+  private static boolean isPossibleMemberChain(
+      String ownerBinaryName, @Identifier String[] identifiers, int start) {
+    String enclosing = ownerBinaryName;
+    for (int i = start; i < identifiers.length; i++) {
+      @BinaryName String member = enclosing + "$" + identifiers[i];
+      if (!isPossibleMemberClassFile(member, enclosing, identifiers[i])) {
         return false;
       }
-      candidate.setCharAt(dot, '$');
-      if (innermostDollar < 0) {
-        innermostDollar = dot;
-      }
+      enclosing = member;
     }
+    return true;
   }
 
   /**
@@ -2824,9 +2843,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // caller checks whether the result is accessible.
         // A static import imports only static member types, so a member type that is not static
         // is skipped, as an inaccessible one is.
-        member =
-            classMemberType(
-                ownerClass, identifier, ownerClass.getPackageName(), usePackage, cu, true);
+        boolean enclosingSkippedUnlinkable = skippedUnlinkable;
+        skippedUnlinkable = false;
+        try {
+          member =
+              classMemberType(
+                  ownerClass, identifier, ownerClass.getPackageName(), usePackage, cu, true);
+          if (member != null && skippedUnlinkable) {
+            // A supertype that the search passed might declare a member type named `identifier`.
+            member = UndeterminedMemberType.INSTANCE;
+          }
+        } finally {
+          skippedUnlinkable = enclosingSkippedUnlinkable;
+        }
       }
     } else {
       return null;
