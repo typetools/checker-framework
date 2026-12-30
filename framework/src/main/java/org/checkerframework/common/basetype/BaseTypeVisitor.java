@@ -300,6 +300,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   protected @Nullable MethodTree methodTree = null;
 
   /**
+   * The result of {@link #validateTypeOf} for each type cast in the current compilation unit that
+   * it has validated. Both {@link #visitTypeCast} and {@link #commonAssignmentCheck} validate a
+   * cast that initializes or is assigned to a variable. Reusing the result reports each error in
+   * the cast type, such as a "type.argument" error, only once.
+   */
+  private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
+
+  /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
    * typechecking" warning; default 45.
    */
@@ -443,6 +451,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public void setRoot(CompilationUnitTree newRoot) {
     atypeFactory.setRoot(newRoot);
     super.setRoot(newRoot);
+    typeCastValidity.clear();
     testJointJavacJavaParserVisitor();
     testAnnotationInsertion();
   }
@@ -1140,11 +1149,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       checkContractsAtMethodDeclaration(tree, methodElement, formalParamNames, abstractMethod);
       if (warnRedundantAnnotations) {
         // Use the written contract annotations, not the contracts (which are expanded per
-        // expression and deduplicated), so that each written contract annotation whose qualifier
-        // is top receives a warning, even if it names no expressions.
+        // expression and deduplicated, and thus omit a contract annotation with no expressions),
+        // so that each written contract annotation whose qualifier is top receives a warning.
         checkContractQualifiersAreNotTop(
             modifiers.getAnnotations(),
-            atypeFactory.getContractsFromMethod().getWrittenContracts(methodElement));
+            atypeFactory.getContractsFromMethod().getWrittenContractQualifiers(methodElement));
       }
 
       // Infer postconditions
@@ -3606,12 +3615,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   protected void checkContractQualifiersAreNotTop(
       List<? extends AnnotationTree> annoTrees,
-      List<ContractsFromMethod.WrittenContract> writtenContracts) {
+      List<ContractsFromMethod.WrittenContractQualifier> writtenContracts) {
     // Maps each contract annotation, as written, that enforces the top qualifier to that qualifier.
     AnnotationMirrorMap<AnnotationMirror> topContractAnnos = new AnnotationMirrorMap<>();
-    for (ContractsFromMethod.WrittenContract wc : writtenContracts) {
-      if (atypeFactory.isTop(wc.qualifier())) {
-        topContractAnnos.put(wc.contractAnnotation(), wc.qualifier());
+    for (ContractsFromMethod.WrittenContractQualifier written : writtenContracts) {
+      if (atypeFactory.isTop(written.qualifier())) {
+        topContractAnnos.put(written.contractAnnotation(), written.qualifier());
       }
     }
     if (!topContractAnnos.isEmpty()) {
@@ -3860,10 +3869,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations might
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
-    // annotations of the cast expression.
+    // annotations of the cast expression.  Copy them exactly, rather than calling
+    // `replaceAnnotations`, which keeps only one of two conflicting annotations such as `@Tainted
+    // @Untainted`; validateTypeOf must see both in order to report `conflicting.annos`.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
+    uncapturedCastType.clearPrimaryAnnotations();
+    uncapturedCastType.addAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -5006,7 +5018,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     } else {
       // `result` is false.
       // Use an error key only if it's overridden by a checker.
-      FoundRequired pair = FoundRequired.of(valueType, varType);
+      // The "found" type is the type that the subtype test compared:  the type of the value after
+      // the assignment widens, narrows, unboxes, or boxes it.
+      AnnotatedTypeMirror foundType =
+          widenedValueType instanceof AnnotatedPrimitiveType primitiveValueType
+                  && !varType.getKind().isPrimitive()
+              ? atypeFactory.getBoxedType(primitiveValueType, varType.getUnderlyingType())
+              : widenedValueType;
+      FoundRequired pair = FoundRequired.of(foundType, varType);
       String valueTypeString = pair.found;
       String varTypeString = pair.required;
       checker.reportError(
@@ -6051,6 +6070,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // not use void as return type.
           return true;
         }
+      }
+      // The type of a cast expression is the capture of the cast type, whose captured type
+      // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
+      // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
+      // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
+      // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
+      // applies capture conversion itself.  For any other cast type, such as an intersection type,
+      // getUncapturedCastType returns the captured type.
+      case TYPE_CAST -> {
+        TypeCastTree typeCastTree = (TypeCastTree) tree;
+        Boolean previousResult = typeCastValidity.get(typeCastTree);
+        if (previousResult != null) {
+          // Do not report the errors in the cast type again.
+          return previousResult;
+        }
+        boolean result = validateType(tree, getUncapturedCastType(typeCastTree));
+        typeCastValidity.put(typeCastTree, result);
+        return result;
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
     }
