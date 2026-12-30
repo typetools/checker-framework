@@ -199,7 +199,7 @@ public class VariableBounds {
 
   /**
    * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type},
-   * including in the annotations of their enclosing types.
+   * including in the type arguments of their enclosing types.
    *
    * @param type the proper type to which this variable is instantiated; it must be a reference
    *     type, because an inference variable can only be instantiated to a reference type
@@ -209,8 +209,8 @@ public class VariableBounds {
     assert !type.getTypeKind().isPrimitive()
         : "instantiation of " + variable + " is the primitive type " + type;
     // ProperType#equals compares ignoreAnnotations, so an instantiation that ignores annotations is
-    // replaced by an otherwise-equal one that does not.  ProperType#equals compares the
-    // annotations of enclosing types too, so a refreshed instantiation that differs only in them
+    // replaced by an otherwise-equal one that does not.  ProperType#equals compares the type
+    // arguments of enclosing types too, so a refreshed instantiation that differs only in them
     // replaces the current one.
     if (type.equals(instantiation)) {
       // Leave instantiationChanges unchanged; see its Javadoc.
@@ -299,8 +299,8 @@ public class VariableBounds {
     if (getBoundsOfKind(kind).add(boundType)) {
       if (kind == BoundKind.EQUAL && boundType.isProper()) {
         // Set the instantiation only from a bound that the set accepts.  The set rejects a bound
-        // that equals a stored one (see ProperType#equals, which compares the annotations of
-        // enclosing types too).  Setting the instantiation from a rejected bound would make it
+        // that equals a stored one (see ProperType#equals, which compares the type arguments
+        // of enclosing types too).  Setting the instantiation from a rejected bound would make it
         // differ from what setInstantiationFromEqualBounds computes from the stored bounds, as
         // restore() does.
         setInstantiationFromEqualBound((ProperType) boundType);
@@ -482,6 +482,10 @@ public class VariableBounds {
   /**
    * Adds constraints from complementary bounds.
    *
+   * <p>The qualifier bounds are copied to each variable that a bound of this variable is a use of,
+   * but only in the hierarchies in which that use has no primary annotation; see {@link
+   * UseOfVariable#addQualifierBound}.
+   *
    * @param kind kind of bound
    * @param s qualifiers
    */
@@ -489,28 +493,38 @@ public class VariableBounds {
       BoundKind kind, Set<? extends AbstractQualifier> s) {
     // Copy bound to equal variables
     for (AbstractType t : getBoundsOfKind(BoundKind.EQUAL)) {
-      if (t.isUseOfVariable()) {
-        VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-        otherBounds.getQualifierBoundsOfKind(kind).addAll(s);
-      }
+      copyQualifierBound(t, kind, s);
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.UPPER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.LOWER)) {
-        if (t.isUseOfVariable()) {
-          VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-          otherBounds.getQualifierBoundsOfKind(BoundKind.UPPER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.UPPER, s);
       }
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.LOWER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.UPPER)) {
-        if (t.isUseOfVariable()) {
-          VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-          otherBounds.getQualifierBoundsOfKind(BoundKind.LOWER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.LOWER, s);
       }
+    }
+  }
+
+  /**
+   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind
+   * {@code kind} the elements of {@code qualifiers} that are in hierarchies in which the use has no
+   * primary annotation. A primary annotation determines the qualifier of the use in its own
+   * hierarchy, so a qualifier in that hierarchy says nothing about the variable.
+   *
+   * @param bound a bound of this variable
+   * @param kind the kind of qualifier bound to add to the variable that {@code bound} is a use of
+   * @param qualifiers the qualifiers to add
+   */
+  private static void copyQualifierBound(
+      AbstractType bound, BoundKind kind, Set<? extends AbstractQualifier> qualifiers) {
+    if (bound.isUseOfVariable()) {
+      UseOfVariable use = (UseOfVariable) bound;
+      VariableBounds otherBounds = use.getVariable().getBounds();
+      otherBounds.getQualifierBoundsOfKind(kind).addAll(use.inUnannotatedHierarchies(qualifiers));
     }
   }
 
