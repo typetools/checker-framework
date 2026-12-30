@@ -501,7 +501,7 @@ public class Typing extends TypeConstraint {
    *
    * <p>This method adds no bound from a component type that ignores annotations. It adds no
    * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
-   * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
+   * UseOfVariable#addQualifierBound}).
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -546,7 +546,7 @@ public class Typing extends TypeConstraint {
         && sOriginComponent.isUseOfVariable()
         && !tComponentType.ignoreAnnotations) {
       ((UseOfVariable) sOriginComponent)
-          .addQualifierBoundInUnannotatedHierarchies(
+          .addQualifierBound(
               BoundKind.LOWER,
               AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
     }
@@ -556,7 +556,7 @@ public class Typing extends TypeConstraint {
         && tOriginComponent.isUseOfVariable()
         && !sComponentType.ignoreAnnotations) {
       ((UseOfVariable) tOriginComponent)
-          .addQualifierBoundInUnannotatedHierarchies(
+          .addQualifierBound(
               BoundKind.UPPER,
               AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
     }
@@ -613,9 +613,9 @@ public class Typing extends TypeConstraint {
    *       as an upper qualifier bound.
    * </ul>
    *
-   * This method adds a qualifier bound only if the use has no primary annotation (see {@link
-   * UseOfVariable#addQualifierBound}). This method adds nothing if {@code sub} or {@code sup}
-   * ignores annotations.
+   * This method adds a qualifier bound only in the hierarchies in which the use has no primary
+   * annotation (see {@link UseOfVariable#addQualifierBound}). This method adds nothing if {@code
+   * sub} or {@code sup} ignores annotations.
    *
    * @param sub a type whose Java type is a subtype of that of {@code sup}
    * @param sup a type whose Java type is a supertype of that of {@code sub}
