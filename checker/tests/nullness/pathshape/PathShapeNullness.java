@@ -68,6 +68,35 @@ public class PathShapeNullness {
     return LinkOption.NOFOLLOW_LINKS;
   }
 
+  // A method that a later argument calls cannot reassign a local variable.
+  void regularFileMethodCall(Path p) {
+    if (Files.isRegularFile(p, reassignField())) {
+      p.getFileName().toString();
+    }
+  }
+
+  Path field = Path.of("a");
+
+  LinkOption reassignField() {
+    field = Path.of("/");
+    return LinkOption.NOFOLLOW_LINKS;
+  }
+
+  void regularFileField() {
+    if (Files.isRegularFile(field, LinkOption.NOFOLLOW_LINKS)) {
+      field.getFileName().toString();
+    }
+  }
+
+  // A method that a later argument calls reassigns the tested field, so the refinement must not
+  // apply.
+  void regularFileFieldReassigned() {
+    if (Files.isRegularFile(field, reassignField())) {
+      // :: error: (dereference.of.nullable)
+      field.getFileName().toString();
+    }
+  }
+
   void flow(Path p) {
     Path abs = p.resolve("a").toAbsolutePath();
     abs.getParent().toString();
