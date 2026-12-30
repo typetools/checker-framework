@@ -1271,8 +1271,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A receiver whose type is a type variable has the members of its upper bound. For example,
    * the result for {@code b.value} is also {@code String} if {@code b} has type {@code B}, where
-   * {@code B extends Box<String>} or {@code B extends Box<String> & Runnable}. The result can itself
-   * be a type variable or a wildcard.
+   * {@code B extends Box<String>} or {@code B extends Box<String> & Runnable}. The result can
+   * itself be a type variable or a wildcard.
    *
    * @param expr an expression
    * @return the type of {@code expr}, in terms of the type arguments of its receivers
@@ -2137,8 +2137,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>This method returns false for an assignment expression whose value {@linkplain
    * #hasReferenceArrayBranch might be an array of references}, such as {@code (x = new Node[1])} or
-   * {@code (x = b ? new Node[1] : null)}. The variable {@code x} is another name for the array,
-   * and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment to an
+   * {@code (x = b ? new Node[1] : null)}. The variable {@code x} is another name for the array, and
+   * {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment to an
    * element of the array through another name.
    *
    * @param tree an expression tree
