@@ -262,10 +262,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * The type declarations of the stub file for which {@link #classpathClass} returned null, but for
    * which a class file with the same binary name might be the classpath counterpart: the class
-   * cannot be loaded or read, or whether it is declared as the type declaration is cannot be
-   * determined. Such a class might declare member types that the stub file omits.
+   * cannot be read, such as because its version is too new for this JVM or it is its own superclass
+   * or superinterface; or whether it is declared as the type declaration is cannot be determined,
+   * because its declaring class cannot be read. Such a class might declare member types that the
+   * stub file omits, so the member types of the type declaration cannot be determined. A type
+   * declaration whose class cannot be linked is in {@link #unlinkableClasspathClasses} instead.
    */
   private final Set<TypeDeclaration<?>> undeterminedClasspathClasses =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * The type declarations of the stub file for which {@link #classpathClass} returned null, but for
+   * which a class file with the same binary name might be the classpath counterpart: the class
+   * cannot be linked, such as because its superclass is not on the classpath; or whether it is
+   * declared as the type declaration is cannot be determined, because its declaring class cannot be
+   * linked. {@link #unlinkableClassDeclaredMemberType} finds the member types that the class is
+   * known to declare. The class might declare another member type that the stub file omits and that
+   * hides an inherited one, such as if its class file cannot be read, so a member type that such a
+   * type declaration appears to inherit is undetermined. A name for which the search finds no
+   * member type is not undetermined, though: otherwise, every simple name in the body of the type
+   * declaration, even {@code String}, would be unresolved.
+   */
+  private final Set<TypeDeclaration<?>> unlinkableClasspathClasses =
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
@@ -275,6 +293,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * converter has resolved a name to.
    */
   private final Set<@BinaryName String> unloadableMemberTypeNames = new HashSet<>();
+
+  /**
+   * A cache for {@link #classFileMemberTypeNames}. Maps the binary name of a class to the simple
+   * names of the member types that its class file lists, mapped to their access flags.
+   */
+  private final Map<@BinaryName String, Map<String, Integer>> classFileMemberTypeNamesCache =
+      new HashMap<>();
+
+  /**
+   * True if the current search by {@link #inheritedMemberType} or {@link #classMemberType(Class,
+   * String, String, CompilationUnit)} has passed a supertype, direct or indirect, that is in {@link
+   * #unlinkableClasspathClasses} and in which it found no member type. The supertype might declare
+   * the member type, so a member type that the search finds later is undetermined. {@link
+   * #stubSupertypeMemberType} sets this field. {@link #inheritedMemberType} and {@link
+   * #classMemberType(Class, String, String, CompilationUnit)} clear it before each search, and
+   * restore it afterward.
+   */
+  private boolean skippedUnlinkable = false;
 
   /**
    * The type declarations of the stub file whose inherited member types are being sought by {@link
@@ -456,6 +492,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * when an outermost call starts.
    */
   private int inheritanceCycleCutCount = 0;
+
+  /**
+   * True if {@link #inheritedMemberType} has reported, during the current outermost call, that it
+   * reached {@link #MAX_CYCLE_CUT_RESULTS}. It is separate from {@link #inheritanceCycleCutCount},
+   * which can exceed the limit before a search first refuses to continue, because a search that was
+   * already in progress when the count reached the limit still records its result when it
+   * completes. {@link #inheritedMemberType} resets it when an outermost call starts.
+   */
+  private boolean inheritanceCycleCutLimitReported = false;
 
   /**
    * The maximum number of results, cut short by cyclic inheritance, that {@link
@@ -1030,7 +1075,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // declaration annotation.
       annoClass = null;
     }
-    if (annoClass != null && isKnownNotNamed(annoClass, identifiers[identifiers.length - 1])) {
+    if (annoClass != null && isKnownNotSimpleName(annoClass, identifiers[identifiers.length - 1])) {
       // `binaryName` is a guess, made after an identifier for which no member type is known, and
       // `annoClass` is an unrelated class that has that binary name.  The targets of the annotation
       // interface that `name` denotes are unknown, so the caller treats the annotation as a
@@ -1418,6 +1463,104 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns the type declaration of the stub file that {@code fqName} names. The first identifiers
+   * of {@code fqName} are found as for {@link #declaredInStubFile}, and each later identifier names
+   * a member type that the stub file declares, or that a type inherits from a supertype that the
+   * stub file declares. Unlike {@link #declaredInStubFile}, this method never guesses: it returns
+   * null if an identifier names no such member type.
+   *
+   * @param cu the stub file's compilation unit in which the name is written
+   * @param fqName a fully qualified type name
+   * @return the type declaration of the stub file that {@code fqName} names, or null if there is
+   *     none
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
+  private @Nullable TypeDeclaration<?> stubDeclarationOfName(
+      CompilationUnit cu, @FullyQualifiedName String fqName) {
+    // This loop finds the same top-level type as `declaredInStubFile` does.
+    if (importContext(cu).pkgName() == null) {
+      @Identifier String[] identifiers = identifiers(fqName);
+      TypeDeclaration<?> topLevel = stubTopLevelType(cu, null, identifiers[0]);
+      if (topLevel != null) {
+        return stubMemberDeclaration(topLevel, identifiers, importPackage(cu));
+      }
+    }
+    for (int dot = fqName.indexOf('.'); dot != -1; dot = fqName.indexOf('.', dot + 1)) {
+      @Identifier String[] identifiers = identifiers(fqName.substring(dot + 1));
+      TypeDeclaration<?> topLevel = stubTopLevelType(cu, fqName.substring(0, dot), identifiers[0]);
+      if (topLevel != null) {
+        return stubMemberDeclaration(topLevel, identifiers, importPackage(cu));
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
+   * topLevel} is the type that its first element names. Each later identifier names a member type,
+   * declared or inherited, as for {@link #memberType}. If an identifier names a class on the
+   * classpath that the stub file also declares, this method uses the stub file's declaration.
+   *
+   * @param topLevel the type declaration that the first element of {@code identifiers} names
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param usePackage the package in which the name is written, as for {@link #memberBinaryName}
+   * @return the type declaration that {@code identifiers} names, or null if an identifier names no
+   *     member type or if the stub file does not declare the type that {@code identifiers} names
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable TypeDeclaration<?> stubMemberDeclaration(
+      TypeDeclaration<?> topLevel, @Identifier String[] identifiers, @Nullable String usePackage) {
+    CompilationUnit cu = topLevel.findCompilationUnit().orElse(null);
+    // The type that the identifiers so far name:  a TypeDeclaration, or a Class that the stub file
+    // does not declare.
+    Object type = topLevel;
+    for (int i = 1; i < identifiers.length; i++) {
+      Object nestedType;
+      if (type instanceof TypeDeclaration<?> declaration) {
+        // A member type that only the classpath counterpart of `declaration` declares hides the
+        // inherited ones, so do not search only the stub file's declarations.
+        nestedType = memberType(declaration, identifiers[i], usePackage);
+      } else {
+        nestedType = classMemberType((Class<?>) type, identifiers[i], usePackage, cu);
+      }
+      if (nestedType instanceof UndeterminedMemberType) {
+        throw new UndeterminedNameException();
+      } else if (nestedType instanceof Class<?> nestedClass) {
+        // The stub file might declare the member type, even though the search reached it via a type
+        // that is only on the classpath.
+        TypeDeclaration<?> stubDecl = stubDeclarationOfClass(cu, nestedClass);
+        type = stubDecl != null ? stubDecl : nestedClass;
+      } else if (nestedType instanceof TypeDeclaration<?>) {
+        type = nestedType;
+      } else {
+        // There is no such member type, or neither the stub file nor a loadable class declares it.
+        return null;
+      }
+    }
+    return type instanceof TypeDeclaration<?> result ? result : null;
+  }
+
+  /**
+   * Returns the stub file's declaration of the given class on the classpath. A stub declaration
+   * that merely has the class's binary name, such as a top-level type {@code p.I$M} for a member
+   * type {@code p.I.M}, is not a declaration of the class.
+   *
+   * @param cu the compilation unit of the stub file in which to seek the stub declaration first, as
+   *     for {@link #stubDeclarationOfBinaryName(CompilationUnit, String)}, or null
+   * @param clazz a class on the classpath that is not an array
+   * @return the stub file's declaration of {@code clazz}, or null if there is none
+   */
+  private @Nullable TypeDeclaration<?> stubDeclarationOfClass(
+      @Nullable CompilationUnit cu, Class<?> clazz) {
+    @SuppressWarnings("signature") // the name of a non-array class
+    @BinaryName String binaryName = clazz.getName();
+    return stubDeclarationOfBinaryName(cu, binaryName, decl -> classpathClass(decl) == clazz);
+  }
+
+  /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
    * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
    * considers only {@code cu} for a type in the unnamed package, because no other compilation unit
@@ -1619,7 +1762,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration) + "$" + identifier;
       return unloadableMemberType(binaryName);
     }
-    return inheritedMemberType(declaration, identifier, false, usePackage);
+    Object inherited = inheritedMemberType(declaration, identifier, false, usePackage);
+    if (inherited instanceof SkippedUnlinkableSupertype) {
+      return null;
+    }
+    return undeterminedIfUnlinkable(declaration, inherited);
+  }
+
+  /**
+   * Returns {@code inherited}, or {@link UndeterminedMemberType#INSTANCE} if the classpath
+   * counterpart of {@code declaration} cannot be linked and so might declare a member type that
+   * hides {@code inherited}. The caller has already called {@link #classpathDeclaredMemberType} on
+   * {@code declaration}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param inherited the member type that {@code declaration} inherits, as {@link
+   *     #inheritedMemberType} returns it, or null if there is none
+   * @return {@code inherited}, or {@link UndeterminedMemberType#INSTANCE} if {@code inherited} is
+   *     non-null and might be hidden
+   */
+  private @Nullable Object undeterminedIfUnlinkable(
+      TypeDeclaration<?> declaration, @Nullable Object inherited) {
+    return inherited != null && unlinkableClasspathClasses.contains(declaration)
+        ? UndeterminedMemberType.INSTANCE
+        : inherited;
   }
 
   /**
@@ -1917,15 +2083,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       try {
         firstClass = loadClass(firstName);
       } catch (ClassFormatError e) {
-        if (firstDot < 0) {
-          // The name might denote the unreadable class itself.
-          throw e;
-        }
-        // The class file of the type that the first identifier names cannot be loaded, but it lists
-        // the member types that the type declares.  As for a loadable type below, if a later
-        // identifier names no member type of a loadable member type of it, then the result is
-        // null, and an import on demand can supply the name.  If the result cannot be determined,
-        // then this throws an UndeterminedNameException.
+        // The class file of `firstName` cannot be read, but it lists the member types that the
+        // class declares and shows whether the class is a top-level class, as for a fully
+        // qualified name in `classpathBinaryName`.  If which type the name denotes cannot be
+        // determined, then this throws an UndeterminedNameException, so that an import on demand
+        // does not supply the name.  A name whose later identifier names no member type that the
+        // search finds is not resolved here, as below.
         String binaryName =
             unreadablePrefixMemberBinaryName(firstName, identifiers(className), 1, cuPkgName, cu);
         if (binaryName != null) {
@@ -2132,15 +2295,51 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // Only the first identifier is appended to `prefix`.  If the whole class name were, then a
     // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
     // does not make available, instead of a member type of the type `prefix.A`.
+    @SuppressWarnings("signature") // a package or type name, `.`, and an identifier
+    @ClassGetName String firstName = prefix + "." + identifiers[0];
     @DotSeparatedIdentifiers String importPackage = importPackage(cu);
-    String firstBinaryName;
     try {
-      firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
+      loadClass(firstName);
     } catch (ClassFormatError e) {
-      return unreadableOnDemandBinaryName(prefix, identifiers, importPackage, cu, e);
+      // The class file of `firstName` cannot be read, but it shows whether the class is a top-level
+      // class of package `prefix`, whether it is accessible, and which member types it declares,
+      // as for a fully qualified name in `classpathBinaryName`.  An inaccessible top-level type is
+      // not available via the import.  If which type the name denotes cannot be determined, then
+      // `unreadablePrefixMemberBinaryName` throws an UndeterminedNameException, so that a later
+      // import on demand does not supply the name.
+      @SuppressWarnings("signature") // the name of a class in a package
+      @BinaryName String firstBinaryName = firstName;
+      ClassFileInfo info = readClassFileInfo(firstBinaryName);
+      if (info != null
+          && !info.nested()
+          && (info.accessFlags() & java.lang.reflect.Modifier.PUBLIC) == 0
+          && !prefix.equals(importPackage)) {
+        return null;
+      }
+      return unreadablePrefixMemberBinaryName(firstName, identifiers, 1, importPackage, cu);
     }
-    Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
+    Class<?> first;
+    try {
+      String firstBinaryName = loadClassBinaryName(firstName);
+      first = firstBinaryName == null ? null : loadClass(firstBinaryName);
+    } catch (ClassFormatError e) {
+      if (importedOwner(prefix) == null
+          || mayImportUnloadableMemberType(prefix, identifiers[0], importPackage)) {
+        // The name might denote the class whose class file cannot be read, so a later import must
+        // not supply the name.
+        throw e;
+      }
+      // The class file of the type `prefix` shows that the import does not make available a member
+      // type named `identifiers[0]`.
+      return null;
+    }
     if (first == null) {
+      if (mayImportUnloadableMemberType(prefix, identifiers[0], importPackage)) {
+        // The name denotes, or might denote, a member type that type `prefix` declares but that
+        // cannot be loaded, so its member types cannot be determined.  A later import must not
+        // supply the name.
+        throw new UndeterminedNameException();
+      }
       return null;
     }
     try {
@@ -2174,70 +2373,90 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // import must not supply the name.  A name whose later identifier names no member type yields
     // null, so that a later import can supply the name, but a member type that the stub file
     // declares in a supertype of `first`, or in its stub declaration, resolves it.  A guessed
-    // binary name, even of a loadable class, could be that of an unrelated class, such as a
-    // top-level class whose name contains `$`, so it does not count as a member type.  A member
-    // type that cannot be loaded exists, so its binary name is not a guess.
-    return classMemberFoundBinaryName(first, identifiers, 1, importPackage(cu), cu);
+    // binary name, even of a loadable class or of a stub declaration, could be that of an
+    // unrelated type, such as a top-level type `p.Holder$N` for `Holder.N` where `p.Holder`
+    // declares no `N`, so it does not count as a member type.  A member type that cannot be loaded
+    // exists, so its binary name is not a guess.
+    return classMemberFoundBinaryName(first, identifiers, 1, importPackage, cu);
   }
 
   /**
-   * Returns the binary name of the class on the classpath that {@code identifiers} names via the
-   * import on demand {@code prefix.*}, as {@link #onDemandImportClasspathBinaryName} does, when a
-   * class file that the search for the type that the first identifier names reaches cannot be read.
-   * If that is the class file of a top-level class of package {@code prefix}, then the class file
-   * lists the member types that the class declares, which the later identifiers can name, as for
-   * {@link #unreadablePrefixMemberBinaryName}.
+   * Returns true if the class on the classpath that a fully qualified name refers to declares a
+   * member type named {@code identifier} that is accessible to an import in the given package,
+   * according to its class file, or if that cannot be determined. A caller uses this method after
+   * the member type fails to load, to tell a member type that exists but cannot be loaded, such as
+   * because its superclass is not on the classpath, from an absent or inaccessible one, which does
+   * not shadow a type that a later import on demand makes available.
    *
-   * @param prefix a package or type name that an import on demand imports from
-   * @param identifiers a class name that has been split at its {@code .} separators
-   * @param importPackage the package in which the name is written; the unnamed package is {@code
+   * @param ownerName a fully qualified name, such as {@code p.Owner}
+   * @param identifier the simple name of a member type
+   * @param importPackage the package in which the import is written; the unnamed package is {@code
    *     ""}
-   * @param cu the stub file's compilation unit, or null for a detached node
-   * @param error the error that reading the class file threw
-   * @return the binary name of the class on the classpath that {@code identifiers} names via the
-   *     import, or null if the import does not make available the type that the first identifier
-   *     names, or if a later identifier names no member type that the search finds
-   * @throws UndeterminedNameException if the type that {@code identifiers} names cannot be
-   *     determined
-   * @throws ClassFormatError {@code error}, if the class file that cannot be read is not that of a
-   *     top-level class whose member types the later identifiers name
+   * @return true if the class that {@code ownerName} refers to declares a member type named {@code
+   *     identifier} that is accessible to an import in {@code importPackage}, or if that cannot be
+   *     determined; false if no class has the name, or the class declares no such member type or an
+   *     inaccessible one
+   * @throws ClassFormatError if the class file of a class that {@code ownerName} might refer to
+   *     cannot be read
    */
-  private @Nullable @BinaryName String unreadableOnDemandBinaryName(
-      @FullyQualifiedName String prefix,
-      @Identifier String[] identifiers,
-      @DotSeparatedIdentifiers String importPackage,
-      @Nullable CompilationUnit cu,
-      ClassFormatError error) {
-    @SuppressWarnings("signature") // a package name, `.`, and an identifier
-    @ClassGetName String topLevelName = prefix + "." + identifiers[0];
-    if (identifiers.length == 1) {
-      // The name might denote the unreadable class itself.
-      throw error;
+  private static boolean mayImportUnloadableMemberType(
+      String ownerName,
+      @Identifier String identifier,
+      @DotSeparatedIdentifiers String importPackage) {
+    Class<?> owner = importedOwner(ownerName);
+    if (owner == null) {
+      return false;
     }
-    boolean unreadable;
     try {
-      loadClass(topLevelName);
-      unreadable = false;
-    } catch (ClassFormatError e) {
-      unreadable = true;
+      if (!declaresMemberTypeNamed(owner, identifier)) {
+        return false;
+      }
+    } catch (LinkageError | SecurityException e) {
+      // Whether `owner` declares the member type cannot be determined.
+      return true;
     }
-    if (!unreadable) {
-      // The class file that cannot be read is that of another candidate.
-      throw error;
+    Map<String, Integer> memberTypeFlags = readDeclaredMemberTypeNames(owner);
+    Integer accessFlags = memberTypeFlags == null ? null : memberTypeFlags.get(identifier);
+    // If the access flags are unknown, then the member type might be accessible.
+    return accessFlags == null
+        || owner.isInterface()
+        || isImportAccessible(accessFlags, owner.getPackageName(), importPackage);
+  }
+
+  /**
+   * Returns the class on the classpath whose member types the import on demand {@code ownerName.*}
+   * imports.
+   *
+   * @param ownerName a fully qualified name of a type or a package, such as {@code p.Owner}
+   * @return the class that {@code ownerName} refers to, or null if it refers to no class that can
+   *     be loaded, such as because it is the name of a package
+   * @throws ClassFormatError if the class file of a class that {@code ownerName} might refer to
+   *     cannot be read
+   */
+  private static @Nullable Class<?> importedOwner(String ownerName) {
+    String ownerBinaryName = loadClassBinaryName(ownerName);
+    Class<?> owner = ownerBinaryName == null ? null : loadClass(ownerBinaryName);
+    return owner == null || isKnownNotNamed(owner, ownerName) ? null : owner;
+  }
+
+  /**
+   * Returns true if a class on the classpath is known not to be the one that a fully qualified name
+   * denotes. {@link #loadClassBinaryName} reads some {@code .} separators of a name as {@code $},
+   * so for {@code p.Outer.Base} it can yield an unrelated top-level class {@code p.Outer$Base}.
+   *
+   * @param clazz a class on the classpath, whose binary name {@link #loadClassBinaryName} returned
+   *     for {@code fqName}
+   * @param fqName a fully qualified name
+   * @return true if the canonical name of {@code clazz} is not {@code fqName}; false if it is, or
+   *     if it cannot be determined because a class that declares {@code clazz} cannot be loaded or
+   *     read
+   */
+  private static boolean isKnownNotNamed(Class<?> clazz, String fqName) {
+    try {
+      return !fqName.equals(clazz.getCanonicalName());
+    } catch (LinkageError | SecurityException e) {
+      return false;
     }
-    @SuppressWarnings("signature") // a class in a package
-    @BinaryName String binaryName = topLevelName;
-    ClassFileInfo info = readClassFileInfo(binaryName);
-    if (info == null || info.nested()) {
-      throw error;
-    }
-    // An import on demand makes available only an accessible type (JLS 7.5.2).  A top-level class
-    // of another package is accessible only if it is public.
-    if ((info.accessFlags() & java.lang.reflect.Modifier.PUBLIC) == 0
-        && !prefix.equals(importPackage)) {
-      return null;
-    }
-    return unreadablePrefixMemberBinaryName(topLevelName, identifiers, 1, importPackage, cu);
   }
 
   /**
@@ -2284,9 +2503,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
     TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
     if (first == null) {
-      String prefixBinaryName = declaredInStubFile(cu, prefix);
-      TypeDeclaration<?> prefixDecl =
-          prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
+      // Walk the stub declarations that `prefix` names, rather than reading back the binary name
+      // that `declaredInStubFile` yields.  That binary name might be a guess, which might be the
+      // name of an unrelated top-level type whose name contains `$`.
+      TypeDeclaration<?> prefixDecl = stubDeclarationOfName(cu, prefix);
       first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }
     if (first == null) {
@@ -2314,9 +2534,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * or annotation interface, is accessible; a private member type is not; a protected or
    * package-private type is accessible only in its own package.
    *
-   * <p>A stub file can omit the access modifier of a type. The accessibility of such a type is that
-   * of the class on the classpath that has the same binary name, if there is one. Otherwise, this
-   * method treats the type as public.
+   * <p>A stub file can omit the access modifier of a type. For such a type, this method uses the
+   * access modifier that the classpath shows for it, as {@link #classpathMemberAccess} determines
+   * for a member type, if any, and otherwise treats the type as public.
    *
    * @param memberDecl a top-level or member type of the stub file
    * @param cu a compilation unit of the stub file, in which the import is written
@@ -2333,6 +2553,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return false;
     }
     if (!memberDecl.isProtected()) {
+      if (parent instanceof TypeDeclaration<?> declaringType) {
+        ClasspathMemberAccess access = classpathMemberAccess(declaringType, memberDecl);
+        return access == null
+            || access.declaringClass().isInterface()
+            || isImportAccessible(
+                access.flags(), access.declaringClass().getPackageName(), importPackage(cu));
+      }
       // `classpathClass` returns a class only if its declaring class can be loaded, so
       // `isClassImportAccessible` does not throw.
       Class<?> classpathType = classpathClass(memberDecl);
@@ -2360,15 +2587,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
     Class<?> declaringClass = clazz.getDeclaringClass();
-    int modifiers = clazz.getModifiers();
-    if ((declaringClass != null && declaringClass.isInterface())
-        || java.lang.reflect.Modifier.isPublic(modifiers)) {
+    return (declaringClass != null && declaringClass.isInterface())
+        || isImportAccessible(clazz.getModifiers(), clazz.getPackageName(), importPackage);
+  }
+
+  /**
+   * Returns true if a type with the given access modifiers, which is not a member type of an
+   * interface, is accessible to an import in the given package, as for {@link
+   * #isClassImportAccessible}.
+   *
+   * @param modifiers the access modifiers or access flags of a top-level or member type; the access
+   *     flags of the JVM and the modifiers of {@link java.lang.reflect.Modifier} agree for {@code
+   *     public}, {@code private}, and {@code protected}
+   * @param typePackage the package of the type; the unnamed package is {@code ""}
+   * @param importPackage the package in which the import is written; the unnamed package is {@code
+   *     ""}
+   * @return true if the type is accessible to an import in {@code importPackage}
+   */
+  private static boolean isImportAccessible(
+      int modifiers, String typePackage, @DotSeparatedIdentifiers String importPackage) {
+    if (java.lang.reflect.Modifier.isPublic(modifiers)) {
       return true;
     }
-    if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
-      return false;
-    }
-    return clazz.getPackageName().equals(importPackage);
+    return !java.lang.reflect.Modifier.isPrivate(modifiers) && typePackage.equals(importPackage);
   }
 
   /**
@@ -2381,7 +2622,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>If the result is null but a class file with the binary name of {@code declaration} might be
    * its counterpart, then this method also adds {@code declaration} to {@link
-   * #undeterminedClasspathClasses}.
+   * #undeterminedClasspathClasses} or {@link #unlinkableClasspathClasses}.
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
@@ -2394,34 +2635,48 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
     Class<?> clazz;
-    // True if a class file with the binary name of `declaration` might be its counterpart, but
-    // that cannot be confirmed.
-    boolean undetermined;
+    // If a class file with the binary name of `declaration` might be its counterpart, but that
+    // cannot be confirmed, then the set in which to record `declaration`; otherwise null.
+    Set<TypeDeclaration<?>> unconfirmed = null;
     try {
-      clazz = loadClass(binaryName);
-      // A class file that cannot be loaded, such as because a class that it depends on is not on
-      // the classpath, might be the counterpart.
-      undetermined = clazz == null && classFileExists(binaryName);
-    } catch (LinkageError e) {
-      // The class cannot be loaded, so `declaration` has no usable counterpart on the classpath.
-      // A ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
-      // cannot be read.  A ClassCircularityError means that it is its own superclass or
-      // superinterface.
-      clazz = null;
-      undetermined = true;
-    }
-    if (clazz != null) {
+      // Do not call `loadClass`, which returns null for a class that exists but cannot be linked,
+      // as for a class that is not on the classpath.
+      clazz = Class.forName(binaryName, false, ToIndexFileConverter.class.getClassLoader());
       Boolean declaredAs = isDeclaredAs(clazz, declaration);
       if (!Boolean.TRUE.equals(declaredAs)) {
         clazz = null;
-        undetermined = declaredAs == null;
+        if (declaredAs == null) {
+          // The counterpart of the enclosing type cannot be confirmed, so neither can that of
+          // `declaration`, for the same reason.
+          TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+          unconfirmed =
+              enclosing != null && unlinkableClasspathClasses.contains(enclosing)
+                  ? unlinkableClasspathClasses
+                  : undeterminedClasspathClasses;
+        }
       }
+    } catch (ClassNotFoundException e) {
+      // No class has the binary name of `declaration`.
+      clazz = null;
+    } catch (ClassFormatError | ClassCircularityError e) {
+      // The class exists, but it cannot be loaded, or whether it is declared as `declaration` is
+      // cannot be determined, so `declaration` has no usable counterpart on the classpath.  The
+      // class might nonetheless declare member types that the stub file omits.  A ClassFormatError,
+      // such as an UnsupportedClassVersionError, means that a class file cannot be read.  A
+      // ClassCircularityError means that the class is its own superclass or superinterface.
+      clazz = null;
+      unconfirmed = undeterminedClasspathClasses;
+    } catch (LinkageError | SecurityException e) {
+      // As above, but the class cannot be linked.  A NoClassDefFoundError means that a class that
+      // the class depends on, such as its superclass or its declaring class, is not on the
+      // classpath.  A SecurityException means that the class loader refuses to load the class or
+      // its declaring class.
+      clazz = null;
+      unconfirmed = unlinkableClasspathClasses;
     }
     classpathClassCache.put(declaration, clazz);
-    // If the classpath counterpart of the enclosing type is known not to declare a member type with
-    // the simple name of `declaration`, then the class file is that of an unrelated class.
-    if (undetermined && !isKnownNotClasspathMemberType(declaration)) {
-      undeterminedClasspathClasses.add(declaration);
+    if (unconfirmed != null && !isKnownNotCounterpart(declaration)) {
+      unconfirmed.add(declaration);
     }
     return clazz;
   }
@@ -2434,35 +2689,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
    * @return true if {@code clazz} is declared as {@code declaration} is, false if not, or null if
-   *     that cannot be determined: if the class that declares or encloses {@code clazz} cannot be
-   *     loaded or read, if the class loader refuses to load it, or if {@code clazz} names as its
-   *     declaring class a class that might be the counterpart of the enclosing type of {@code
-   *     declaration}, but that cannot be confirmed to be
+   *     that cannot be determined because {@code clazz} names as its declaring class a class that
+   *     might be the counterpart of the enclosing type of {@code declaration}, but that cannot be
+   *     confirmed to be
+   * @throws LinkageError if the class that declares or encloses {@code clazz} cannot be loaded or
+   *     read, or if the class files of {@code clazz} and of that class disagree about whether
+   *     {@code clazz} is a member type, so that how {@code clazz} is declared cannot be determined
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}, such as because its signer differs from that of another class in its package
    */
   private @Nullable Boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
-    Class<?> declaringClass;
-    String simpleName;
-    try {
-      declaringClass = clazz.getDeclaringClass();
-      if (enclosing == null) {
-        // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but
-        // it has an enclosing class, so it is not top-level.
-        return declaringClass == null && clazz.getEnclosingClass() == null;
-      }
-      simpleName = clazz.getSimpleName();
-    } catch (LinkageError | SecurityException e) {
-      // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
-      // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
-      // of the class that declares it disagree about whether `clazz` is a member type.  A
-      // ClassFormatError, such as an UnsupportedClassVersionError, means that the class file of
-      // the class that declares or encloses `clazz` cannot be read.  Any other LinkageError
-      // likewise means that that class cannot be loaded.  A SecurityException means that the class
-      // loader refuses to load the class that declares `clazz`, such as because its signer differs
-      // from that of another class in its package.  In each case, whether `clazz` is declared as
-      // `declaration` is cannot be determined.
-      return null;
+    // Do not catch a LinkageError or SecurityException:  `classpathClass` treats a class that
+    // cannot be read differently than one that cannot be linked.
+    Class<?> declaringClass = clazz.getDeclaringClass();
+    if (enclosing == null) {
+      // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but it
+      // has an enclosing class, so it is not top-level.
+      return declaringClass == null && clazz.getEnclosingClass() == null;
     }
+    String simpleName = clazz.getSimpleName();
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
     // (JLS 13.1), so javac gives `clazz`, which has the binary name of `declaration`, the simple
     // name of `declaration` if it is a member type of the counterpart of `enclosing`.  A class
@@ -2475,7 +2721,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return true;
     }
     if (enclosingClass == null
-        && undeterminedClasspathClasses.contains(enclosing)
+        && (undeterminedClasspathClasses.contains(enclosing)
+            || unlinkableClasspathClasses.contains(enclosing))
         && declaringClass.getName().equals(qualifiedStubBinaryName(enclosing))) {
       // `declaringClass` might be the counterpart of `enclosing`, but that cannot be confirmed.
       return null;
@@ -2576,14 +2823,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the binary name of the type that {@code identifiers} names, where the first {@code end}
-   * identifiers name a class whose class file cannot be loaded. That class might declare or inherit
-   * any member type, but its class file lists the member types that it declares, so a member type
-   * that it declares, and that can be loaded, is found as for {@link
+   * identifiers name a class that cannot be loaded because its class file cannot be read. That
+   * class might declare or inherit any member type, but its class file lists the member types that
+   * it declares, so a member type that it declares, and that can be loaded, is found as for {@link
    * #unloadableMemberChainPrefix}.
    *
    * <p>The class must be a top-level class, which its class file shows by having no InnerClasses
    * entry for the class itself (JVMS 4.7.6). A class whose binary name contains {@code $}, such as
-   * {@code p.Host$Gen}, can be a top-level class or a member type.
+   * {@code p.Host$Gen}, can be a top-level class or a member type; if it is not a top-level class,
+   * then the prefix does not name it.
    *
    * @param prefixName the fully qualified name of the class that the first {@code end} elements of
    *     {@code identifiers} name, such as {@code p.Host} for the identifiers {@code Host} and
@@ -2610,12 +2858,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // unresolved, which yields the same descriptor.
       throw new UndeterminedNameException();
     }
-    @SuppressWarnings("signature") // a class in a package; checked below to be a top-level class
+    @SuppressWarnings("signature") // the name of a class in a package, which has no array brackets
     @BinaryName String binaryName = prefixName;
+    // Whether the class is a top-level class can be read from its class file without loading it.
+    // A class whose name contains `$`, such as `Outer$Inner`, can be a member type or a local
+    // class, which the prefix does not name.  If the InnerClasses attribute of the class file has
+    // an entry for the class itself, or if the class file cannot be read, then the type that the
+    // name denotes cannot be determined.
     ClassFileInfo info = readClassFileInfo(binaryName);
     if (info == null || info.nested()) {
-      // The class is nested, such as a member type `p.Host$Gen` of `p.Host`, so `prefixName` does
-      // not name it; or whether it is a top-level class cannot be read.
       throw new UndeterminedNameException();
     }
     MemberChainPrefix prefix = unloadableMemberChainPrefix(binaryName, identifiers, end);
@@ -2787,7 +3038,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
     for (int i = start; i < identifiers.length; i++) {
-      Object nestedType = classMemberType(clazz, identifiers[i], null, usePackage, cu);
+      Object nestedType = classMemberType(clazz, identifiers[i], usePackage, cu);
       if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
         // A supertype of `clazz` that the stub file declares declares or inherits the member type.
         return memberBinaryName(nestedDecl, identifiers, i + 1, usePackage);
@@ -2795,12 +3046,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         clazz = nestedClass;
       } else if (nestedType == null) {
         // The stub file's declaration of `clazz`, if any, can declare a member type that `clazz`
-        // lacks.
-        TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(cu, clazz.getName());
+        // lacks.  A stub declaration that has the binary name of `clazz` but is declared
+        // differently is unrelated to `clazz`, so the search continues past it.
+        Class<?> owner = clazz;
+        TypeDeclaration<?> stubDecl =
+            stubDeclarationOfBinaryName(cu, owner.getName(), decl -> classpathClass(decl) == owner);
         TypeDeclaration<?> stubMember =
-            stubDecl == null || classpathClass(stubDecl) != clazz
-                ? null
-                : memberTypeDeclaration(stubDecl, identifiers[i]);
+            stubDecl == null ? null : memberTypeDeclaration(stubDecl, identifiers[i]);
         if (stubMember != null) {
           return memberBinaryName(stubMember, identifiers, i + 1, usePackage);
         }
@@ -2917,19 +3169,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
     for (int i = start; i < identifiers.length; i++) {
-      Object nestedType = classMemberType(clazz, identifiers[i], null, usePackage, cu);
+      Object nestedType = classMemberType(clazz, identifiers[i], usePackage, cu);
       if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
         return memberFoundBinaryName(nestedDecl, identifiers, i + 1, usePackage);
       } else if (nestedType instanceof Class<?> nestedClass) {
         clazz = nestedClass;
       } else if (nestedType == null) {
         // The stub file's declaration of `clazz`, if any, can declare a member type that `clazz`
-        // lacks.
-        TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(cu, clazz.getName());
+        // lacks.  A stub declaration that has the binary name of `clazz` but is declared
+        // differently is unrelated to `clazz`, so the search continues past it.
+        Class<?> owner = clazz;
+        TypeDeclaration<?> stubDecl =
+            stubDeclarationOfBinaryName(cu, owner.getName(), decl -> classpathClass(decl) == owner);
         TypeDeclaration<?> stubMember =
-            stubDecl == null || classpathClass(stubDecl) != clazz
-                ? null
-                : memberTypeDeclaration(stubDecl, identifiers[i]);
+            stubDecl == null ? null : memberTypeDeclaration(stubDecl, identifiers[i]);
         if (stubMember != null) {
           return memberFoundBinaryName(stubMember, identifiers, i + 1, usePackage);
         }
@@ -2971,7 +3224,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     declaration}
    * @param usePackage the package in which the name is written, as for {@link #memberBinaryName}
    * @return the binary name of the type that {@code identifiers} names, or null if an identifier
-   *     names no member type that the search finds
+   *     names no member type that the search finds. If the classpath counterpart of a stub
+   *     declaration cannot be linked (see {@link #unlinkableClasspathClasses}), then a loadable
+   *     class counts as a member type of it if the class file of the counterpart or of the class
+   *     itself says so.
    * @throws UndeterminedNameException if whether an identifier names a member type cannot be
    *     determined, as for {@link #unloadableMemberChainPrefix}
    */
@@ -3013,6 +3269,31 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           declaration.findCompilationUnit().orElse(null));
     }
     // `memberType` returned null.
+    if (unlinkableClasspathClasses.contains(declaration)) {
+      // The classpath counterpart of `declaration` cannot be linked, so `memberType` found only a
+      // member type that the counterpart's class file is known to list.  If that class file could
+      // not be read, then the class file of the member type might show that the counterpart
+      // declares it; then a later import must not supply the name.
+      String ownerBinaryName = qualifiedStubBinaryName(declaration);
+      @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+      @ClassGetName String candidateName = ownerBinaryName + "$" + identifiers[start];
+      Class<?> candidate = loadClass(candidateName);
+      if (candidate != null) {
+        // An unrelated class, such as a top-level class whose name contains `$`, can have the
+        // binary name of the member type.
+        Boolean isMember = isMemberTypeOf(candidate, ownerBinaryName, identifiers[start]);
+        if (isMember == null) {
+          throw new UndeterminedNameException();
+        } else if (isMember) {
+          return classMemberFoundBinaryName(
+              candidate,
+              identifiers,
+              start + 1,
+              usePackage,
+              declaration.findCompilationUnit().orElse(null));
+        }
+      }
+    }
     return null;
   }
 
@@ -3046,7 +3327,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * declaring class confirms that the member type exists, and its binary name is that of the
    * declaring class, {@code $}, and its simple name (JLS 13.1). A class with that binary name that
    * can be loaded, possibly from another classpath entry, is the member type only if its own class
-   * file shows that the declaring class declares it.
+   * file names the declaring class as its outer class, with that simple name.
    *
    * @param binaryName the binary name of a member type that a class on the classpath declares, but
    *     that cannot be loaded
@@ -3058,19 +3339,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     loaded
    * @throws UndeterminedNameException if the class file of a member type that cannot be loaded
    *     cannot be read, if it does not list the member type that the next identifier names, or if
-   *     the class file of the member type that can be loaded does not confirm that it is that
-   *     member type
+   *     the class file of the class that can be loaded does not confirm that it is that member type
    */
   private static MemberChainPrefix unloadableMemberChainPrefix(
       @BinaryName String binaryName, @Identifier String[] identifiers, int start) {
     for (int i = start; i < identifiers.length; i++) {
-      Map<String, Integer> memberTypeFlags = readDeclaredMemberTypeNames(binaryName);
-      if (memberTypeFlags == null || !memberTypeFlags.containsKey(identifiers[i])) {
+      ClassFileInfo info = readClassFileInfo(binaryName);
+      if (info == null || !info.memberTypeFlags().containsKey(identifiers[i])) {
         throw new UndeterminedNameException();
       }
-      @BinaryName String ownerBinaryName = binaryName;
       @SuppressWarnings("signature") // a binary name, `$`, and an identifier
       @BinaryName String nestedBinaryName = binaryName + "$" + identifiers[i];
+      @BinaryName String ownerBinaryName = binaryName;
       binaryName = nestedBinaryName;
       Class<?> loaded;
       try {
@@ -3080,11 +3360,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         loaded = null;
       }
       if (loaded != null) {
-        // The class that was loaded, perhaps from another classpath entry than the class file of
-        // the owner, might be an unrelated top-level class with the member type's binary name.  Its
-        // own class file must show that it is the member type.
-        ClassFileInfo info = readClassFileInfo(loaded);
-        if (info == null || !info.isMemberTypeOf(ownerBinaryName, identifiers[i])) {
+        // The loaded class has the member type's binary name, but it might be an unrelated class,
+        // such as a top-level class whose name contains `$`, perhaps from another classpath entry
+        // than the class file of the owner.  Its own class file confirms that it is the member
+        // type, without loading the class that declares it, which cannot be loaded.
+        if (!Boolean.TRUE.equals(isMemberTypeOf(loaded, ownerBinaryName, identifiers[i]))) {
           throw new UndeterminedNameException();
         }
         return new MemberChainPrefix(binaryName, loaded, i + 1);
@@ -3111,7 +3391,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     identifier}; false if its simple name is {@code identifier} or if its class file cannot be
    *     read
    */
-  private static boolean isKnownNotNamed(Class<?> clazz, @Identifier String identifier) {
+  private static boolean isKnownNotSimpleName(Class<?> clazz, @Identifier String identifier) {
     ClassFileInfo info = readClassFileInfo(clazz);
     if (info == null) {
       return false;
@@ -3121,6 +3401,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             ? info.simpleName()
             : clazz.getName().substring(clazz.getName().lastIndexOf('.') + 1);
     return !identifier.equals(simpleName);
+  }
+
+  /**
+   * Returns true if a class on the classpath is, according to its own class file, the member type
+   * named {@code identifier} of the class with the given binary name. Unlike {@link
+   * Class#getDeclaringClass}, this method does not load the declaring class, so it succeeds even if
+   * the declaring class cannot be linked.
+   *
+   * @param c a class on the classpath
+   * @param ownerBinaryName the binary name of a class
+   * @param identifier the simple name of a member type
+   * @return true if {@code c} is the member type named {@code identifier} of the class with binary
+   *     name {@code ownerBinaryName}, false if not, or null if the class file of {@code c} cannot
+   *     be read
+   */
+  private static @Nullable Boolean isMemberTypeOf(
+      Class<?> c, @BinaryName String ownerBinaryName, @Identifier String identifier) {
+    ClassFileInfo info = readClassFileInfo(c);
+    return info == null
+        ? null
+        : ownerBinaryName.equals(info.outerBinaryName()) && identifier.equals(info.simpleName());
   }
 
   /**
@@ -3175,6 +3476,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * file does not declare.
    */
   private enum NoStubCounterpart {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
+   * The result of a search by {@link #inheritedMemberType} that found no member type, but that
+   * passed a supertype that is in {@link #unlinkableClasspathClasses} and so might declare one. It
+   * is distinct from null so that a search of a subtype treats a member type that it finds in a
+   * later supertype as undetermined. It is distinct from {@link UndeterminedMemberType} so that, if
+   * no supertype yields a member type, an enclosing scope or an import can supply the name.
+   */
+  private enum SkippedUnlinkableSupertype {
     /** The only value. */
     INSTANCE
   }
@@ -3360,6 +3673,37 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns the member type named {@code identifier} that a class on the classpath declares or
+   * inherits, as {@link #classMemberType(Class, String, String, String, CompilationUnit)} does for
+   * a null {@code subclassPackage}. If the search passes a supertype that cannot be linked and that
+   * might declare the member type, then a member type that the search finds later is undetermined.
+   *
+   * @param clazz a class on the classpath
+   * @param identifier the simple name of a member type
+   * @param usePackage the package in which the name of the member type is written, as for {@link
+   *     #classMemberType(Class, String, String, String, CompilationUnit)}, or null
+   * @param cu a compilation unit of the stub file, as for {@link #classMemberType(Class, String,
+   *     String, String, CompilationUnit)}, or null
+   * @return the member type named {@code identifier}, as {@link #classMemberType(Class, String,
+   *     String, String, CompilationUnit)} returns it
+   */
+  private @Nullable Object classMemberType(
+      Class<?> clazz,
+      @Identifier String identifier,
+      @Nullable String usePackage,
+      @Nullable CompilationUnit cu) {
+    boolean enclosingSkippedUnlinkable = skippedUnlinkable;
+    skippedUnlinkable = false;
+    try {
+      Object result = classMemberType(clazz, identifier, null, usePackage, cu);
+      // A supertype that the search passed might declare a member type named `identifier`.
+      return result != null && skippedUnlinkable ? UndeterminedMemberType.INSTANCE : result;
+    } finally {
+      skippedUnlinkable = enclosingSkippedUnlinkable;
+    }
+  }
+
+  /**
    * Thrown when a class on the classpath declares a member type, according to the class's class
    * file, but the member type cannot be loaded, such as because its class file is missing or
    * malformed or because a class that it depends on is not on the classpath.
@@ -3390,12 +3734,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
      * inheritance path, as {@link #isInheritedMemberType(Class, int, boolean)} determines. Returns
      * false if it is inherited or if its access flags are unknown.
      *
-     * @param c the class that declares the member type
+     * @param c the class that declares the member type, or null if it cannot be linked
      * @param packagePrivateInherited whether a package-private member type of {@code c} is
      *     inherited along the inheritance path
      * @return true if the member type is known not to be inherited along the inheritance path
      */
-    boolean isKnownNotInherited(Class<?> c, boolean packagePrivateInherited) {
+    boolean isKnownNotInherited(@Nullable Class<?> c, boolean packagePrivateInherited) {
       return accessFlags != null && !isInheritedMemberType(c, accessFlags, packagePrivateInherited);
     }
 
@@ -3447,9 +3791,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws LinkageError if {@code c} declares a member type named {@code identifier}, but the
    *     class whose binary name is that of the member type is loadable and is not confirmed to be
    *     that member type, such as because the class files disagree about whether {@code c} declares
-   *     it; or if no class with the member type's binary name is a member type of {@code c}, and
-   *     neither the class file of {@code c} nor the member types of {@code c} can be read, so that
-   *     whether {@code c} declares a member type named {@code identifier} cannot be determined
+   *     it; or if no class with the member type's binary name is a member type of {@code c}, the
+   *     class file of {@code c} cannot be read, and the member types of {@code c} cannot be read or
+   *     disagree with their binary names about their simple names, so that whether {@code c}
+   *     declares a member type named {@code identifier} cannot be determined
+   * @throws SecurityException if {@code c} declares a member type named {@code identifier}, but the
+   *     class whose binary name is that of the member type is loadable and the class loader refuses
+   *     to load the class that it names as its declaring class
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -3472,7 +3820,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A class file with the member type's binary name need not be that of a member type of `c`;
     // it can be that of an unrelated class, such as a top-level class whose name contains `$`, or
     // a member type of a member type of `c`, such as `c$A$B` for the identifier `A$B`.
-    @Nullable LinkageError unreadableCandidate = null;
+    SecurityException refusedCandidate = null;
+    LinkageError unreadableCandidate = null;
     if (candidate != null) {
       try {
         if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
@@ -3483,6 +3832,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // disagree about whether `candidate` is a member type, or that class cannot be loaded.
         // Either way, `candidate` is not confirmed to be a member type of `c`.
         unreadableCandidate = e;
+      } catch (SecurityException e) {
+        // The class loader refuses to load the class that `candidate` names as its declaring
+        // class, such as because its signer differs from that of another class in its package.
+        // `candidate` is not confirmed to be a member type of `c`.
+        refusedCandidate = e;
       }
     }
     // No class with the member type's binary name is a member type of `c`.  Whether `c` declares
@@ -3503,6 +3857,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (unreadableCandidate != null) {
       throw unreadableCandidate;
     }
+    if (refusedCandidate != null) {
+      throw refusedCandidate;
+    }
     throw new IncompatibleClassChangeError(
         candidateName + " is not a member type of " + c.getName() + ", which declares one");
   }
@@ -3519,8 +3876,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return true if {@code c} declares a member type named {@code identifier}
    * @throws LinkageError if the class file of {@code c} cannot be read and a member type of {@code
-   *     c} cannot be loaded, so that whether {@code c} declares a member type named {@code
-   *     identifier} cannot be determined
+   *     c} cannot be loaded, or its class file disagrees with its binary name about whether its
+   *     simple name is {@code identifier}, so that whether {@code c} declares a member type named
+   *     {@code identifier} cannot be determined
    */
   private static boolean declaresMemberTypeNamed(Class<?> c, @Identifier String identifier) {
     Map<String, Integer> memberTypeFlags = readDeclaredMemberTypeNames(c);
@@ -3530,25 +3888,43 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // The class file of `c` cannot be read, such as because it is not available as a resource.
     // `getDeclaredClasses()` throws a LinkageError if a member type of `c` cannot be loaded; then
     // `c` might declare a member type named `identifier` whose class file is not on the classpath.
+    String memberTypePrefix = c.getName() + "$";
     for (Class<?> memberType : c.getDeclaredClasses()) {
-      if (memberType.getSimpleName().equals(identifier)) {
+      // The simple name of a member type comes from the member type's own class file.  If that
+      // class file was edited or rewritten, the simple name can disagree with the binary name,
+      // which is the binary name of `c`, `$`, and the simple name (JLS 13.1).  Then the simple name
+      // of the member type is unknown.
+      boolean simpleNameMatches = memberType.getSimpleName().equals(identifier);
+      boolean binaryNameMatches = memberType.getName().equals(memberTypePrefix + identifier);
+      if (simpleNameMatches && binaryNameMatches) {
         return true;
+      }
+      if (simpleNameMatches || binaryNameMatches) {
+        throw new IncompatibleClassChangeError(
+            memberType.getName()
+                + " has simple name "
+                + memberType.getSimpleName()
+                + ", which disagrees with its binary name as a member type of "
+                + c.getName());
       }
     }
     return false;
   }
 
   /**
-   * The information that the class file of each class on the classpath holds about its
-   * declaration, as {@link #readClassFileInfo(Class)} returns it, or an empty Optional if the
-   * class's class file cannot be read.
+   * What the class file of each class on the classpath shows about the class, as {@link
+   * #readClassFileInfo(Class)} returns it, or an empty Optional if the class's class file cannot be
+   * read or its {@code this_class} item is not the class.
    */
   private static final ClassValue<Optional<ClassFileInfo>> classFileInfos =
       new ClassValue<Optional<ClassFileInfo>>() {
         @Override
         protected Optional<ClassFileInfo> computeValue(Class<?> c) {
           try (InputStream stream = openDefiningClassFile(c)) {
-            return Optional.ofNullable(stream == null ? null : readClassFileInfo(stream));
+            ClassFileInfo info = stream == null ? null : readClassFileInfo(stream);
+            return info != null && info.binaryName().equals(c.getName())
+                ? Optional.of(info)
+                : Optional.empty();
           } catch (IOException | RuntimeException e) {
             return Optional.empty();
           }
@@ -3568,98 +3944,72 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private static @Nullable Map<String, Integer> readDeclaredMemberTypeNames(Class<?> c) {
     ClassFileInfo info = readClassFileInfo(c);
-    return info == null ? null : info.memberTypes();
+    return info == null ? null : info.memberTypeFlags();
   }
 
   /**
-   * Returns the information that the class file of a class on the classpath holds about its
-   * declaration, as for {@link #readClassFileInfo(InputStream)}. The class file is the one in the
-   * classpath entry that defined the class, as for {@link #openDefiningClassFile}.
+   * What the class file of a class shows about the class: its name and access flags, the member
+   * types that it declares, and whether it is itself nested, according to its InnerClasses
+   * attribute (JVMS 4.7.6). Unlike reflection, reading these does not load the class nor the class
+   * that declares it.
    *
-   * @param c a class on the classpath
-   * @return the information that the class file of {@code c} holds, or null if it cannot be read
+   * @param binaryName the binary name of the class, according to its {@code this_class} item
+   * @param accessFlags the {@code access_flags} item of the class file
+   * @param memberTypeFlags the simple names of the member types that the class declares, mapped to
+   *     their {@code inner_class_access_flags}
+   * @param nested true if the InnerClasses attribute has an entry for the class itself, so that the
+   *     class is a member type or a local or anonymous class rather than a top-level class
+   * @param outerBinaryName the binary name of the class that declares the class, if the class is a
+   *     member type, and otherwise null
+   * @param simpleName the simple name of the class, if it is nested and not anonymous, and
+   *     otherwise null
    */
-  private static @Nullable ClassFileInfo readClassFileInfo(Class<?> c) {
-    return classFileInfos.get(c).orElse(null);
-  }
+  private record ClassFileInfo(
+      String binaryName,
+      int accessFlags,
+      Map<String, Integer> memberTypeFlags,
+      boolean nested,
+      @Nullable String outerBinaryName,
+      @Nullable String simpleName) {}
 
   /**
-   * Returns the simple names of the member types that a class declares, mapped to their access
-   * flags, as {@link #readDeclaredMemberTypeNames(Class)} does, for a class that need not be
-   * loadable. The class file is the one that the class loader that {@link #loadClass} uses finds.
+   * Returns what the class file of a class shows about the class, as {@link ClassFileInfo}
+   * describes, for a class that need not be loadable. The class file is the one that the class
+   * loader that {@link #loadClass} uses finds.
    *
    * @param binaryName the binary name of a class
-   * @return the simple names of the member types that the class declares, mapped to their {@code
-   *     inner_class_access_flags}, or null if its class file cannot be found or read
-   */
-  private static @Nullable Map<String, Integer> readDeclaredMemberTypeNames(
-      @BinaryName String binaryName) {
-    ClassFileInfo info = readClassFileInfo(binaryName);
-    return info == null ? null : info.memberTypes();
-  }
-
-  /**
-   * Returns the information that the class file of a class, which need not be loadable, holds about
-   * its declaration, as for {@link #readClassFileInfo(InputStream)}. The class file is the one that
-   * the class loader that {@link #loadClass} uses finds.
-   *
-   * @param binaryName the binary name of a class
-   * @return the information that the class file holds, or null if it cannot be found or read
+   * @return what the class file of the class shows, or null if it cannot be found or read, or if
+   *     its {@code this_class} item is not {@code binaryName}
    */
   private static @Nullable ClassFileInfo readClassFileInfo(@BinaryName String binaryName) {
     String resourceName = binaryName.replace('.', '/') + ".class";
     ClassLoader classLoader = ToIndexFileConverter.class.getClassLoader();
     ClassLoader loader = classLoader != null ? classLoader : ClassLoader.getSystemClassLoader();
     try (InputStream stream = loader.getResourceAsStream(resourceName)) {
-      return stream == null ? null : readClassFileInfo(stream);
+      ClassFileInfo info = stream == null ? null : readClassFileInfo(stream);
+      return info != null && info.binaryName().equals(binaryName) ? info : null;
     } catch (IOException | RuntimeException e) {
       return null;
     }
   }
 
   /**
-   * Information that a class file holds about the declaration of its class, which {@link
-   * #readClassFileInfo} reads without loading the class.
+   * Returns what the class file of a loaded class shows about the class, as {@link ClassFileInfo}
+   * describes. The class file is the one in the classpath entry that defined the class, as for
+   * {@link #openDefiningClassFile}.
    *
-   * @param accessFlags the {@code access_flags} item of the class file (JVMS 4.1)
-   * @param nested true if the InnerClasses attribute has an entry for the class itself, so that the
-   *     class is a member, local, or anonymous class rather than a top-level class (JVMS 4.7.6)
-   * @param outerClass the internal name, such as {@code p/Outer}, of the class that declares the
-   *     class, if the class is a member type, and otherwise null
-   * @param simpleName the simple name of the class, if it is a member type or a local class, and
-   *     otherwise null
-   * @param memberTypes the simple names of the member types that the class declares, mapped to
-   *     their {@code inner_class_access_flags}
+   * @param c a class on the classpath
+   * @return what the class file of {@code c} shows, or null if it cannot be read
    */
-  private record ClassFileInfo(
-      int accessFlags,
-      boolean nested,
-      @Nullable String outerClass,
-      @Nullable String simpleName,
-      Map<String, Integer> memberTypes) {
-
-    /**
-     * Returns true if the class file shows that its class is the member type with the given simple
-     * name of the class with the given binary name.
-     *
-     * @param ownerBinaryName the binary name of a class
-     * @param identifier the simple name of a member type
-     * @return true if the class is the member type {@code identifier} of {@code ownerBinaryName}
-     */
-    boolean isMemberTypeOf(@BinaryName String ownerBinaryName, String identifier) {
-      return nested
-          && ownerBinaryName.replace('.', '/').equals(outerClass)
-          && identifier.equals(simpleName);
-    }
+  private static @Nullable ClassFileInfo readClassFileInfo(Class<?> c) {
+    return classFileInfos.get(c).orElse(null);
   }
 
   /**
-   * Returns the information that a class file holds about the declaration of its class: its access
-   * flags, its own entry of the InnerClasses attribute (JVMS 4.7.6), if any, and the member types
-   * that it declares according to that attribute.
+   * Returns what a class file shows about its class, as {@link ClassFileInfo} describes.
    *
    * @param stream the class file, which this method does not close
-   * @return the information that the class file holds, or null if the class file cannot be read
+   * @return what the class file shows, or null if it cannot be read
    */
   private static @Nullable ClassFileInfo readClassFileInfo(InputStream stream) {
     try {
@@ -3709,7 +4059,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       Map<String, Integer> result = new HashMap<>();
       boolean nested = false;
-      String outerClass = null;
+      String outerClassName = null;
       String simpleName = null;
       int attributesCount = in.readUnsignedShort();
       for (int i = 0; i < attributesCount; i++) {
@@ -3731,26 +4081,36 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           int outerClassInfoIndex = in.readUnsignedShort();
           int innerNameIndex = in.readUnsignedShort();
           int innerClassAccessFlags = in.readUnsignedShort();
+          // An entry describes a member type of `c` if its outer class is `c` (JVMS 4.7.6).  The
+          // entries of a local or anonymous class have no outer class.
           String innerName = utf8Entries[innerNameIndex];
-          if (thisClassName.equals(utf8Entries[classNameIndexes[innerClassInfoIndex]])) {
-            // The entry describes the class itself, which is therefore not a top-level class.
+          String innerClassName = utf8Entries[classNameIndexes[innerClassInfoIndex]];
+          if (innerClassName == null) {
+            return null;
+          }
+          if (thisClassName.equals(innerClassName)) {
+            // The entry describes `c` itself, which is therefore nested.
             nested = true;
-            outerClass =
+            outerClassName =
                 outerClassInfoIndex == 0
                     ? null
                     : utf8Entries[classNameIndexes[outerClassInfoIndex]];
             simpleName = innerName;
-          }
-          // An entry describes a member type of `c` if its outer class is `c` (JVMS 4.7.6).  The
-          // entries of a local or anonymous class have no outer class.
-          if (outerClassInfoIndex != 0
+          } else if (outerClassInfoIndex != 0
               && thisClassName.equals(utf8Entries[classNameIndexes[outerClassInfoIndex]])
               && innerName != null) {
             result.put(innerName, innerClassAccessFlags);
           }
         }
       }
-      return new ClassFileInfo(accessFlags, nested, outerClass, simpleName, result);
+      // A class file names classes in their internal form, with `/` separators (JVMS 4.2.1).
+      return new ClassFileInfo(
+          thisClassName.replace('/', '.'),
+          accessFlags,
+          result,
+          nested,
+          outerClassName == null ? null : outerClassName.replace('/', '.'),
+          simpleName);
     } catch (IOException | RuntimeException e) {
       // The class file cannot be read, or it is malformed, so that an index is out of bounds.
       return null;
@@ -3792,7 +4152,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String jarPrefix = "jar:" + locationString + "!/";
       if (!resourceString.equals(directory + path)
           && !(resourceString.startsWith(jarPrefix)
-              && isJarEntryOf(resourceString.substring(jarPrefix.length()), path))) {
+              && isClassFileEntry(resourceString.substring(jarPrefix.length()), path))) {
         return null;
       }
     }
@@ -3800,27 +4160,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns true if the given entry of a JAR file is the class file at the given path: either the
-   * path itself or, in a multi-release JAR file, a versioned entry for it, such as {@code
-   * META-INF/versions/9/p/C.class} for {@code p/C.class}. The class loader selects the versioned
-   * entry, if any, that the running JVM uses.
+   * Returns true if an entry of a JAR file is the class file at the given path. In a multi-release
+   * JAR file, the class loader selects the entry for the running JDK, which can be a versioned
+   * entry such as {@code META-INF/versions/9/p/C.class} for the path {@code p/C.class}.
    *
-   * @param entry the name of an entry of a JAR file
-   * @param path the path of a class file, such as {@code p/C.class}
-   * @return true if {@code entry} is the class file at {@code path}
+   * @param entry the name of an entry of a JAR file, such as {@code p/C.class}
+   * @param path the path of a class file, relative to the root of a classpath entry, such as {@code
+   *     p/C.class}
+   * @return true if {@code entry} is {@code path} or a versioned entry for {@code path}
    */
-  private static boolean isJarEntryOf(String entry, String path) {
+  // Not private, so that it can be tested.
+  static boolean isClassFileEntry(String entry, String path) {
     if (entry.equals(path)) {
       return true;
     }
     String versionsPrefix = "META-INF/versions/";
-    if (!entry.startsWith(versionsPrefix)
-        || !entry.endsWith("/" + path)
-        || entry.length() <= versionsPrefix.length() + path.length() + 1) {
+    if (entry.length() <= versionsPrefix.length() + path.length() + 1
+        || !entry.startsWith(versionsPrefix)
+        || !entry.endsWith("/" + path)) {
       return false;
     }
     String version = entry.substring(versionsPrefix.length(), entry.length() - path.length() - 1);
-    return !version.isEmpty() && version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
+    return version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
   }
 
   /**
@@ -3857,7 +4218,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * inherited along an inheritance path, as for {@link #isInheritedMemberType(Class, Class,
    * boolean)}.
    *
-   * @param c a class on the classpath
+   * @param c a class on the classpath, or null if it cannot be linked; then {@code modifiers} must
+   *     come from a class file, in which a member type of an interface is explicitly public
    * @param modifiers the access modifiers or access flags of a member type that {@code c} declares;
    *     the access flags of the JVM and the modifiers of {@link java.lang.reflect.Modifier} agree
    *     for {@code public}, {@code private}, and {@code protected}
@@ -3866,8 +4228,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if the member type is inherited along the inheritance path
    */
   private static boolean isInheritedMemberType(
-      Class<?> c, int modifiers, boolean packagePrivateInherited) {
-    if (c.isInterface()) {
+      @Nullable Class<?> c, int modifiers, boolean packagePrivateInherited) {
+    if (c != null && c.isInterface()) {
       // A member type of an interface is implicitly public.
       return true;
     }
@@ -3926,10 +4288,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * (JLS 6.6.1), as {@link #isMemberTypeAccessible} determines for a member type on the classpath.
    *
    * <p>A stub file can omit the access modifier of a member type. For such a member type, this
-   * method uses the access modifier of the class on the classpath that has the same binary name, if
-   * there is one; otherwise, the access flags that the class file of the classpath counterpart of
-   * {@code declaringType} lists for the member type, such as one whose class file cannot be loaded;
-   * and otherwise it treats the member type as public.
+   * method uses the access modifier that the classpath shows for it, as {@link
+   * #classpathMemberAccess} determines, if any, and otherwise treats the member type as public.
    *
    * @param declaringType a type declaration of the stub file
    * @param member a member type that {@code declaringType} declares
@@ -3950,42 +4310,51 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (member.isPublic() || member.isProtected()) {
       return true;
     }
-    Class<?> classpathMember = classpathClass(member);
-    if (classpathMember == null) {
-      // The member type cannot be loaded, or the classpath counterpart of `declaringType` does not
-      // declare it.  The class file of that counterpart lists the access flags of the member types
-      // that it declares.
-      Class<?> owner = classpathClass(declaringType);
-      Integer flags = counterpartMemberTypeFlags(owner, member);
-      return owner == null || flags == null || isMemberTypeAccessible(owner, flags, usePackage);
-    }
-    Class<?> classpathDeclaringType = classpathMember.getDeclaringClass();
-    if (classpathDeclaringType == null) {
-      return true;
-    }
-    return isMemberTypeAccessible(classpathDeclaringType, classpathMember, usePackage);
+    ClasspathMemberAccess access = classpathMemberAccess(declaringType, member);
+    return access == null
+        || isMemberTypeAccessible(access.declaringClass(), access.flags(), usePackage);
   }
 
   /**
-   * Returns the access flags of a member type that the stub file declares, as the class file of the
-   * classpath counterpart of the stub type that declares it lists them (JVMS 4.7.6). They show the
-   * access of a member type whose class file cannot be loaded and whose stub declaration omits its
-   * access modifier.
+   * The access modifiers of a member type, according to the classpath; the result of {@link
+   * #classpathMemberAccess}.
    *
-   * @param owner the classpath counterpart of the type declaration of the stub file that declares
-   *     {@code member}, or null if there is none
-   * @param member a member type that the stub file declares
-   * @return the {@code inner_class_access_flags} of {@code member} in the class file of {@code
-   *     owner}, or null if {@code owner} is null, its class file cannot be read, or it does not
-   *     declare a member type with the simple name of {@code member}
+   * @param declaringClass the class on the classpath that declares the member type
+   * @param flags the access modifiers or {@code inner_class_access_flags} of the member type
    */
-  private static @Nullable Integer counterpartMemberTypeFlags(
-      @Nullable Class<?> owner, TypeDeclaration<?> member) {
-    if (owner == null) {
+  private record ClasspathMemberAccess(Class<?> declaringClass, int flags) {}
+
+  /**
+   * Returns the access modifiers that the classpath shows for a member type that the stub file
+   * declares, for use when the stub file omits its access modifier. They are those of the classpath
+   * counterpart of the member type, if it can be loaded, and otherwise those that the class file of
+   * the classpath counterpart of the declaring type lists for a member type of that simple name.
+   *
+   * @param declaringType a type declaration of the stub file
+   * @param member a member type that {@code declaringType} declares
+   * @return the access modifiers of {@code member} according to the classpath, or null if they
+   *     cannot be determined
+   */
+  private @Nullable ClasspathMemberAccess classpathMemberAccess(
+      TypeDeclaration<?> declaringType, TypeDeclaration<?> member) {
+    // `classpathClass` returns only a member type of the classpath counterpart of `declaringType`,
+    // not an unrelated class with the same binary name.
+    Class<?> classpathMember = classpathClass(member);
+    if (classpathMember != null) {
+      Class<?> classpathDeclaringType = classpathMember.getDeclaringClass();
+      return classpathDeclaringType == null
+          ? null
+          : new ClasspathMemberAccess(classpathDeclaringType, classpathMember.getModifiers());
+    }
+    // The member type cannot be loaded, but the class file of the class that declares it lists its
+    // access flags; or the classpath counterpart of `declaringType` does not declare it.
+    Class<?> classpathDeclaringType = classpathClass(declaringType);
+    if (classpathDeclaringType == null) {
       return null;
     }
-    Map<String, Integer> memberTypeFlags = readDeclaredMemberTypeNames(owner);
-    return memberTypeFlags == null ? null : memberTypeFlags.get(member.getNameAsString());
+    Map<String, Integer> memberTypeFlags = readDeclaredMemberTypeNames(classpathDeclaringType);
+    Integer flags = memberTypeFlags == null ? null : memberTypeFlags.get(member.getNameAsString());
+    return flags == null ? null : new ClasspathMemberAccess(classpathDeclaringType, flags);
   }
 
   /**
@@ -4035,19 +4404,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return !stubPackage(declaringType).equals(usePackage);
       }
       // The stub file omits the access modifier, so use that of the classpath counterpart.
-      Class<?> classpathMember = classpathClass(member);
-      if (classpathMember == null) {
-        // The member type cannot be loaded, or the classpath counterpart of `declaringType` does
-        // not declare it.  Use the access flags that the class file of that counterpart lists.
-        Class<?> owner = classpathClass(declaringType);
-        Integer flags = counterpartMemberTypeFlags(owner, member);
-        return owner != null
-            && flags != null
-            && java.lang.reflect.Modifier.isProtected(flags)
-            && !owner.isInterface()
-            && !owner.getPackageName().equals(usePackage);
-      }
-      return isProtectedInOtherPackage(classpathMember, usePackage);
+      ClasspathMemberAccess access = classpathMemberAccess(declaringType, member);
+      return access != null
+          && !access.declaringClass().isInterface()
+          && java.lang.reflect.Modifier.isProtected(access.flags())
+          && !access.declaringClass().getPackageName().equals(usePackage);
     } else if (memberType instanceof Class<?> clazz) {
       Class<?> declaringClass;
       try {
@@ -4071,9 +4432,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that the classpath class declares (a {@link
-   *     Class}), null if there is no such classpath class or it declares no such member type, or
-   *     {@link UndeterminedMemberType#INSTANCE} if it cannot be determined, such as because the
-   *     class file of the classpath class cannot be read
+   *     Class}), null if there is no such classpath class, it declares no such member type, or it
+   *     cannot be linked and is not known to declare one (see {@link
+   *     #unlinkableClassDeclaredMemberType}), or {@link UndeterminedMemberType#INSTANCE} if it
+   *     cannot be determined, such as because the class file of the classpath class cannot be read
    * @throws UnloadableMemberTypeException if the classpath class apparently declares a member type
    *     named {@code identifier}, but it cannot be loaded
    */
@@ -4081,15 +4443,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       TypeDeclaration<?> declaration, @Identifier String identifier)
       throws UnloadableMemberTypeException {
     Class<?> clazz = classpathClass(declaration);
+    if (unlinkableClasspathClasses.contains(declaration)) {
+      return unlinkableClassDeclaredMemberType(declaration, identifier);
+    }
     if (clazz == null) {
       if (undeterminedClasspathClasses.contains(declaration)) {
-        // A class file has the binary name of `declaration`, but the class cannot be loaded or
-        // read, such as because its version is too new for this JVM or a class that it depends on
-        // is not on the classpath, or the class that it names as its declaring class cannot be
-        // confirmed to be the counterpart of the enclosing type of `declaration`.  It might be the
-        // classpath counterpart of `declaration` and declare a member type named `identifier`,
-        // which would hide every type of the same name that a search would otherwise find, such as
-        // a member type of a supertype of `declaration`.
+        // A class file has the binary name of `declaration`, but the class cannot be read, such as
+        // because its version is too new for this JVM, or the class that it names as its declaring
+        // class cannot be confirmed to be the counterpart of the enclosing type of `declaration`.
+        // It might be the classpath counterpart of `declaration` and declare a member type named
+        // `identifier`, which would hide every type of the same name that a search would otherwise
+        // find, such as a member type of a supertype of `declaration`.
         return UndeterminedMemberType.INSTANCE;
       }
       // There is no classpath counterpart of `declaration`, or the available evidence shows that a
@@ -4108,22 +4472,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns true if {@code declaration} is a member type whose enclosing type has a {@linkplain
-   * #classpathClass classpath counterpart} that is known not to declare a member type with the
-   * simple name of {@code declaration}. Then no class on the classpath is declared as {@code
-   * declaration} is, so a class file with the binary name of {@code declaration} is that of an
-   * unrelated class, such as a top-level class {@code p.Outer$Inner}.
+   * Returns true if a class file with the binary name of {@code declaration} is known to be that of
+   * an unrelated class, which is not declared as {@code declaration} is. There are two cases:
+   *
+   * <ul>
+   *   <li>{@code declaration} is top-level, and the class file shows that its class is nested. For
+   *       example, {@code declaration} is a top-level class {@code p.Outer$Inner}, and the class
+   *       file is that of the member type {@code p.Outer.Inner}.
+   *   <li>{@code declaration} is a member type, and the {@linkplain #classpathClass classpath
+   *       counterpart} of its enclosing type is known not to declare a member type with its simple
+   *       name. For example, {@code declaration} is a member type {@code p.Outer.Inner}, and the
+   *       class file is that of a top-level class {@code p.Outer$Inner}.
+   * </ul>
    *
    * @param declaration a type declaration in the stub file
-   * @return true if the classpath counterpart of the enclosing type of {@code declaration} is known
-   *     not to declare a member type with the simple name of {@code declaration}; false if {@code
-   *     declaration} is top-level, if its enclosing type has no classpath counterpart, or if the
-   *     counterpart declares such a member type or its member types cannot be read
+   * @return true if a class file with the binary name of {@code declaration} is known to be that of
+   *     an unrelated class; false if not, or if the class files that would show it cannot be read
    */
-  private boolean isKnownNotClasspathMemberType(TypeDeclaration<?> declaration) {
+  private boolean isKnownNotCounterpart(TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
     if (enclosing == null) {
-      return false;
+      @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
+      ClassFileInfo info = readClassFileInfo(binaryName);
+      return info != null && info.nested();
     }
     Class<?> enclosingClass = classpathClass(enclosing);
     if (enclosingClass == null) {
@@ -4137,6 +4508,77 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // Whether the counterpart declares the member type cannot be determined.
       return false;
     }
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that the classpath counterpart of {@code
+   * declaration}, which cannot be linked, declares according to its class file. Like every declared
+   * member type, it shadows the types of the same name in enclosing scopes (JLS 6.4.1).
+   *
+   * @param declaration a type declaration in the stub file that is in {@link
+   *     #unlinkableClasspathClasses}
+   * @param identifier the simple name of a member type
+   * @return the member type, or null if the class file does not list one, if the class file cannot
+   *     be read, or if the class files do not show that the class is declared as {@code
+   *     declaration} is. {@link Class#getDeclaringClass} might throw a LinkageError for the result.
+   * @throws UnloadableMemberTypeException if the class file lists the member type, but the member
+   *     type cannot be loaded
+   */
+  private @Nullable Class<?> unlinkableClassDeclaredMemberType(
+      TypeDeclaration<?> declaration, @Identifier String identifier)
+      throws UnloadableMemberTypeException {
+    @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
+    Map<String, Integer> memberTypeFlags = classFileMemberTypeNames(binaryName);
+    if (!memberTypeFlags.containsKey(identifier)) {
+      return null;
+    }
+    // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
+    // name of a member type of the stub file.
+    TypeDeclaration<?> decl = declaration;
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
+    while (enclosing != null) {
+      if (!classFileMemberTypeNames(qualifiedStubBinaryName(enclosing))
+          .containsKey(decl.getNameAsString())) {
+        return null;
+      }
+      decl = enclosing;
+      enclosing = enclosingTypeDeclaration(decl);
+    }
+    @SuppressWarnings("signature") // the binary name of a non-array class, `$`, and an identifier
+    @ClassGetName String memberName = binaryName + "$" + identifier;
+    Class<?> result;
+    try {
+      result = loadClass(memberName);
+    } catch (ClassFormatError e) {
+      result = null;
+    }
+    // The class named `memberName` might be unrelated to the member type, such as a top-level class
+    // whose name contains `$`.  Then the member type itself cannot be loaded.
+    if (result == null || !Boolean.TRUE.equals(isMemberTypeOf(result, binaryName, identifier))) {
+      throw new UnloadableMemberTypeException(memberTypeFlags.get(identifier));
+    }
+    return result;
+  }
+
+  /**
+   * Returns the simple names of the member types that a class on the classpath declares, mapped to
+   * their access flags, according to its class file. Unlike {@link #declaresMemberTypeNamed}, this
+   * method does not require that the class can be loaded.
+   *
+   * @param binaryName a binary name
+   * @return the simple names of the member types that the class named {@code binaryName} declares,
+   *     mapped to their {@code inner_class_access_flags}; empty if the classpath has no such class
+   *     file or it cannot be read
+   */
+  private Map<String, Integer> classFileMemberTypeNames(@BinaryName String binaryName) {
+    Map<String, Integer> cached = classFileMemberTypeNamesCache.get(binaryName);
+    if (cached != null) {
+      return cached;
+    }
+    ClassFileInfo info = readClassFileInfo(binaryName);
+    Map<String, Integer> result = info == null ? Collections.emptyMap() : info.memberTypeFlags();
+    classFileMemberTypeNamesCache.put(binaryName, result);
+    return result;
   }
 
   /**
@@ -4159,8 +4601,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     check whether an inherited member type is accessible there; the unnamed package is {@code
    *     ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, null if there is none, or {@link
-   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   *     {@link Class} if it is on the classpath, null if there is none, {@link
+   *     SkippedUnlinkableSupertype#INSTANCE} if none was found but a supertype that cannot be
+   *     linked might declare one, or {@link UndeterminedMemberType#INSTANCE} if it cannot be
+   *     determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration,
@@ -4184,12 +4628,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     boolean outermost = inheritanceVisiting.isEmpty();
     if (outermost) {
       inheritanceCycleCutCount = 0;
+      inheritanceCycleCutLimitReported = false;
     } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
       // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
       // and treat the result as cut short, so that no cache outlives the outermost call with it.
-      if (inheritanceCycleCutCount == MAX_CYCLE_CUT_RESULTS) {
-        // Report the limit once per outermost call.
-        inheritanceCycleCutCount++;
+      if (!inheritanceCycleCutLimitReported) {
+        // Report the limit once per outermost call, even if searches that were in progress when
+        // the count reached the limit have since taken it past the limit.
+        inheritanceCycleCutLimitReported = true;
         System.err.printf(
             "ToIndexFileConverter: cyclic inheritance in the stub file cut short more than %d"
                 + " searches for member type %s inherited by %s; treating it as undetermined%n",
@@ -4213,6 +4659,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         }
       }
     }
+    boolean enclosingSkippedUnlinkable = skippedUnlinkable;
+    skippedUnlinkable = false;
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
     Set<Visited> enclosingVisited = inheritanceVisited;
@@ -4224,6 +4672,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     try {
       Object result =
           inheritedMemberTypeUncached(declaration, identifier, mixedPackages, usePackage);
+      if (skippedUnlinkable) {
+        // A supertype that the search passed might declare a member type named `identifier`.  If
+        // there is no result, then tell the caller, which might search other supertypes.
+        result =
+            result == null ? SkippedUnlinkableSupertype.INSTANCE : UndeterminedMemberType.INSTANCE;
+      }
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
@@ -4248,6 +4702,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return result;
     } finally {
+      skippedUnlinkable = enclosingSkippedUnlinkable;
       inheritanceCycleCut |= enclosingCycleCut;
       if (enclosingVisited != null) {
         enclosingVisited.add(node != null ? node : Visited.of(declaration, visited));
@@ -4306,7 +4761,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // only if there is no other candidate.
       Object protectedCandidate = null;
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
+        // Resolving the supertype's name is not part of the search for `identifier`.
+        boolean skippedBefore = skippedUnlinkable;
         Object superDecl = resolveSupertype(supertype);
+        skippedUnlinkable = skippedBefore;
         if (superDecl instanceof UndeterminedMemberType) {
           // The supertype might declare or inherit a member type named `identifier`, so a member
           // type of a later supertype or of an outer scope might not be the one that it names.
@@ -4452,7 +4910,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * that it declares or inherits, and that is inherited along an inheritance path, as {@link
    * #stubSupertypeMemberType} does. A stub declaration that has the binary name of {@code c} but is
    * declared differently, such as a member type {@code p.Outer.Base} for a top-level class {@code
-   * p.Outer$Base}, is unrelated to {@code c}, so this method ignores it.
+   * p.Outer$Base}, is unrelated to {@code c}, so this method ignores it and seeks another stub
+   * declaration with that binary name.
    *
    * @param cu the compilation unit of the stub file in which to seek the stub declaration first, as
    *     for {@link #stubDeclarationOfBinaryName(CompilationUnit, String)}, or null
@@ -4472,10 +4931,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Identifier String identifier,
       String pathPackage,
       @Nullable String usePackage) {
-    @SuppressWarnings("signature") // the name of a class that is not an array
-    @BinaryName String binaryName = c.getName();
-    TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(cu, binaryName);
-    if (stubDecl == null || classpathClass(stubDecl) != c) {
+    TypeDeclaration<?> stubDecl = stubDeclarationOfClass(cu, c);
+    if (stubDecl == null) {
       return NoStubCounterpart.INSTANCE;
     }
     return stubSupertypeMemberType(stubDecl, identifier, pathPackage, usePackage);
@@ -4505,7 +4962,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, null if there is none, it is not inherited along
    *     the path, or it is not accessible in {@code usePackage}; or {@link
-   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined. If the result is null but a
+   *     supertype that cannot be linked might declare the member type, then this method also sets
+   *     {@link #skippedUnlinkable}.
    */
   private @Nullable Object stubSupertypeMemberType(
       TypeDeclaration<?> superTypeDecl,
@@ -4532,14 +4991,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // the classpath class shows that the member type, such as a private one, is not inherited
       // along the path, or that it is not accessible in `usePackage`, then a member type of another
       // supertype can be the result instead, as for a loadable member type below.
-      // `classpathDeclaredMemberType` throws only if `classpathClass` is non-null.
+      // `classpathClass` returns null if the classpath class cannot be linked.
       Class<?> classpathDeclaringType = classpathClass(superTypeDecl);
-      if (classpathDeclaringType != null
-          && (e.isKnownNotInherited(
-                  classpathDeclaringType,
-                  classpathDeclaringType.getPackageName().equals(pathPackage))
-              || (usePackage != null
-                  && e.isKnownInaccessible(classpathDeclaringType, usePackage)))) {
+      if (e.isKnownNotInherited(
+              classpathDeclaringType, stubPackage(superTypeDecl).equals(pathPackage))
+          || (classpathDeclaringType != null
+              && usePackage != null
+              && e.isKnownInaccessible(classpathDeclaringType, usePackage))) {
         return null;
       }
       if (classpathDeclaringType != null
@@ -4554,6 +5012,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // `identifier` names, or the name is ambiguous; if it is not, then a member type of another
       // supertype can be the result instead.
       return UndeterminedMemberType.INSTANCE;
+    }
+    if (classpathNestedType instanceof Class<?> unlinkableClassMember
+        && unlinkableClasspathClasses.contains(superTypeDecl)) {
+      // The class that declares the member type cannot be linked, so do not call
+      // `getDeclaringClass`.  In a class file, a member type of an interface is explicitly public.
+      int modifiers = unlinkableClassMember.getModifiers();
+      boolean inherited =
+          java.lang.reflect.Modifier.isPublic(modifiers)
+              || java.lang.reflect.Modifier.isProtected(modifiers)
+              || (!java.lang.reflect.Modifier.isPrivate(modifiers)
+                  && unlinkableClassMember.getPackageName().equals(pathPackage));
+      // As for a member type that cannot be loaded, an inherited one is undetermined.  One that is
+      // not inherited does not hide a member type of another supertype.
+      return inherited ? UndeterminedMemberType.INSTANCE : null;
     }
     if (classpathNestedType instanceof UndeterminedMemberType) {
       // The classpath class might declare a member type named `identifier`, which would hide the
@@ -4579,8 +5051,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return classpathNestedClass;
     }
-    return inheritedMemberType(
-        superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage), usePackage);
+    Object inherited =
+        inheritedMemberType(
+            superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage), usePackage);
+    if (inherited instanceof SkippedUnlinkableSupertype
+        || (inherited == null && unlinkableClasspathClasses.contains(superTypeDecl))) {
+      // `superTypeDecl`, or a supertype of it, might declare a member type named `identifier`.  If
+      // the search finds one in a later supertype, then the member type is undetermined.
+      skippedUnlinkable = true;
+      return null;
+    }
+    return undeterminedIfUnlinkable(superTypeDecl, inherited);
   }
 
   /**
@@ -4591,10 +5072,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * or every subtype along the path is in its package.
    *
    * <p>A stub file can omit the access modifier of a member type. For such a member type, this
-   * method uses the access modifier of the class on the classpath that has the same binary name, if
-   * there is one; otherwise, the access flags that the class file of the classpath counterpart of
-   * {@code declaringType} lists for the member type, such as one whose class file cannot be loaded;
-   * and otherwise it treats the member type as public.
+   * method uses the access modifier that the classpath shows for it, as {@link
+   * #classpathMemberAccess} determines, if any, and otherwise treats the member type as public.
    *
    * @param declaringType a type declaration of the stub file
    * @param member a member type that {@code declaringType} declares
@@ -4615,26 +5094,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (member.isPublic() || member.isProtected()) {
       return true;
     }
-    // `classpathClass` returns only a member type of the classpath counterpart of `declaringType`,
-    // not an unrelated class with the same binary name.
-    Class<?> classpathMember = classpathClass(member);
-    if (classpathMember == null) {
-      // The member type cannot be loaded, or the classpath counterpart of `declaringType` does not
-      // declare it.  Use the access flags that the class file of that counterpart lists.
-      Class<?> owner = classpathClass(declaringType);
-      Integer flags = counterpartMemberTypeFlags(owner, member);
-      return owner == null
-          || flags == null
-          || isInheritedMemberType(owner, flags, owner.getPackageName().equals(pathPackage));
-    }
-    Class<?> classpathDeclaringType = classpathMember.getDeclaringClass();
-    if (classpathDeclaringType == null) {
-      return true;
-    }
-    return isInheritedMemberType(
-        classpathDeclaringType,
-        classpathMember,
-        classpathDeclaringType.getPackageName().equals(pathPackage));
+    ClasspathMemberAccess access = classpathMemberAccess(declaringType, member);
+    return access == null
+        || isInheritedMemberType(
+            access.declaringClass(),
+            access.flags(),
+            access.declaringClass().getPackageName().equals(pathPackage));
   }
 
   /**
@@ -4679,7 +5144,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
    *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
    *     denotes cannot be determined because a class that its resolution reaches cannot be read or
-   *     if the name denotes a member type that cannot be loaded, or null if it is not found
+   *     if the name denotes a member type that exists but cannot be loaded, or null if it is not
+   *     found or is a top-level class that cannot be loaded, such as because its superclass is not
+   *     on the classpath
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -4716,14 +5183,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
-      // If `declaration` is null, then the name, such as a fully qualified one, does not start with
-      // a type in scope.
+      // If `declaration` is null, then the name, such as a fully qualified one or one that an
+      // import supplies, does not start with a type in scope.  Then the name denotes the classpath
+      // class with the binary name if the name, or a name that an import or the package makes of
+      // it, is the class's canonical name, which spells its whole owner chain; then the name does
+      // not denote a stub declaration with another owner chain.
+      CompilationUnit cu = supertype.findCompilationUnit().orElse(null);
       Class<?> clazz =
           declaration == null
-              ? classWithCanonicalName(binaryName, typeName)
-              : namedClasspathClass(
-                  declaration, identifiers, supertype.findCompilationUnit().orElse(null));
-      if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
+              ? classWithCanonicalName(
+                  binaryName, qualifiedNameCandidates(typeName, binaryName, cu))
+              : namedClasspathClass(declaration, identifiers, cu);
+      // A class that a walk of the name reaches but that has another binary name, such as a member
+      // type `Extra` of an ancestor of a classpath class `Mid` for a name `Holder.Mid.Extra`, does
+      // not replace the stub declaration that the name denotes.
+      if (clazz != null && clazz.getName().equals(binaryName) && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
       return stubDecl;
@@ -4740,11 +5214,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     try {
       clazz = loadClass(binaryName);
     } catch (ClassFormatError e) {
-      // The class file cannot be read, so the class's member types and supertypes cannot be read.
-      // It is not an absent supertype, which a search could skip.  Do not abort the conversion.
+      // The class file of the class with that binary name cannot be read, such as because its
+      // version is too new for this JVM.  That class might be the supertype, even if the binary
+      // name is a guess such as `Owner$Missing`, so the class's member types and supertypes cannot
+      // be read.  It is not an absent supertype, which a search could skip.  Do not abort the
+      // conversion.
       return UndeterminedMemberType.INSTANCE;
     }
-    if (clazz != null && isKnownNotNamed(clazz, identifiers[identifiers.length - 1])) {
+    if (clazz == null && existsButCannotBeLoaded(binaryName)) {
+      // A class with that binary name exists but cannot be loaded, such as because a class that it
+      // depends on is missing or its class file is missing.  An example is a member type that a
+      // name via an import on demand, or a fully qualified name, denotes, which the stub
+      // declaration of its enclosing type omits.  Its member types and supertypes cannot be read,
+      // so it is not an absent supertype, which a search could skip.
+      return UndeterminedMemberType.INSTANCE;
+    }
+    if (clazz != null && isKnownNotSimpleName(clazz, identifiers[identifiers.length - 1])) {
       // `binaryName` is a guess, such as `p.B$Missing` for `p.B.Missing` where the stub file
       // declares `p.B` without a member type `Missing`, and `clazz` is an unrelated class that has
       // that binary name.  Its member types are not inherited.
@@ -4754,23 +5239,158 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the class on the classpath with the given binary name, if its canonical name is the
-   * given name. A class whose canonical name is a fully qualified name is the class that the name
-   * denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose canonical
-   * name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
+   * Returns the class on the classpath with the given binary name, if its canonical name is one of
+   * the given names. A class whose canonical name is a fully qualified name is the class that the
+   * name denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose
+   * canonical name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
    *
    * @param binaryName a binary name
-   * @param name a type name, such as a fully qualified one
+   * @param names fully qualified names that a type name can stand for, as {@link
+   *     #qualifiedNameCandidates} returns them
    * @return the class on the classpath with binary name {@code binaryName}, or null if there is
-   *     none, it cannot be loaded or read, or its canonical name is not {@code name}
+   *     none, it cannot be loaded or read, or its canonical name is not in {@code names}
    */
   private static @Nullable Class<?> classWithCanonicalName(
-      @BinaryName String binaryName, String name) {
+      @BinaryName String binaryName, Set<String> names) {
     try {
       Class<?> clazz = loadClass(binaryName);
-      return clazz != null && name.equals(clazz.getCanonicalName()) ? clazz : null;
+      String canonicalName = clazz == null ? null : clazz.getCanonicalName();
+      return canonicalName != null && names.contains(canonicalName) ? clazz : null;
     } catch (LinkageError | SecurityException e) {
       return null;
+    }
+  }
+
+  /**
+   * Returns the fully qualified names that a type name, written in a compilation unit of the stub
+   * file where its first identifier does not name a type in scope, can stand for: the name itself,
+   * as a fully qualified name, and the names that the package and imports of the compilation unit
+   * make of it. For example, via {@code import p.Host.A$B.N;}, the name {@code N} can stand for
+   * {@code p.Host.A$B.N}. The name denotes a class on the classpath whose canonical name is one of
+   * these, rather than a type declaration of the stub file that merely has the same binary name.
+   *
+   * <p>The result contains only the names of the scope that supplied the name, as {@link
+   * #resolveInContext} determines it: a single-type import shadows the current package, which
+   * shadows an import on demand (JLS 6.4.1). So, if a single-type import yields {@code binaryName},
+   * then a name that an import on demand makes, and that yields the same binary name, is not a
+   * candidate. If no scope yields {@code binaryName}, then the result contains the names of every
+   * scope.
+   *
+   * @param typeName a type name as written in the stub file
+   * @param binaryName the binary name that resolution of {@code typeName} yields
+   * @param cu the stub file's compilation unit in which {@code typeName} is written, or null for a
+   *     detached node
+   * @return the fully qualified names that {@code typeName} can stand for
+   */
+  private Set<String> qualifiedNameCandidates(
+      @FullyQualifiedName String typeName,
+      @BinaryName String binaryName,
+      @Nullable CompilationUnit cu) {
+    ImportContext context = importContext(cu);
+    // The names that each scope makes of `typeName`, in the order in which `resolveInContext`
+    // consults the scopes.
+    List<Set<String>> scopes = new ArrayList<>();
+    Set<String> singleTypeImportNames = new HashSet<>();
+    for (String declName : context.singleTypeImports()) {
+      String merged = mergeImport(declName, typeName);
+      if (merged != null) {
+        singleTypeImportNames.add(merged);
+      }
+    }
+    scopes.add(singleTypeImportNames);
+    if (context.pkgName() != null) {
+      scopes.add(Collections.singleton(context.pkgName() + "." + typeName));
+    }
+    Set<String> onDemandImportNames = new HashSet<>();
+    for (String prefix : context.onDemandImports()) {
+      onDemandImportNames.add(prefix + "." + typeName);
+    }
+    onDemandImportNames.add("java.lang." + typeName);
+    scopes.add(onDemandImportNames);
+    scopes.add(Collections.singleton(typeName));
+
+    Set<String> all = new HashSet<>();
+    for (Set<String> scope : scopes) {
+      Set<String> selected = new HashSet<>();
+      for (String name : scope) {
+        @SuppressWarnings("signature") // a fully qualified name followed by a type name
+        @FullyQualifiedName String fqName = name;
+        String nameBinaryName;
+        try {
+          nameBinaryName = classBinaryName(fqName, cu);
+        } catch (UndeterminedNameException | ClassFormatError e) {
+          nameBinaryName = null;
+        }
+        if (binaryName.equals(nameBinaryName)) {
+          selected.add(name);
+        }
+      }
+      if (!selected.isEmpty()) {
+        return selected;
+      }
+      all.addAll(scope);
+    }
+    return all;
+  }
+
+  /**
+   * Returns true if a class with the given binary name, which cannot be loaded, nonetheless exists:
+   * the classpath has a class file for it, or it is a member type that its declaring class declares
+   * according to that class's class file, or a member type of a class that exists but cannot be
+   * loaded. Also returns true if that cannot be determined.
+   *
+   * @param binaryName the binary name of a class that cannot be loaded
+   * @return true if a class with binary name {@code binaryName} exists or might exist
+   */
+  @SuppressWarnings("signature") // the parts of a binary name before and after its last `$`
+  private static boolean existsButCannotBeLoaded(@BinaryName String binaryName) {
+    if (hasClassFile(binaryName)) {
+      return true;
+    }
+    int dollar = binaryName.lastIndexOf('$');
+    if (dollar <= binaryName.lastIndexOf('.') + 1 || dollar == binaryName.length() - 1) {
+      // `binaryName` is not that of a member type.
+      return false;
+    }
+    @BinaryName String ownerName = binaryName.substring(0, dollar);
+    @Identifier String identifier = binaryName.substring(dollar + 1);
+    Class<?> owner;
+    try {
+      owner = loadClass(ownerName);
+    } catch (ClassFormatError e) {
+      // The class file of the owner cannot be read, so its member types cannot be determined.
+      return true;
+    }
+    if (owner == null) {
+      // If the owner exists, then its member types cannot be determined.
+      return existsButCannotBeLoaded(ownerName);
+    }
+    try {
+      return declaresMemberTypeNamed(owner, identifier);
+    } catch (LinkageError | SecurityException e) {
+      // Whether `owner` declares the member type cannot be determined.
+      return true;
+    }
+  }
+
+  /**
+   * Returns true if the classpath has a class file for the given binary name, whether or not the
+   * class can be loaded.
+   *
+   * @param binaryName a binary name
+   * @return true if the classpath has a class file for {@code binaryName}, or if the class loader
+   *     refuses to look for one
+   */
+  private static boolean hasClassFile(@BinaryName String binaryName) {
+    String path = binaryName.replace('.', '/') + ".class";
+    ClassLoader loader = ToIndexFileConverter.class.getClassLoader();
+    try {
+      URL resource =
+          loader == null ? ClassLoader.getSystemResource(path) : loader.getResource(path);
+      return resource != null;
+    } catch (SecurityException e) {
+      // The class loader refuses to look for the class file, so it might exist.
+      return true;
     }
   }
 
@@ -4796,12 +5416,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // Search as `classBinaryNameOrThrow` does, checking use-site access in the package of `cu`.
     String usePackage = importPackage(cu);
     Object type = declaration;
-    int i = 1;
-    for (; i < identifiers.length && type instanceof TypeDeclaration<?> typeDecl; i++) {
-      type = memberType(typeDecl, identifiers[i], usePackage);
-    }
-    for (; i < identifiers.length && type instanceof Class<?> enclosingClass; i++) {
-      type = classMemberType(enclosingClass, identifiers[i], null, usePackage, cu);
+    // A member type of a classpath class can be a type that the stub file declares, such as one
+    // that the class inherits from a stub-declared supertype, so the steps can alternate.
+    for (int i = 1; i < identifiers.length; i++) {
+      if (type instanceof TypeDeclaration<?> typeDecl) {
+        type = memberType(typeDecl, identifiers[i], usePackage);
+      } else if (type instanceof Class<?> enclosingClass) {
+        type = classMemberType(enclosingClass, identifiers[i], usePackage, cu);
+      } else {
+        // There is no such member type, or it is undetermined or cannot be loaded.
+        return null;
+      }
     }
     return type instanceof Class<?> clazz ? clazz : null;
   }
@@ -4871,9 +5496,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the type declaration of the stub file whose binary name is {@code binaryName}, or null
    *     if there is none
    */
-  @SuppressWarnings("signature") // a binary name's package, and the identifiers between `$`s
   private @Nullable TypeDeclaration<?> stubDeclarationOfBinaryName(
       @Nullable CompilationUnit cu, @BinaryName String binaryName) {
+    return stubDeclarationOfBinaryName(cu, binaryName, decl -> true);
+  }
+
+  /**
+   * Returns a type declaration of the stub file that has the given binary name and that satisfies
+   * {@code accept}, as {@link #stubDeclarationOfBinaryName(CompilationUnit, String)} does. When
+   * several declarations have the binary name, such as a member type {@code p.Outer.Inner} and a
+   * top-level type {@code p.Outer$Inner}, the search continues past one that {@code accept}
+   * rejects.
+   *
+   * @param cu the compilation unit of the stub file in which to seek a type in the unnamed package,
+   *     or null not to seek a type in the unnamed package
+   * @param binaryName a binary name
+   * @param accept which declarations to return
+   * @return a type declaration of the stub file whose binary name is {@code binaryName} and that
+   *     satisfies {@code accept}, or null if there is none
+   */
+  @SuppressWarnings("signature") // a binary name's package, and the identifiers between `$`s
+  private @Nullable TypeDeclaration<?> stubDeclarationOfBinaryName(
+      @Nullable CompilationUnit cu,
+      @BinaryName String binaryName,
+      Predicate<TypeDeclaration<?>> accept) {
     int lastDot = binaryName.lastIndexOf('.');
     String pkg = lastDot < 0 ? null : binaryName.substring(0, lastDot);
     String nameInPackage = binaryName.substring(lastDot + 1);
@@ -4885,7 +5531,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, nameInPackage.substring(0, end));
       if (topLevel != null) {
-        TypeDeclaration<?> result = memberDeclarationOfBinaryName(topLevel, nameInPackage, end);
+        TypeDeclaration<?> result =
+            memberDeclarationOfBinaryName(topLevel, nameInPackage, end, accept);
         if (result != null) {
           return result;
         }
@@ -4905,14 +5552,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param nameInPackage a binary name without its package
    * @param start the index in {@code nameInPackage} just after the name of {@code declaration};
    *     either the length of {@code nameInPackage} or the index of a {@code $}
-   * @return the type declaration whose binary name without its package is {@code nameInPackage}, or
-   *     null if there is none
+   * @param accept which declarations to return
+   * @return a type declaration whose binary name without its package is {@code nameInPackage} and
+   *     that satisfies {@code accept}, or null if there is none
    */
   @SuppressWarnings("signature") // the identifiers between `$`s of a binary name
   private @Nullable TypeDeclaration<?> memberDeclarationOfBinaryName(
-      TypeDeclaration<?> declaration, String nameInPackage, int start) {
+      TypeDeclaration<?> declaration,
+      String nameInPackage,
+      int start,
+      Predicate<TypeDeclaration<?>> accept) {
     if (start == nameInPackage.length()) {
-      return declaration;
+      return accept.test(declaration) ? declaration : null;
     }
     int end = start;
     do {
@@ -4923,7 +5574,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       TypeDeclaration<?> member =
           memberTypeDeclaration(declaration, nameInPackage.substring(start + 1, end));
       if (member != null) {
-        TypeDeclaration<?> result = memberDeclarationOfBinaryName(member, nameInPackage, end);
+        TypeDeclaration<?> result =
+            memberDeclarationOfBinaryName(member, nameInPackage, end, accept);
         if (result != null) {
           return result;
         }
@@ -5011,28 +5663,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // means that the class cannot be linked.  The converter looks up the classpath counterpart of
       // every type that encloses a name, so such a class must not abort the conversion.
       return null;
-    }
-  }
-
-  /**
-   * Returns true if the class loader that {@link #loadClass} uses finds a class file for the given
-   * binary name, whether or not the class can be loaded.
-   *
-   * @param binaryName the binary name of a class
-   * @return true if there is a class file for {@code binaryName}, or if the class loader refuses to
-   *     look for one
-   */
-  private static boolean classFileExists(@BinaryName String binaryName) {
-    String resourceName = binaryName.replace('.', '/') + ".class";
-    ClassLoader loader = ToIndexFileConverter.class.getClassLoader();
-    try {
-      return (loader == null
-              ? ClassLoader.getSystemResource(resourceName)
-              : loader.getResource(resourceName))
-          != null;
-    } catch (SecurityException e) {
-      // Whether there is a class file cannot be determined, so do not treat it as absent.
-      return true;
     }
   }
 }
