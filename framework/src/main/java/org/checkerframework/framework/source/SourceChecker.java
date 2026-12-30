@@ -2633,12 +2633,14 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
 
   /**
    * Returns true if {@code other} is this checker or is a subchecker of this checker, directly or
-   * transitively.
+   * transitively. Call this method only after calling {@link #getSubcheckers} on the ultimate
+   * parent checker, which sets {@link #immediateSubcheckers} in each checker.
    *
    * @param other a checker
    * @return true if {@code other} is this checker or is a direct or transitive subchecker of this
    *     checker
    */
+  @SuppressWarnings("nullness:iterating.over.nullable") // `getSubcheckers()` sets the field
   private boolean isOrHasSubchecker(@FindDistinct SourceChecker other) {
     if (this == other) {
       return true;
