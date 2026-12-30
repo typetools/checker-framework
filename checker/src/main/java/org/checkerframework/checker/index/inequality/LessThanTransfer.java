@@ -78,6 +78,11 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
+        if (mightBeReassignedAfterRead(leftJe, left, right)) {
+          // The comparison is about the old value of a variable that `left` names.  The insertion
+          // below handles `right`:  it omits each expression whose value might have changed.
+          return;
+        }
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
         if (isDoubleComparison(left, right) && mightBeRoundedToFloat(right)) {
@@ -121,6 +126,10 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftIncremented = incrementedExpression(leftJe);
       if (!lessThanExpressions.contains(leftIncremented)) {
+        if (mightBeReassignedAfterRead(leftJe, left, right)) {
+          // The comparison is about the old value of a variable that `left` names, as in refineGT.
+          return;
+        }
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
         AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
         insertValueForComparedNode(store, right, refinedRightAnno);
