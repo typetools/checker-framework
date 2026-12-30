@@ -320,9 +320,11 @@ public abstract class AbstractType {
    * The fixed qualifiers within a type argument that contains an inference variable, such as the
    * {@code @Nullable String} of {@code Pair<B, @Nullable String>}, are kept, so they can
    * distinguish the bounds. The type hierarchy ignores enclosing types, so agreement also requires
-   * that corresponding enclosing types be equal: for example, only a view whose type argument has
+   * that corresponding enclosing types be related as the types that they enclose are; see {@link
+   * IgnoredAnnotations#enclosingTypesAreSubtypes}. For example, only a view whose type argument has
    * the enclosing type {@code Outer<@NonNull String>} agrees with the type argument {@code
-   * Outer<@NonNull String>.Inner<B>}.
+   * Outer<@NonNull String>.Inner<B>}, but such a view also agrees with the type argument {@code ?
+   * extends Outer<? extends @Nullable Object>.Inner<B>}.
    *
    * <p>For example, if this type is {@code H extends NonNullIHolder2<U> & NullableIHolder2<U>},
    * where {@code NonNullIHolder2<U>} extends {@code IHolder2<@NonNull U, @NonNull String>} and
@@ -395,7 +397,7 @@ public abstract class AbstractType {
       }
       properSuperATM.setTypeArguments(args);
       if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)
-          && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
+          && IgnoredAnnotations.enclosingTypesAreSubtypes(
               view.getAnnotatedType(), properSuperATM, context)) {
         return view;
       }
