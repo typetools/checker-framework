@@ -70,6 +70,31 @@ public class SideEffectsOnlyArrayElementAlias {
   }
 
   @SideEffectsOnly("#1[0]")
+  static void clearFirstObject(@Nullable Object[] array) {
+    array[0] = null;
+  }
+
+  // An element of a fresh array is not `a`, even though its type, Object, is a supertype of the
+  // type of `a`.
+  void objectInFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearFirstObject(new @Nullable Object[1]);
+      a[0].toString();
+      clearFirstObject(new @Nullable Object[] {"hello"});
+      a[0].toString();
+    }
+  }
+
+  // The element of the fresh array is `b`, which might be `a`.
+  void arrayInFreshObjectArray(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] != null) {
+      clearFirstObject(new @Nullable Object[] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1[0]")
   static void clearFirstOfFirstRow(@Nullable String[][] rows) {
     rows[0][0] = null;
   }
