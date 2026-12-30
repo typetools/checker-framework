@@ -251,7 +251,7 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
     List<? extends CovariantPair<@NonNull U, @Nullable U>> r1 = id(mkRepeat(nullableU, nn));
     List<? extends CovariantPair<@NonNull U, @Nullable U>> r2 =
-        // :: error: (type.arguments.not.inferred)
+        // :: error: (assignment) :: error: (type.arguments.not.inferred)
         id(mkRepeat(nullableU, nble));
   }
 
