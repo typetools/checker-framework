@@ -2192,6 +2192,61 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if a callee that may modify the given expression may also modify an enclosing
+   * instance that no expression at the call site is known to denote.
+   *
+   * <p>A method whose {@link SideEffectsOnly} annotation lists {@code this} or a formal parameter
+   * may modify the enclosing instances of that object, which are reached through it; see {@link
+   * #containsAsReceiverSameInstances}. For example, if {@code Inner.clear()} is annotated
+   * {@code @SideEffectsOnly("this")}, then the call {@code inner.clear()} may modify the {@code
+   * Outer} that encloses {@code inner}. If instead the object is {@code this} at the call site,
+   * then the enclosing instance is {@code Outer.this}, which dataflow does not distinguish from
+   * {@code this}.
+   *
+   * <p>This method examines only the declared class of the object. If that is a class or interface
+   * that has no enclosing instance, such as {@code Iterator}, then the result is false, even though
+   * the object's run-time class might be an inner class.
+   *
+   * @param atDeclaration an expression from a {@link SideEffectsOnly} annotation, written at the
+   *     declaration of a method
+   * @param declaringThisType the type of {@code this} in {@code atDeclaration}
+   * @param method the invoked method, which might inherit the annotation
+   * @param atCallSite {@code atDeclaration}, viewpoint-adapted to the call site
+   * @return true if a method that may modify {@code atDeclaration} may also modify an enclosing
+   *     instance that no expression at the call site is known to denote
+   */
+  public static boolean coversUnknownEnclosingInstance(
+      JavaExpression atDeclaration,
+      TypeMirror declaringThisType,
+      ExecutableElement method,
+      JavaExpression atCallSite) {
+    if (atCallSite instanceof ThisReference || atCallSite instanceof SuperReference) {
+      return false;
+    }
+    TypeMirror type;
+    if (atDeclaration instanceof ThisReference thisReference
+        && !isPossiblyEnclosingInstance(thisReference.getType(), declaringThisType)) {
+      type = method.getEnclosingElement().asType();
+    } else if (atDeclaration instanceof FormalParameter formalParameter) {
+      type = formalParameter.getType();
+      if (type instanceof ArrayType arrayType) {
+        // A callee that may modify an array may also modify the objects in it.
+        type = TypesUtils.getInnermostComponentType(arrayType);
+      }
+    } else {
+      return false;
+    }
+    while (type instanceof DeclaredType declaredType
+        && declaredType.asElement() instanceof TypeElement c) {
+      if (LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c) != null) {
+        return true;
+      }
+      type = c.getSuperclass();
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the given expression is {@code this} or an enclosing instance, or is reached
    * through one of them by field accesses, array accesses, and method calls.
    *
@@ -2312,8 +2367,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the given enclosing instance of the {@code superclass} part of {@code this}, written in
    * the code of {@code subclass}. The result is {@code enclosing} itself if the two classes are
-   * known to have the same enclosing instances, and otherwise a {@link
-   * SuperclassPartEnclosingInstance}.
+   * known to have the same enclosing instances.
+   *
+   * <p>Otherwise, the immediately enclosing instance of the {@code superclass} part might be that
+   * of {@code this}, but under a different name. In {@code class Owner { class Parent {} }} and
+   * {@code class Derived extends Owner { class Child extends Parent {} }}, the code of {@code
+   * Child} calls {@code Derived.this} what the code of {@code Parent} calls {@code Owner.this}.
+   * Then the result is {@code Derived.this}.
+   *
+   * <p>In all other cases, the result is a {@link SuperclassPartEnclosingInstance}.
    *
    * @param enclosing an enclosing instance, such as {@code Outer.this}, written in the code of
    *     {@code superclass}
@@ -2329,9 +2391,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       AnnotatedTypeFactory atypeFactory) {
     TypeElement partClass =
         mostDerivedClassWithSameEnclosingInstances(superclass, subclass, atypeFactory);
-    return partClass.equals(subclass)
-        ? enclosing
-        : new SuperclassPartEnclosingInstance(enclosing.getType(), partClass);
+    if (partClass.equals(subclass)) {
+      return enclosing;
+    }
+    TypeElement subclassEnclosingClass =
+        LocalAssignmentScanner.immediatelyEnclosingInstanceClass(subclass);
+    if (subclassEnclosingClass != null
+        && superclass.getEnclosingElement() instanceof TypeElement superclassEnclosingClass
+        && isSameClass(enclosing.getType(), superclassEnclosingClass.asType())
+        && partHasSameImmediatelyEnclosingInstance(subclass, superclass, atypeFactory)) {
+      return new ThisReference(subclassEnclosingClass.asType());
+    }
+    return new SuperclassPartEnclosingInstance(enclosing.getType(), partClass);
   }
 
   /**
@@ -3216,7 +3287,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (createdClass == null
         || partClass == null
         || !(partClass.getEnclosingElement() instanceof TypeElement partEnclosingClass)
-        || !partHasSameImmediatelyEnclosingInstance(createdClass, partClass)) {
+        || !partHasSameImmediatelyEnclosingInstance(
+            createdClass, partClass, checker.getTypeFactory())) {
       return null;
     }
     TypeElement createdEnclosingClass =
@@ -3247,11 +3319,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param createdClass the class of an object
    * @param partClass a class
+   * @param atypeFactory the type factory, used to find the declarations of constructors
    * @return true if {@code partClass} is a superclass of {@code createdClass}, and its part of the
    *     object is known to have the same immediately enclosing instance as the object itself
    */
-  private boolean partHasSameImmediatelyEnclosingInstance(
-      TypeElement createdClass, TypeElement partClass) {
+  private static boolean partHasSameImmediatelyEnclosingInstance(
+      TypeElement createdClass, TypeElement partClass, AnnotatedTypeFactory atypeFactory) {
     for (TypeElement c = createdClass; !c.equals(partClass); ) {
       TypeElement enclosingClass = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c);
       if (enclosingClass == null
@@ -3259,7 +3332,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           || !(declaredSuperclass.asElement() instanceof TypeElement superclass)
           || superclass.getNestingKind() != NestingKind.MEMBER
           || ElementUtils.isStatic(superclass)
-          || !(checker.getTypeFactory().declarationFromElement(c) instanceof ClassTree classTree)
+          || !(atypeFactory.declarationFromElement(c) instanceof ClassTree classTree)
           || !everyConstructorPasses(classTree, c, superclass, enclosingClass)) {
         return false;
       }
@@ -3967,11 +4040,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * or value are syntactically equal. The rewriting makes two changes:
    *
    * <ul>
-   *   <li>The receiver of every access to a static field becomes the class that declares the field.
-   *       A static field can be written in several ways, such as {@code global}, {@code
-   *       Node.global}, and {@code p.global}, all of which denote the same location. After this
-   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
-   *       through {@code p}.
+   *   <li>The receiver of every access to a static field becomes the class that declares the field;
+   *       see {@link JavaExpression#qualifyStaticFieldsByDeclaringClass}. After this rewriting,
+   *       {@code p.global} is no longer reached through {@code p}.
    *   <li>The method of every call that dispatches virtually becomes the method that {@link
    *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
    *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
@@ -4005,28 +4076,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeMirror thisType,
       AnnotatedTypeFactory atypeFactory,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
-    if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
-      return expr;
-    }
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    JavaExpression result = JavaExpression.qualifyStaticFieldsByDeclaringClass(expr, types);
+    if (!result.containsOfClass(MethodCall.class)) {
+      return result;
+    }
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
-          @Override
-          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
-            if (!fieldAccessExpr.isStatic()) {
-              return super.visitFieldAccess(fieldAccessExpr, unused);
-            }
-            VariableElement field = fieldAccessExpr.getField();
-            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
-            if (declaringClass == null) {
-              return fieldAccessExpr;
-            }
-            return new FieldAccess(
-                new ClassName(types.erasure(declaringClass.asType())),
-                fieldAccessExpr.getType(),
-                field);
-          }
-
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
             MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
@@ -4059,7 +4115,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 converted.getType(), representative, receiver, converted.getArguments());
           }
         };
-    return converter.convert(expr);
+    return converter.convert(result);
   }
 
   /**
