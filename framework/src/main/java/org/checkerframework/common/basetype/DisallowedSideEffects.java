@@ -1376,14 +1376,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               return converted;
             }
             // Use the return type of `representative`, which can differ from that of `method`,
-            // because the representative of an enclosing method call depends on it.
-            DeclaredType receiverDeclaredType =
-                receiverType instanceof DeclaredType declaredType
-                    ? declaredType
-                    : (DeclaredType) receiverClass.asType();
+            // because the representative of an enclosing method call depends on it.  If the
+            // receiver's type is a type variable, this uses the type arguments in its bound.
             TypeMirror returnType =
-                ((ExecutableType) types.asMemberOf(receiverDeclaredType, representative))
-                    .getReturnType();
+                TypesUtils.substituteMethodReturnType(
+                    representative, receiverType, atypeFactory.getProcessingEnv());
             return new MethodCall(returnType, representative, receiver, converted.getArguments());
           }
         };
