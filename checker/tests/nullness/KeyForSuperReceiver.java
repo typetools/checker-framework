@@ -124,6 +124,7 @@ class KeyForSuperReceiverThisGetNonNull extends HashMap<String, Object> {
   }
 }
 
+// A key for `super.map` is a key for the map that `super.map.get` looks up.
 class KeyForSuperFieldBase {
   Map<String, Object> map = new HashMap<>();
 }
@@ -148,6 +149,19 @@ class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
   Object keyForSuperFieldThisGet(@KeyFor("super.map") String key) {
     // :: error: (return)
     return this.map.get(key);
+  }
+
+  Object keyForThisFieldSuperGet(@KeyFor("this.map") String key) {
+    // :: error: (return)
+    return super.map.get(key);
+  }
+
+  Object containsKeySuperFieldThisGet(String key) {
+    if (super.map.containsKey(key)) {
+      // :: error: (return)
+      return this.map.get(key);
+    }
+    return "";
   }
 
   Object keyForSuperFieldSuperGet(@KeyFor("super.map") String key) {
