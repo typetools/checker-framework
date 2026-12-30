@@ -30,7 +30,6 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -1502,27 +1501,6 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if the type is {@code boolean} or {@code Boolean}, or is a type variable or
-   * wildcard whose upper bound is {@code Boolean} or an intersection type with a {@code Boolean}
-   * component. The CFG does not unbox an operand whose type is such a type variable.
-   *
-   * @param type a type
-   * @return true if the type is {@code boolean}, {@code Boolean}, or bounded by {@code Boolean}
-   */
-  private static boolean isBooleanOrBoundedByBoolean(TypeMirror type) {
-    TypeMirror bound = TypesUtils.upperBound(type);
-    if (bound instanceof IntersectionType intersection) {
-      for (TypeMirror component : intersection.getBounds()) {
-        if (TypesUtils.isBooleanType(component)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    return TypesUtils.isBooleanType(bound);
-  }
-
-  /**
    * Returns a TransferResult for the given boolean operator, whose then-store and else-store are
    * derived from those of {@code in}. Returns null if {@code operatorNode} does not have boolean
    * operands, or if it is {@code ==} or {@code !=} with two boxed operands, which Java compares by
@@ -1551,8 +1529,8 @@ public abstract class CFAbstractTransfer<
       BinaryOperationNode operatorNode, TransferInput<V, S> in, BooleanOperator truthTable) {
     Node leftN = operatorNode.getLeftOperand();
     Node rightN = operatorNode.getRightOperand();
-    if (!isBooleanOrBoundedByBoolean(leftN.getType())
-        || !isBooleanOrBoundedByBoolean(rightN.getType())
+    if (!TypesUtils.isBooleanType(leftN.getType())
+        || !TypesUtils.isBooleanType(rightN.getType())
         // The CFG does not unbox two boxed operands of == or !=, which Java compares by reference.
         // Their references can differ even when their values are equal.
         || ((operatorNode instanceof EqualToNode || operatorNode instanceof NotEqualNode)
@@ -1904,15 +1882,8 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    // The result is evaluated just before this node, so the input already describes it.  The
-    // result's value was already passed to finishValue() when the result was visited, so do not
-    // pass it to finishValue() again.
-    V value = in.getValueOfSubNode(n.getResult());
-    if (in.containsTwoStores()) {
-      return new ConditionalTransferResult<>(value, in.getThenStore(), in.getElseStore());
-    } else {
-      return new RegularTransferResult<>(value, in.getRegularStore());
-    }
+    // The result is evaluated just before this node, so the input already describes it.
+    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
   }
 
   /**
