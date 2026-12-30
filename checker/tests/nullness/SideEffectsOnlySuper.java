@@ -9,7 +9,7 @@
 //  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
 //    its argument.
 //  * A callee's `super.get()` is not over-approximated by the receiver alone, because `get` might
-//    return the value of a static field.
+//    return an object that the receiver does not reach, such as the value of a static field.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -412,10 +412,16 @@ public class SideEffectsOnlySuper {
       boxes[super.index].content = null;
     }
 
+    // The callee's `this.boxes[super.index]` is `this.boxes[this.index]`, which the caller can
+    // write, so the call does not discard every refinement:  it keeps those of `other` and
+    // `local.content`, which the callee cannot reach.
     void keepsUnrelatedRefinement() {
+      Box local = new Box();
+      local.content = new Object();
       other = new Object();
       clearIndexedByField();
       other.toString();
+      local.content.toString();
     }
   }
 
