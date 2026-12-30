@@ -3152,6 +3152,27 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Like {@link #mightRead(JavaExpression, JavaExpression)}, but parses {@code expression} at
+   * {@code path}. Returns true if {@code expression} cannot be parsed.
+   *
+   * @param expression a standardized Java expression
+   * @param target the Java expression for the left-hand side of an assignment
+   * @param path the location of the assignment, or null if it is not known
+   * @return true if {@code expression} might read the variable that {@code target} denotes
+   */
+  public boolean mightRead(String expression, JavaExpression target, @Nullable TreePath path) {
+    if (path == null) {
+      return true;
+    }
+    try {
+      return mightRead(
+          StringToJavaExpression.atPath(expression, path, factory.getChecker()), target);
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+  }
+
+  /**
    * Returns true if {@code access1} and {@code access2} might denote the same array element. They
    * do not if no array has elements of both of their types (see {@link
    * #mightBeElementsOfSameArray}). They also do not if their indices are integral literals with
