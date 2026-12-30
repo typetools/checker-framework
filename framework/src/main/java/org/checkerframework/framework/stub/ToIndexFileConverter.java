@@ -2652,26 +2652,43 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable MemberName staticImportBinaryName(
       String owner, @Identifier String[] identifiers, @Nullable CompilationUnit cu) {
+    return memberChainBinaryName(
+        staticImportMember(owner, identifiers[0], cu), identifiers, importPackage(cu), cu);
+  }
+
+  /**
+   * Returns the static member type named {@code identifier} that a static import from the type
+   * {@code owner} makes available, as for {@link #staticImportBinaryName}.
+   *
+   * @param owner the fully qualified name of the type that the static import imports from
+   * @param identifier the simple name of a member type
+   * @param cu the stub file's compilation unit in which the import is written, or null not to
+   *     consider the types that the stub file declares
+   * @return the member type: a {@link TypeDeclaration} of the stub file, a {@link Class} on the
+   *     classpath, or null if the import makes available no static member type named {@code
+   *     identifier}
+   * @throws UndeterminedNameException if whether the import makes available a static member type
+   *     named {@code identifier} cannot be determined
+   */
+  private @Nullable Object staticImportMember(
+      String owner, @Identifier String identifier, @Nullable CompilationUnit cu) {
     Object ownerType = importedOwnerType(owner, cu);
     if (ownerType == null) {
       if (ownerClassFileExists(owner)) {
         // The owner exists but cannot be loaded, such as because a class that it depends on is
         // not on the classpath, so whether the import makes available a member type named
-        // `identifiers[0]` cannot be determined.
+        // `identifier` cannot be determined.
         throw new UndeterminedNameException();
       }
       return null;
     }
-    Object member = staticMemberType(ownerType, identifiers[0], importPackage(cu), cu);
+    Object member = staticMemberType(ownerType, identifier, importPackage(cu), cu);
     if (member instanceof UndeterminedMemberType) {
-      // The import might make available a member type named `identifiers[0]`, which would shadow
-      // every type that a later lookup could find.
+      // The import might make available a member type named `identifier`, which would shadow every
+      // type that a later lookup could find.
       throw new UndeterminedNameException();
     }
-    if (member == null || !isImportAccessible(member, cu)) {
-      return null;
-    }
-    return memberChainBinaryName(member, identifiers, importPackage(cu), cu);
+    return isImportAccessible(member, cu) ? member : null;
   }
 
   /**
@@ -2697,14 +2714,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           // type with its binary name that can be loaded is unrelated.
           throw new UndeterminedNameException();
         }
-        String binaryName = resolved.binaryName();
-        TypeDeclaration<?> declaration = stubDeclarationOfBinaryName(cu, binaryName);
+        // Walk the stub declarations that `fqName` names, rather than seeking one with the binary
+        // name.  That could find an unrelated type, such as a top-level type `p.Holder$Mid` where
+        // `p.Holder.Mid` denotes a member type of the classpath class `p.Holder`.
+        TypeDeclaration<?> declaration = stubDeclarationOfName(cu, fqName);
         if (declaration != null) {
           return declaration;
         }
-        // The name might denote a type that a stub-file type inherits from a class on the
-        // classpath.
-        Class<?> clazz = loadClass(binaryName);
+        // The name might denote a member type that only the classpath declares.
+        Class<?> clazz = loadClass(resolved.binaryName());
         if (clazz != null) {
           return clazz;
         }
@@ -2859,9 +2877,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       member = memberType(ownerDecl, identifier, usePackage, true);
       if (member instanceof UnloadableMemberType unloadable) {
         // The member type cannot be loaded, but the class file of the classpath class that declares
-        // it might record whether it is static.
+        // it might record whether it is static, even if that class cannot be linked.
         return unloadableStaticMemberType(
-            classpathClass(ownerDecl), unloadable.accessFlags(), usePackage);
+            classpathClass(ownerDecl),
+            stubPackage(ownerDecl),
+            unloadable.accessFlags(),
+            usePackage);
       }
     } else if (owner instanceof Class<?> ownerClass) {
       try {
@@ -2874,7 +2895,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       } catch (UnloadableMemberTypeException e) {
         // `ownerClass` declares the member type, which hides the ones in its supertypes, but the
         // member type cannot be loaded.
-        return unloadableStaticMemberType(ownerClass, e.accessFlags, usePackage);
+        return unloadableStaticMemberType(
+            ownerClass, ownerClass.getPackageName(), e.accessFlags, usePackage);
       }
       if (member == null) {
         // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  It skips an
@@ -2913,9 +2935,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * known.
    *
    * @param declaringClass the class on the classpath that declares the member type, or null if it
-   *     is unknown
+   *     cannot be linked
+   * @param declaringPackage the package of the class that declares the member type; the unnamed
+   *     package is {@code ""}
    * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
-   *     class file of {@code declaringClass}, or null if they are unknown
+   *     class file of the class that declares it, or null if they are unknown. In a class file, a
+   *     member type of an interface is explicitly public and static.
    * @param importPackage the package in which the static import is written; the unnamed package is
    *     {@code ""}
    * @return null if the member type is known not to be static or not to be accessible to the
@@ -2925,14 +2950,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private static @Nullable Object unloadableStaticMemberType(
       @Nullable Class<?> declaringClass,
+      String declaringPackage,
       @Nullable Integer accessFlags,
       @DotSeparatedIdentifiers String importPackage) {
-    if (declaringClass != null
-        && accessFlags != null
+    if (accessFlags != null
         && (isKnownNonStatic(declaringClass, accessFlags)
-            || (!declaringClass.isInterface()
-                && !isImportAccessible(
-                    accessFlags, declaringClass.getPackageName(), importPackage)))) {
+            || (!(declaringClass != null && declaringClass.isInterface())
+                && !isImportAccessible(accessFlags, declaringPackage, importPackage)))) {
       return null;
     }
     return UndeterminedMemberType.INSTANCE;
@@ -2943,11 +2967,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * enum, record, or annotation interface is implicitly static, as is every member type of an
    * interface (JLS 8.5.1, 9.5).
    *
+   * <p>A stub file can omit the {@code static} modifier of a member type. Such a member type is
+   * static if the classpath shows that it is, as {@link #classpathMemberAccess} determines.
+   *
    * @param member a member type: a {@link TypeDeclaration} of the stub file, a {@link Class} on the
    *     classpath, or null
    * @return true if {@code member} is non-null and static
    */
-  private static boolean isStaticMemberType(@Nullable Object member) {
+  private boolean isStaticMemberType(@Nullable Object member) {
     if (member instanceof TypeDeclaration<?> memberDecl) {
       if (!(memberDecl instanceof ClassOrInterfaceDeclaration classDecl)
           || classDecl.isInterface()
@@ -2955,15 +2982,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return true;
       }
       Node parent = memberDecl.getParentNode().orElse(null);
-      return (parent instanceof ClassOrInterfaceDeclaration parentDecl && parentDecl.isInterface())
-          || parent instanceof AnnotationDeclaration;
+      if ((parent instanceof ClassOrInterfaceDeclaration parentDecl && parentDecl.isInterface())
+          || parent instanceof AnnotationDeclaration) {
+        return true;
+      }
+      if (!(parent instanceof TypeDeclaration<?> declaringType)) {
+        return false;
+      }
+      ClasspathMemberAccess access = classpathMemberAccess(declaringType, memberDecl);
+      return access != null && !isKnownNonStatic(access.declaringClass(), access.flags());
     } else if (member instanceof Class<?> memberClass) {
-      Class<?> declaringClass = memberClass.getDeclaringClass();
-      return java.lang.reflect.Modifier.isStatic(memberClass.getModifiers())
+      if (java.lang.reflect.Modifier.isStatic(memberClass.getModifiers())
           || memberClass.isInterface()
           || memberClass.isEnum()
-          || memberClass.isRecord()
-          || (declaringClass != null && declaringClass.isInterface());
+          || memberClass.isRecord()) {
+        return true;
+      }
+      try {
+        Class<?> declaringClass = memberClass.getDeclaringClass();
+        return declaringClass != null && declaringClass.isInterface();
+      } catch (LinkageError | SecurityException e) {
+        // The declaring class cannot be linked.  A class file records a member type of an interface
+        // as static, so the declaring class is not an interface.
+        return false;
+      }
     }
     return false;
   }
@@ -3008,8 +3050,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             || isImportAccessible(
                 access.flags(), access.declaringClass().getPackageName(), importPackage(cu));
       }
-      // `classpathClass` returns a class only if its declaring class can be loaded, so
-      // `isClassImportAccessible` does not throw.
       Class<?> classpathType = classpathClass(memberDecl);
       return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
     }
@@ -3026,17 +3066,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param importPackage the package in which the import is written; the unnamed package is {@code
    *     ""}
    * @return true if {@code clazz} is accessible to an import in {@code importPackage}
-   * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
-   * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
-   *     declares it disagree about whether {@code clazz} is a member type
-   * @throws SecurityException if the class loader refuses to load the class that declares {@code
-   *     clazz}
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
-    Class<?> declaringClass = clazz.getDeclaringClass();
-    return (declaringClass != null && declaringClass.isInterface())
-        || isImportAccessible(clazz.getModifiers(), clazz.getPackageName(), importPackage);
+    if (isImportAccessible(clazz.getModifiers(), clazz.getPackageName(), importPackage)) {
+      return true;
+    }
+    try {
+      Class<?> declaringClass = clazz.getDeclaringClass();
+      return declaringClass != null && declaringClass.isInterface();
+    } catch (LinkageError | SecurityException e) {
+      // The declaring class cannot be linked.  A class file records a member type of an interface as
+      // public, so the declaring class is not an interface.
+      return false;
+    }
   }
 
   /**
@@ -4348,15 +4391,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * static. A member interface, enum, record, or annotation interface is implicitly static, and the
    * compiler records it as static, as is every member type of an interface (JLS 8.5.1, 9.5).
    *
-   * @param c the class that declares the member type
+   * @param c the class that declares the member type, or null if it cannot be linked
    * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
-   *     class file of {@code c}, or null if they are unknown
+   *     class file of the class that declares it, or null if they are unknown
    * @return true if the member type is known not to be static; false if it is static or if its
    *     access flags are unknown
    */
-  private static boolean isKnownNonStatic(Class<?> c, @Nullable Integer accessFlags) {
+  private static boolean isKnownNonStatic(@Nullable Class<?> c, @Nullable Integer accessFlags) {
     return accessFlags != null
-        && !c.isInterface()
+        && !(c != null && c.isInterface())
         && (accessFlags
                 & (java.lang.reflect.Modifier.STATIC | java.lang.reflect.Modifier.INTERFACE))
             == 0;
@@ -5691,6 +5734,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     try {
       classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
     } catch (UnloadableMemberTypeException e) {
+      if (staticOnly && isKnownNonStatic(classpathClass(superTypeDecl), e.accessFlags)) {
+        return null;
+      }
       // The member type hides the ones in the supertypes of `superTypeDecl`.  If the class file of
       // the classpath class shows that the member type, such as a private one, is not inherited
       // along the path, or that it is not accessible in `usePackage`, then a member type of another
@@ -5700,8 +5746,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (e.isKnownNotInherited(
               classpathDeclaringType, stubPackage(superTypeDecl).equals(pathPackage))
           || (classpathDeclaringType != null
-              && ((usePackage != null && e.isKnownInaccessible(classpathDeclaringType, usePackage))
-                  || (staticOnly && e.isKnownNonStatic(classpathDeclaringType))))) {
+              && usePackage != null
+              && e.isKnownInaccessible(classpathDeclaringType, usePackage))) {
         return null;
       }
       if (classpathDeclaringType != null
@@ -5716,6 +5762,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // `identifier` names, or the name is ambiguous; if it is not, then a member type of another
       // supertype can be the result instead.
       return UndeterminedMemberType.INSTANCE;
+    }
+    if (staticOnly
+        && classpathNestedType instanceof Class<?> classpathMember
+        && !isStaticMemberType(classpathMember)) {
+      // The member type does not hide a member type of another supertype.
+      return null;
     }
     if (classpathNestedType instanceof Class<?> unlinkableClassMember
         && unlinkableClasspathClasses.contains(superTypeDecl)) {
@@ -5751,9 +5803,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (usePackage != null
           && !isMemberTypeAccessible(classpathDeclaringType, classpathNestedClass, usePackage)) {
-        return null;
-      }
-      if (staticOnly && !isStaticMemberType(classpathNestedClass)) {
         return null;
       }
       return classpathNestedClass;
@@ -6011,6 +6060,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     scopes.add(singleTypeImportNames);
+    @Identifier String[] identifiers = identifiers(typeName);
+    Set<String> singleStaticImportNames = new HashSet<>();
+    for (String declName : context.singleStaticImports()) {
+      int lastDot = declName.lastIndexOf('.');
+      if (lastDot > 0 && identifiers[0].equals(declName.substring(lastDot + 1))) {
+        singleStaticImportNames.addAll(
+            staticImportNameCandidates(
+                declName.substring(0, lastDot), typeName, identifiers, binaryName, cu));
+      }
+    }
+    scopes.add(singleStaticImportNames);
     if (context.pkgName() != null) {
       scopes.add(Collections.singleton(context.pkgName() + "." + typeName));
     }
@@ -6018,8 +6078,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     for (String prefix : context.onDemandImports()) {
       onDemandImportNames.add(prefix + "." + typeName);
     }
-    onDemandImportNames.add("java.lang." + typeName);
     scopes.add(onDemandImportNames);
+    Set<String> staticOnDemandImportNames = new HashSet<>();
+    for (String owner : context.staticOnDemandImports()) {
+      staticOnDemandImportNames.addAll(
+          staticImportNameCandidates(owner, typeName, identifiers, binaryName, cu));
+    }
+    scopes.add(staticOnDemandImportNames);
+    scopes.add(Collections.singleton("java.lang." + typeName));
     scopes.add(Collections.singleton(typeName));
 
     Set<String> all = new HashSet<>();
@@ -6044,6 +6110,46 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       all.addAll(scope);
     }
     return all;
+  }
+
+  /**
+   * Returns the fully qualified names that a type name can stand for via a static import from the
+   * type {@code owner}, as for {@link #qualifiedNameCandidates}: the type name qualified by {@code
+   * owner} and, if the type is a class on the classpath, its canonical name. The two differ if
+   * {@code owner} inherits the member type that it imports.
+   *
+   * @param owner the fully qualified name of the type that the static import imports from
+   * @param typeName a type name as written in the stub file
+   * @param identifiers {@code typeName}, split at its {@code .} separators
+   * @param binaryName the binary name that resolution of {@code typeName} yields
+   * @param cu the stub file's compilation unit in which {@code typeName} is written, or null
+   * @return the fully qualified names that {@code typeName} can stand for, or an empty set if the
+   *     static import does not yield {@code binaryName}
+   */
+  private Set<String> staticImportNameCandidates(
+      String owner,
+      String typeName,
+      @Identifier String[] identifiers,
+      @BinaryName String binaryName,
+      @Nullable CompilationUnit cu) {
+    try {
+      Object member = staticImportMember(owner, identifiers[0], cu);
+      MemberName resolved = memberChainBinaryName(member, identifiers, importPackage(cu), cu);
+      if (resolved == null || !binaryName.equals(resolved.binaryName())) {
+        return Collections.emptySet();
+      }
+      Set<String> result = new HashSet<>();
+      result.add(owner + "." + typeName);
+      Class<?> clazz = namedClasspathClass(member, identifiers, cu);
+      String canonicalName = clazz == null ? null : clazz.getCanonicalName();
+      if (canonicalName != null) {
+        result.add(canonicalName);
+      }
+      return result;
+    } catch (UndeterminedNameException | LinkageError | SecurityException e) {
+      // The type that the static import makes available cannot be determined or read.
+      return Collections.emptySet();
+    }
   }
 
   /**

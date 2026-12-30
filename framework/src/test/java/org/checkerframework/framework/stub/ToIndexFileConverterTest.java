@@ -5653,6 +5653,184 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A top-level type of the stub file, {@code Holder$Mid}, is not the type {@code Holder.Mid} that
+   * a static import imports from, where the classpath class {@code Holder} declares {@code Mid} and
+   * the stub declaration of {@code Holder} omits it.
+   */
+  @Test
+  public void testStubTopLevelDollarTypeIsNotClasspathStaticImportOwner() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.staticclasspathowner";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Holder { public static class Mid {} }",
+          "Holder",
+          "Holder$Mid");
+      for (String imported : new String[] {"*", "String"}) {
+        String jaif =
+            convert(
+                "package q;",
+                "import static " + pkg + ".Holder.Mid." + imported + ";",
+                "class C {",
+                "  void m(String x) {}",
+                "}",
+                "package " + pkg + ";",
+                "public class Holder {}",
+                "public class Holder$Mid {",
+                "  public static class String {}",
+                "}");
+        assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A static import from a class that cannot be linked, because its superclass is not on the
+   * classpath, does not stop the conversion. The class files show which member types are accessible
+   * and static, whether or not the member types can be loaded.
+   */
+  @Test
+  public void testStaticImportFromUnlinkableStubOwner() throws Exception {
+    for (boolean loadable : new boolean[] {false, true}) {
+      // Use a different package each time, because the class loader retains the classes it loads.
+      String pkg =
+          "org.checkerframework.framework.stub.unlinkablestaticowner"
+              + (loadable ? "loadable" : "unloadable");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        List<String> classNames = new ArrayList<>(Arrays.asList("Owner"));
+        if (loadable) {
+          Collections.addAll(classNames, "Owner$String", "Owner$Integer", "Owner$Long");
+        }
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class Missing {} public class Owner extends Missing {"
+                + " private static class String {}"
+                + " public class Integer {}"
+                + " public static class Long {} }",
+            classNames.toArray(new String[0]));
+        for (String[] imports :
+            new String[][] {
+              {"import static " + pkg + ".Owner.*;"},
+              {
+                "import static " + pkg + ".Owner.String;",
+                "import static " + pkg + ".Owner.Integer;",
+                "import static " + pkg + ".Owner.Long;"
+              }
+            }) {
+          String jaif =
+              convert(
+                  "package q;",
+                  String.join(System.lineSeparator(), imports),
+                  "class C {",
+                  "  void m(String x) {}",
+                  "  void n(Integer x) {}",
+                  "  void o(Long x) {}",
+                  "}",
+                  "package " + pkg + ";",
+                  "public class Owner {}");
+          assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+          assertMethod(jaif, "C", "n(Ljava/lang/Integer;)V");
+          assertMethodNamed(jaif, "C", "o");
+          assertNoMethod(jaif, "C", "o(Ljava/lang/Long;)V");
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
+   * A static import skips a member type that is not static and that the imported type inherits from
+   * a class that cannot be linked, whether or not the member type can be loaded. The static import
+   * makes available the static member type that another supertype declares.
+   */
+  @Test
+  public void testStaticImportSkipsNonStaticMemberTypeOfUnlinkableSupertype() throws Exception {
+    for (boolean loadable : new boolean[] {false, true}) {
+      // Use a different package each time, because the class loader retains the classes it loads.
+      String pkg =
+          "org.checkerframework.framework.stub.unlinkablenonstatic"
+              + (loadable ? "loadable" : "unloadable");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class Missing {} public class Owner extends Missing { public class N {} }",
+            loadable ? new String[] {"Owner", "Owner$N"} : new String[] {"Owner"});
+        for (String imported : new String[] {"N", "*"}) {
+          String jaif =
+              convert(
+                  "package q;",
+                  "import static " + pkg + ".Sub." + imported + ";",
+                  "class C {",
+                  "  void m(N x) {}",
+                  "}",
+                  "package " + pkg + ";",
+                  "public class Owner {}",
+                  "public interface I {",
+                  "  class N {}",
+                  "}",
+                  "public class Sub extends Owner implements I {}");
+          assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/I$N;)V");
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
+   * A supertype name whose first identifier a static import supplies denotes a member type of a
+   * classpath class, not a member type of an unrelated top-level type of the stub file, {@code
+   * Outer$A}, that has the same binary name. This holds whether the static import names the class
+   * {@code Outer} that declares {@code A} or a class {@code Sub} that inherits {@code A}.
+   */
+  @Test
+  public void testStaticImportInSupertypeName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.staticimportsupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Outer { public static class A { public static class N {} } }"
+              + " class Sub extends Outer {}",
+          "Outer",
+          "Outer$A",
+          "Outer$A$N",
+          "Sub");
+      for (String owner : new String[] {"Outer", "Sub"}) {
+        for (String imported : new String[] {"A", "*"}) {
+          String jaif =
+              convert(
+                  "package q;",
+                  "import static " + pkg + "." + owner + "." + imported + ";",
+                  "class C extends A.N {",
+                  "  void m(String x) {}",
+                  "}",
+                  "package " + pkg + ";",
+                  "public class Outer {}",
+                  "public class Outer$A {",
+                  "  public static class N {",
+                  "    public static class String {}",
+                  "  }",
+                  "}");
+          assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+        }
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An unrelated top-level class whose name contains {@code $}, such as {@code Mid$Outer}, is not
    * the type {@code Mid.Outer} that a static import imports from. So the static import does not
    * make available a member type of that class, and it does not prevent an import on demand from
@@ -7990,6 +8168,30 @@ public class ToIndexFileConverterTest {
             "  void m(String s) {}",
             "}");
     assertMethod(jaif, "C", "m(Lp/Outer$String;)V");
+  }
+
+  /**
+   * A static import makes available a member type whose stub declaration omits {@code static} but
+   * whose classpath counterpart is static, whether the imported type declares or inherits it.
+   */
+  @Test
+  public void testStaticImportOfMemberTypeWithOmittedStatic() throws Exception {
+    for (String owner : new String[] {"AbstractMap", "HashMap"}) {
+      for (String imported : new String[] {"SimpleEntry", "*"}) {
+        String jaif =
+            convert(
+                "package q;",
+                "import static java.util." + owner + "." + imported + ";",
+                "class C {",
+                "  void m(SimpleEntry x) {}",
+                "}",
+                "package java.util;",
+                "class AbstractMap {",
+                "  class SimpleEntry {}",
+                "}");
+        assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+      }
+    }
   }
 
   /** A single-static-import of a field does not shadow a type of the same name. */
