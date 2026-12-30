@@ -154,11 +154,10 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    * <p>If more integers than an {@code @IntVal} annotation holds convert to values of the
    * {@code @DoubleVal}, as the integers from 2<sup>62</sup> - 256 to 2<sup>62</sup> + 512 all
    * convert to 2<sup>62</sup>, then the result is an {@code @IntRange} annotation for the smallest
-   * range that contains them. That range is a subtype of the {@code @DoubleVal} if the integers
-   * convert to consecutive values of {@code double}, such as a single value. Otherwise, the range
-   * contains an integer that converts to no value of the {@code @DoubleVal}, so the result is not a
-   * lower bound, but no annotation is both a lower bound and a superset of the integers that both
-   * annotations permit. The result is the latter, which keeps dataflow refinement sound.
+   * range that contains them. That range might contain an integer that converts to no value of the
+   * {@code @DoubleVal}, in which case the result is not a lower bound, but no annotation is both a
+   * lower bound and a superset of the integers that both annotations permit. The result is the
+   * latter, which keeps dataflow refinement sound.
    *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
