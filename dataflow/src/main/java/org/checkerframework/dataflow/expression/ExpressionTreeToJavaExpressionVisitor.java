@@ -1003,9 +1003,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       case ARRAY_TYPE -> {
         Tree componentTree = ((ArrayTypeTree) typeTree).getType();
         TypeMirror componentType;
-        if (componentTree.getKind() == Tree.Kind.PRIMITIVE_TYPE) {
-          componentType =
-              types.getPrimitiveType(((PrimitiveTypeTree) componentTree).getPrimitiveTypeKind());
+        if (componentTree instanceof PrimitiveTypeTree primitiveTypeTree) {
+          componentType = types.getPrimitiveType(primitiveTypeTree.getPrimitiveTypeKind());
         } else {
           componentType = referenceTypeNamedBy(componentTree);
         }
