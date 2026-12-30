@@ -5827,8 +5827,37 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param functionalMethod the functional interface method that {@code tree} implements
    * @return the methods through which a call can run {@code tree}, starting with {@code
    *     functionalMethod}
+   * @see #callableDeclarationsThatRun
    */
   public List<ExecutableElement> methodsThatRun(Tree tree, ExecutableElement functionalMethod) {
+    return callableDeclarationsThatRun(tree, functionalMethod).stream()
+        .map(CallableDeclaration::declaration)
+        .toList();
+  }
+
+  /**
+   * A method through which a call can run an implementation, together with the type through which
+   * such a call is made.
+   *
+   * @param declaration a method that a call might invoke
+   * @param receiverType a type of which {@code declaration} is a member, and that every receiver of
+   *     such a call has
+   */
+  public record CallableDeclaration(ExecutableElement declaration, DeclaredType receiverType) {}
+
+  /**
+   * Returns the methods that {@link #methodsThatRun} returns, each together with the type through
+   * which a call to it can run the given lambda or method reference: the type that declares or
+   * inherits the functional interface method, or, for a method of another bound of an intersection
+   * cast, that bound.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the methods through which a call can run {@code tree}, starting with {@code
+   *     functionalMethod}, each with the type through which such a call is made
+   */
+  public List<CallableDeclaration> callableDeclarationsThatRun(
+      Tree tree, ExecutableElement functionalMethod) {
     List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
     TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
     TypeMirror erasedOwner = types.erasure(owner.asType());
@@ -5858,8 +5887,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    List<ExecutableElement> result = new ArrayList<>();
-    result.add(functionalMethod);
+    List<CallableDeclaration> result = new ArrayList<>();
+    // The declarations in `result`, for fast membership tests.
+    Set<ExecutableElement> found = new HashSet<>();
+    result.add(new CallableDeclaration(functionalMethod, targetType));
+    found.add(functionalMethod);
     TypeElement functionalInterface = (TypeElement) targetType.asElement();
     // Use the functional interface's declared type, whose type arguments are its own type
     // variables, so that a wildcard in the type of `tree` does not matter.
@@ -5873,9 +5905,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
         if (!method.equals(functionalMethod)
-            && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)) {
-          result.add(method);
+            && isOverrideEquivalent(method, interfaceType, functionalMethod, functionalMethodType)
+            && found.add(method)) {
+          result.add(new CallableDeclaration(method, targetType));
         }
       }
     }
@@ -5901,9 +5933,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (!result.contains(method)
+            if (!found.contains(method)
                 && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
-              result.add(method);
+              found.add(method);
+              result.add(new CallableDeclaration(method, bound));
             }
           }
         }
@@ -7441,7 +7474,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the indexes of the ground type arguments that violate their declared bounds
    */
   private Set<Integer> boundViolations(
-      Set<Integer> excluded,
+      Set<? extends Integer> excluded,
       AnnotatedDeclaredType functionalType,
       DeclaredType declaredType,
       Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {

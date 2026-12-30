@@ -446,7 +446,8 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
   // The ground type argument for `A` falls back to the lower bound, `List<String>`, which is within
   // its declared bound only if the ground type argument for `B` is `String`.  So `B` falls back to
   // its lower bound too, even though `@Nullable String` is within the declared bound of `B`, and
-  // the lambda may not return null.  The result does not depend on the order of the type parameters.
+  // the lambda may not return null.  The result does not depend on the order of the type
+  // parameters.
 
   interface FallbackBoundFirst<A extends List<? super B>, B extends @Nullable Object> {
     B apply(A a, B b);
