@@ -317,6 +317,57 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super CovView<String>> p2 = (CovView<String> a, CovView<@Nullable String> b) -> {};
   }
 
+  // The lambda's result is compared to the greatest lower bound of the two lambda parameter types.
+  // It keeps each nested `@Nullable` that both parameter types have, in either order, so it differs
+  // from the lower bound.
+
+  PairOp<? super Duo<String, String>> returnCovariantGlb1(Duo<@Nullable String, String> result) {
+    return (Duo<@Nullable String, @Nullable String> a, Duo<@Nullable String, String> b) -> result;
+  }
+
+  PairOp<? super Duo<String, String>> returnCovariantGlb2(Duo<@Nullable String, String> result) {
+    return (Duo<@Nullable String, String> a, Duo<@Nullable String, @Nullable String> b) -> result;
+  }
+
+  PairOp<? super Duo<String, String>> returnCovariantGlbNullable(
+      Duo<@Nullable String, @Nullable String> result) {
+    // :: error: [return]
+    return (Duo<@Nullable String, @Nullable String> a, Duo<@Nullable String, String> b) -> result;
+  }
+
+  PairOp<? super Map<String, String>> returnWildcardGlb1(
+      Map<? extends @Nullable String, ? extends String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> a,
+        Map<? extends @Nullable String, ? extends String> b) -> result;
+  }
+
+  PairOp<? super Map<String, String>> returnWildcardGlb2(
+      Map<? extends @Nullable String, ? extends String> result) {
+    return (Map<? extends @Nullable String, ? extends String> a,
+        Map<? extends @Nullable String, ? extends @Nullable String> b) -> result;
+  }
+
+  PairOp<? super String[][]> returnArrayGlb1(@Nullable String[][] result) {
+    return (@Nullable String[] @Nullable [] a, @Nullable String[][] b) -> result;
+  }
+
+  PairOp<? super String[][]> returnArrayGlb2(@Nullable String[][] result) {
+    return (@Nullable String[][] a, @Nullable String[] @Nullable [] b) -> result;
+  }
+
+  // Neither lambda parameter type is a subtype of the other, so their greatest lower bound differs
+  // from both of them.
+
+  @Covariant({0, 1, 2})
+  interface Trio<
+      A extends @Nullable Object, B extends @Nullable Object, C extends @Nullable Object> {}
+
+  PairOp<? super Trio<String, String, String>> returnIncomparableGlb(
+      Trio<@Nullable String, String, String> result) {
+    return (Trio<@Nullable String, @Nullable String, String> a,
+        Trio<@Nullable String, String, @Nullable String> b) -> result;
+  }
+
   // A qualifier written on an occurrence of the type variable replaces that of the ground type
   // argument, so the corresponding part of the lambda parameter type does not constrain the primary
   // qualifiers of the ground type argument.
@@ -714,6 +765,34 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (@Nullable String x) -> result;
   }
 
+  // The type argument of the lower bound is a `super` wildcard with a qualifier on its upper bound,
+  // which javac's wildcard, `? super String`, gets too.
+
+  interface KeyedView<K extends @Nullable Object, E extends @Nullable Object> {}
+
+  interface KeyedViewOp<T extends KeyedView<@NonNull ? super String, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  KeyedViewOp<? super KeyedView<@NonNull ? super String, String>> superWildcardUpperBound(
+      KeyedView<@NonNull ? super String, ? extends @NonNull String> result) {
+    return (KeyedView<@Nullable ? super String, ? extends @Nullable String> x) -> result;
+  }
+
+  KeyedViewOp<? super KeyedView<@NonNull ? super String, String>> superWildcardUpperBoundNullable(
+      KeyedView<@NonNull ? super String, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (KeyedView<@Nullable ? super String, ? extends @Nullable String> x) -> result;
+  }
+
+  // As `contravariantAndSubclassLowerBound`, but the subclass is not generic.
+
+  interface CovViewChild extends CovView<View<? super @Nullable String[]>> {}
+
+  void contravariantAndNonGenericSubclassLowerBound() {
+    DuoSink<? super CovViewChild> s = (List<? super CovView<View<? super String[]>>> xs) -> {};
+  }
+
   // The type variable occurs only at a contravariant position, and the lower bound is a subtype of
   // the corresponding part of the lambda parameter's type.  The ground type argument is that part.
 
@@ -770,6 +849,36 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (List<? super List<String>> a, List<? super List<@Nullable String>> b) -> {};
     Pair<? super List<Object>> p2 =
         (List<? super List<@Nullable String>> a, List<? super List<String>> b) -> {};
+  }
+
+  // No type with the shape of javac's type argument, `Map<? extends Serializable, ...>`, is a
+  // suitable ground type argument.  The ground type argument nevertheless has that shape rather
+  // than that of the lower bound, `Map<String[], ...>`, because comparing the lambda's result to a
+  // type whose type argument is an array type where javac's is a wildcard would crash.
+
+  interface NonNullValueMapOp<
+      T extends Map<? extends @NonNull Serializable, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  NonNullValueMapOp<? super Map<String[], @Nullable String>> unsuitableShapeIncompatibleParameter(
+      Map<? extends Serializable, ? extends String> result) {
+    // :: error: [lambda.param]
+    return (Map<? extends Serializable, ? extends String> x) -> result;
+  }
+
+  interface PairOp<T extends @Nullable Object> {
+    T apply(T a, T b);
+  }
+
+  PairOp<? super Map<String[], Object>> unsuitableShapeInexpressibleGreatestLowerBound(
+      Map<? extends Serializable, ? super List<String>> result) {
+    // TODO: false positive.  Both parameters accept the lower bound, as in
+    // `inexpressibleGreatestLowerBound`, but here the lambda's result is also compared to the
+    // ground type argument.
+    return (Map<? extends Serializable, ? super List<String>> a,
+        // :: error: [lambda.param]
+        Map<? extends Serializable, ? super List<@Nullable String>> b) -> result;
   }
 
   // The lambda parameter's type is a type variable, and the only occurrence of the functional
