@@ -28,6 +28,24 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `cs[0]` changes `cs[0].f`, because `cs[0].f` reads `cs[0]`.
+  static void fieldOfReassignedElement(C[] cs, C fresh) {
+    if (cs[0].f != null) {
+      cs[0] = fresh;
+      // :: error: [dereference.of.nullable]
+      cs[0].f.toString();
+    }
+  }
+
+  // Assigning `cs[i]` changes `cs[0].f` if `i` is 0.
+  static void fieldOfPossiblyReassignedElement(C[] cs, C fresh, int i) {
+    if (cs[0].f != null) {
+      cs[i] = fresh;
+      // :: error: [dereference.of.nullable]
+      cs[0].f.toString();
+    }
+  }
+
   static class D {
     @Nullable D f;
     @Nullable Object g;
@@ -80,6 +98,15 @@ public class AssignmentChangesLocations {
 
   // Assigning `counts[0]` does not change `s.length()`, because a string is immutable.
   static void arrayIndexedByStringLength(@Nullable String[] a, int[] counts, String s) {
+    if (a[s.length() - 1] != null) {
+      counts[0] = 1;
+      a[s.length() - 1].toString();
+    }
+  }
+
+  // `s.length()` is a call of `String.length()`, even though the type of `s` is a type variable.
+  static <T extends String> void arrayIndexedByStringLengthTypeVariable(
+      @Nullable String[] a, int[] counts, T s) {
     if (a[s.length() - 1] != null) {
       counts[0] = 1;
       a[s.length() - 1].toString();
