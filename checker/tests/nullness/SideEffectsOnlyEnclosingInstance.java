@@ -7,6 +7,7 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 public class SideEffectsOnlyEnclosingInstance {
 
   @Nullable Object f;
+  @Nullable String s;
   @Nullable Object g;
 
   class Inner {
@@ -99,8 +100,91 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f.toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static void clearFirst(Inner... inners) {
+    inners[0].clearThroughThis();
+  }
+
+  static void callWithVarargsElement(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearFirst(inner, outer.new Inner());
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirstRow(Inner[]... rows) {
+    rows[0][0].clearThroughThis();
+  }
+
+  static void callWithNestedArray(
+      SideEffectsOnlyEnclosingInstance outer, Inner[] row1, Inner[] row2) {
+    outer.f = new Object();
+    clearFirstRow(row1, row2);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1.inner")
+  static void clearFieldValue(Nested nested) {
+    nested.inner.clearThroughThis();
+  }
+
+  static void callWithFieldValue(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
+    outer.f = new Object();
+    clearFieldValue(nested);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1.s")
+  static void clearOtherFieldValue(Nested nested) {
+    nested.s = null;
+  }
+
+  // The type of `nested.s` has no enclosing instance.
+  static void callWithOtherFieldValue(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
+    outer.f = new Object();
+    clearOtherFieldValue(nested);
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends Inner> void clearTypeVariable(T value) {
+    value.clearThroughThis();
+  }
+
+  static void callWithTypeVariable(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearTypeVariable(inner);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends Inner & Marker> void clearIntersection(T[] values) {
+    values[0].clearThroughThis();
+  }
+
+  static <T extends Inner & Marker> void callWithIntersection(
+      SideEffectsOnlyEnclosingInstance outer, T[] values) {
+    outer.f = new Object();
+    clearIntersection(values);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  interface Marker {}
+
   static class Nested {
+    final Inner inner;
+
     @Nullable Object g;
+    @Nullable String s;
+
+    Nested(Inner inner) {
+      this.inner = inner;
+    }
 
     @SideEffectsOnly("this")
     void clearOwn() {
@@ -117,20 +201,20 @@ public class SideEffectsOnlyEnclosingInstance {
 
   // The superclass of `InnerSubclass` is also its enclosing class.
   class InnerSubclass extends SideEffectsOnlyEnclosingInstance {
-    // `super.f` is a field of `this`, not of the enclosing instance.
-    @SideEffectsOnly("super.f")
+    // `super.s` is a field of `this`, not of the enclosing instance.
+    @SideEffectsOnly("super.s")
     void clearSuperField() {
-      super.f = null;
+      super.s = null;
     }
   }
 
   static void callSuperField(SideEffectsOnlyEnclosingInstance outer, InnerSubclass inner) {
-    inner.f = new Object();
+    inner.s = "";
     outer.g = new Object();
     inner.clearSuperField();
     outer.g.toString();
     // :: error: (dereference.of.nullable)
-    inner.f.toString();
+    inner.s.toString();
   }
 
   void callFromOuter(Inner inner) {
