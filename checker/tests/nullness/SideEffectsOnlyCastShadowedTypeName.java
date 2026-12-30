@@ -1,5 +1,5 @@
 // The type of a cast in an expression of an annotation names a type, even if a field of the same
-// name is in scope.
+// name is in scope.  The type may be an inherited member class.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -29,6 +29,50 @@ public class SideEffectsOnlyCastShadowedTypeName {
 
     @SideEffectsOnly("this.lookup((java.lang.String) null)")
     void clearLookupNullQualified() {
+      lookup((java.lang.String) null).content = null;
+    }
+  }
+
+  static class Base {
+    // A nested class whose simple name is that of a class in java.lang.
+    static class String {}
+  }
+
+  static class InheritingHolder extends Base {
+    Box box = new Box();
+
+    @Pure
+    Box lookup(@Nullable String key) {
+      return box;
+    }
+
+    // `String` names the inherited class `Base.String`, not `java.lang.String`.
+    @SideEffectsOnly("this.lookup((String) null)")
+    void clearLookupNull() {
+      lookup((String) null).content = null;
+    }
+
+    @SideEffectsOnly("this.lookup((InheritingHolder.String) null)")
+    void clearLookupNullQualified() {
+      lookup((InheritingHolder.String) null).content = null;
+    }
+  }
+
+  static class PrivateBase {
+    private static class String {}
+  }
+
+  static class NonInheritingHolder extends PrivateBase {
+    Box box = new Box();
+
+    @Pure
+    Box lookup(java.lang.@Nullable String key) {
+      return box;
+    }
+
+    // `String` names `java.lang.String`, because a private class is not inherited.
+    @SideEffectsOnly("this.lookup((String) null)")
+    void clearLookupNull() {
       lookup((java.lang.String) null).content = null;
     }
   }
