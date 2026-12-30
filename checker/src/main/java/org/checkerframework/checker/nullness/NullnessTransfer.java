@@ -1025,7 +1025,8 @@ public class NullnessTransfer
    * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
    * count; their results are new objects or are not part of the receiver's state. An object of any
    * other type might be an instance of a subclass whose fields refer to any object, and an object
-   * of an inner class, or of a subclass of one, refers to an enclosing instance.
+   * of an inner class, or of a subclass of one, refers to an enclosing instance. If a supertype of
+   * a class is not on the classpath, then the members that the class inherits are not known.
    *
    * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
    * method uses to compare types, is not conservative when an interface type is involved. This
@@ -1068,6 +1069,10 @@ public class NullnessTransfer
         }
         if (!visited.add(typeElement)) {
           continue;
+        }
+        if (hasMissingSupertype(typeElement)) {
+          // The fields and methods that a missing supertype declares are not known.
+          return true;
         }
         for (TypeElement c = typeElement; c != null; ) {
           if (c.getNestingKind() != NestingKind.TOP_LEVEL
@@ -1112,6 +1117,29 @@ public class NullnessTransfer
           return true;
         }
         worklist.add(referencedType);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if some supertype of {@code typeElement} is not on the classpath. javac might not
+   * report an error for such a supertype.
+   *
+   * @param typeElement a class or interface
+   * @return true if some supertype of {@code typeElement} is not on the classpath
+   */
+  private static boolean hasMissingSupertype(TypeElement typeElement) {
+    List<TypeMirror> directSupertypes = new ArrayList<>(typeElement.getInterfaces());
+    directSupertypes.add(typeElement.getSuperclass());
+    for (TypeMirror supertype : directSupertypes) {
+      if (supertype.getKind() == TypeKind.NONE) {
+        // `typeElement` is Object or an interface, so it has no superclass.
+        continue;
+      }
+      if (supertype.getKind() != TypeKind.DECLARED
+          || hasMissingSupertype((TypeElement) ((DeclaredType) supertype).asElement())) {
+        return true;
       }
     }
     return false;
