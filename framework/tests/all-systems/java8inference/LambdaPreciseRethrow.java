@@ -41,11 +41,13 @@ public class LambdaPreciseRethrow {
 
   static class Resource implements AutoCloseable {
     @Override
+    @SuppressWarnings("lock:override.receiver") // True positive.
     public void close() throws IOException {}
   }
 
   static class GenericResource<X extends Exception> implements AutoCloseable {
     @Override
+    @SuppressWarnings("lock:override.receiver") // True positive.
     public void close() throws X {}
   }
 
