@@ -342,10 +342,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // field that hides `f`.
       JavaExpression exprWithThis = JavaExpression.superToThis(expr);
       return sideEffectsOnlyExpressions.stream()
-          .anyMatch(
-              seOnly ->
-                  mightReadWrittenField(exprWithThis, seOnly)
-                      && mayChangeValue(exprWithThis, seOnly, new IdentityHashMap<>()));
+          .anyMatch(seOnly ->
+              mightReadWrittenField(exprWithThis, seOnly)
+                  && mayChangeValue(exprWithThis, seOnly, new IdentityHashMap<>()));
     }
     return true;
   }
