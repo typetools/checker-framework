@@ -7,6 +7,7 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 public class SideEffectsOnlyEnclosingInstance {
 
   @Nullable Object f;
+  @Nullable String s;
   @Nullable Object g;
 
   class Inner {
@@ -136,12 +137,12 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f.toString();
   }
 
-  @SideEffectsOnly("#1.g")
+  @SideEffectsOnly("#1.s")
   static void clearOtherFieldValue(Nested nested) {
-    nested.g = null;
+    nested.s = null;
   }
 
-  // The type of `nested.g` has no enclosing instance.
+  // The type of `nested.s` has no enclosing instance.
   static void callWithOtherFieldValue(SideEffectsOnlyEnclosingInstance outer, Nested nested) {
     outer.f = new Object();
     clearOtherFieldValue(nested);
@@ -179,6 +180,7 @@ public class SideEffectsOnlyEnclosingInstance {
     final Inner inner;
 
     @Nullable Object g;
+    @Nullable String s;
 
     Nested(Inner inner) {
       this.inner = inner;
@@ -199,20 +201,20 @@ public class SideEffectsOnlyEnclosingInstance {
 
   // The superclass of `InnerSubclass` is also its enclosing class.
   class InnerSubclass extends SideEffectsOnlyEnclosingInstance {
-    // `super.f` is a field of `this`, not of the enclosing instance.
-    @SideEffectsOnly("super.f")
+    // `super.s` is a field of `this`, not of the enclosing instance.
+    @SideEffectsOnly("super.s")
     void clearSuperField() {
-      super.f = null;
+      super.s = null;
     }
   }
 
   static void callSuperField(SideEffectsOnlyEnclosingInstance outer, InnerSubclass inner) {
-    inner.f = new Object();
+    inner.s = "";
     outer.g = new Object();
     inner.clearSuperField();
     outer.g.toString();
     // :: error: (dereference.of.nullable)
-    inner.f.toString();
+    inner.s.toString();
   }
 
   void callFromOuter(Inner inner) {
