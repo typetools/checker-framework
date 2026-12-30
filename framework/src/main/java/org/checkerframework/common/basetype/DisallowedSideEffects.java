@@ -3594,6 +3594,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The constructor of `Object` does nothing with `this`.
           return null;
         }
+        if (node.getMethodSelect() instanceof MemberSelectTree select) {
+          // `visitMemberSelect` does not scan the qualifier of `owner.super`, but evaluating the
+          // qualifier might perform an assignment.
+          scan(select.getExpression(), aVoid);
+        }
       }
       if (TreeUtils.withoutParens(node.getMethodSelect()) instanceof IdentifierTree) {
         // A call with an implicit receiver passes `this` (or an enclosing instance) to an instance

@@ -1795,6 +1795,32 @@ public class ReassignedFieldSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getNext().value++;
   }
+
+  static class QualifierHolder {
+    int value;
+    QualifierHolder next;
+
+    class Part {
+      @SideEffectFree
+      Part() {}
+    }
+  }
+
+  static class QualifiedSuperCall extends QualifierHolder.Part {
+    // The qualifier of the superclass constructor call assigns `p.next`.
+    @SideEffectsOnly("#1.next")
+    QualifiedSuperCall(QualifierHolder p, QualifierHolder q) {
+      (p.next = q).super();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1.next")
+    QualifiedSuperCall(QualifierHolder p) {
+      p.super();
+      p.next.value++;
+    }
+  }
 }
 
 // javac attributes this class after it attributes `ReassignedFieldSeonly`, so the checker reads the
