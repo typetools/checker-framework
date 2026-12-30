@@ -5256,10 +5256,10 @@ public class ToIndexFileConverterTest {
    * As in {@link #testGuessedClasspathMemberTypeIsNotRead}, but the guess comes from an import on
    * demand of a stub-declared type rather than from a type in scope. The stub file declares {@code
    * B}, without member types, in a package that {@code import ...*;} imports, and the classpath has
-   * unrelated top-level classes {@code B$A}, a type-use annotation interface, and {@code B$X}, which
-   * declares a member type {@code Y}. The converter must treat {@code @B.A}, whose targets are
-   * unknown, as a declaration annotation, and must not read the members of {@code B$X} as those of
-   * the superclass of {@code D}.
+   * unrelated top-level classes {@code B$A}, a type-use annotation interface, and {@code B$X},
+   * which declares a member type {@code Y}. The converter must treat {@code @B.A}, whose targets
+   * are unknown, as a declaration annotation, and must not read the members of {@code B$X} as those
+   * of the superclass of {@code D}.
    */
   @Test
   public void testOnDemandImportGuessIsNotRead() throws Exception {
