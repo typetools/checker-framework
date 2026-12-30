@@ -172,6 +172,31 @@ public class ComparisonCallEffects {
     }
   }
 
+  static @Nullable Object[] items = new @Nullable Object[] {null};
+
+  // The qualifier of a static field is evaluated before the field and the array element are read.
+  void elementOfStaticFieldWithImpureQualifier() {
+    if (qualify().items[0] != null) {
+      ComparisonCallEffects.items[0].toString();
+    }
+  }
+
+  void assignedElementOfStaticFieldWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().items[0]) != null) {
+      ComparisonCallEffects.items[0].toString();
+      y.toString();
+    }
+  }
+
+  // The right operand is evaluated after the array element is read.
+  void elementOfStaticFieldWithImpureRightOperand() {
+    if (qualify().items[0] == qualify()) {
+      // :: error: [dereference.of.nullable]
+      ComparisonCallEffects.items[0].toString();
+    }
+  }
+
   @Pure
   static @Nullable Object staticGet() {
     return staticItem;
