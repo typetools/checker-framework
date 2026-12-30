@@ -660,7 +660,13 @@ public abstract class JavaExpression {
           CollectionsP.mapList(JavaExpression::fromNode, mn.getArguments());
       JavaExpression methodReceiver;
       if (ElementUtils.isStatic(invokedMethod)) {
-        methodReceiver = new ClassName(mn.getTarget().getReceiver().getType());
+        // Use the class that declares the method, as `fromTree` does.  A call of a static method
+        // means the same thing whatever its qualifier:  if class B extends A, which declares static
+        // method m, then A.m(), B.m(), and m() are the same call.
+        @SuppressWarnings(
+            "nullness:assignment") // enclosingTypeElement(ExecutableElement): @NonNull
+        @NonNull TypeElement methodType = ElementUtils.enclosingTypeElement(invokedMethod);
+        methodReceiver = new ClassName(methodType.asType());
       } else {
         methodReceiver = fromNode(mn.getTarget().getReceiver());
       }
