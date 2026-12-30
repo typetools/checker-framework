@@ -131,7 +131,10 @@ public class OffsetEquationTest {
     assertParsed("1", "- -1");
     assertParsed("2147483647", "- -2147483647");
     assertParsed("-2147483648", "- 2147483648");
-    assertParsed("x - 2147483648", "x + -2147483648");
+    // The result does not contain "- 2147483648" because 2147483648 is not a legal int literal.
+    assertParsed("x + -2147483648", "x + -2147483648");
+    assertParsed("x + -2147483648", "x - 2147483648");
+    assertParsed("n + -2147483648", "n + (-2147483647 - 1)");
     String[] outOfRange = {
       "2147483648", "- -2147483648", "x - -2147483648", "-2147483649", "99999999999999999999"
     };
@@ -165,11 +168,14 @@ public class OffsetEquationTest {
       "x - -1",
       "-y + x",
       "x + -y * z - 1",
-      "x + -2147483648"
+      "x + -2147483648",
+      "n + (-2147483647 - 1)",
+      "n + (-2147483646 - 1)"
     };
     for (String expression : expressions) {
       OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
       OffsetEquation reparsed = OffsetEquation.createOffsetFromJavaExpression(eq.toString());
+      Assert.assertFalse(expression, reparsed.hasError());
       Assert.assertEquals(expression, eq, reparsed);
     }
   }
