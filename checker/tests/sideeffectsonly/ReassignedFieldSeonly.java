@@ -1043,6 +1043,49 @@ public class ReassignedFieldSeonly {
     a.children[a.index] = null;
   }
 
+  // A copy of a listed index has its value, unless the copy is changed.
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughCopiedIndex(Node[] a, int i) {
+    int j = i;
+    a[j] = null;
+  }
+
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughIncrementedIndex(Node[] a, int i) {
+    int j = i;
+    j++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[j] = null;
+  }
+
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughCopyOfDecrementedIndex(Node[] a, int i) {
+    int j = i;
+    --j;
+    int k = j;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[k] = null;
+  }
+
+  static class Flags {
+    boolean flag;
+  }
+
+  @Pure
+  static int slot(boolean b) {
+    return b ? 1 : 0;
+  }
+
+  // `b` might be null even if `p` is not.  That is irrelevant to `b.flag` but not to `b == null`.
+  @SideEffectsOnly("#1[slot((#3 || #2.flag) && (#2 == null))]")
+  static void assignElementThroughNullableIndexAlias(
+      Node[] cells, Flags p, boolean skip, boolean choose) {
+    Flags a = choose ? p : null;
+    Flags b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    cells[slot((skip || b.flag) && (b == null))] = null;
+  }
+
   // An increment or a compound assignment changes the value of an index, too.
   @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
   static void incrementIndexThenWrite(Indexed p) {
@@ -2351,6 +2394,13 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("QualifierOwner.ROOT")
     QualifiedSuperCall(int unused) {
       QualifierOwner.ROOT.super();
+      QualifierOwner.ROOT.next = QualifierOwner.OTHER;
+    }
+
+    // The cast does not perform an assignment.
+    @SideEffectsOnly("QualifierOwner.ROOT")
+    QualifiedSuperCall(String unused) {
+      ((QualifierOwner) QualifierOwner.ROOT).super();
       QualifierOwner.ROOT.next = QualifierOwner.OTHER;
     }
   }

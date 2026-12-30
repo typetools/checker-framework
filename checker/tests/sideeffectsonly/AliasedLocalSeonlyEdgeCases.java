@@ -445,6 +445,35 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyChild(b);
   }
 
+  // The constructor rethrows the object that it catches, through a copy of the `catch` parameter.
+  @SideEffectsOnly("this")
+  void freshExceptionCopiedThenRethrownWithinLocalConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising() {
+        try {
+          throw a;
+        } catch (CellException caught) {
+          CellException copy = caught;
+          throw copy;
+        }
+      }
+    }
+    try {
+      new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
   // A lambda body does not run where the lambda is declared, so a `catch` clause that encloses the
   // declaration cannot catch a value that the body throws.
   @SideEffectsOnly("this")

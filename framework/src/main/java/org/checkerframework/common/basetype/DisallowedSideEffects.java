@@ -346,9 +346,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Maps each local variable that is assigned only by simple assignments and initializers to the
    * values, in the sense of {@link #addPossibleValues}, that are assigned to it. The map omits a
-   * value that is {@code null} or a {@code new} expression.
+   * value that is {@code null} or a {@code new} expression. A local variable in {@link
+   * #incrementedLocals} might also hold a value that is not in the map.
    */
   private final Map<LocalVariable, List<JavaExpression>> aliasValues = new HashMap<>(2);
+
+  /**
+   * The local variables that the code being checked increments or decrements; see {@link
+   * LocalAssignmentScanner#incrementedLocals}.
+   */
+  private final Set<VariableElement> incrementedLocals;
 
   /**
    * The local variables in {@link #aliasValues} that might hold an object that a {@code new}
@@ -552,6 +559,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.capturedValues = localAssignments.capturedValues;
+    this.incrementedLocals = localAssignments.incrementedLocals;
     TypeElement constructorClass =
         constructorBeingChecked == null
             ? null
@@ -1565,7 +1573,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * that is the first statement of the constructor being checked. Such a call runs before every
    * assignment in the constructor and in the instance initializers. If the call has a qualifier, as
    * in {@code owner.super()}, then the qualifier must be a variable or a chain of field accesses,
-   * because evaluating any other qualifier might perform an assignment before the call.
+   * possibly with reference casts, because evaluating any other qualifier might perform an
+   * assignment before the call.
    *
    * @param node a method call
    * @return true if {@code node} is a constructor call before which the constructor being checked
@@ -1578,9 +1587,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return false;
     }
     if (node.getMethodSelect() instanceof MemberSelectTree select) {
-      ExpressionTree qualifier = TreeUtils.withoutParens(select.getExpression());
+      ExpressionTree qualifier = TreeUtils.withoutParensOrReferenceCasts(select.getExpression());
       while (qualifier instanceof MemberSelectTree qualifierSelect) {
-        qualifier = TreeUtils.withoutParens(qualifierSelect.getExpression());
+        qualifier = TreeUtils.withoutParensOrReferenceCasts(qualifierSelect.getExpression());
       }
       if (!(qualifier instanceof IdentifierTree)) {
         return false;
@@ -4940,16 +4949,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param isDereferenced true if evaluating the expression that contains {@code expr} throws an
    *     exception if {@code expr} is {@code null}
    * @param visited for each part of the annotation, the local variables that have been compared
-   *     with it; this method adds to it. Every comparison must succeed for the whole comparison to
-   *     succeed, so making one twice would be redundant. Java's definite assignment rules ensure
-   *     that a cycle of copies starts from a value that is compared.
+   *     with it, each paired with the value of {@code isDereferenced} for the comparison; this
+   *     method adds to it. Every comparison must succeed for the whole comparison to succeed, so
+   *     making one twice would be redundant. A comparison with {@code isDereferenced} true does not
+   *     make one with it false redundant, because only the latter fails if a local variable might be
+   *     {@code null}. Java's definite assignment rules ensure that a cycle of copies starts from a
+   *     value that is compared.
    * @return true if {@code expr} surely has the same value as {@code listed}
    */
   private boolean hasListedValue(
       JavaExpression expr,
       JavaExpression listed,
       boolean isDereferenced,
-      IdentityHashMap<JavaExpression, Set<LocalVariable>> visited) {
+      IdentityHashMap<JavaExpression, Set<IPair<LocalVariable, Boolean>>> visited) {
     if (expr.syntacticEquals(listed)
         && sameInstances(thisReferences(expr), thisReferences(listed), thisType)) {
       return true;
@@ -4958,11 +4970,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> values = aliasValues.get(local);
       if (values == null
           || values.isEmpty()
+          || incrementedLocals.contains(local.getElement())
           || localsMightHoldNewObject.contains(local)
           || (!isDereferenced && localsMightBeAssignedNull.contains(local))) {
         return false;
       }
-      if (!visited.computeIfAbsent(listed, k -> new HashSet<>(2)).add(local)) {
+      if (!visited
+          .computeIfAbsent(listed, k -> new HashSet<>(2))
+          .add(IPair.of(local, isDereferenced))) {
         return true;
       }
       TypeKind localKind = local.getType().getKind();
@@ -9976,6 +9991,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
 
     /**
+     * The local variables that are incremented or decremented. They are not in {@link
+     * #otherwiseAssigned}, because incrementing a variable does not make it hold an object that
+     * existed before the call, nor make its value depend on the state of any object. But its value
+     * is not necessarily one that is recorded in {@link #assignedValues}.
+     */
+    final Set<VariableElement> incrementedLocals = new HashSet<>(2);
+
+    /**
      * An assignment to an expression other than a local variable.
      *
      * @param target the expression that is assigned to, with {@code super} replaced by {@code this}
@@ -11280,11 +11303,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       for (Tree member : node.getMembers()) {
         if (member instanceof BlockTree block) {
           if (!block.isStatic()) {
-            initializerScanner.scan(block, null);
+            initializerScanner.scanCode(block);
           }
         } else if (member instanceof VariableTree field) {
           if (!field.getModifiers().getFlags().contains(Modifier.STATIC)) {
-            initializerScanner.scan(field.getInitializer(), null);
+            initializerScanner.scanCode(field.getInitializer());
           }
         }
       }
@@ -11303,7 +11326,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           continue;
         }
         EscapingThrowScanner scanner = new EscapingThrowScanner();
-        scanner.scan(method.getBody(), null);
+        scanner.scanCode(method.getBody());
         List<ThrownAlternative> thrown = scanner.escaping;
         if (!scanner.callsThis) {
           // A constructor that calls `this(...)` leaves running the initializers to that
@@ -11331,7 +11354,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *
      * <p>Each conditional or {@code switch} expression is split into its {@linkplain
      * #thrownAlternatives alternatives}. A thrown {@code catch} parameter also yields the values
-     * that the {@code catch} clause might have caught.
+     * that the {@code catch} clause might have caught. A thrown variable, such as {@code copy} after
+     * {@code CellException copy = caught;}, also yields the values that the scanned code assigns to
+     * it, wherever the assignments appear.
+     *
+     * <p>Clients call {@link #scanCode} rather than {@link #scan}.
      */
     private class EscapingThrowScanner extends TreeScanner<Void, Void> {
       /** The values that might leave the code that is currently being scanned. */
@@ -11346,27 +11373,107 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       /** For each {@code catch} parameter, the values that its {@code catch} clause might catch. */
       private final Map<Element, List<ThrownAlternative>> caughtValues = new HashMap<>(1);
 
+      /** For each variable other than a field, the expressions that the scanned code assigns it. */
+      private final Map<Element, List<ExpressionTree>> variableValues = new HashMap<>(1);
+
       /** Creates an EscapingThrowScanner. */
       EscapingThrowScanner() {}
 
       /**
+       * Scans the given code.
+       *
+       * @param code the code to scan, or null to do nothing
+       */
+      void scanCode(@Nullable Tree code) {
+        // Record every assignment first, because within a loop, an assignment might run before a
+        // `throw` statement that precedes it in the source code.
+        new TreeScanner<Void, Void>() {
+          @Override
+          public Void visitVariable(VariableTree node, Void p) {
+            ExpressionTree initializer = node.getInitializer();
+            if (initializer != null) {
+              recordVariableValue(TreeUtils.elementFromDeclaration(node), initializer);
+            }
+            return super.visitVariable(node, p);
+          }
+
+          @Override
+          public Void visitAssignment(AssignmentTree node, Void p) {
+            recordVariableValue(assignedVariable(node.getVariable()), node.getExpression());
+            return super.visitAssignment(node, p);
+          }
+
+          @Override
+          public Void visitLambdaExpression(LambdaExpressionTree node, Void p) {
+            return null;
+          }
+
+          @Override
+          public Void visitClass(ClassTree node, Void p) {
+            return null;
+          }
+        }.scan(code, null);
+        scan(code, null);
+      }
+
+      /**
+       * Records an assignment in {@link #variableValues}. Does nothing if the assigned variable is
+       * a field.
+       *
+       * @param variable the variable that is assigned to, or null if the assignment target is not a
+       *     variable
+       * @param value the assigned expression
+       */
+      private void recordVariableValue(@Nullable Element variable, ExpressionTree value) {
+        VariableElement local = localVariable(variable);
+        if (local != null) {
+          variableValues.computeIfAbsent(local, k -> new ArrayList<>(1)).add(value);
+        }
+      }
+
+      /**
        * Adds the given values to {@link #escaping}, along with the values that each one that is a
-       * {@code catch} parameter might hold.
+       * variable might hold.
        *
        * @param thrown values that the scanned code throws
        */
       private void addThrown(List<ThrownAlternative> thrown) {
         for (ThrownAlternative alternative : thrown) {
-          addAlternative(escaping, alternative);
-          if (alternative.value() instanceof IdentifierTree identifier) {
-            List<ThrownAlternative> caught = caughtValues.get(TreeUtils.elementFromUse(identifier));
-            if (caught != null) {
-              for (ThrownAlternative caughtValue : caught) {
-                ThrownAlternative narrowed = narrow(caughtValue, alternative.type());
-                if (narrowed != null) {
-                  addAlternative(escaping, narrowed);
-                }
-              }
+          addThrown(alternative, new HashSet<>(2));
+        }
+      }
+
+      /**
+       * Adds the given value to {@link #escaping}. If it is a {@code catch} parameter or another
+       * variable, also adds the values that it might hold.
+       *
+       * @param alternative a value that the scanned code throws
+       * @param visited the variables whose values have been added, each paired with the string
+       *     representation of the type that the thrown value is known to have; this method adds to
+       *     it
+       */
+      private void addThrown(ThrownAlternative alternative, Set<IPair<Element, String>> visited) {
+        addAlternative(escaping, alternative);
+        if (!(alternative.value() instanceof IdentifierTree identifier)) {
+          return;
+        }
+        Element variable = TreeUtils.elementFromUse(identifier);
+        if (!visited.add(IPair.of(variable, alternative.type().toString()))) {
+          return;
+        }
+        for (ThrownAlternative caughtValue :
+            caughtValues.getOrDefault(variable, Collections.emptyList())) {
+          ThrownAlternative narrowed = narrow(caughtValue, alternative.type());
+          if (narrowed != null) {
+            addAlternative(escaping, narrowed);
+          }
+        }
+        for (ExpressionTree value :
+            variableValues.getOrDefault(variable, Collections.emptyList())) {
+          for (ThrownAlternative assignedValue : thrownAlternatives(value)) {
+            ThrownAlternative narrowed = narrow(assignedValue, alternative.type());
+            if (narrowed != null) {
+              addThrown(narrowed, visited);
             }
           }
         }
@@ -12955,8 +13062,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Override
     public Void visitUnary(UnaryTree node, Void aVoid) {
       switch (node.getKind()) {
-        case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT ->
-            recordNonLocalUpdate(node.getExpression(), node);
+        case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
+          VariableElement local = localVariable(assignedVariable(node.getExpression()));
+          if (local != null && deferredBodyDepth == 0) {
+            incrementedLocals.add(local);
+          }
+          recordNonLocalUpdate(node.getExpression(), node);
+        }
         default -> {}
       }
       return super.visitUnary(node, aVoid);
