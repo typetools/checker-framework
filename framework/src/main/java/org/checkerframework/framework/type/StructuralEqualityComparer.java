@@ -199,9 +199,8 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
       return pastResult;
     }
 
-    if (!type1.atypeFactory.types.isSameType(
-        type1.atypeFactory.types.erasure(type1.getUnderlyingType()),
-        type2.atypeFactory.types.erasure(type2.getUnderlyingType()))) {
+    if (!TypesUtils.isErasedSameType(
+        type1.getUnderlyingType(), type2.getUnderlyingType(), type1.atypeFactory.types)) {
       return false;
     }
 
