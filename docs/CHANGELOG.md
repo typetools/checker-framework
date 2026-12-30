@@ -7,32 +7,17 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter), a
-field, or an array element is discarded when the variable is reassigned.
-Because two arrays might be aliases and two indices might be equal, assigning an
-array element, as in `arrs[0] = c`, discards a refined type that names any array
-element, such as `@LTLengthOf("arrs[0]")`.  For example, within the `then`
-branch of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`;
-after `a = c`, that refinement is discarded.  Whether a fact that does not name
-`a` is kept depends on the checker.  The Upper Bound Checker keeps it: if the
-type of `i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is
-still `@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker,
-discard the whole refined type, including its fact about `b`.  A
-self-assignment such as `a = a` does not discard the refined type.  Within a
-lambda expression or a local or anonymous class, the refined type of a captured
-effectively final local variable is discarded if the code that declares the
-variable reassigns a variable that the type names, before or after the lambda
-expression or class.  This affects every type system with expressions in its
-annotations, such as the Index Checker and `@KeyFor`.  Because a method call
-might read any field, assigning a field also discards a refined type that
-contains a method call other than `String.length()`, such as
-`@LTLengthOf("this.getArray()")`.  Assigning an array element does not discard
-a refined type that contains a method call but no array element.  See the manual
-section "Reassigning a variable that a type names".
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
+unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
+`File.getParent()`, and `File.getParentFile()` return a non-null value.
+
 ### Changes for type system implementers
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
@@ -56,7 +41,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -77,6 +63,49 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
+qualifier, dataflow falls back in two stages.  First, it adapts the type
+factory's value and the store's value; in a hierarchy for which the adaptation
+method returns no qualifier for one of them, that one has the more specific of
+the unadapted qualifiers of the type factory's value and of the store's value.
+Second, it adapts the converted value; in a hierarchy for which the adaptation
+method returns no qualifier for it, the result has the qualifier from the first
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is that adapted qualifier
+(the more specific of it and top):  for example, top if the store's value
+adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the result
+is the more specific of `@B` and the store's unadapted qualifier:  for example,
+`@B` if the store's value is top, and `@A` if the store's value is `@A` and
+`@A` is more specific than `@B`.  For a
+conversion other than of an enhanced for loop's element, the type factory's
+value is the declared return type of the conversion method, such as
+`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
+type factory's value is the element before conversion; in the first stage,
+boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable) and the adaptation method returns none, it falls back to the
+declared return type of the unboxing method, such as `Integer.intValue()`.
+For an element whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Because dataflow analysis limits
+each qualifier, after the fallback, before comparing them, the result might
+differ from the qualifier that the adaptation method returns, and from the
+result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
 
 When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
@@ -134,6 +163,10 @@ of `lv` from the store, instead of keeping its old value.
 If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
+
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
 
 New methods in `JavaExpression`:
 

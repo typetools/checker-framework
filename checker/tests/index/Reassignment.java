@@ -4,6 +4,7 @@
 // established.  A refined type that names the reassigned variable is discarded.
 
 import java.io.File;
+import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -97,6 +98,88 @@ public class Reassignment {
       other[0] = c;
       // :: error: [array.access.unsafe.high.range]
       arrs[0][i] = 0;
+    }
+  }
+
+  // `objects` might be an alias of `arrs`, because arrays are covariant, so `objects[0] = c` might
+  // reassign `arrs[0]`.
+  void refinedArrayElementOfCovariantAlias(
+      int @MinLen(1) [][] arrs, Object @MinLen(1) [] objects, int i, int[] c) {
+    if (i >= 0 && i < arrs[0].length) {
+      objects[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      arrs[0][i] = 0;
+    }
+  }
+
+  // Assigning `cube[0]` reassigns a part of `cube[0][0]`.
+  void refinedNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int i, int @MinLen(1) [][] c) {
+    if (i >= 0 && i < cube[0][0].length) {
+      cube[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      cube[0][0][i] = 0;
+    }
+  }
+
+  // Where `alias[0]` is assigned, `rows` denotes a different local variable, whose elements are not
+  // arrays.  The refined type of `j` names the `rows` that is an alias of `alias`.
+  void capturedValueNamesElementOfShadowedLocal(int @MinLen(1) [][] alias, int i) {
+    Runnable r = () -> {};
+    if (i >= 0) {
+      int @MinLen(1) [][] rows = alias;
+      if (i < rows[0].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              rows[0][j] = 0;
+            };
+      }
+    }
+    if (i >= 0) {
+      boolean[] rows = {true};
+      alias[0] = new int[0];
+    }
+    r.run();
+  }
+
+  boolean[] flags = {true};
+
+  // Where `alias[0]` is assigned, `flags` denotes the field, whose elements are not arrays.  The
+  // refined type of `j` names the local variable `flags`, which is an alias of `alias`.
+  void capturedValueNamesElementOfLocalThatHidesField(int @MinLen(1) [][] alias, int i) {
+    Runnable r = () -> {};
+    if (i >= 0) {
+      int @MinLen(1) [][] flags = alias;
+      if (i < flags[0].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              flags[0][j] = 0;
+            };
+      }
+    }
+    alias[0] = new int[0];
+    r.run();
+  }
+
+  // Within `Local`, "this.arrsField" would denote a field whose elements are not arrays.  The
+  // refined type of `j` names the field `arrsField` of the enclosing class, which might be an alias
+  // of `alias`.
+  void capturedValueNamesElementOfHiddenField(int @MinLen(1) [][] alias, @NonNegative int i) {
+    if (i < arrsField[0].length) {
+      final int j = i;
+      class Local {
+        boolean[] arrsField = {true};
+
+        void use() {
+          alias[0] = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          Reassignment.this.arrsField[0][j] = 0;
+        }
+      }
     }
   }
 
@@ -688,7 +771,7 @@ public class Reassignment {
   Reassignment owner = this;
 
   //
-  // Reassignments that must be accepted
+  // Reassignments that must be accepted, and similar ones that must not be
   //
 
   // Assigning an array element does not discard a refined type that names the array.
@@ -696,6 +779,107 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a[i] = 1;
       a[i] = 2;
+    }
+  }
+
+  // Assigning an `int` element does not change `grid[i]`, whose type is `int[]`, so the refined
+  // type of `j` is kept.
+  void primitiveElementAssignmentKeepsRefinement(int[][] grid, @IndexFor("#1") int i, int s) {
+    for (int j = 0; j < grid[i].length; j++) {
+      grid[i][j] = 0;
+      grid[i][j] += s;
+      grid[i][j]++;
+      grid[i][j] *= 2;
+    }
+  }
+
+  // The same, where the array and the indices are local variables that are declared in the body,
+  // and two loops declare variables with the same names.
+  void primitiveElementAssignmentKeepsRefinementOfLocal(int n) {
+    int[][] grid = new int[3][3];
+    for (int i = 0; i < grid.length; i++) {
+      for (int j = 0; j < grid[i].length; j++) {
+        grid[i][j] = 0;
+        grid[i][j] += n;
+      }
+    }
+    int[][] other = new int[4][4];
+    for (int i = 0; i < other.length; i++) {
+      for (int j = 0; j < other[i].length; j++) {
+        other[i][j] = 0;
+        other[i][j] += n;
+      }
+    }
+  }
+
+  // The same, where the index is a lambda parameter.
+  java.util.function.IntConsumer primitiveElementAssignmentInLambda(int[][] grid) {
+    return i -> {
+      if (i >= 0 && i < grid.length) {
+        for (int j = 0; j < grid[i].length; j++) {
+          grid[i][j] = 0;
+          grid[i][j] = 1;
+        }
+      }
+    };
+  }
+
+  // The same, where the type of the local variable `classes` contains a wildcard.
+  void wildcardElementAssignmentKeepsRefinement(int[] counts) {
+    Class<?>[][] classes = new Class<?>[3][3];
+    for (int j = 0; j < classes[0].length; j++) {
+      classes[0][j] = String.class;
+      if (counts.length > 0) {
+        counts[0] = 1;
+      }
+      classes[0][j] = Integer.class;
+    }
+  }
+
+  // The same, where the refined type names a field of an inner class.  No enclosing class has a
+  // field named `innerGrid`, so "this.innerGrid" is unambiguous.
+  class InnerWithGrid {
+    int[][] innerGrid = new int[3][3];
+
+    void primitiveElementAssignmentKeepsRefinement(@IndexFor("this.innerGrid") int i) {
+      for (int j = 0; j < innerGrid[i].length; j++) {
+        innerGrid[i][j] = 0;
+        innerGrid[i][j] = 1;
+      }
+    }
+  }
+
+  // The same, where the assigned element is of an unrelated array.
+  void unrelatedElementAssignmentKeepsRefinement(
+      boolean @MinLen(1) [] seen, int @MinLen(1) [][] rows, @NonNegative int j) {
+    if (j < rows[0].length) {
+      seen[0] = true;
+      rows[0][j] = 0;
+    }
+  }
+
+  // The same, where the refined type names an element of a field.
+  void primitiveElementAssignmentKeepsRefinementOfField(@NonNegative int j) {
+    if (j < arrsField[0].length) {
+      arrsField[0][j] = 0;
+      arrsField[0][j] = 1;
+    }
+  }
+
+  // No code assigns an array element that is an array, so within the lambda and the local class,
+  // the captured variable keeps its refined type.
+  void captureWithoutArrayElementAssignment(int @MinLen(1) [][] rows, @NonNegative int i) {
+    if (i < rows[0].length) {
+      final int j = i;
+      Runnable r =
+          () -> {
+            rows[0][j] = 0;
+          };
+      class Local {
+        void use() {
+          rows[0][j] = 0;
+        }
+      }
     }
   }
 
@@ -769,8 +953,10 @@ public class Reassignment {
   // bound on `n` whose offset is `sizes[0] - 1` is established.
   void dimensionOffsetIsPrimitiveArrayElement(
       int @MinLen(1) [][] out, int @MinLen(1) [] sizes, int n) {
-    out[0] = new int[n + sizes[0]];
-    @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
+    if (n >= 0 && sizes[0] >= 0) {
+      out[0] = new int[n + sizes[0]];
+      @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
+    }
   }
 
   // An operand of an equality test assigns an element of `cube[0]`, but reassigns neither
@@ -781,6 +967,223 @@ public class Reassignment {
     if ((cube[0][0] = incoming) == saved) {
       int @SameLen("saved") [] c = cube[0][0];
     }
+  }
+
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0].length]` might denote a different element than the one that was compared.
+  void equalityOperandChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] incoming, int[] saved) {
+    if (rows[0].length < rows.length) {
+      if ((rows[rows[0].length] = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("rows[rows[0].length]") [] c = saved;
+      }
+    }
+  }
+
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0][0]]` might denote a different element than the one that was assigned.
+  void assignmentChangesItsOwnIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b) {
+    rows[rows[0][0]] = b;
+    // :: error: [assignment]
+    int @SameLen("b") [] c = rows[rows[0][0]];
+  }
+
+  // The same, where the SameLen fact comes from the refined type of the right-hand side.
+  void assignmentChangesItsOwnIndexRefinedValue(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b,
+      int[] d) {
+    if (b.length == d.length) {
+      rows[rows[0][0]] = b;
+      // :: error: [assignment]
+      int @SameLen("d") [] c = rows[rows[0][0]];
+      // The fact about `b` and `d` is kept.
+      int @SameLen("d") [] e = b;
+    }
+  }
+
+  // The same, where the right-hand side is a new array.
+  void newArrayAssignmentChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] b) {
+    if (rows[0].length < rows.length) {
+      rows[rows[0].length] = new int[b.length];
+      // :: error: [assignment]
+      int @SameLen("rows[rows[0].length]") [] c = b;
+    }
+  }
+
+  // The same, where the index calls a method that might read the assigned element.
+  void assignmentTargetIndexCallsMethod(int[][] rows, int[] b) {
+    if (index() < rows.length) {
+      rows[index()] = b;
+      // :: error: [assignment]
+      int @SameLen("rows[index()]") [] c = b;
+    }
+  }
+
+  // The declared type of this method makes its result an index of any array of length 2 or more,
+  // even after an assignment of an array element, which discards facts about method calls.
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 1) int smallIndex(int x) {
+    return 0;
+  }
+
+  // The assignment writes back the value that the element already holds, so it does not change the
+  // value of `smallIndex(0)`, and the fact about `rows[smallIndex(0)]` is kept.
+  void selfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if (rows[smallIndex(0)].length == saved.length) {
+      rows[smallIndex(0)] = rows[smallIndex(0)];
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The cast might make the assignment assign a different element than the one it reads, so it is
+  // not a self-assignment.
+  void narrowedTargetIndexIsNotSelfAssignment(int @MinLen(2) [][] rows, int x, int[] saved) {
+    if (rows[smallIndex(x)].length == saved.length) {
+      rows[smallIndex((short) x)] = rows[smallIndex(x)];
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(x)];
+    }
+  }
+
+  // The index of the target calls `smallIndex(0)`, which might read the element that the assignment
+  // assigns, so afterward `rows[smallIndex(0)]` might denote a different element than the one that
+  // was compared.
+  void equalityOperandTargetIndexCallsMethod(
+      int @MinLen(2) [][] rows, int[] incoming, int[] saved) {
+    if ((rows[smallIndex(0)] = incoming) == saved) {
+      // :: error: [assignment]
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // A self-assignment does not change the value of `smallIndex(0)`, so the equality gives
+  // `rows[smallIndex(0)]` the same length as `saved`.
+  void equalityOperandSelfAssignmentTargetIndexCallsMethod(int @MinLen(2) [][] rows, int[] saved) {
+    if ((rows[smallIndex(0)] = rows[smallIndex(0)]) == saved) {
+      int @SameLen("saved") [] c = rows[smallIndex(0)];
+    }
+  }
+
+  // The same as `equalityOperandTargetIndexCallsMethod`, where the elements are primitive, so the
+  // equality does not give `cells[smallIndex(0)]` the refined type of `i`.
+  void equalityOperandPrimitiveTargetIndexCallsMethod(
+      int @MinLen(2) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[smallIndex(0)] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[smallIndex(0)];
+      }
+    }
+  }
+
+  // The same as `assignmentTargetIndexCallsMethod`, where the target is a field whose receiver
+  // reads the assigned field.
+  void assignmentChangesItsOwnReceiver(Reassignment[] boxes, Reassignment h, int[] b) {
+    if (h.f.length < boxes.length) {
+      boxes[h.f.length].f = b;
+      // :: error: [assignment]
+      int @SameLen("boxes[h.f.length].f") [] c = b;
+    }
+  }
+
+  // The assignment does not change `cube[0]`, so the fact about `cube[0][0]` is established.
+  void assignmentToStableNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming) {
+    cube[0][0] = incoming;
+    int @SameLen("incoming") [] c = cube[0][0];
+  }
+
+  // The same as `equalityOperandChangesItsOwnIndex`, where the target is a field whose receiver
+  // reads the field `f` of `h`, which might be `boxes[0]`.
+  void equalityOperandChangesItsOwnReceiver(
+      Reassignment[] boxes, Reassignment h, int[] incoming, int[] saved) {
+    if (h.f.length < boxes.length) {
+      if ((boxes[h.f.length].f = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("boxes[h.f.length].f") [] c = saved;
+      }
+    }
+  }
+
+  // Assigning an `int` element does not change `cells[0]`, so the equality gives `cells[0][0]` the
+  // refined type of `i`.
+  void equalityOperandAssignsPrimitiveElement(
+      int @MinLen(1) [] @MinLen(1) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[0][0] = n) == i) {
+        @LTLengthOf("stable") int k = cells[0][0];
+      }
+    }
+  }
+
+  // The assignment might change `cells[0]`, which is the index of its target, so the equality does
+  // not give `cells[cells[0]]` the refined type of `i`.
+  void equalityOperandChangesItsOwnPrimitiveIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] cells,
+      @IntRange(from = 0, to = 1) int n,
+      int i,
+      int[] stable) {
+    if (i < stable.length) {
+      if ((cells[cells[0]] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[cells[0]];
+      }
+    }
+  }
+
+  // `String.length()` does not read the assigned element, so a bound on it is established.
+  void dimensionOperandIsStringLength(int @MinLen(1) [][] out, String s) {
+    out[0] = new int[s.length() + 1];
+    @LTLengthOf("out[0]") int k = s.length();
+  }
+
+  // The same, where the call of `String.length()` is the index of the target.
+  void targetIndexIsStringLength(int[][] out, String s, int n) {
+    if (n >= 0 && s.length() < out.length) {
+      out[s.length()] = new int[n + 1];
+      @LTLengthOf("out[s.length()]") int k = n;
+    }
+  }
+
+  // The array of the target is an element of an `int[][][]`, so assigning an element of an
+  // `int[][]` does not change it.
+  void targetIsStableNestedArrayElement(int @MinLen(1) [] @MinLen(1) [][] cube, int n) {
+    if (n >= 0) {
+      cube[0][0] = new int[n];
+      @LTEqLengthOf("cube[0][0]") int k = n;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 100) int size() {
+    return 1;
+  }
+
+  // The method `size()` might read `out[0]`, so no bound whose offset calls it is established.
+  void dimensionOffsetCallsMethod(int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTLengthOf(value = "out[0]", offset = "size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The same, for a subtraction.
+  void dimensionSubtractionOffsetCallsMethod(
+      int @MinLen(1) [][] out, @IntRange(from = 100, to = 200) int n) {
+    out[0] = new int[n - size()];
+    @LTLengthOf(value = "out[0]", offset = "-size() - 1")
+    // :: error: [assignment]
+    int k = n;
+  }
+
+  // The bound on `n` that does not depend on the method call is still established.
+  void dimensionBoundBesideMethodCall(
+      int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTEqLengthOf("out[0]") int k = n;
   }
 
   // The lambda might run after `rows[0]` is replaced, so within it `j` does not have the refined
@@ -1152,6 +1555,32 @@ public class Reassignment {
                 };
           };
     }
+  }
+
+  // The method reassigns the field `f` of the local class `L`, which the refined type of the
+  // captured variable `j` names as "this.f", after the lambda expression is created.  Within the
+  // method, "this.f" would denote the field `f` of `Reassignment`, but the lambda body must still
+  // not use the refined type.
+  void localClassFieldReassignedAfterLambdaCreation(int i) {
+    class L {
+      int[] f = new int[1];
+      Runnable r = () -> {};
+
+      void prepare(int k) {
+        if (k >= 0 && k < this.f.length) {
+          final int j = k;
+          r =
+              () -> {
+                // :: error: [array.access.unsafe.high.range]
+                this.f[j] = 1;
+              };
+        }
+      }
+    }
+    L l = new L();
+    l.prepare(i);
+    l.f = new int[0];
+    l.r.run();
   }
 
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
@@ -1689,6 +2118,151 @@ public class Reassignment {
     {
       HolderB h = b;
       a.f = new int[0];
+    }
+    r.run();
+  }
+
+  // The refined type of `j` names `rows[h.length()]`, where `h` is an `OuterWithLength`, whose
+  // method `length()` reads the field `end`.  At the write of `o.end`, the name `h` denotes a
+  // different local variable, a `String`, so "h.length()" parses as a call of `String.length()`.
+  // The write must still discard the refined type of `j`.
+  void laterBlockReusesLocalNameAsString(int[][] rows, OuterWithLength o, int i) {
+    Runnable r = () -> {};
+    {
+      final OuterWithLength h = o;
+      // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+      if (i >= 0 && i < rows[h.length()].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+              // :: error: [array.access.unsafe.high.range]
+              rows[h.length()][j] = 1;
+            };
+      }
+    }
+    {
+      String h = "";
+      o.end = 1;
+    }
+    r.run();
+  }
+
+  // A method of a local class refines the captured variable `j`, creates a lambda expression that
+  // uses `j`, then writes the field `h.arr` that the refined type of `j` names, then runs the
+  // lambda expression.
+  void localClassMethodWritesFieldAfterLambdaCreation(Holder h, int i) {
+    final int j = i;
+    class L {
+      void go() {
+        if (j >= 0 && j < h.arr.length) {
+          Runnable r =
+              () -> {
+                // :: error: [array.access.unsafe.high.range]
+                h.arr[j] = 1;
+              };
+          h.arr = new int[0];
+          r.run();
+        }
+      }
+    }
+    new L().go();
+  }
+
+  // A method of a local class uses the captured variable `j`, then writes the field `h.arr` that
+  // the refined type of `j` names.  When the method runs a second time, `j` might not be an index
+  // of the new array.
+  void localClassMethodWritesFieldAfterUse(Holder h, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      class L {
+        void go() {
+          // :: error: [array.access.unsafe.high.range]
+          h.arr[j] = 1;
+          h.arr = new int[0];
+        }
+      }
+      L l = new L();
+      l.go();
+      l.go();
+    }
+  }
+
+  static class StaticArrayField {
+    static int[] a = new int[1];
+  }
+
+  // A method of a local class writes the field `StaticArrayField.a`, which the refined type of the
+  // captured variable `j` names, and then creates a lambda expression that uses `j`.
+  void localClassMethodWritesStaticFieldBeforeLambdaCreation(int i) {
+    if (i >= 0 && i < StaticArrayField.a.length) {
+      final int j = i;
+      class L {
+        Runnable make() {
+          StaticArrayField.a = new int[0];
+          return () -> {
+            // :: error: [array.access.unsafe.high.range]
+            StaticArrayField.a[j] = 1;
+          };
+        }
+      }
+      new L().make().run();
+    }
+  }
+
+  static class OuterWithHolderB {
+    HolderB h = new HolderB();
+
+    // The lambda expression captures `j`, whose refined type names "this.h.f", in the local class
+    // `L`, whose field `h` is a `HolderA`.  The enclosing method writes `alias.f`, which might be
+    // `this.h.f` of `L`, though in `OuterWithHolderB` "this.h.f" names a field of a `HolderB`.  The
+    // write must discard the refined type of `j`.
+    void localClassFieldHidesOuterField(HolderA alias, int i) {
+      final int j = i;
+      class L {
+        HolderA h = alias;
+
+        Runnable prepare() {
+          if (j >= 0 && j < this.h.f.length) {
+            return () -> {
+              // :: error: [array.access.unsafe.high.range]
+              this.h.f[j] = 1;
+            };
+          }
+          return () -> {};
+        }
+      }
+      Runnable r = new L().prepare();
+      alias.f = new int[0];
+      r.run();
+    }
+  }
+
+  static class WithLengthField {
+    int length = 0;
+  }
+
+  // The refined type of `j` names `rows[h.length]`, where `h` is a `WithLengthField`.  At the write
+  // of `alias.length`, the name `h` denotes a different local variable, an array, so "h.length"
+  // parses as the length of an array.  The write must still discard the refined type of `j`.
+  void laterBlockReusesLocalNameAsArray(int[][] rows, WithLengthField alias, int i) {
+    Runnable r = () -> {};
+    {
+      final WithLengthField h = alias;
+      // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+      if (i >= 0 && i < rows[h.length].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+              // :: error: [array.access.unsafe.high.range]
+              rows[h.length][j] = 1;
+            };
+      }
+    }
+    {
+      int[] h = new int[0];
+      alias.length = 1;
     }
     r.run();
   }

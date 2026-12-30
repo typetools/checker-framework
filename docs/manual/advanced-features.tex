@@ -238,6 +238,24 @@ rules are used in order, until one applies.
 If the unannotated type is the type of a local variable, then the first 5 rules are skipped and only
 rules 6 and 7 apply. If rule 7 applies, it makes the type of local variables top so they can be refined.
 
+A type system designer can also register a default for a particular element
+and for the elements that it encloses, by calling
+\<QualifierDefaults.addElementDefault> (Section~\ref{creating-typesystem-defaults}).
+Such a default is treated like a \<@DefaultQualifier> annotation (rule 6)
+written on that element, except that it takes precedence over a
+\<@DefaultQualifier> annotation that is written on that same element.
+Therefore, a \<@DefaultQualifier> annotation on a nested element takes
+precedence over it.
+
+A default for \<OTHERWISE>, whether written as \<@DefaultQualifier> or
+registered, applies only if no \<@DefaultQualifier> or registered default for a
+more concrete location applies,
+even a default on an element that encloses the \<OTHERWISE> default's element.
+(\<ALL> is not a more concrete location.)
+A default for a concrete location does not apply where a default for \<ALL>
+in the same type hierarchy on a nearer element applies, so an \<OTHERWISE> default on an element
+nested within the \<ALL> default's element takes precedence over both.
+
 % (Implementation detail:  setting defaults is implemented by the
 % \refclass{framework/util}{QualifierDefaults} class.)
 
@@ -946,6 +964,11 @@ Type systems that support a run-time test are:
 \item
   \hyperref[map-key-checker]{Map Key Checker} to track which values are
   keys in a map (see \chapterpageref{map-key-checker})
+\iffalse % Path Shape Checker:  remove the "iffalse" when it is added.
+\item
+  \hyperref[path-shape-checker]{Path Shape Checker} to track which paths
+  have a name and which have a parent (see \chapterpageref{path-shape-checker})
+\fi % iffalse
 \item
   \hyperref[optional-checker]{Optional Checker} for errors in using the
   \sunjavadoc{java.base/java/util/Optional.html}{Optional} type (see
@@ -1484,8 +1507,15 @@ discards a refined type that contains a method call, such as
 which reads no field other than those of its string.
 
 Assigning an array element, as in \<arrs[0] = c;>, discards a refined
-type that names any array element, such as \<@LTLengthOf("arrs[0]")>,
-because two arrays might be aliases and two indices might be equal.
+type that names any element of an array that might be the same array, such
+as \<@LTLengthOf("arrs[i]")> or \<@LTLengthOf("other[0]")>, because two
+arrays might be aliases and two indices might be equal.  It does not discard
+\<@LTLengthOf("arrs[1]")>, because the two indices are different integral
+literals.  Assigning an element of type \<int> does not discard any of those
+types, because each element of \<arrs> and \<other> is an array.  Assigning
+an element whose type is \<Object> or a type variable does discard them
+(unless the indices are different integral literals), because the assigned
+array might hold arrays.
 
 A lambda expression might run after any statement of the code that creates
 it.  So, within a lambda expression (or a local or anonymous class), the
@@ -1495,14 +1525,14 @@ names, even if the reassignment follows the lambda expression.
 
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, and it does not account for a
-method call that reassigns a field that a type names.  Assigning an array
-element does not account for an array element that a method reads within
-its body:  it does not discard \<@LTLengthOf("this.getArray()")>, even
-though \<getArray()> might return \<arrs[0]>.  (It does discard
-\<@LTLengthOf("this.lookup(arrs[0])")>, whose argument names an array
-element.)  These omissions are unsound.  For example, the Index
-Checker issues no error for the following code, which throws an
-\<ArrayIndexOutOfBoundsException>:
+method call that reassigns a field or an array element that a type names.
+Assigning an array element does not account for an array element that a
+method reads within its body:  it does not discard
+\<@LTLengthOf("this.getArray()")>, even though \<getArray()> might return
+\<arrs[0]>.  (It does discard \<@LTLengthOf("this.lookup(arrs[0])")>, whose
+argument names an array element.)  These omissions are unsound.  For
+example, the Index Checker issues no error for the following code, which
+throws an \<ArrayIndexOutOfBoundsException>:
 
 \begin{Verbatim}
   int[] a = new int[10];
