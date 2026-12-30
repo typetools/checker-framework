@@ -1402,20 +1402,54 @@ public class PredicateImplication {
     // The type of h.items[0], adapted to the type of h, is "a && !b".  The checker accumulates b
     // into it.
     h.items[0].b();
+    // A call of requiresA() might assign h.items[0], so use a local variable.
+    Req t = h.items[0];
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  static void mightAssign() {}
+
+  void genericArrayFieldCallBThenOtherCall(
+      GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    h.items[0].b();
+    // The call might assign h.items[0], but it might not, in which case b has been called on it.
+    mightAssign();
     requiresA(h.items[0]);
+    // :: error: argument
     requiresB(h.items[0]);
     // :: error: argument
     requiresNotB(h.items[0]);
+  }
+
+  void arrayCallBThenOtherCall(@CalledMethodsPredicate("a && !b") Req[] arr) {
+    arr[0].b();
+    // The call might assign arr[0], but it might not, in which case b has been called on it.
+    mightAssign();
+    requiresA(arr[0]);
+    // :: error: argument
+    requiresB(arr[0]);
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  void arrayOtherCall(@CalledMethodsPredicate("a && !b") Req[] arr) {
+    mightAssign();
+    requiresANotB(arr[0]);
   }
 
   void genericNestedFieldCallB(GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
     // The type of h.box.f, adapted to the type of h, is "a && !b".  The checker accumulates b into
     // it.
     h.box.f.b();
-    requiresA(h.box.f);
-    requiresB(h.box.f);
+    // A call of requiresA() might assign h.box, so use a local variable.
+    Req t = h.box.f;
+    requiresA(t);
+    requiresB(t);
     // :: error: argument
-    requiresNotB(h.box.f);
+    requiresNotB(t);
   }
 
   static class GetterBox<T extends Req> {
