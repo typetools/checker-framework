@@ -334,6 +334,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if the given expression is {@code this}, which in a constructor is the object
    * under construction, or one of the given local variables.
    *
+   * <p>{@code expr} might come from the body of a class that is nested in the constructor; see
+   * {@link LocalAssignmentScanner}. There, an unqualified {@code this} is an instance of the nested
+   * class, not the object under construction.
+   *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
    * @param aliases local variables that hold the object under construction
@@ -342,7 +346,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean isObjectUnderConstruction(
       JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases) {
     if (expr instanceof ThisReference thisReference) {
-      return !isPossiblyEnclosingInstance(thisReference.getType(), thisType);
+      return denotesThis(thisReference, thisType);
     }
     return expr instanceof LocalVariable localVariable
         && aliases.contains(localVariable.getElement());

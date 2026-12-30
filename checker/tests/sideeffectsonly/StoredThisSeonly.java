@@ -9,6 +9,11 @@ public class StoredThisSeonly {
 
   int count;
 
+  interface Action {
+    @SideEffectsOnly("this")
+    void act();
+  }
+
   @SideEffectsOnly("#1")
   static void bumpAll(Inner[] inners) {
     inners[0].bumpThroughThis();
@@ -26,6 +31,8 @@ public class StoredThisSeonly {
     Inner self;
 
     Inner[] inners;
+
+    Action action;
 
     @SideEffectsOnly("StoredThisSeonly.this")
     void bumpOuter() {
@@ -93,6 +100,34 @@ public class StoredThisSeonly {
       bumpAll(a);
       Inner[] ofP = p.wrap(p);
       bumpAll(ofP);
+    }
+
+    // Within a local class, `this` is an instance of the local class, not the object under
+    // construction.
+    @SideEffectsOnly("#1")
+    Inner(Inner p, int i) {
+      class Local implements Action {
+        void save() {
+          p.action = this;
+        }
+
+        @Override
+        @SideEffectsOnly("this")
+        public void act() {}
+      }
+      p.action.act();
+    }
+
+    // Within a local class, `Inner.this` is the object under construction.
+    @SideEffectsOnly("#1")
+    Inner(Inner p, long l) {
+      class Local {
+        void save() {
+          p.self = Inner.this;
+        }
+      }
+      // :: error: (purity.unknown.sideeffectsonly)
+      p.self.bumpOuter();
     }
 
     // The annotation permits modification of the enclosing instance.
