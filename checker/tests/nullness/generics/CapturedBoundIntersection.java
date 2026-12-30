@@ -25,4 +25,22 @@ public abstract class CapturedBoundIntersection {
 
   // The bound of the type parameter is @NonNull, so the captured type variable is @NonNull.
   abstract void nullableList(Box<? extends @Nullable ArrayList<?>> box);
+
+  interface Two<A, B> {}
+
+  static class Both<A, B> implements Two<A, B> {}
+
+  abstract static class Holder<T extends Two<Number, @NonNull String>> {
+    abstract T get();
+  }
+
+  void assignTypeArguments(Holder<? extends Both<?, @NonNull String>> holder) {
+    Two<?, @NonNull String> nonNullTwo = holder.get();
+    // :: error: [assignment]
+    Two<?, @Nullable String> nullableTwo = holder.get();
+  }
+
+  // The second type argument of `Both` conflicts with the bound of the type parameter.
+  // :: error: [type.argument]
+  abstract void conflictingArgument(Holder<? extends Both<?, @Nullable String>> holder);
 }

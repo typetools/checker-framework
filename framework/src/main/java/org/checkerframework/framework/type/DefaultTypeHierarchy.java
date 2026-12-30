@@ -1268,6 +1268,10 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       // The supertype is an interface.
       subtypeUpperBound = getNonWildcardOrTypeVarUpperBound(subtypeUpperBound);
       if (subtypeUpperBound.getKind() == TypeKind.INTERSECTION) {
+        if (TypesUtils.isCapturedTypeVariable(subtype.getUnderlyingType())) {
+          return visitCapturedIntersection_Interface(
+              (AnnotatedIntersectionType) subtypeUpperBound, (AnnotatedDeclaredType) supertype);
+        }
         // Only compare the primary annotations.
         Types types = checker.getTypeUtils();
         for (AnnotatedTypeMirror bound :
@@ -1299,6 +1303,94 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       }
       throw e;
     }
+  }
+
+  /**
+   * Returns true if the upper bound of a captured type variable is a subtype of an interface.
+   *
+   * <p>The bounds in the intersection come from a wildcard and from a type parameter, so their
+   * qualifiers can conflict. This method returns false if any bound has a type argument that
+   * conflicts with {@code supertype}, even if another bound is a subtype of {@code supertype}.
+   *
+   * @param subtype the upper bound of a captured type variable
+   * @param supertype an interface type
+   * @return true if {@code subtype} is a subtype of {@code supertype}
+   */
+  private boolean visitCapturedIntersection_Interface(
+      AnnotatedIntersectionType subtype, AnnotatedDeclaredType supertype) {
+    Types types = checker.getTypeUtils();
+    TypeMirror superTM = supertype.getUnderlyingType();
+    // True if the Java type of some bound is a subtype of the Java type of `supertype`.
+    boolean foundJavaSubtype = false;
+    // True if some bound is a subtype of `supertype`, including type arguments.
+    boolean foundSubtype = false;
+    // True if the primary annotation of some bound is a subtype of that of `supertype`.
+    boolean foundPrimarySubtype = false;
+    for (AnnotatedTypeMirror bound : subtype.getBounds()) {
+      // Make sure the bound is no wildcard or type variable.
+      bound = getNonWildcardOrTypeVarUpperBound(bound);
+      TypeMirror boundTM = bound.getUnderlyingType();
+      if (!TypesUtils.isErasedSubtype(boundTM, superTM, types)) {
+        continue;
+      }
+      if (bound instanceof AnnotatedDeclaredType declaredBound
+          && hasConflictingTypeArgument(declaredBound, supertype)) {
+        return false;
+      }
+      foundPrimarySubtype = foundPrimarySubtype || isPrimarySubtype(bound, supertype);
+      // Compare all type arguments only if the Java types are subtypes.  For example,
+      // `ArrayList<?>` is not a subtype of `List<Number>`, but `ArrayList<?> & List<Number>` is.
+      if (types.isSubtype(boundTM, superTM)) {
+        foundJavaSubtype = true;
+        foundSubtype = foundSubtype || isSubtypeCaching(bound, supertype);
+      }
+    }
+    // If no bound is a Java subtype by itself, then only the primary annotations can be compared.
+    return foundJavaSubtype ? foundSubtype : foundPrimarySubtype;
+  }
+
+  /**
+   * Returns true if some type argument of {@code subtype}, viewed as an instance of {@code
+   * supertype}'s class, is not contained by the corresponding type argument of {@code supertype}
+   * because of its qualifiers.
+   *
+   * <p>Ignores a type argument of {@code subtype} that is a wildcard or a captured type variable,
+   * because another bound of the same intersection may be more precise. Ignores covariant type
+   * arguments for the same reason.
+   *
+   * @param subtype a type whose erased Java type is a subtype of that of {@code supertype}
+   * @param supertype an interface type
+   * @return true if the qualifiers of some type argument conflict
+   */
+  private boolean hasConflictingTypeArgument(
+      AnnotatedDeclaredType subtype, AnnotatedDeclaredType supertype) {
+    if (subtype.isUnderlyingTypeRaw() || supertype.isUnderlyingTypeRaw()) {
+      return false;
+    }
+    Types types = checker.getTypeUtils();
+    List<? extends AnnotatedTypeMirror> subtypeArgs =
+        AnnotatedTypes.castedAsSuper(subtype.atypeFactory, subtype, supertype).getTypeArguments();
+    List<? extends AnnotatedTypeMirror> supertypeArgs = supertype.getTypeArguments();
+    if (subtypeArgs.size() != supertypeArgs.size()) {
+      // Some supertype of `subtype` is raw.
+      return false;
+    }
+    List<Integer> covariantArgIndexes = getCovariantArgIndexes(supertype);
+    for (int i = 0; i < supertypeArgs.size(); i++) {
+      AnnotatedTypeMirror subtypeArg = subtypeArgs.get(i);
+      AnnotatedTypeMirror supertypeArg = supertypeArgs.get(i);
+      if (subtypeArg.getKind() == TypeKind.WILDCARD
+          || TypesUtils.isCapturedTypeVariable(subtypeArg.getUnderlyingType())
+          || covariantArgIndexes.contains(i)) {
+        continue;
+      }
+      // If the Java types differ, then the qualifiers cannot be compared.
+      if (types.contains(supertypeArg.getUnderlyingType(), subtypeArg.getUnderlyingType())
+          && !isContainedBy(subtypeArg, supertypeArg, false)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
