@@ -112,7 +112,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         List<AnnotatedTypeMirror> paramTypes =
             ElementUtils.isSignaturePolymorphic(methodElement)
                 ? AnnotatedTypes.parameterTypesForCfgArguments(annotatedType, args.size())
-                : AnnotatedTypes.adaptParameters(atypeFactory, annotatedType, args, tree);
+                : AnnotatedTypes.adaptParameters(annotatedType, args, tree);
         assert args.size() == paramTypes.size()
             : "Number of arguments in"
                 + " the method call "

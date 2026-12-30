@@ -194,7 +194,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     List<AnnotatedTypeMirror> parameters =
         ElementUtils.isSignaturePolymorphic(type.getElement())
             ? AnnotatedTypes.parameterTypesForCfgArguments(type, tree.getArguments().size())
-            : AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+            : AnnotatedTypes.adaptParameters(type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 
@@ -229,7 +229,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     }
 
     List<AnnotatedTypeMirror> parameters =
-        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        AnnotatedTypes.adaptParameters(type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 

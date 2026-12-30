@@ -514,7 +514,7 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
         List<? extends VariableElement> methodParams = method.getParameters();
         List<AnnotatedTypeMirror> paramTypes =
             AnnotatedTypes.adaptParameters(
-                atypeFactory, invokedMethod, invocationTree.getArguments(), invocationTree);
+                invokedMethod, invocationTree.getArguments(), invocationTree);
         for (int i = 0; i < args.size(); ++i) {
           if (args.get(i) instanceof NewClassTree || args.get(i) instanceof LambdaExpressionTree) {
             commonAssignmentCheck(
@@ -522,7 +522,7 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
                 atypeFactory.getAnnotatedType(args.get(i)),
                 args.get(i),
                 "argument",
-                // A varargs parameter corresponds to each trailing argument.
+                // For varargs arguments, use the varargs (last) parameter.
                 methodParams.get(Math.min(i, methodParams.size() - 1)),
                 methodName);
           }
