@@ -1999,7 +1999,12 @@ public class AliasedLocalSeonly {
     @SideEffectsOnly("this")
     InnerWithAlias(char c) {
       InnerWithAlias alias = self();
+      // The next two errors are false positives.  Any assignment, including one that a callee such
+      // as `bumpOwnCounter()` might perform, might change which object a call such as `self()`
+      // returns, and the check does not consider that `self()` was called before the assignment.
+      // :: error: (purity.incorrect.sideeffectsonly)
       alias.innerCounter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
       alias.bumpOwnCounter();
       // :: error: (purity.unknown.sideeffectsonly)
       alias.bumpEnclosing();
@@ -2031,6 +2036,8 @@ public class AliasedLocalSeonly {
       // :: error: (purity.unknown.sideeffectsonly)
       p.choose(s.isEmpty() ? this : p).bumpEnclosing();
       InnerWithAlias aliasOfP = p.choose(s.isEmpty() ? p : null);
+      // This is a false positive, for the reason that is given in the constructor above.
+      // :: error: (purity.incorrect.sideeffectsonly)
       aliasOfP.bumpEnclosing();
     }
 

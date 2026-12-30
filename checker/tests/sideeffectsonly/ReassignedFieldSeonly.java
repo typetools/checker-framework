@@ -2362,6 +2362,39 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  static class LinkWithMethod {
+    LinkWithMethod next;
+
+    @SideEffectsOnly("this")
+    LinkWithMethod() {}
+
+    @SideEffectsOnly("this")
+    void touch() {}
+  }
+
+  // A call to a superclass constructor runs before the constructor's assignments, so it cannot
+  // modify an object that one of them stores.
+  static class LinkChild extends LinkWithMethod {
+    @SideEffectsOnly("#1")
+    LinkChild(LinkWithMethod p, LinkWithMethod q) {
+      p.next = q;
+    }
+
+    @SideEffectsOnly("#1")
+    LinkChild(LinkWithMethod p, LinkWithMethod q, int unused) {
+      super();
+      p.next = q;
+    }
+
+    @SideEffectsOnly("this")
+    LinkChild(LinkWithMethod q) {
+      this.next = q;
+      // This might modify `q`.
+      // :: error: (purity.incorrect.sideeffectsonly)
+      touch();
+    }
+  }
+
   // The enclosing instance might be an argument of the constructor, even if the class of the object
   // under construction is a subclass of the class of the enclosing instance.
   static class EnclosingLink {
