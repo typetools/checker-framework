@@ -3230,7 +3230,9 @@ public abstract class CFAbstractTransfer<
     if (n.labelsMightHaveSideEffects()) {
       // A record accessor that a record pattern of this case invokes might have side effects.  The
       // CFG does not represent the accessor calls, so their effect is applied here, before the
-      // facts implied by a successful match (which hold after the accessor calls).
+      // facts implied by a successful match (which hold after the accessor calls).  The accessors
+      // run only if the selector has the record type, but the else store also reflects their
+      // effect, because a nested pattern can fail to match after they run.
       store = applyRecordAccessorSideEffects(store);
       thenStoreIn = applyRecordAccessorSideEffects(thenStoreIn);
       elseStoreIn = applyRecordAccessorSideEffects(elseStoreIn);
