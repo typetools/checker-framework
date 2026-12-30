@@ -1,12 +1,15 @@
 package org.checkerframework.checker.nullness;
 
+import com.sun.source.util.TreePath;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.KeyFor;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -54,7 +57,9 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     if (factory.isMapContainsKey(node) || factory.isMapPut(node)) {
 
       Node receiver = node.getTarget().getReceiver();
-      JavaExpression receiverJe = JavaExpression.fromNode(receiver);
+      // A call `super.containsKey(k)` makes `k` a key for the map that the caller calls `this`.
+      JavaExpression receiverJe =
+          KeyForAnnotatedTypeFactory.superMapToThis(JavaExpression.fromNode(receiver));
       String mapName = receiverJe.toString();
       JavaExpression keyExpr = JavaExpression.fromNode(node.getArgument(0));
 
@@ -83,6 +88,31 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     }
 
     return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation removes each map that might name {@code variable}, and keeps the other
+   * maps, both in the {@code @KeyFor} annotation and in the maps for which a value whose type is a
+   * type variable is a key (see {@link KeyForValue#withoutMapsNaming}).
+   */
+  @Override
+  protected KeyForValue valueNotNaming(
+      KeyForValue value, VariableElement variable, @Nullable TreePath path) {
+    return value.withoutMapsNaming(variable, path);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also returns true if {@code value} is a key for some map that need not
+   * appear in an annotation (see {@link KeyForValue#getKeyForMaps}).
+   */
+  @Override
+  protected boolean isInformative(KeyForValue value) {
+    Set<String> keyForMaps = value.getKeyForMaps();
+    return super.isInformative(value) || (keyForMaps != null && !keyForMaps.isEmpty());
   }
 
   /**

@@ -31,6 +31,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -338,15 +339,13 @@ public abstract class CFAbstractAnalysis<
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
           // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
-          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes no receiver,
-          // so the callee's `super.m()` is never over-approximated by the receiver.  A
-          // side-effect-free `m` might return an object that the receiver does not reach, such as
-          // the value of a static field `GLOBAL`.  The store discards the refinement of
-          // `GLOBAL.content` after a side effect on a call result, but only if the side-effected
-          // expression contains the call; see `CFAbstractStore.mayChangeValueThroughCallResult`.
-          // Replacing `super.m()` by the receiver would remove the call.  Instead,
-          // `superToThisForCallSite` returns null, and the expression is treated as unknown below,
-          // which discards every refinement.
+          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes the receiver
+          // even if the call site allocates it.  That method omits side effects on a fresh
+          // object, so there a fresh receiver cannot stand for what it reaches, which might have
+          // existed before the call.  Here, the store discards the refinement of each expression
+          // that contains the receiver, fresh or not.  The store keeps the refinement of an
+          // expression such as `b.f` even when `b` is reachable from the receiver; that
+          // unsoundness does not depend on whether the receiver is fresh.
           JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
           // A call that corresponds to no AST tree is not on the caller's own `this`.
           MethodInvocationTree invocationTree = methodInvocationNode.getTree();
@@ -354,22 +353,37 @@ public abstract class CFAbstractAnalysis<
               JavaExpression.superToThisForCallSite(
                   parsed,
                   declaringMethod,
-                  null,
+                  JavaExpression.getReceiver(methodInvocationNode),
                   invocationTree != null
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
+          // If `superToThisForCallSite` over-approximated an expression such as `super.get()` by
+          // the receiver, then the expression also side-effects the call's result, which need
+          // not be part of the receiver:  a side-effect-free `get()` might return the value of a
+          // static field.  `CFAbstractStore.mayChangeValueThroughCallResult` accounts for that
+          // only for an expression that contains the call, so also record the call itself,
+          // rewritten as `this.get()`.  The store compares that conservatively; see below.
+          JavaExpression overApproximatedCall =
+              (atDeclaration instanceof ThisReference
+                      && JavaExpression.superToThis(parsed).containsOfClass(SuperReference.class))
+                  ? JavaExpression.superToThisIncludingOverridableCalls(parsed)
+                      .atMethodInvocation(methodInvocationNode)
+                  : null;
+          if (overApproximatedCall != null && !overApproximatedCall.containsUnknown()) {
+            seOnlyExpressions.add(overApproximatedCall);
+          }
+          // Test `atDeclaration` rather than `parsed`.  `superToThisForCallSite` has rewritten a
+          // `super` that is not the receiver of an overridable call, as in `boxes[super.index]`
+          // for a field `index`, to `this`; such an index is the caller's `this.index`.  The test
+          // precedes `superToThisIncludingOverridableCalls` below, which would rewrite the
+          // remaining `super`s too.
           if (atDeclaration != null && hasArrayIndexContainingSuper(atDeclaration)) {
             // The store does not discard the refinement of an array element that might be the
             // same element as a side-effected one without being syntactically equal to it, such
             // as `this.boxes[0]` for `this.boxes[this.index()]`; see
             // `CFAbstractStore.mayChangeValue`.  The callee's `super.index()` cannot be written
             // at the call site, so treat it as unknown, which discards every refinement.
-            // This tests `atDeclaration` rather than `parsed`.  In `atDeclaration`, `super`
-            // remains only as the receiver of a call of an overridable method:  the index
-            // `super.index` of a field is `this.index`, which the caller can write.  The test
-            // precedes the rewriting below by `superToThisIncludingOverridableCalls`, which would
-            // turn `super.index()` into `this.index()`.
             atDeclaration = null;
           }
           if (atDeclaration == null) {
@@ -437,7 +451,8 @@ public abstract class CFAbstractAnalysis<
 
   /**
    * Returns true if the index of some array access in {@code expr} contains {@code super}, as in
-   * {@code this.boxes[super.index()]}.
+   * {@code this.boxes[super.index()]}. After {@link JavaExpression#superToThis}, each remaining
+   * {@code super} is the receiver of a call of an overridable method.
    *
    * @param expr an expression
    * @return true if the index of some array access in {@code expr} contains {@code super}
@@ -613,7 +628,11 @@ public abstract class CFAbstractAnalysis<
    *
    * <p>{@link CFAbstractStore#canAlias} and {@link CFAbstractStore#canAliasConservatively} call
    * this method, and so does code that has no store. A checker that changes the aliasing judgment
-   * overrides this method, not {@link CFAbstractStore#canAlias}.
+   * overrides this method, not {@link CFAbstractStore#canAlias}. If the override returns false
+   * where this implementation returns true, then the checker must also override {@link
+   * CFAbstractStore#canAliasConservatively}, which otherwise can return true even though this
+   * method returns false. {@link CFAbstractStore#canAliasConservatively} determines which
+   * refinements an assignment to a field or array element discards.
    *
    * @param a an expression
    * @param b another expression

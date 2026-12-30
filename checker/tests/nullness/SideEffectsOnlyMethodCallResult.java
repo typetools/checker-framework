@@ -132,6 +132,17 @@ public class SideEffectsOnlyMethodCallResult {
   }
 
   static class Caller {
+    static int index = 0;
+
+    // Reading the `int` field `index` dereferences no object, so clearing whatever
+    // `h.getGlobal()` returns cannot change `values[index]`.
+    void primitiveStaticFieldIndex(Holder h, @Nullable Object[] values) {
+      if (values[index] != null) {
+        h.clearGlobal();
+        values[index].toString();
+      }
+    }
+
     // The receiver of the static method `identity` is a class name, which reaches no object, so
     // clearing whatever `Util.identity(b)` returns cannot change `Util.name`.
     void staticCallReceiver(Box b) {
@@ -198,17 +209,6 @@ public class SideEffectsOnlyMethodCallResult {
       local.content = new Object();
       h.clearGet();
       local.content.toString();
-    }
-
-    static int index;
-
-    // The static field `index` is an `int`, which reaches no mutable object, so clearing whatever
-    // `h.getGlobal()` returns cannot change `values[index]`.
-    void staticPrimitiveIndex(Holder h, @Nullable Box[] values) {
-      if (values[index] != null) {
-        h.clearGlobal();
-        values[index].toString();
-      }
     }
   }
 }

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -281,18 +282,20 @@ public abstract class JavaExpression {
    * method cannot show that this is inside it.
    *
    * <p>This method returns true if this is syntactically equal to one of {@code reachers} or, for
-   * an access of an instance field or an array access, if the receiver of this is definitely reached through {@code
-   * reachers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
-   * {@code a.f} is definitely reached through {@code [a]}, but {@code a} is not definitely reached
-   * through {@code [a.f]}. Callers must therefore pass the arguments in the intended order, and
-   * must not rely on it as an equivalence relation.
+   * an access of an instance field or an array access, if the receiver of this is definitely
+   * reached through {@code reachers}, recursively. The relation is reflexive and transitive, but
+   * <b>not symmetric</b>: {@code a.f} is definitely reached through {@code [a]}, but {@code a} is
+   * not definitely reached through {@code [a.f]}. Callers must therefore pass the arguments in the
+   * intended order, and must not rely on it as an equivalence relation.
    *
    * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
    * a list that contains an expression syntactically equal to the call: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a
    * side-effect-free method is definitely reached through {@code reachers} if its receiver (unless
    * the method is static) and each argument that {@link
-   * MethodCall#getArgumentsThatMightReachResult} returns are definitely reached through them.
+   * MethodCall#getArgumentsThatMightReachResult} returns are definitely reached through them. A
+   * call to a static method is definitely reached through {@code reachers} only if some argument
+   * might reach its result: a call such as {@code getInstance()} might return a static field.
    * Different elements of {@code reachers} can cover different parts of the call: {@code a.get(b)}
    * is definitely reached through {@code [a, b]}, but neither through {@code [a]} nor through
    * {@code [b]}. This rule assumes that a side-effect-free method returns a fresh object or an
@@ -448,7 +451,9 @@ public abstract class JavaExpression {
    *       immutable type nor itself reached through the method's {@code this}.
    *       <p>The assumption remains unsound for a side-effect-free method that returns state that
    *       neither its receiver nor its arguments reach, such as a static field; no annotation
-   *       states which state a side-effect-free method returns.
+   *       states which state a side-effect-free method returns. A caller can compensate by also
+   *       treating the call itself, with its receiver {@code super} rewritten as {@code this}, as
+   *       side-effected, as {@code CFAbstractAnalysis} does.
    * </ul>
    *
    * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
@@ -690,6 +695,31 @@ public abstract class JavaExpression {
     return containedOfClass(Unknown.class);
   }
 
+  /**
+   * Returns true if some subexpression is the literal {@code null} cast to a reference type, such
+   * as {@code (Box) null}.
+   *
+   * <p>The printed form of such an expression contains a cast. {@link JavaExpressionParseUtil}
+   * cannot parse some casts, such as {@code (List<?>) null}, whose type has type arguments.
+   * Therefore, a client should not write the expression in an annotation that it infers.
+   *
+   * @return true if some subexpression is the literal {@code null} cast to a reference type
+   * @see ValueLiteral#isCastNull
+   */
+  public final boolean containsCastNull() {
+    AtomicBoolean found = new AtomicBoolean(false);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitValueLiteral(ValueLiteral literalExpr, Void unused) {
+        if (literalExpr.isCastNull()) {
+          found.set(true);
+        }
+        return super.visitValueLiteral(literalExpr, unused);
+      }
+    }.scan(this, null);
+    return found.get();
+  }
+
   //
   // Viewpoint adaptation
   //
@@ -874,8 +904,10 @@ public abstract class JavaExpression {
       needsParentheses = false;
     } else if (this instanceof ValueLiteral valueLiteral) {
       // A numeric literal can be negative, as in `-1.intValue()`, or can absorb the dot, as in
-      // `5.intValue()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are atomic.
-      needsParentheses = valueLiteral.getValue() instanceof Number;
+      // `5.intValue()`.  A null literal cast to a reference type prints as a cast, as in
+      // `((Box) null).m()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are
+      // atomic.
+      needsParentheses = valueLiteral.getValue() instanceof Number || valueLiteral.isCastNull();
     } else {
       // For example, a binary or unary operation, an array creation, or an unknown expression such
       // as a cast or a conditional expression.
@@ -953,7 +985,7 @@ public abstract class JavaExpression {
    * @param type the qualifier of a qualified {@code super}
    * @return true if {@code type} is an interface type
    */
-  private static boolean isInterfaceType(TypeMirror type) {
+  /*package-private*/ static boolean isInterfaceType(TypeMirror type) {
     return type.getKind() == TypeKind.DECLARED
         && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
@@ -1146,9 +1178,11 @@ public abstract class JavaExpression {
         // casts would be wasted work.
         TypeCastTree typeCastTree = (TypeCastTree) tree;
         ExpressionTree uncast = TreeUtils.withoutParensOrReferenceCasts(typeCastTree);
+        // Use the written type.  The type of `typeCastTree` itself is captured: for
+        // `(List<?>) null`, it is `List<capture#1 of ?>`, which is not valid Java when printed.
         result =
             uncast.getKind() == Tree.Kind.NULL_LITERAL
-                ? nullOfType(TreeUtils.typeOf(typeCastTree))
+                ? nullOfType(TreeUtils.typeOf(typeCastTree.getType()))
                 : null;
       }
       case UNARY_PLUS -> {
@@ -1223,7 +1257,7 @@ public abstract class JavaExpression {
    * Returns the literal {@code null} of the given type, which is the value of a cast of {@code
    * null} to that type.
    *
-   * @param type a reference type
+   * @param type the reference type that is written in a cast of {@code null}
    * @return the literal {@code null} of type {@code type}
    */
   private static ValueLiteral nullOfType(TypeMirror type) {

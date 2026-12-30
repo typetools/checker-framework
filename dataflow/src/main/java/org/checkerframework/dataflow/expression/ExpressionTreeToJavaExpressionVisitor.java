@@ -34,7 +34,6 @@ import java.util.List;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
-import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
@@ -714,7 +713,12 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     } else if (methodSelect instanceof IdentifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       if (isInstance) {
-        assert thisReference != null : "@AssumeAssertion(nullness): isInstance => thisReference";
+        if (thisReference == null) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  invocation.toString(),
+                  "an instance method cannot be called without a receiver in a static context"));
+        }
         receiverExpr = thisReference;
       } else {
         Element classElem = methodElement.getEnclosingElement();
@@ -839,27 +843,29 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       }
     }
 
-    // Handle "super" qualified by an interface (e.g., I.super), which denotes the current object,
-    // as an unqualified "super" does.  This is the form in which `SuperReference.toString()`
-    // prints it.  A "super" qualified by a class might denote an enclosing instance; it is not
-    // handled here.
+    // Handle interface-qualified super (e.g., I.super), which denotes the current object, as
+    // unqualified super does.  `SuperReference.toString()` prints it this way.  A class-qualified
+    // super, such as Outer.super, might denote an enclosing instance and is not supported.
     if (name.equals("super")) {
       TypeMirror qualifierType = referenceTypeNamedBy(scope);
-      if (qualifierType != null
-          && qualifierType.getKind() == TypeKind.DECLARED
-          && ((DeclaredType) qualifierType).asElement().getKind() == ElementKind.INTERFACE) {
-        if (thisReference == null) {
-          throw new JavaExpressionParseExceptionUnchecked(
-              JavaExpressionParseException.construct(
-                  exprTree.toString(), "\"super\" is not allowed here"));
-        }
-        if (!types.isSubtype(types.erasure(enclosingType), types.erasure(qualifierType))) {
-          throw new JavaExpressionParseExceptionUnchecked(
-              JavaExpressionParseException.construct(
-                  exprTree.toString(), enclosingType + " does not implement " + qualifierType));
-        }
-        return new SuperReference(qualifierType);
+      if (qualifierType == null || !JavaExpression.isInterfaceType(qualifierType)) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), "\".super\" is supported only after an interface name"));
       }
+      if (thisReference == null) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), "\"super\" is not allowed here"));
+      }
+      if (!types.isSubtype(types.erasure(enclosingType), types.erasure(qualifierType))) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), enclosingType + " does not implement " + qualifierType));
+      }
+      // `qualifierType` is a raw type.  Use the declaration's type, such as `I<T>` for `interface
+      // I<T>`, so that the type of a member of `I.super` is not erased.
+      return new SuperReference(((DeclaredType) qualifierType).asElement().asType());
     }
 
     // Check if the expression refers to a fully-qualified non-nested class name.
@@ -899,6 +905,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   @Override
   public JavaExpression visitNewArray(NewArrayTree exprTree, Void unused) {
+    Tree elementTypeTree = exprTree.getType();
+    if (elementTypeTree == null) {
+      // `exprTree` is a nested array initializer, such as `{1}` in `new int[][] {{1}}`.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(), "a nested array initializer is not supported"));
+    }
     List<@Nullable JavaExpression> dimensions = new ArrayList<>();
     for (ExpressionTree dim : exprTree.getDimensions()) {
       dimensions.add(dim == null ? null : dim.accept(this, null));
@@ -912,11 +925,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         initializers.add(init.accept(this, null));
       }
     }
-    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) exprTree.getType());
+    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) elementTypeTree);
     if (arrayType == null) {
       throw new JavaExpressionParseExceptionUnchecked(
-          JavaExpressionParseException.construct(
-              exprTree.getType().toString(), "type not parsable"));
+          JavaExpressionParseException.construct(elementTypeTree.toString(), "type not parsable"));
     }
     for (int i = 0; i < dimensions.size(); i++) {
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
@@ -947,8 +959,9 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * Returns the reference type that {@code typeTree} names, or null if it names none that this
    * method can determine. Unlike visiting {@code typeTree} as an expression, this method looks up
    * each name only as the name of a type or package (JLS 6.5.1), so a variable that has the same
-   * name as a type does not obscure the type. This method does not handle type variables or
-   * wildcards.
+   * name as a type does not obscure the type. The bare name of a generic class yields its raw type.
+   * This method does not handle wildcards, and it handles type variables only if {@link
+   * #localVarPath} is non-null.
    *
    * @param typeTree a tree that is used as a type, such as the type of a cast
    * @return the reference type that {@code typeTree} names, or null
@@ -960,12 +973,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         String name = ((IdentifierTree) typeTree).getName().toString();
         if (localVarPath != null) {
           Element classElem = resolver.findClass(name, localVarPath);
-          if (ElementUtils.isTypeElement(classElem)) {
-            return classElem.asType();
+          // If no type is found, `classElem` is javac's error symbol.
+          if (ElementUtils.isTypeDeclaration(classElem)) {
+            return typeOfBareName(classElem.asType());
           }
         }
         ClassName className = getIdentifierAsUnqualifiedClassName(name);
-        return className == null ? null : className.getType();
+        return className == null ? null : typeOfBareName(className.getType());
       }
       case MEMBER_SELECT -> {
         MemberSelectTree memberSelect = (MemberSelectTree) typeTree;
@@ -976,7 +990,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         TypeMirror outerType = referenceTypeNamedBy(scope);
         if (outerType != null) {
           ClassName innerClass = getIdentifierAsInnerClassName(outerType, name);
-          return innerClass == null ? null : innerClass.getType();
+          return innerClass == null ? null : typeOfBareName(innerClass.getType());
         }
         PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
         if (packageSymbol == null) {
@@ -984,7 +998,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         }
         ClassSymbol classSymbol =
             resolver.findClassInPackage(name, packageSymbol, pathToCompilationUnit);
-        return classSymbol == null ? null : classSymbol.asType();
+        return classSymbol == null ? null : typeOfBareName(classSymbol.asType());
       }
       case ARRAY_TYPE -> {
         Tree componentTree = ((ArrayTypeTree) typeTree).getType();
@@ -1025,6 +1039,20 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         return null;
       }
     }
+  }
+
+  /**
+   * Returns the type that the bare name of a type denotes, given the type of its declaration. The
+   * bare name of a generic class denotes its raw type, but resolving the name yields the
+   * declaration's type, such as {@code G<T>} for {@code class G<T>}.
+   *
+   * @param declarationType the type of the declaration of a class, interface, or type variable
+   * @return {@code declarationType} if it is a type variable; otherwise, its erasure
+   */
+  private TypeMirror typeOfBareName(TypeMirror declarationType) {
+    return declarationType.getKind() == TypeKind.TYPEVAR
+        ? declarationType
+        : types.erasure(declarationType);
   }
 
   @Override
@@ -1181,6 +1209,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param typeTree a type
    * @return a TypeMirror corresponding to {@code typeTree}, or null if {@code typeTree} isn't
    *     handled
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} contains an unknown name
    */
   private @Nullable TypeMirror convertTreeToTypeMirror(JCTree typeTree) {
     if (typeTree instanceof MemberSelectTree memberSelectTree) {
@@ -1196,11 +1225,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         throw new BugInCF(msg);
       }
     } else if (typeTree instanceof IdentifierTree identTree2) {
-      try {
-        return identTree2.accept(this, null).getType();
-      } catch (Throwable e) {
-        throw new BugInCF("Problem while parsing " + typeTree, e);
-      }
+      return identTree2.accept(this, null).getType();
     } else if (typeTree instanceof JCTree.JCPrimitiveTypeTree primitiveTypeTree) {
       return switch (primitiveTypeTree.getPrimitiveTypeKind()) {
         case BOOLEAN -> types.getPrimitiveType(TypeKind.BOOLEAN);

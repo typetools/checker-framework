@@ -1,11 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
 import java.util.List;
-import javax.lang.model.element.ElementKind;
-import javax.lang.model.element.Name;
-import javax.lang.model.element.TypeElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -95,19 +90,15 @@ public class SuperReference extends JavaExpression {
   /**
    * {@inheritDoc}
    *
-   * <p>A {@code super} that is qualified by an interface, such as {@code I.super}, retains its
-   * qualifier. Some clients compare expressions by their printed forms, and {@code I.super.m()}
-   * and {@code J.super.m()} might invoke different methods. An unqualified {@code super} has a
-   * class type, and it prints as {@code super}.
+   * <p>{@code I.super}, for an interface {@code I}, keeps its qualifier. Clients such as the KeyFor
+   * hierarchy compare expressions as strings, and {@code I.super.m()} and {@code J.super.m()} might
+   * invoke different methods, which might return different objects. An unqualified {@code super} has
+   * a class type and prints as {@code super}.
    */
   @Override
   public String toString() {
-    if (type.getKind() == TypeKind.DECLARED
-        && ((DeclaredType) type).asElement() instanceof TypeElement typeElement
-        && typeElement.getKind() == ElementKind.INTERFACE) {
-      // The qualified name is empty for a local interface.
-      Name qualifiedName = typeElement.getQualifiedName();
-      return (qualifiedName.length() == 0 ? typeElement.getSimpleName() : qualifiedName) + ".super";
+    if (JavaExpression.isInterfaceType(type)) {
+      return new ClassName(type).getTypeString() + ".super";
     }
     return "super";
   }

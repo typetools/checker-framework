@@ -1,5 +1,6 @@
-// `I.super.map()` and `J.super.map()`, for interfaces `I` and `J`, are calls of different methods,
-// so a key for the map that one of them returns is not a key for the map that the other returns.
+// `I.super.map()` and `J.super.map()` call different methods, which might return different maps, so
+// a key for one map is not a key for the other.
+// The KeyFor hierarchy compares map expressions as strings, so the two must print differently.
 
 import java.util.HashMap;
 import java.util.Map;
@@ -8,10 +9,9 @@ import org.checkerframework.dataflow.qual.Pure;
 
 public class KeyForInterfaceSuper {
 
-  static final Map<String, Object> I_MAP = new HashMap<>();
-  static final Map<String, Object> J_MAP = new HashMap<>();
-
   interface I {
+    Map<String, Object> I_MAP = new HashMap<>();
+
     @Pure
     default Map<String, Object> map() {
       return I_MAP;
@@ -19,29 +19,28 @@ public class KeyForInterfaceSuper {
   }
 
   interface J {
+    Map<String, Object> J_MAP = new HashMap<>();
+
     @Pure
     default Map<String, Object> map() {
       return J_MAP;
     }
   }
 
-  static @KeyFor("#1") String keyOf(Map<String, Object> m) {
-    for (String k : m.keySet()) {
-      return k;
-    }
-    throw new Error();
-  }
-
   static class C implements I, J {
     @Override
     @Pure
     public Map<String, Object> map() {
-      return I_MAP;
+      return I.super.map();
     }
 
-    void keyForOtherInterfaceMap() {
-      // :: error: (dereference.of.nullable)
-      J.super.map().get(keyOf(I.super.map())).toString();
+    static @KeyFor("#1") String keyOf(Map<String, Object> m) {
+      return m.keySet().iterator().next();
+    }
+
+    Object differentInterface() {
+      // :: error: (return)
+      return J.super.map().get(keyOf(I.super.map()));
     }
 
     void keyForSameInterfaceMap() {
@@ -51,6 +50,14 @@ public class KeyForInterfaceSuper {
     void keyForInterfaceMapNotOwnMap() {
       // :: error: (dereference.of.nullable)
       this.map().get(keyOf(J.super.map())).toString();
+    }
+
+    void containsKey(String k) {
+      if (I.super.map().containsKey(k)) {
+        I.super.map().get(k).toString();
+        // :: error: (dereference.of.nullable)
+        J.super.map().get(k).toString();
+      }
     }
   }
 }

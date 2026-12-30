@@ -12,6 +12,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
@@ -47,17 +48,26 @@ public final class CreatesMustCallForToJavaExpression {
       GenericAnnotatedTypeFactory<?, ?, ?, ?> atypeFactory,
       CreatesMustCallForElementSupplier supplier) {
     List<JavaExpression> results = new ArrayList<>(1);
+    ExecutableElement method = n.getTarget().getMethod();
     List<AnnotationMirror> createsMustCallForAnnos =
-        getCreatesMustCallForAnnos(n.getTarget().getMethod(), atypeFactory, supplier);
+        getCreatesMustCallForAnnos(method, atypeFactory, supplier);
     for (AnnotationMirror createsMustCallFor : createsMustCallForAnnos) {
       JavaExpression expr =
           getCreatesMustCallForExpression(
               createsMustCallFor,
               n.getTree(),
-              n.getTarget().getMethod().getSimpleName(),
+              method.getSimpleName(),
               atypeFactory,
               supplier,
-              s -> StringToJavaExpression.atMethodInvocation(s, n, atypeFactory.getChecker()));
+              s -> {
+                JavaExpression atDeclaration =
+                    StringToJavaExpression.atMethodDecl(s, method, atypeFactory.getChecker());
+                // Viewpoint adaptation replaces `super` by the receiver of a call such as
+                // `obj.reset()`.  Retain `super`, so that it is reported as an error.
+                return atDeclaration instanceof SuperReference
+                    ? atDeclaration
+                    : atDeclaration.atMethodInvocation(n);
+              });
       if (expr != null && !results.contains(expr)) {
         results.add(expr);
       }
@@ -136,8 +146,8 @@ public final class CreatesMustCallForToJavaExpression {
   }
 
   /**
-   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed,
-   * issues a checker error.
+   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed or is
+   * {@code super}, issues a createsmustcallfor.target.unparsable error.
    *
    * @param createsMustCallFor a @CreatesMustCallFor annotation
    * @param tree the tree on which to report an error if the annotation cannot be parsed
@@ -147,8 +157,10 @@ public final class CreatesMustCallForToJavaExpression {
    *     and CreatesMustCallFor.List's value elements. Usually, you should just pass atypeFactory
    *     again. The arguments are different so that the given type factory's adherence to both
    *     protocols is checked by the type system.
-   * @param converter function to be used to create JavaExpression
-   * @return the Java expression representing the target, or null if the target is unparsable
+   * @param converter function to be used to create JavaExpression; it converts the target {@code
+   *     super} to a {@link SuperReference}
+   * @return the Java expression representing the target, or null if the target is unparsable or is
+   *     {@code super}
    */
   private static @Nullable JavaExpression getCreatesMustCallForExpression(
       AnnotationMirror createsMustCallFor,
@@ -168,7 +180,9 @@ public final class CreatesMustCallForToJavaExpression {
     JavaExpression targetExpr;
     try {
       targetExpr = converter.toJavaExpression(targetStrWithoutAdaptation);
-      if (targetExpr instanceof Unknown) {
+      // A target of `super` is parsable, but it is not permitted; the programmer should write
+      // `this`, which denotes the same object.
+      if (targetExpr instanceof Unknown || targetExpr instanceof SuperReference) {
         issueUnparsableError(tree, methodName, atypeFactory, targetStrWithoutAdaptation);
         return null;
       }

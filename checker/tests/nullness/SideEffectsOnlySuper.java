@@ -8,8 +8,8 @@
 //    caller's `this`.
 //  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
 //    its argument.
-//  * Nor is a callee's `super.m()`, because `m` might return an object that the receiver does not
-//    reach, such as the value of a static field.
+//  * A callee's `super.get()` is not over-approximated by the receiver alone, because `get` might
+//    return an object that the receiver does not reach, such as the value of a static field.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -194,47 +194,57 @@ public class SideEffectsOnlySuper {
       s.box.content.toString();
     }
 
-    // No expression at the call site denotes `s`'s `super.get()`, which might return an object
-    // that `s` does not reach, so the call discards every refinement, even that of the caller's
-    // `f`.
-    void clearsOtherSuperGetDiscardsOwnField(HidingSub s) {
+    // The callee side-effects only what `s` reaches, which does not include the caller's `f`.
+    void clearsOtherSuperGetKeepsOwnField(HidingSub s) {
       f = new Object();
       s.clearSuperGet();
-      // :: error: (dereference.of.nullable)
       f.toString();
     }
   }
 
-  static class GlobalGetBase {
-    static final Box GLOBAL = new Box();
+  static Box GLOBAL = new Box();
 
+  static class GlobalBase {
     @Pure
     Box get() {
       return GLOBAL;
     }
   }
 
-  static class GlobalGetSub extends GlobalGetBase {
+  static class GlobalSub extends GlobalBase {
+    Box mine = new Box();
+
     @Override
     @Pure
     Box get() {
-      return new Box();
+      return mine;
     }
 
-    // `super.get()` is `GLOBAL`.
+    // `super.get()` is `GLOBAL`, which the receiver does not reach.
     @SideEffectsOnly("super.get()")
     void clearSuperGet() {
       super.get().content = null;
     }
   }
 
-  static class GlobalGetCaller {
-    // `s`'s `super.get()` returns `GLOBAL`, which `s` does not reach.
-    void clearsStaticFieldViaSuperGet(GlobalGetSub s) {
-      GlobalGetBase.GLOBAL.content = new Object();
+  static class GlobalCaller {
+    @Nullable Object f;
+
+    // The callee side-effects `GLOBAL.content`, so over-approximating its effect by the receiver
+    // `s` alone would be unsound.
+    void clearsStaticViaSuperGet(GlobalSub s) {
+      GLOBAL.content = new Object();
       s.clearSuperGet();
       // :: error: (dereference.of.nullable)
-      GlobalGetBase.GLOBAL.content.toString();
+      GLOBAL.content.toString();
+    }
+
+    // The callee side-effects only what `s.get()` might return, which does not include the
+    // caller's `f`.
+    void keepsOwnFieldAfterSuperGet(GlobalSub s) {
+      f = new Object();
+      s.clearSuperGet();
+      f.toString();
     }
   }
 
@@ -388,26 +398,29 @@ public class SideEffectsOnlySuper {
     }
   }
 
-  static class FieldIndexBase {
+  static class IndexFieldBase {
     int index = 0;
   }
 
-  static class FieldIndexSub extends FieldIndexBase {
+  static class IndexFieldSub extends IndexFieldBase {
     Box[] boxes = {new Box()};
+    @Nullable Object other;
 
     // `super.index` is the field `this.index`.
     @SideEffectsOnly("this.boxes[super.index]")
-    void clearFieldIndexed() {
+    void clearIndexedByField() {
       boxes[super.index].content = null;
     }
 
     // The callee's `this.boxes[super.index]` is `this.boxes[this.index]`, which the caller can
-    // write, so the call does not discard every refinement:  it keeps that of `local.content`,
-    // which the callee cannot reach.
+    // write, so the call does not discard every refinement:  it keeps those of `other` and
+    // `local.content`, which the callee cannot reach.
     void keepsUnrelatedRefinement() {
       Box local = new Box();
       local.content = new Object();
-      clearFieldIndexed();
+      other = new Object();
+      clearIndexedByField();
+      other.toString();
       local.content.toString();
     }
   }
