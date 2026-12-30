@@ -5193,21 +5193,15 @@ public class ToIndexFileConverterTest {
     try {
       writeClassFiles(packageDir, pkg, "public class Base {}", "Base");
       makeClassFileVersionUnsupported(packageDir.resolve("Base.class"));
-      AField f;
-      try {
-        f =
-            fieldOfStubWithDefs(
-                new String[] {
-                  "package q:", "annotation @N: @java.lang.annotation.Target(value={TYPE_USE})"
-                },
-                "package p;",
-                "class C extends " + pkg + ".Base {",
-                "  @N String f;",
-                "}");
-      } catch (ClassFormatError e) {
-        // Reporting that `Base` cannot be read is acceptable.
-        return;
-      }
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @N: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              "class C extends " + pkg + ".Base {",
+              "  @N String f;",
+              "}");
       Assert.assertNotNull("@N was not recorded on the field", f.lookup("N"));
       Assert.assertNull("@N was recorded on the type", f.type.lookup("N"));
     } finally {
@@ -5355,6 +5349,42 @@ public class ToIndexFileConverterTest {
         String jaif = convert(stubWithB.toArray(new String[0]));
         assertMethodNamed(jaif, "C", "m");
         assertNoMethod(jaif, "C", resolvedMethod);
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A single-static-import {@code Outer.A} does not import an unrelated top-level annotation
+   * interface {@code Outer$A}, so the converter does not use that annotation interface's definition
+   * in the input JAIF file. As a control, the converter uses the definition of {@code Absent$A},
+   * which has no class file, because nothing contradicts that it is the member {@code Absent.A}.
+   */
+  @Test
+  public void testSingleStaticImportDoesNotUseDefinitionOfTopLevelDollarAnnotation()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarannotation";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "@interface Outer$A {}", "Outer$A");
+      for (String owner : new String[] {"Outer", "Absent"}) {
+        AField f =
+            fieldOfStubWithDefs(
+                new String[] {
+                  "package " + pkg + ":",
+                  "annotation @" + owner + "$A: @java.lang.annotation.Target(value={TYPE_USE})"
+                },
+                "package p;",
+                "import static " + pkg + "." + owner + ".A;",
+                "class C {",
+                "  @A String f;",
+                "}");
+        boolean isMember = owner.equals("Absent");
+        Assert.assertEquals(
+            owner + ": whether @A was recorded on the type", isMember, f.type.lookup("A") != null);
+        Assert.assertEquals(
+            owner + ": whether @A was recorded on the field", !isMember, f.lookup("A") != null);
       }
     } finally {
       deleteRecursively(packageDir);

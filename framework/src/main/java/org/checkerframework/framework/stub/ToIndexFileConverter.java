@@ -1279,29 +1279,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private @Nullable AnnotationDef singleImportJaifDefinition(
       @FullyQualifiedName String name, @Nullable CompilationUnit cu) {
     ImportContext context = importContext(cu);
-    int firstDot = name.indexOf('.');
-    // The member types that the later identifiers of `name` name, each preceded by `$`, if the
-    // import supplies the first identifier of `name`.
-    String memberSuffix = firstDot < 0 ? "" : name.substring(firstDot).replace('.', '$');
     for (String declName : context.singleTypeImports()) {
-      if (mergeImport(declName, name) != null) {
-        // A single-type import that binds `name` determines the type that it denotes.  A name that
-        // is the imported name itself, such as `q.A` with `import q.A;`, has no member suffix.
-        return exactJaifDefinition(declName, declName.equals(name) ? "" : memberSuffix);
+      String fqName = mergeImport(declName, name);
+      if (fqName != null) {
+        // A single-type import that binds `name` determines the type that it denotes.
+        return exactJaifDefinition(identifiers(fqName), identifiers(declName).length);
       }
     }
     for (String declName : context.singleStaticImports()) {
-      if (mergeImport(declName, name) != null) {
+      String fqName = mergeImport(declName, name);
+      if (fqName != null) {
         // A single-static-import imports a member of the type that qualifies the imported name.
-        int lastDot = declName.lastIndexOf('.');
-        if (lastDot > 0) {
-          String owner = declName.substring(0, lastDot);
-          String member = declName.substring(lastDot + 1);
-          String suffix = declName.equals(name) ? "" : memberSuffix;
-          AnnotationDef def = exactJaifDefinition(owner, "$" + member + suffix);
-          if (def != null) {
-            return def;
-          }
+        AnnotationDef def =
+            exactJaifDefinition(identifiers(fqName), identifiers(declName).length - 1);
+        if (def != null) {
+          return def;
         }
       }
     }
@@ -1309,32 +1301,35 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the definition, in the input JAIF file, of the annotation interface whose binary name
-   * is a binary name of a type with the given fully qualified name, followed by {@code
-   * memberSuffix}. A fully qualified name does not indicate which of its identifiers name packages
-   * and which name enclosing types, so this method tries each possibility, starting with the one
-   * that has the fewest enclosing types, as {@link #loadClassBinaryName} does.
+   * Returns the definition, in the input JAIF file, of the annotation interface that {@code
+   * identifiers} names. A fully qualified name does not indicate which of its identifiers name
+   * packages and which name enclosing types, so this method tries each possibility, starting with
+   * the one that has the fewest enclosing types, as {@link #loadClassBinaryName} does. It skips a
+   * definition if a class file contradicts the nesting that the definition's binary name suggests,
+   * as {@link #isPossibleMemberChain} determines, such as that of a top-level annotation interface
+   * {@code q.Outer$A} for the name {@code q.Outer.A}.
    *
-   * @param fqName the fully qualified name of a type
-   * @param memberSuffix the identifiers of member types of that type, each preceded by {@code $},
-   *     or the empty string
-   * @return the definition whose binary name is that of {@code fqName} followed by {@code
-   *     memberSuffix}, or null if the input JAIF file defines none
+   * @param identifiers the fully qualified name of a type, split at its {@code .} separators
+   * @param maxStart the index of the first element of {@code identifiers} that is known to name a
+   *     member type, or the length of {@code identifiers} if none is
+   * @return the definition of the annotation interface that {@code identifiers} names, or null if
+   *     the input JAIF file defines none
    */
-  private @Nullable AnnotationDef exactJaifDefinition(String fqName, String memberSuffix) {
-    StringBuilder candidate = new StringBuilder(fqName);
-    int dot = candidate.length();
-    while (true) {
-      String binaryName = candidate + memberSuffix;
-      if (isJaifDefined(binaryName)) {
+  private @Nullable AnnotationDef exactJaifDefinition(
+      @Identifier String[] identifiers, int maxStart) {
+    // The first `start` identifiers name a package and a top-level type, and the others name member
+    // types.
+    for (int start = maxStart; start > 0; start--) {
+      String outermost = String.join(".", Arrays.copyOf(identifiers, start));
+      String binaryName =
+          start == identifiers.length
+              ? outermost
+              : memberBinaryNameGuess(outermost, identifiers, start);
+      if (isJaifDefined(binaryName) && isPossibleMemberChain(outermost, identifiers, start)) {
         return annotationDefs.get(binaryName);
       }
-      dot = candidate.lastIndexOf(".", dot - 1);
-      if (dot < 0) {
-        return null;
-      }
-      candidate.setCharAt(dot, '$');
     }
+    return null;
   }
 
   /**
