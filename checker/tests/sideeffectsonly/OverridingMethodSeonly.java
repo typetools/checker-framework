@@ -266,4 +266,44 @@ public class OverridingMethodSeonly {
       }
     }
   }
+
+  interface AnInner {
+    @Pure
+    Box inner();
+  }
+
+  interface WideInner {
+    @Pure
+    Box inner();
+  }
+
+  interface NarrowInner extends AnInner, WideInner {}
+
+  interface GenericI<X extends WideInner> {
+    @Pure
+    X get();
+  }
+
+  abstract static class GenericC<X extends WideInner> implements GenericI<X> {
+    @Override
+    @Pure
+    public abstract X get();
+  }
+
+  @SideEffectsOnly("#1.get().inner()")
+  static void clearInner(GenericI<NarrowInner> g) {
+    g.get().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.get().inner()")
+  static void callsClearInner(GenericC<NarrowInner> c) {
+    clearInner(c);
+  }
+
+  // The type of `c.get()` is `NarrowInner`, from the bound of `T`, not `X extends WideInner`, from
+  // the declaration of `GenericC`.
+  @SideEffectsOnly("#1.get().inner()")
+  static <T extends GenericC<NarrowInner>> void callsClearInnerOnTypeVariable(T c) {
+    clearInner(c);
+  }
 }
