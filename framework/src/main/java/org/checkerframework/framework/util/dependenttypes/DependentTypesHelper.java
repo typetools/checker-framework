@@ -587,11 +587,10 @@ public class DependentTypesHelper {
     }
 
     switch (elt.getKind()) {
-      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER, BINDING_VARIABLE -> {
+      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
         Tree declarationTree = factory.declarationFromElement(elt);
         if (declarationTree == null) {
-          if (elt.getKind() == ElementKind.PARAMETER
-              || elt.getKind() == ElementKind.BINDING_VARIABLE) {
+          if (elt.getKind() == ElementKind.PARAMETER) {
             // The tree might be null when
             // org.checkerframework.framework.flow.CFAbstractTransfer.getValueFromFactory() gets the
             // assignment context for a pseudo assignment of an argument to a method
@@ -1596,10 +1595,9 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if other code, such as another thread, might change the value of {@code
-   * selector}: if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code
-   * selector} contains a method call, whose result might depend on mutable heap state that the
-   * method reads.
+   * Returns true if other code, such as another thread, might change the value of {@code selector}:
+   * if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code selector} contains
+   * a method call, whose result might depend on mutable heap state that the method reads.
    *
    * @param selector a selector of the left-hand side of an assignment
    * @return true if other code might change the value of {@code selector}
@@ -1841,6 +1839,13 @@ public class DependentTypesHelper {
 
         @Override
         public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+          return null;
+        }
+
+        // An annotation, as in `new @IndexFor("a") int[] {...}`, is not evaluated.  Its element
+        // names, such as `value`, are methods of the annotation interface, not object references.
+        @Override
+        public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
           return null;
         }
       }
@@ -2569,10 +2574,10 @@ public class DependentTypesHelper {
    * by a space. The quotation marks remain, and the result has the same length as {@code
    * expression}.
    *
-   * @param expression a standardized Java expression
+   * @param expression a Java expression
    * @return {@code expression}, with the contents of its literals replaced by spaces
    */
-  private static String withoutLiteralContents(String expression) {
+  public static String withoutLiteralContents(String expression) {
     if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
       return expression;
     }
@@ -2866,7 +2871,7 @@ public class DependentTypesHelper {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)
-            && !element.equals(TreeUtils.elementFromDeclaration(variableTree))) {
+            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
           found[0] = true;
         }
         return super.visitVariable(variableTree, p);
@@ -3058,7 +3063,7 @@ public class DependentTypesHelper {
     }
     TypeElement currentClass = resolver.currentClass();
     for (TypeElement object : objects) {
-      if (!object.equals(currentClass)) {
+      if (!Objects.equals(object, currentClass)) {
         return false;
       }
     }

@@ -55,11 +55,10 @@ An annotation such as \<@IndexFor("a")> or \<@SameLen("a")> is about the
 sequence that the variable \<a> currently refers to.  If \<a> is
 reassigned, then a refined type that names \<a> is discarded, and the
 assignment is an error (\<reassignment.invalidates.type>) if it might make
-false the declared type of a local variable, formal parameter, or pattern
-variable in scope that names \<a>.  For example, after \<a = c;>, a local
+false the declared type of a local variable or formal parameter
+in scope that names \<a>.  For example, after \<a = c;>, a local
 variable declared as \<@IndexFor("a") int i> might not be an index for
-\<c>, and neither might the pattern variable \<i> within the \<then>
-branch of \code{if (o instanceof @IndexFor("a") Integer i)}.  A
+\<c>.  A
 self-assignment such as \<a = a;> is not an error, and it does not discard
 a refined type that names \<a>; but, like any assignment to \<a>, it does
 discard a refined type of an expression that contains \<a>, such as

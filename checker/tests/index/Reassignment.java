@@ -3,10 +3,11 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.
 // * A refined type that names the reassigned variable is discarded.
-// * An assignment that might make the declared type of a local variable, formal parameter, or
-//   pattern variable false is an error.
+// * An assignment that might make the declared type of a local variable or formal parameter false
+//   is an error.
 
 import java.io.File;
+import java.util.List;
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
@@ -77,7 +78,7 @@ public class Reassignment {
   }
 
   // A local variable declared in an earlier case of a switch expression is in scope, but it has no
-  // value in a later case if the earlier case cannot fall through to it.
+  // value if execution cannot fall through from that case.
   int declaredInEarlierCaseOfSwitchExpression(int[] a, int[] c, int n) {
     return switch (n) {
       case 0:
@@ -100,11 +101,30 @@ public class Reassignment {
     }
   }
 
-  // The earlier case falls through to the later one, so `i` might have a value there.
+  // Execution can fall through from the case that initializes `i` to the next case, but not to the
+  // last one.
   void declaredInEarlierCaseThatFallsThrough(int[] a, int[] c, int n) {
     switch (n) {
       case 0:
         @LTEqLengthOf("a") int i = a.length;
+      case 1:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+        break;
+      default:
+        a = c;
+    }
+  }
+
+  // Execution cannot fall through from the case that initializes `i`, but a later case that assigns
+  // `i` falls through to the reassignment.
+  void assignedInLaterCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+        break;
+      case 1:
+        i = a.length;
       default:
         // :: error: [reassignment.invalidates.type]
         a = c;
@@ -209,74 +229,9 @@ public class Reassignment {
     j = j + 1;
   }
 
-  // `a = b` converts `b` to a `float`, which might round it down, so `i` might not be less than the
-  // new value of `a` even though `i` is less than `b`.
-  void lossyConversion(@LessThan({"#2", "#3"}) int i, float a, long b) {
-    // :: error: [reassignment.invalidates.type]
-    a = b;
-  }
-
   // A `double` represents every `int` exactly, so the new value of `a` is the value of `b`.
   void exactConversion(@LessThan({"#2", "#3"}) int i, double a, int b) {
     a = b;
-  }
-
-  // The declared type of the pattern variable `i` names `a`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariable(Object o, int[] a, int[] c) {
-    if (o instanceof @IndexFor("a") Integer i) {
-      // :: error: [reassignment.invalidates.type]
-      a = c;
-      a[i] = 0;
-    }
-  }
-
-  // The pattern variable `i` is in scope after an `if` statement that cannot complete normally
-  // when the pattern does not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableAfterIf(Object o, int[] a, int[] c) {
-    if (!(o instanceof @IndexFor("a") Integer i)) {
-      return;
-    }
-    // :: error: [reassignment.invalidates.type]
-    a = c;
-    a[i] = 0;
-  }
-
-  // The pattern variable `i` is in scope in the right operand of `&&`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  boolean declaredPatternVariableInCondition(Object o, int[] a, int[] c) {
-    // :: error: [reassignment.invalidates.type]
-    return o instanceof @IndexFor("a") Integer i && (a = c).length > i;
-  }
-
-  // The pattern variable `i` is not in scope in the `else` branch, where the pattern did not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableNotInElse(Object o, int[] a, int[] c) {
-    if (o instanceof @IndexFor("a") Integer i) {
-      a[i] = 0;
-    } else {
-      a = c;
-    }
-  }
-
-  // The pattern variable `i` is in scope in the `else` branch of a negated test, but not in the
-  // `then` branch.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableInElseOfNegation(Object o, int[] a, int[] c) {
-    if (!(o instanceof @IndexFor("a") Integer i)) {
-      a = c;
-    } else {
-      // :: error: [reassignment.invalidates.type]
-      a = c;
-    }
-  }
-
-  // The pattern variable `i` is not in scope in the right operand of `||`, which is evaluated only
-  // if the pattern did not match.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  boolean declaredPatternVariableNotInRightOperandOfOr(Object o, int[] a, int[] c) {
-    return o instanceof @IndexFor("a") Integer i || (a = c).length > 0;
   }
 
   // The declared type of the captured parameter `i` names the field `f`, which a method of an
@@ -314,6 +269,29 @@ public class Reassignment {
     };
   }
 
+  // `i` is not effectively final, but the initializer of the anonymous class runs before the
+  // enclosing method resumes, so the reassignment of `f` might make the declared type of `i` false.
+  void anonymousClassInitializerReassignsField(@IndexFor("f") int i) {
+    i = i;
+    new Object() {
+      {
+        // :: error: [reassignment.invalidates.type]
+        f = new int[0];
+      }
+    };
+  }
+
+  // The local class assigns its own field `f`, not the field that the declared type of `i` names.
+  void localClassFieldIsUnrelated(@IndexFor("this.f") int i, int[] c) {
+    class Local {
+      int[] f = new int[0];
+
+      void m() {
+        this.f = c;
+      }
+    }
+  }
+
   static @org.checkerframework.checker.index.qual.PolyIndex int firstIndex(
       @org.checkerframework.checker.index.qual.PolyIndex int x, Object o) {
     return x;
@@ -326,6 +304,41 @@ public class Reassignment {
   void reassignmentInOwnInitializer(int[] c) {
     // :: error: [reassignment.invalidates.type]
     @IndexFor("this.f") int i = firstIndex(i = this.fIndex, this.f = c);
+  }
+
+  // `i` has no value when the lambda expression is created, but it has one when the body runs.
+  void lambdaCreatedBeforeLocalIsAssigned(int[] c) {
+    @IndexFor("this.f") int i;
+    Runnable r =
+        () -> {
+          // :: error: [reassignment.invalidates.type]
+          this.f = c;
+        };
+    i = this.fIndex;
+    r.run();
+  }
+
+  // The lambda expression is in the initializer of `i`, but its body might run after the
+  // initializer completes.
+  void lambdaInOwnInitializer(int[] c) {
+    @IndexFor("this.f") int i =
+        firstIndex(
+            this.fIndex,
+            (Runnable)
+                () -> {
+                  // :: error: [reassignment.invalidates.type]
+                  this.f = c;
+                });
+  }
+
+  // `i` is declared within the lambda body, so it has no value at the reassignment.
+  void unassignedLocalDeclaredWithinLambda(int[] c) {
+    Runnable r =
+        () -> {
+          @IndexFor("this.f") int i;
+          this.f = c;
+          i = this.fIndex;
+        };
   }
 
   // Reassigning an array to a new array whose length is `i` does not restore the fact that `i` is
@@ -1245,17 +1258,6 @@ public class Reassignment {
     }
   }
 
-  // A pattern variable in a block that has ended is not in scope.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void patternVariableNotInScope(Object o, int[] a, int[] c) {
-    {
-      if (o instanceof @IndexFor("a") Integer i) {
-        a[i] = 0;
-      }
-    }
-    a = c;
-  }
-
   // A local or anonymous class cannot reassign a local variable of the enclosing method, so its
   // own variable of the same name is unrelated.
   void localOfAnonymousClassIsUnrelated(@IndexFor("#2") int i, int[] a, int[] c) {
@@ -1859,12 +1861,35 @@ public class Reassignment {
     }
   }
 
-  // The declared type of the pattern variable `i` names the field `f`.
-  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
-  void declaredPatternVariableNamesField(Object o, int[] c) {
-    if (o instanceof @IndexFor("f") Integer i) {
+  // `i`, which a `for` loop declares, never has a value.
+  void unassignedLocalOfForLoop(int[] a, int[] c, boolean b) {
+    for (@LTEqLengthOf("a") int i; b; ) {
+      a = c;
+      break;
+    }
+  }
+
+  // In the second iteration, `i` has the value that the first iteration assigned.
+  void unassignedLocalOfForLoopAssignedInBody(int[] a, int[] c, boolean b) {
+    for (@LTEqLengthOf("a") int i; b; ) {
       // :: error: [reassignment.invalidates.type]
-      f = c;
+      a = c;
+      i = a.length;
+    }
+  }
+
+  // The right-hand side of the first assignment to `i` reassigns `a`, before `i` has a value.
+  void reassignmentWithinFirstAssignment(int[] a, int[] c) {
+    @LTEqLengthOf("a") int i;
+    i = (a = c) == c ? 0 : 0;
+  }
+
+  // The same, but in the second iteration, `i` has the value that the first iteration assigned.
+  void reassignmentWithinAssignmentInLoop(int[] a, int[] c, boolean b) {
+    @LTEqLengthOf("a") int i;
+    while (b) {
+      // :: error: [reassignment.invalidates.type]
+      i = (a = c) == c ? 0 : 0;
     }
   }
 
@@ -1877,13 +1902,26 @@ public class Reassignment {
     a = new @IndexFor("a") int[] {a[0]};
   }
 
-  // The same, where the new array is an operand of a conditional expression.  The other operand,
-  // `a` itself, does not change the value of `a`.
-  void declaredTypeNamesItselfInConditional(int @MinLen(1) [] b, boolean flag) {
+  // The same, where the new array is one of the possible values of a conditional expression.  The
+  // other one, `a` itself, does not change the value of `a`.
+  void declaredTypeNamesItselfConditional(int @MinLen(1) [] b, boolean flag) {
     @SuppressWarnings("index") // the test does not verify the initial value
     @IndexFor("a") int[] a = b;
     // :: error: [reassignment.invalidates.type]
     a = flag ? new @IndexFor("a") int[] {a[0]} : a;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @org.checkerframework.dataflow.qual.TerminatesExecution
+  static @IndexFor("#1") int abort(int[] a) {
+    throw new Error();
+  }
+
+  // The new array is never created, because `abort` does not return.
+  void declaredTypeNamesItselfUnreachable(int @MinLen(1) [] b, boolean flag) {
+    @SuppressWarnings("index") // the test does not verify the initial value
+    @IndexFor("a") int[] a = b;
+    a = flag ? a : new @IndexFor("a") int[] {abort(a)};
   }
 
   @org.checkerframework.dataflow.qual.Pure
@@ -1920,12 +1958,43 @@ public class Reassignment {
 
   // `x` and `y` have the same erasure but different type arguments, so replacing `x` by `y` in
   // `find(x.item)` would call a different overload of `find`.
-  void declaredOverloadDependsOnTypeArgument(
+  void declaredOverloadDependsOnTypeArgumentOfReceiver(
       GenericBox<? extends Number> x,
       GenericBox<Integer> y,
       @IndexFor({"find(#1.item)", "find(#2.item)"}) int i) {
     // :: error: [reassignment.invalidates.type]
     x = y;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] findList(Object key) {
+    return f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] findList(List<Integer> key) {
+    return g;
+  }
+
+  // `x` and `y` have the same erased type, but their type arguments differ, so replacing `x` by `y`
+  // in `findList(x)` would call a different overload of `findList`.
+  void declaredOverloadDependsOnTypeArgument(
+      List<? extends Number> x,
+      List<Integer> y,
+      @IndexFor({"findList(#1)", "findList(#2)"}) int i) {
+    // :: error: [reassignment.invalidates.type]
+    x = y;
+  }
+
+  // The assignment rounds the value of `b`, so `i < b` does not imply `i < a` afterward.
+  void declaredRoundingConversion(@LessThan({"#2", "#3"}) int i, float a, long b) {
+    // :: error: [reassignment.invalidates.type]
+    a = b;
+  }
+
+  // The conversion from int to long preserves the value.
+  void declaredExactConversion(@LessThan({"#2", "#3"}) int i, long a, int b) {
+    a = b;
   }
 
   // The local variable `java` is not the package `java` in the qualified name `java.io.File`.
