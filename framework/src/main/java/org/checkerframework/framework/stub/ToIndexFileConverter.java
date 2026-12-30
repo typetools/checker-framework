@@ -3122,7 +3122,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Class<?> declaringClass = clazz.getDeclaringClass();
       return declaringClass != null && declaringClass.isInterface();
     } catch (LinkageError | SecurityException e) {
-      // The declaring class cannot be linked.  A class file records a member type of an interface as
+      // The declaring class cannot be linked.  A class file records a member type of an interface
+      // as
       // public, so the declaring class is not an interface.
       return false;
     }
@@ -6413,8 +6414,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * the given binary name.
    *
    * @param fqName a fully qualified name that a scope makes of {@code typeName}, as for {@link
-   *     #qualifiedNameCandidates}. It ends with {@code typeName}, unless it is a canonical name that
-   *     {@link #staticImportNameCandidates} yields.
+   *     #qualifiedNameCandidates}. It ends with {@code typeName}, unless it is a canonical name
+   *     that {@link #staticImportNameCandidates} yields.
    * @param typeName a type name as written in the stub file. The part of {@code fqName} up to and
    *     including the first identifier of {@code typeName} does not name an inherited member type,
    *     because neither a package nor a type-import-on-demand makes one available. A static import
