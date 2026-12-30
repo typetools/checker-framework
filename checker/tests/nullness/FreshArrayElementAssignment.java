@@ -28,4 +28,22 @@ public class FreshArrayElementAssignment {
     // :: error: (dereference.of.nullable)
     (new @Nullable Object[][] {existing})[0][0].toString();
   }
+
+  @Nullable String[] field = new @Nullable String[1];
+
+  int unrelatedField;
+
+  // The type of the field is unrelated to that of the fresh array that contains its value.
+  void elementOfReassignedFieldInFreshArray() {
+    (new @Nullable String[][] {field})[0][0] = "";
+    field = new @Nullable String[1];
+    // :: error: (dereference.of.nullable)
+    (new @Nullable String[][] {field})[0][0].toString();
+  }
+
+  void elementOfFieldInFreshArray() {
+    (new @Nullable String[][] {field})[0][0] = "";
+    unrelatedField = 1;
+    (new @Nullable String[][] {field})[0][0].toString();
+  }
 }
