@@ -118,7 +118,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
                 + underlyingTree.getKind());
       }
     } else {
-      if (type instanceof AnnotatedTypeVariable typeVar) {
+      // `annotatedRecursiveUses` is non-empty while the bounds of a type parameter are being
+      // visited.
+      if (type instanceof AnnotatedTypeVariable typeVar && !annotatedRecursiveUses.isEmpty()) {
         type = annotatableUse(typeVar);
       }
       type.addAnnotations(annos);
@@ -128,8 +130,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Returns a new type variable that is equal to {@code typeVar} and to which annotations can be
-   * added without affecting any other use of a type parameter.
+   * Given a use of a type variable that is written within a bound of a type parameter, returns a
+   * new type variable that is equal to {@code typeVar} and to which annotations can be added
+   * without affecting any other use of a type parameter.
    *
    * <p>The result must be a new object because {@code typeVar} can also represent the unannotated
    * uses of its type parameter within the type parameter's own bound. For example, in {@code C
@@ -142,7 +145,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * bound. For example, in {@code T extends Box<@Untainted S>, S extends T}, the annotation on
    * {@code S} must not affect the other uses of {@code T}.
    *
-   * @param typeVar a type variable
+   * @param typeVar a use of a type variable, within a bound of a type parameter
    * @return a type variable to which annotations can be added
    */
   private AnnotatedTypeVariable annotatableUse(AnnotatedTypeVariable typeVar) {
