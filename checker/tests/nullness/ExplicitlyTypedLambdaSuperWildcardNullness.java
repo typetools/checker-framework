@@ -317,6 +317,57 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super CovView<String>> p2 = (CovView<String> a, CovView<@Nullable String> b) -> {};
   }
 
+  // The lambda's result is compared to the greatest lower bound of the two lambda parameter types.
+  // It keeps each nested `@Nullable` that both parameter types have, in either order, so it differs
+  // from the lower bound.
+
+  PairOp<? super Duo<String, String>> returnCovariantGlb1(Duo<@Nullable String, String> result) {
+    return (Duo<@Nullable String, @Nullable String> a, Duo<@Nullable String, String> b) -> result;
+  }
+
+  PairOp<? super Duo<String, String>> returnCovariantGlb2(Duo<@Nullable String, String> result) {
+    return (Duo<@Nullable String, String> a, Duo<@Nullable String, @Nullable String> b) -> result;
+  }
+
+  PairOp<? super Duo<String, String>> returnCovariantGlbNullable(
+      Duo<@Nullable String, @Nullable String> result) {
+    // :: error: [return]
+    return (Duo<@Nullable String, @Nullable String> a, Duo<@Nullable String, String> b) -> result;
+  }
+
+  PairOp<? super Map<String, String>> returnWildcardGlb1(
+      Map<? extends @Nullable String, ? extends String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> a,
+        Map<? extends @Nullable String, ? extends String> b) -> result;
+  }
+
+  PairOp<? super Map<String, String>> returnWildcardGlb2(
+      Map<? extends @Nullable String, ? extends String> result) {
+    return (Map<? extends @Nullable String, ? extends String> a,
+        Map<? extends @Nullable String, ? extends @Nullable String> b) -> result;
+  }
+
+  PairOp<? super String[][]> returnArrayGlb1(@Nullable String[][] result) {
+    return (@Nullable String[] @Nullable [] a, @Nullable String[][] b) -> result;
+  }
+
+  PairOp<? super String[][]> returnArrayGlb2(@Nullable String[][] result) {
+    return (@Nullable String[][] a, @Nullable String[] @Nullable [] b) -> result;
+  }
+
+  // Neither lambda parameter type is a subtype of the other, so their greatest lower bound differs
+  // from both of them.
+
+  @Covariant({0, 1, 2})
+  interface Trio<
+      A extends @Nullable Object, B extends @Nullable Object, C extends @Nullable Object> {}
+
+  PairOp<? super Trio<String, String, String>> returnIncomparableGlb(
+      Trio<@Nullable String, String, String> result) {
+    return (Trio<@Nullable String, @Nullable String, String> a,
+        Trio<@Nullable String, String, @Nullable String> b) -> result;
+  }
+
   // A qualifier written on an occurrence of the type variable replaces that of the ground type
   // argument, so the corresponding part of the lambda parameter type does not constrain the primary
   // qualifiers of the ground type argument.
