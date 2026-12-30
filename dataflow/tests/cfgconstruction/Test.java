@@ -811,6 +811,52 @@ public class Test {
     }
   }
 
+  sealed interface GenericRoot permits GenericLeaf {}
+
+  // Every parameterization of GenericLeaf is a Tag<Integer>, whatever its type argument is.  The
+  // raw type GenericLeaf is a subtype of the raw type Tag, but not of Tag<Integer>.
+  non-sealed interface GenericLeaf<T> extends GenericRoot, Tag<Integer> {}
+
+  public <E extends IOException & GenericRoot & Tag<String>> void throwGenericRootStringTagged()
+      throws E {}
+
+  // close() might throw the primary exception of type E that the try block throws, because a class
+  // that implements the raw type GenericLeaf is assignable to Tag<String> by an unchecked
+  // conversion.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
+  public <E extends IOException & GenericRoot & Tag<String>> void selfSuppressionSealedGeneric(
+      CloseThrowsIOException resource) throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      this.<E>throwGenericRootStringTagged();
+    }
+  }
+
+  public <E extends IOException & GenericRoot & Tag<Integer>> void throwGenericRootIntegerTagged()
+      throws E {}
+
+  // Some class might implement GenericLeaf and thus Tag<Integer>.  So the addSuppressed() call for
+  // that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & GenericRoot & Tag<Integer>>
+      void selfSuppressionSealedGenericMatching(CloseThrowsIOException resource)
+          throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      this.<E>throwGenericRootIntegerTagged();
+    }
+  }
+
+  public <E extends IOException & GenericRoot> void throwGenericRoot() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // subclass of StringTaggedNonFinalException, which implements Tag<String>, can implement
+  // GenericLeaf, whether raw or parameterized.  So the addSuppressed() call for that primary
+  // exception cannot throw IllegalArgumentException.
+  public <E extends IOException & GenericRoot> void selfSuppressionSealedGenericNonFinal(
+      CloseThrowsStringTaggedNonFinal resource) throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwGenericRoot();
+    }
+  }
+
   static class RightNonFinalException extends IOException implements Right {}
 
   sealed interface SplitRoot permits SplitLeft, SplitRight {}

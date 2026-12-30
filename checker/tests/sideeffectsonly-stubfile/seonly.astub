@@ -21,3 +21,8 @@ interface Callback {
     // closed at the lambda, rather than leave the lambda's body unchecked.
     @SideEffectsOnly("this.noSuchField") void run();
 }
+
+interface MalformedNext {
+    // `noSuchField` does not exist here either.
+    @SideEffectsOnly("this.noSuchField") String next();
+}
