@@ -361,7 +361,7 @@ public class KeyForAnnotatedTypeFactory
     /**
      * {@inheritDoc}
      *
-     * <p>A map expression that contains {@code super} becomes an error expression; see {@link
+     * <p>A map expression that refers to the new object becomes an error expression; see {@link
      * #atConstructorInvocation(NewClassTree)}.
      */
     @Override
@@ -386,10 +386,10 @@ public class KeyForAnnotatedTypeFactory
      * Returns a function that parses a map expression that is written in a contract of a
      * constructor, and viewpoint-adapts it to an invocation of the constructor.
      *
-     * <p>The function throws an exception if the map expression contains {@code super}. There,
-     * {@code super} denotes the new object, which no expression at the invocation denotes. If the
-     * function returned {@code super}, then {@link #transform} would treat it as the caller's
-     * {@code this}.
+     * <p>The function throws an exception if the map expression refers to the new object, as {@code
+     * this} or {@code super}, because no expression at the invocation denotes the new object. If
+     * the function returned {@code this} or {@code super}, then {@link #transform} would treat it
+     * as the caller's {@code this}.
      *
      * @param newClassTree a constructor invocation
      * @return a function that viewpoint-adapts a map expression to {@code newClassTree}
@@ -401,10 +401,10 @@ public class KeyForAnnotatedTypeFactory
         JavaExpression atDeclaration =
             StringToJavaExpression.atMethodDecl(stringExpr, constructor, factory.getChecker());
         // Test the expression before viewpoint-adapting it, because a constructor argument might
-        // contain the caller's `super`.
-        if (atDeclaration.containsOfClass(SuperReference.class)) {
+        // contain the caller's `this` or `super`.
+        if (atDeclaration.containsObjectUnderConstruction(constructor)) {
           throw JavaExpressionParseException.construct(
-              stringExpr, "`super` denotes the object being constructed");
+              stringExpr, "it refers to the object being constructed");
         }
         return atDeclaration.atConstructorInvocation(newClassTree);
       };
