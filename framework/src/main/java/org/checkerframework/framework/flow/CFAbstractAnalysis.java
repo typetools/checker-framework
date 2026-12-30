@@ -344,13 +344,11 @@ public abstract class CFAbstractAnalysis<
                 ArrayAccess.resolveInitializers(
                     atDeclaration.atMethodInvocation(methodInvocationNode));
             if (DisallowedSideEffects.coversUnknownEnclosingInstance(
-                atDeclaration,
-                declaringMethod.getEnclosingElement().asType(),
-                method,
-                exprJe)) {
-              // For example, `inner.clear()`, where `clear` is annotated `@SideEffectsOnly("this")`,
-              // may modify the enclosing instance of `inner`, which is reached through `inner` but
-              // which no expression at the call site is known to denote.
+                atDeclaration, declaringMethod.getEnclosingElement().asType(), method, exprJe)) {
+              // For example, `inner.clear()`, where `clear` is annotated
+              // `@SideEffectsOnly("this")`, may modify the enclosing instance of `inner`, which is
+              // reached through `inner` but which no expression at the call site is known to
+              // denote.
               exprJe =
                   new Unknown(
                       atDeclaration.getType(),

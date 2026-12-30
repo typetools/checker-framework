@@ -2023,11 +2023,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the code of {@code subclass}. The result is {@code enclosing} itself if the two classes are
    * known to have the same enclosing instances.
    *
-   * <p>Otherwise, the immediately enclosing instance of the {@code superclass} part might be that of
-   * {@code this}, but under a different name. In {@code class Owner { class Parent {} }} and {@code
-   * class Derived extends Owner { class Child extends Parent {} }}, the code of {@code Child} calls
-   * {@code Derived.this} what the code of {@code Parent} calls {@code Owner.this}. Then the result
-   * is {@code Derived.this}.
+   * <p>Otherwise, the immediately enclosing instance of the {@code superclass} part might be that
+   * of {@code this}, but under a different name. In {@code class Owner { class Parent {} }} and
+   * {@code class Derived extends Owner { class Child extends Parent {} }}, the code of {@code
+   * Child} calls {@code Derived.this} what the code of {@code Parent} calls {@code Owner.this}.
+   * Then the result is {@code Derived.this}.
    *
    * <p>In all other cases, the result is a {@link SuperclassPartEnclosingInstance}.
    *
