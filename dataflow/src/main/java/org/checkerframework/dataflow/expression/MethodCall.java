@@ -232,8 +232,9 @@ public class MethodCall extends JavaExpression {
       // The receiver of a static method is a class name, which reaches no object, so only the
       // arguments can reach the result.  If no argument might reach the result, then the result is
       // not reached through anything that the call uses:  it is a fresh object or pre-existing
-      // state that is reachable only through static fields, such as a singleton that
-      // `getInstance()` returns.  Such a result is not definitely reached through `reachers`.
+      // state that is reachable only through static fields, as for `@Pure static Box getGlobal() {
+      // return global; }` or a singleton that `getInstance()` returns.  Such a result is not
+      // definitely reached through `reachers`.
       return !argumentsThatMightReachResult.isEmpty();
     }
     return receiver.isDefinitelyReachedThrough(provider, reachers);

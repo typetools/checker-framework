@@ -128,4 +128,29 @@ public class SideEffectsOnlyOverride {
     @Override
     void clearThisAndKey(Cell key) {}
   }
+
+  static class Globals {
+    static Cell cell = new Cell();
+
+    @SideEffectFree
+    static Cell getCell() {
+      return cell;
+    }
+  }
+
+  static class ThisOnly {
+    @SideEffectsOnly("this")
+    void m() {}
+  }
+
+  static class ThisOnlySub extends ThisOnly {
+    /**
+     * {@code Globals.getCell()} has no argument, so it might return a static field, which {@code
+     * this} does not reach.
+     */
+    @SideEffectsOnly("Globals.getCell()")
+    @Override
+    // :: error: purity.sideeffectsonly.overriding
+    void m() {}
+  }
 }
