@@ -206,6 +206,42 @@ class ResetFieldInRhs {
     }
   }
 
+  // In this class, `SubOfSub.super` denotes the same object as `this`.
+  static class SubOfSub extends Sub {
+    @CreatesMustCallFor("this")
+    void nestedResetThroughQualifiedSuper() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(SubOfSub.super.resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetThroughQualifiedSuperAssignThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      ((SubOfSub) this).f = makeFoo(SubOfSub.super.resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetThroughQualifiedSuperAssignThroughQualifiedSuper() {
+      SubOfSub.super.f.a();
+      // :: error: (required.method.not.called)
+      SubOfSub.super.f = makeFoo(SubOfSub.super.resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetThroughThisAssignThroughQualifiedSuper() {
+      SubOfSub.super.f.a();
+      // :: error: (required.method.not.called)
+      SubOfSub.super.f = makeFoo(this.resetF(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void cleanupAfterResetThroughQualifiedSuper() {
+      this.f = makeFoo(SubOfSub.super.resetF(), cleanup(this.f));
+    }
+  }
+
   static class Outer extends Base {
     class Inner extends Base {
       @CreatesMustCallFor("this")

@@ -1061,7 +1061,7 @@ public class MustCallConsistencyAnalyzer {
    *     a {@code this} reference whose type is the class whose object {@code expression} denotes,
    *     as it is in the {@code @CreatesMustCallFor} annotation of a method of that class
    */
-  private static JavaExpression superToThisOfEnclosingClass(
+  public static JavaExpression superToThisOfEnclosingClass(
       JavaExpression expression, TreePath invocationPath) {
     TypeElement qualifier = qualifierOfQualifiedSuper(expression);
     if (qualifier != null && !qualifier.getKind().isInterface()) {
@@ -2417,8 +2417,15 @@ public class MustCallConsistencyAnalyzer {
     for (FieldAccess key : store.getFieldValues().keySet()) {
       if (key.equals(fieldExpr)) {
         ThisReference keyThis = key.containedOfClass(ThisReference.class);
-        TypeElement keyThisClass =
-            keyThis == null ? null : TypesUtils.getTypeElement(keyThis.getType());
+        TypeElement keyThisClass;
+        if (keyThis != null) {
+          keyThisClass = TypesUtils.getTypeElement(keyThis.getType());
+        } else if (key.containsOfClass(SuperReference.class)) {
+          // An unqualified `super` denotes the innermost enclosing object.
+          keyThisClass = innermostEnclosingClass(path);
+        } else {
+          keyThisClass = null;
+        }
         // The type of a `this` in a store might be a supertype of the class whose `this` it is, so
         // a difference in type matters only if the type is that of an enclosing object.
         boolean isDifferentObject =

@@ -117,5 +117,70 @@ class SameFieldOfEnclosingObject {
         Outer.this.f = new Foo();
       }
     }
+
+    // This class is both nested in and a subclass of Outer.  In it, `super.f` is the same field as
+    // `this.f`, not as `Outer.this.f`.
+    class InnerExtendsOuter extends Outer {
+      @CreatesMustCallFor("Outer.this")
+      void closeSuperThenOverwriteOuter() {
+        super.f.a1();
+        super.f.a2();
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closeSuperByPostconditionThenOverwriteOuter() {
+        super.b();
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closeOuterThenOverwriteSuper() {
+        Outer.this.f.a1();
+        Outer.this.f.a2();
+        // :: error: (required.method.not.called)
+        super.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlyOuterThenSuper() {
+        Outer.this.f.a1();
+        super.f.a2();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closePartlySuperThenOuter() {
+        super.f.a1();
+        Outer.this.f.a2();
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void closeSuperThenOuter() {
+        super.f.a1();
+        Outer.this.f.a1();
+        Outer.this.f.a2();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlySuperThenThis() {
+        super.f.a1();
+        this.f.a2();
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void closePartlyThisThenSuper() {
+        this.f.a1();
+        super.f.a2();
+        super.f = new Foo();
+      }
+    }
   }
 }
