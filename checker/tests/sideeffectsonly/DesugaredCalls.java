@@ -318,6 +318,65 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `TokenIterator.next()` is permitted to modify the value of `this.token()`, where `this` is the
+  // new iterator.  That value is a `String`, which is immutable, so the call modifies nothing.
+  interface TokenIterator extends Iterator<Object> {
+    @Pure
+    String token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverTokenIterator(Source<TokenIterator> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, but `next()` is permitted to modify a mutable value, which might have existed before
+  // the loop.
+  interface BufferIterator extends Iterator<Object> {
+    @Pure
+    List<Object> buffer();
+
+    @Override
+    @SideEffectsOnly("this.buffer()")
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBufferIterator(Source<BufferIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A class declares the `next()` whose contract permits modifying only an immutable value.  The
+  // method that runs obeys that contract, so the contract of `BufferNext.next()` does not matter.
+  abstract static class TokenIteratorBase implements Iterator<Object> {
+    @Pure
+    abstract String token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    public abstract Object next();
+  }
+
+  interface BufferNext {
+    @Pure
+    List<Object> buffer();
+
+    @SideEffectsOnly("this.buffer()")
+    Object next();
+  }
+
+  abstract static class TokenAndBufferIterator extends TokenIteratorBase implements BufferNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverTokenAndBufferIterator(Source<TokenAndBufferIterator> r) {
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
@@ -479,6 +538,12 @@ public class DesugaredCalls {
     try (Resource r = new Resource()) {}
   }
 
+  // A try-with-resources statement does not call `close()` on a null resource.
+  @SideEffectsOnly("this")
+  void tryWithNullResource() {
+    try (Resource r = null) {}
+  }
+
   static class SelfClosingResource implements AutoCloseable {
     boolean closed;
 
@@ -517,6 +582,128 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedCloseable(MergedCloseable c) {
     try (MergedCloseable r = c) {}
+  }
+
+  // The method that runs overrides both `close()` methods, so it modifies only `this.f`, which the
+  // caller's annotation covers, even though it does not cover `this`.
+  abstract static class FieldCloseableBase implements AutoCloseable {
+    List<String> f;
+
+    @Override
+    @SideEffectsOnly("this.f")
+    public abstract void close();
+  }
+
+  interface ThisCloseable {
+    @SideEffectsOnly("this")
+    void close();
+  }
+
+  abstract static class MergedFieldCloseable extends FieldCloseableBase implements ThisCloseable {}
+
+  @SideEffectsOnly("#1.f")
+  void tryWithResourcesOnMergedFieldCloseable(MergedFieldCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedFieldCloseableNotPermitted(MergedFieldCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // A static getter's receiver and arguments are unmodifiable, but the object that it returns
+  // might be mutable.  So, the contract of `GetterCloseableBase.close()` is not covered by the
+  // caller's annotation, and the contract of `LogCloseable.close()` is checked too.
+  @Pure
+  static List<String> getLog() {
+    return log;
+  }
+
+  abstract static class GetterCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    public abstract void close();
+  }
+
+  interface LogCloseable {
+    @SideEffectsOnly("DesugaredCalls.log")
+    void close();
+  }
+
+  abstract static class MergedGetterCloseable extends GetterCloseableBase implements LogCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The only contract names the getter, so the error comes from the getter's result itself, not
+  // from a sibling contract that names `DesugaredCalls.log`.
+  abstract static class UnannotatedCloseableBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface GetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    void close();
+  }
+
+  abstract static class MergedUnannotatedGetterCloseable extends UnannotatedCloseableBase
+      implements GetterCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedUnannotatedGetterCloseable(MergedUnannotatedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnGetterCloseable(GetterCloseable c) throws Exception {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.getLog()")
+  void tryWithResourcesOnGetterCloseablePermitted(GetterCloseable c) throws Exception {
+    try (c) {}
+  }
+
+  // The bound of a type variable determines whether a getter's result can be modified.
+  @Pure
+  static <T extends String> T getImmutableBounded() {
+    throw new Error("not called");
+  }
+
+  @Pure
+  static <T extends Object> T getMutableBounded() {
+    throw new Error("not called");
+  }
+
+  interface ImmutableBoundedGetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getImmutableBounded()")
+    void close();
+  }
+
+  interface MutableBoundedGetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getMutableBounded()")
+    void close();
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnImmutableBoundedGetterCloseable(ImmutableBoundedGetterCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMutableBoundedGetterCloseable(MutableBoundedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
   }
 
   @SideEffectsOnly("this")
