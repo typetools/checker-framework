@@ -77,15 +77,18 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
+      List<String> lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(right, left);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
         return;
       }
-      lessThanExpressions =
-          lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, unwidenedRight);
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
+        if (comparesOldValue(left, leftJe, right)) {
+          // The comparison is about the old value of a variable.  If `right` is an assignment, the
+          // insertion below handles it:  it omits each side whose value might have changed.
+          return;
+        }
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
         if (isDoubleComparison(left, right) && mightBeRoundedToFloat(right)) {
@@ -130,19 +133,42 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
+      List<String> lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(right, left);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
         return;
       }
-      lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftIncremented = incrementedExpression(leftJe);
       if (!lessThanExpressions.contains(leftIncremented)) {
+        if (comparesOldValue(left, leftJe, right)) {
+          // The comparison is about the old value of a variable, as in refineGT.
+          return;
+        }
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
         AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
         insertValueForComparedNode(store, right, refinedRightAnno);
       }
     }
+  }
+
+  /**
+   * Returns true if a comparison of {@code left} and {@code right} might be about the old value of
+   * a variable that {@code left} or {@code right} names, because an operand reassigns the variable
+   * after the comparison reads it (see {@link #mightBeReassignedAfterRead(JavaExpression, Node,
+   * Node)}). If {@code right} is an assignment, possibly converted (see {@link
+   * #isPossiblyConvertedAssignment}), this method does not check the names of its sides, because
+   * {@link #nodesWithValueOf} omits each side that does not have the compared value when the
+   * comparison completes.
+   *
+   * @param left the greater operand of a comparison
+   * @param leftJe the Java expression for {@code left}
+   * @param right the lesser operand of the comparison
+   * @return true if the comparison might be about the old value of a variable
+   */
+  private boolean comparesOldValue(Node left, JavaExpression leftJe, Node right) {
+    return mightBeReassignedAfterRead(leftJe, left, right)
+        || (!isPossiblyConvertedAssignment(right)
+            && mightBeReassignedAfterRead(JavaExpression.fromNode(right), right, left));
   }
 
   /** Case 3. */
@@ -173,29 +199,36 @@ public class LessThanTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the given expressions that {@code node} is less than, except those whose value might
-   * change after the value of {@code node} is computed and before the comparison that contains
-   * {@code node} completes. For example, if {@code x} is {@code @LessThan("bound")}, then the
-   * result for {@code (bound = x)} omits {@code "bound"}, because after the assignment {@code x}
-   * equals {@code bound}.
+   * Returns the expressions that {@code node} is less than, except those whose value might change
+   * after the value of {@code node} is computed and before the comparison that contains {@code
+   * node} completes. For example, if {@code x} is {@code @LessThan("bound")}, then the result for
+   * {@code (bound = x)} omits {@code "bound"}, because after the assignment {@code x} equals {@code
+   * bound}.
    *
-   * @param expressions the expressions that {@code node} is less than
-   * @param node a node in an operand of a comparison
-   * @return the expressions in {@code expressions} that {@code node} is still less than when the
-   *     comparison completes
+   * <p>This method uses the value of {@code node}, rather than the annotation that {@link
+   * org.checkerframework.checker.index.IndexRefinementInfo} gives for it, because the latter is the
+   * top annotation if any of the expressions might be stale.
+   *
+   * @param node an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return the expressions that {@code node} is still less than when the comparison completes, or
+   *     null if the type of {@code node} is bottom
    */
-  private List<String> lessThanExpressionsWhenComparisonCompletes(
-      List<String> expressions, Node node) {
-    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
-    if (changed == null) {
-      return expressions;
+  private @Nullable List<String> lessThanExpressionsWhenComparisonCompletes(Node node, Node other) {
+    List<String> expressions = getLessThanExpressions(node);
+    if (expressions == null) {
+      return null;
     }
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
     LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
     List<String> result = new ArrayList<>(expressions.size());
     for (String expression : expressions) {
-      AnnotationMirror anno =
-          factory.createLessThanQualifier(Collections.singletonList(expression));
-      if (!changed.test(anno)) {
+      if (mightBeReassignedAfterRead(expression, node, other)) {
+        continue;
+      }
+      if (changed == null
+          || !changed.test(
+              factory.createLessThanQualifier(Collections.singletonList(expression)))) {
         result.add(expression);
       }
     }
