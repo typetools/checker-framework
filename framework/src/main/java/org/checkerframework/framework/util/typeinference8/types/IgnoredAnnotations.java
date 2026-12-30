@@ -2885,14 +2885,19 @@ final class IgnoredAnnotations {
             patternView, projectedView, boundDT, intoPart, sub, test, visitedWildcards, types);
       }
       case ARRAY -> {
+        // `bound` can be a declared type that is a supertype of every array, such as Object.
         if (!(projected instanceof AnnotatedArrayType projectedArray)
-            || !(bound instanceof AnnotatedArrayType boundArray)
+            || (bound.getKind() != TypeKind.ARRAY && bound.getKind() != TypeKind.DECLARED)
             || areUnrelatedClasses(
-                projectedArray.getUnderlyingType(), boundArray.getUnderlyingType(), types)) {
+                projectedArray.getUnderlyingType(), bound.getUnderlyingType(), types)) {
           return true;
         }
         if (!primaryAnnotationsMatch(projectedArray, part, intoPart, sub, test)) {
           return false;
+        }
+        if (!(bound instanceof AnnotatedArrayType boundArray)) {
+          // A declared type has no component type.
+          return true;
         }
         // If array components are covariant, then the type hierarchy compares the component types
         // in the direction in which it compares the arrays.  Otherwise, it compares them for
