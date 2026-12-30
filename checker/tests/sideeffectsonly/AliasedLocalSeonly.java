@@ -2020,6 +2020,26 @@ public class AliasedLocalSeonly {
       bumpArgument(self());
     }
 
+    // Likewise if the result of the method call is an element of an array.
+    @SideEffectsOnly("this")
+    InnerWithAlias(short s) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(new InnerWithAlias[] {self()});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray((InnerWithAlias[]) new InnerWithAlias[] {self()});
+      InnerWithAlias[] array = {self()};
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArray(array);
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    InnerWithAlias(byte b) {
+      bumpArray(new InnerWithAlias[] {self()});
+      bumpArray((InnerWithAlias[]) new InnerWithAlias[] {self()});
+      InnerWithAlias[] array = {self()};
+      bumpArray(array);
+    }
+
     @Pure
     InnerWithAlias choose(InnerWithAlias i) {
       return i;
@@ -2069,6 +2089,45 @@ public class AliasedLocalSeonly {
     @SideEffectsOnly("#1")
     ArgumentBumper(InnerWithAlias i) {
       i.bumpThroughThis();
+    }
+  }
+
+  static class CellOwner {
+    Cell owned = new Cell();
+
+    @SideEffectFree
+    CellOwner() {}
+
+    @SideEffectFree
+    CellOwner(Cell c) {
+      this.owned = c;
+    }
+
+    class OwnedParent {
+      @SideEffectsOnly("CellOwner.this")
+      OwnedParent() {
+        CellOwner.this.owned.val++;
+      }
+    }
+  }
+
+  // The qualifier of a superclass constructor invocation is a new object, but it might hold an
+  // argument of its constructor, which existed before the call.
+  static class SuperWithNewCellOwner extends CellOwner.OwnedParent {
+    @SideEffectsOnly("this")
+    SuperWithNewCellOwner() {
+      (new CellOwner()).super();
+    }
+
+    @SideEffectsOnly("this")
+    SuperWithNewCellOwner(Cell n) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      (new CellOwner(n)).super();
+    }
+
+    @SideEffectsOnly("#1")
+    SuperWithNewCellOwner(Cell n, int i) {
+      (new CellOwner(n)).super();
     }
   }
 
