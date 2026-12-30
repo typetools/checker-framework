@@ -2206,8 +2206,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
       first = firstBinaryName == null ? null : loadClass(firstBinaryName);
     } catch (ClassFormatError e) {
-      if (importedOwner(prefix) == null
-          || mayImportUnloadableMemberType(prefix, identifiers[0], importPackage)) {
+      if (importedOwner(prefix) == null) {
+        // If `prefix` names a package, then only the top-level class `prefix.N`, where `N` is
+        // `identifiers[0]`, could be available via the import.  This call throws if that is the
+        // class whose class file cannot be read.
+        @SuppressWarnings("signature") // a top-level type in a package
+        @ClassGetName String topLevelName = prefix + "." + identifiers[0];
+        loadClass(topLevelName);
+        if (mayNameUnloadableClass(prefix)) {
+          // The class whose class file cannot be read might be a member type of type `prefix`.
+          throw e;
+        }
+        // The class whose class file cannot be read is unrelated to the import, such as `p.A$B$N`
+        // for `import p.A.B.*;` where `p.A$B` is a top-level class.
+        return null;
+      }
+      if (mayImportUnloadableMemberType(prefix, identifiers[0], importPackage)) {
         // The name might denote the class whose class file cannot be read, so a later import must
         // not supply the name.
         throw e;
@@ -2318,6 +2332,33 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     String ownerBinaryName = loadClassBinaryName(ownerName);
     Class<?> owner = ownerBinaryName == null ? null : loadClass(ownerBinaryName);
     return owner == null || isKnownNotNamed(owner, ownerName) ? null : owner;
+  }
+
+  /**
+   * Returns true if a fully qualified name might denote a class that exists but that cannot be
+   * loaded. As for {@link #loadClassBinaryName}, each {@code .} in the name might separate a member
+   * type from its enclosing type.
+   *
+   * @param fqName a fully qualified name of a type or a package, such as {@code p.Owner}
+   * @return true if {@code fqName} might denote a class that exists but that cannot be loaded
+   * @throws ClassFormatError if the class file of a class that {@code fqName} might denote cannot
+   *     be read
+   */
+  @SuppressWarnings("signature") // string manipulation of signature strings
+  private static boolean mayNameUnloadableClass(String fqName) {
+    StringBuilder candidate = new StringBuilder(fqName);
+    int dot = candidate.length();
+    while (true) {
+      String binaryName = candidate.toString();
+      if (loadClass(binaryName) == null && existsButCannotBeLoaded(binaryName)) {
+        return true;
+      }
+      dot = candidate.lastIndexOf(".", dot - 1);
+      if (dot < 0) {
+        return false;
+      }
+      candidate.setCharAt(dot, '$');
+    }
   }
 
   /**
@@ -4239,6 +4280,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * candidate. If no scope yields {@code binaryName}, then the result contains the names of every
    * scope.
    *
+   * <p>A name can denote an inherited member type, whose canonical name differs from the name. For
+   * example, {@code p.Sub.N} denotes {@code p.A.B.N} if {@code p.Sub} extends {@code p.A.B}. For
+   * such a name, the result also contains the canonical name of the class that the name denotes.
+   *
    * @param typeName a type name as written in the stub file
    * @param binaryName the binary name that resolution of {@code typeName} yields
    * @param cu the stub file's compilation unit in which {@code typeName} is written, or null for a
@@ -4287,6 +4332,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         if (resolved != null && binaryName.equals(resolved.binaryName())) {
           selected.add(name);
         }
+        String canonicalName = canonicalNameOfMember(name, typeName, binaryName, cu);
+        if (canonicalName != null) {
+          selected.add(canonicalName);
+        }
       }
       if (!selected.isEmpty()) {
         return selected;
@@ -4294,6 +4343,54 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       all.addAll(scope);
     }
     return all;
+  }
+
+  /**
+   * Returns the canonical name of the classpath class that a fully qualified name denotes, if the
+   * name reaches the class by a search for member types, declared or inherited, and the class has
+   * the given binary name.
+   *
+   * @param fqName a fully qualified name that a scope makes of {@code typeName}, as for {@link
+   *     #qualifiedNameCandidates}; it ends with {@code typeName}
+   * @param typeName a type name as written in the stub file. The part of {@code fqName} up to and
+   *     including the first identifier of {@code typeName} does not name an inherited member type,
+   *     because neither a package nor an import on demand makes one available.
+   * @param binaryName a binary name
+   * @param cu the stub file's compilation unit in which {@code typeName} is written, or null for a
+   *     detached node
+   * @return the canonical name of the class on the classpath that {@code fqName} denotes; or null
+   *     if {@code fqName} denotes no member type of a type that a proper prefix of it names, if it
+   *     denotes a type that the stub file declares or a class whose binary name is not {@code
+   *     binaryName}, or if the class that it denotes cannot be determined
+   */
+  @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
+  private @Nullable String canonicalNameOfMember(
+      String fqName, String typeName, @BinaryName String binaryName, @Nullable CompilationUnit cu) {
+    int start = fqName.length() - typeName.length();
+    try {
+      // The shortest prefix of `fqName` that names a type determines the type that the next
+      // identifier is a member of.
+      for (int dot = fqName.indexOf('.', start); dot != -1; dot = fqName.indexOf('.', dot + 1)) {
+        String prefix = fqName.substring(0, dot);
+        // A type that the stub file declares takes precedence over a class on the classpath.
+        Object type = cu == null ? null : stubDeclarationOfName(cu, prefix);
+        if (type == null) {
+          type = importedOwner(prefix);
+        }
+        if (type != null) {
+          // The first identifier is the simple name of `type`.
+          String nameFromType = fqName.substring(prefix.lastIndexOf('.') + 1);
+          Class<?> clazz = namedClasspathClass(type, identifiers(nameFromType));
+          return clazz != null && clazz.getName().equals(binaryName)
+              ? clazz.getCanonicalName()
+              : null;
+        }
+      }
+    } catch (UndeterminedNameException | LinkageError | SecurityException e) {
+      // The class that `fqName` denotes cannot be determined.
+      return null;
+    }
+    return null;
   }
 
   /**

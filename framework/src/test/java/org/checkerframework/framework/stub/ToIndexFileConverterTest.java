@@ -3726,6 +3726,51 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A malformed class file that is unrelated to an import on demand does not keep a later import on
+   * demand from supplying a name. The classpath class {@code Outer$Base} is top-level, and the file
+   * {@code Outer$Base$N.class} is not a class file. No type is named {@code Outer.Base}, so {@code
+   * import Outer.Base.*;} does not make {@code N} available. As controls, a later import does not
+   * supply {@code N} if the malformed class might be a member type of the class {@code
+   * Outer2.Base}, which cannot be loaded because its superclass is missing, or if it is a top-level
+   * class of the package that the import names.
+   */
+  @Test
+  public void testOnDemandImportIgnoresUnrelatedMalformedClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.malformedimport";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Outer$Base {}"
+              + " class Outer2 { public static class Base extends Missing {} }",
+          "Outer$Base",
+          "Outer2",
+          "Outer2$Base");
+      for (String malformed : new String[] {"Outer$Base$N", "Outer2$Base$N", "N"}) {
+        Files.write(
+            packageDir.resolve(malformed + ".class"),
+            "not a class file".getBytes(StandardCharsets.UTF_8));
+      }
+      for (String prefix : new String[] {pkg + ".Outer.Base", pkg + ".Outer2.Base", pkg}) {
+        String jaif =
+            convert(
+                "package q;",
+                "import " + prefix + ".*;",
+                "import r.*;",
+                "class C {",
+                "  void m(N x) {}",
+                "}",
+                "package r;",
+                "public class N {}");
+        assertMethod(jaif, "C", prefix.endsWith(".Outer.Base") ? "m(Lr/N;)V" : "m(LN;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type that the classpath counterpart of a stub type declares hides an inherited one,
    * even if the counterpart cannot be loaded because its superclass is not on the classpath. The
    * classpath class {@code A} declares {@code N} and extends {@code Missing}, which is not on the
@@ -4883,6 +4928,58 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$B$N$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype name that denotes an inherited classpath member type does not denote a stub type
+   * that merely has the same binary name. The classpath class {@code Sub} inherits {@code N} from
+   * the member type {@code B} of {@code A}, and {@code N} inherits {@code X} from {@code I}. The
+   * stub file declares a top-level class {@code A$B} whose member type {@code N}, which has the
+   * same binary name, declares its own {@code X}. {@code X}, written in the body of a stub subclass
+   * of {@code Sub.N}, denotes {@code I.X}, whether an import on demand or the package supplies
+   * {@code Sub}.
+   */
+  @Test
+  public void testInheritedSupertypeIsNotStubTypeWithSameBinaryName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inheritedsupertypeownerchain";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Sub extends A.B {}"
+              + " class A { public static class B { public static class N implements I {} } }"
+              + " interface I { class X {} }",
+          "Sub",
+          "A",
+          "A$B",
+          "A$B$N",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class D extends Sub.N {",
+              "  void m(X x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class C extends Sub.N {",
+              "  void m(X x) {}",
+              "}",
+              "class A$B {",
+              "  static class N {",
+              "    class X {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      for (String className : new String[] {"C", "D"}) {
+        assertMethod(jaif, className, "m(L" + pkgPath + "/I$X;)V");
+        assertNoMethod(jaif, className, "m(L" + pkgPath + "/A$B$N$X;)V");
+      }
     } finally {
       deleteRecursively(packageDir);
     }
