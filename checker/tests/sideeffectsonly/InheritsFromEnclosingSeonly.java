@@ -89,6 +89,40 @@ public class InheritsFromEnclosingSeonly {
       super(i);
     }
 
+    // A constructor may modify the object under construction, but not the enclosing instance, which
+    // existed before the call.  That is so even though the enclosing instance's class is a
+    // superclass of the class of the object under construction.
+    @SideEffectsOnly("this")
+    Inner(Cell unused) {
+      counter = 1;
+      this.counter = 1;
+      super.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.cell.val++;
+    }
+
+    @SideEffectsOnly("#1")
+    Inner(Cell allowed, int unused) {
+      counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
+    @SideEffectsOnly("this.counter")
+    Inner(Cell unused1, boolean unused2) {
+      counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this")
+    Inner(Cell unused1, String unused2) {
+      counter = 1;
+      InheritsFromEnclosingSeonly.this.counter = 1;
+    }
+
     // The inherited annotation's `this` is the receiver of this method, not the enclosing instance.
     @Override
     void editCell() {
