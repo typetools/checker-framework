@@ -1423,7 +1423,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the expression, with every use of {@code super} other than as the receiver of a method
    *     call replaced by {@code this} of type {@code thisType}
    */
-  private static JavaExpression superToThisExceptCallReceivers(
+  public static JavaExpression superToThisExceptCallReceivers(
       JavaExpression expr, TypeMirror thisType) {
     if (!expr.containsOfClass(SuperReference.class)) {
       return expr;
@@ -3561,6 +3561,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || !freshLocals.contains(localVariable.getElement())) {
       return Collections.emptyList();
     }
+    // `freshLocalCreationsReaching` scans the statements that precede the call, so avoid calling it
+    // for an object that has no enclosing instance, which is the usual case.
+    FreshLocalCreations localCreations = freshLocalCreations.get(localVariable.getElement());
+    if (localCreations == null) {
+      return Collections.emptyList();
+    }
+    boolean mightHaveEnclosingInstance = false;
+    for (NewClassTree creation : localCreations.creations()) {
+      if (hasEnclosingInstance(TreeUtils.typeOf(creation))) {
+        mightHaveEnclosingInstance = true;
+        break;
+      }
+    }
+    if (!mightHaveEnclosingInstance) {
+      return Collections.emptyList();
+    }
     List<JavaExpression> result = new ArrayList<>(1);
     for (NewClassTree creation : freshLocalCreationsReaching(localVariable.getElement(), node)) {
       if (capturedValues.containsKey(creation)) {
@@ -3639,8 +3655,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * reporting {@code purity.unknown.sideeffectsonly}, if one of them cannot be written there.
    *
    * <p>An enclosing instance of a superclass part of the object, such as that of {@code Base} in an
-   * object of class {@code Sub extends Base}, cannot be written in general, because the constructor
-   * of {@code Sub} chooses it.
+   * object of class {@code Sub extends Base}, is chosen by the constructor of {@code Sub}. If it is
+   * {@linkplain #inTermsOfCreatedClass known to be an enclosing instance of the object itself},
+   * then the result already contains it. Otherwise, it cannot be written in the code being checked.
    *
    * <p>If the object is of a local or anonymous class whose {@linkplain #capturedValues captured
    * values} are known, then the result omits each enclosing instance that the object does not use.
@@ -3661,20 +3678,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     CapturedValues captured = capturedValues.get(creation);
-    List<TypeMirror> superclassEnclosingTypes = new ArrayList<>(0);
-    TypeMirror superclass = createdClass.getSuperclass();
-    while (superclass instanceof DeclaredType declaredSuperclass) {
-      addEnclosingInstanceTypes(superclass, superclassEnclosingTypes);
-      superclass = ((TypeElement) declaredSuperclass.asElement()).getSuperclass();
-    }
     // If `captured` is non-null, then no constructor of the class qualifies a superclass
     // constructor invocation, as `owner.super()` does, so the enclosing instance of a superclass
     // part is that of a class that lexically encloses the class being constructed, and therefore
     // also an enclosing instance of the object's own class (JLS 8.8.7.1).
-    if (captured == null && !superclassEnclosingTypes.isEmpty()) {
-      checker.reportErrorOnce(
-          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
-      return null;
+    if (captured == null) {
+      for (TypeMirror superclass = createdClass.getSuperclass();
+          superclass instanceof DeclaredType declaredSuperclass;
+          superclass = ((TypeElement) declaredSuperclass.asElement()).getSuperclass()) {
+        List<TypeMirror> superclassEnclosingTypes = new ArrayList<>(0);
+        addEnclosingInstanceTypes(superclass, superclassEnclosingTypes);
+        for (TypeMirror enclosingType : superclassEnclosingTypes) {
+          if (inTermsOfCreatedClass(new ThisReference(enclosingType), superclass, createdType)
+              == null) {
+            checker.reportErrorOnce(
+                node,
+                "purity.unknown.sideeffectsonly",
+                ElementUtils.getSimpleDescription(invokedElem));
+            return null;
+          }
+        }
+      }
     }
     // The instances that enclose the code being checked, which the object reaches only if
     // `captured` says that it uses one.
