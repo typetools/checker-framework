@@ -1,5 +1,5 @@
-// Test that a precondition on the receiver is checked after the arguments are evaluated:  evaluating
-// an argument might release the receiver's lock.
+// Test that a precondition on the receiver is checked after the arguments are evaluated, because
+// evaluating an argument might release the receiver's lock.
 
 import java.util.concurrent.locks.ReentrantLock;
 import org.checkerframework.checker.lock.qual.Holding;
