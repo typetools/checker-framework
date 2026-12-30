@@ -225,7 +225,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       MethodInvocationNode invocation, AccumulationStore store, JavaExpression field) {
     AccumulationStore result = store.copy();
     result.clearValue(field);
-    // There is no need to call processConditionalPostconditions afterward, because clients only look
+    // There is no need to call processConditionalPostconditions afterward, because clients only
+    // look
     // up values in the result.
     processPostconditions(
         invocation, result, invocation.getTarget().getMethod(), invocation.getTree());
