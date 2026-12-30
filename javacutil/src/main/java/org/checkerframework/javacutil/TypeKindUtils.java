@@ -190,6 +190,23 @@ public final class TypeKindUtils {
   }
 
   /**
+   * Returns true if a widening primitive conversion from {@code from} to {@code to} might round the
+   * value (JLS 5.1.2): from int to float, from long to float, or from long to double.
+   *
+   * @param from the kind of a type
+   * @param to the kind of the type to convert to
+   * @return true if converting a value from {@code from} to {@code to} is a widening primitive
+   *     conversion that might round the value
+   */
+  public static boolean mightRound(TypeKind from, TypeKind to) {
+    return switch (from) {
+      case INT -> to == TypeKind.FLOAT;
+      case LONG -> to == TypeKind.FLOAT || to == TypeKind.DOUBLE;
+      default -> false;
+    };
+  }
+
+  /**
    * Returns the type of primitive conversion between {@code from} and {@code to}.
    *
    * <p>The narrowing conversions include short to char, char to short, and byte to char.

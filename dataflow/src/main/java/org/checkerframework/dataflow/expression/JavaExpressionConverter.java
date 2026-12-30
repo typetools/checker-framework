@@ -66,8 +66,7 @@ public abstract class JavaExpressionConverter extends JavaExpressionVisitor<Java
   protected JavaExpression visitBinaryOperation(BinaryOperation binaryOpExpr, Void unused) {
     JavaExpression left = convert(binaryOpExpr.getLeft());
     JavaExpression right = convert(binaryOpExpr.getRight());
-    return new BinaryOperation(
-        binaryOpExpr.getType(), binaryOpExpr.getOperationKind(), left, right);
+    return binaryOpExpr.withOperands(left, right);
   }
 
   @Override
