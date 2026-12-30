@@ -149,6 +149,67 @@ public class UnattributedGetterSeonly {
     UnattributedBound.GLOBAL = SHARED;
     h.getUnshadowed().value++;
   }
+
+  // The getter returns `super.index`, which is a field of the superclass.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.superSlot()]"})
+  static void assignNullThenAssignSuperSlot(UnattributedSuperChild h) {
+    h.marker = null;
+    h.items[h.superSlot()] = null;
+  }
+
+  // `h.index` is the field of the subclass, which hides the one that the getter returns.
+  @SideEffectsOnly({"#1.index", "#1.items[#1.superSlot()]"})
+  static void assignHidingFieldThenAssignSuperSlot(UnattributedSuperChild h) {
+    h.index = 1;
+    h.items[h.superSlot()] = null;
+  }
+
+  @SideEffectsOnly({"#1", "#2.items[#2.superSlot()]"})
+  static void assignSuperFieldThenAssignSuperSlot(
+      UnattributedSuperBase b, UnattributedSuperChild h) {
+    b.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.superSlot()] = null;
+  }
+
+  // The getter returns `super.table.index`.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.superTableSlot()]"})
+  static void assignNullThenAssignSuperChainSlot(UnattributedSuperChild h) {
+    h.marker = null;
+    h.items[h.superTableSlot()] = null;
+  }
+
+  @SideEffectsOnly({"#1.table", "#1.items[#1.superTableSlot()]"})
+  static void reassignTableThenAssignSuperChainSlot(UnattributedSuperChild h, UnattributedTable t) {
+    h.table = t;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.superTableSlot()] = null;
+  }
+}
+
+class UnattributedSuperGrandparent {
+  UnattributedTable table;
+}
+
+class UnattributedSuperBase extends UnattributedSuperGrandparent {
+  int index;
+}
+
+final class UnattributedSuperChild extends UnattributedSuperBase {
+  UnattributedNode marker;
+  UnattributedNode[] items;
+  // Hides the field of the superclass.
+  int index;
+
+  @Pure
+  int superSlot() {
+    return super.index;
+  }
+
+  @Pure
+  int superTableSlot() {
+    return super.table.index;
+  }
 }
 
 class UnattributedShadowed {

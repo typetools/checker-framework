@@ -1227,6 +1227,29 @@ public class ReassignedFieldSeonly {
     h.getNode().value = 1;
   }
 
+  // The upper bound of the receiver's type is a final class.
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder> void assignNullThenAssignThroughBoundedGetter(T h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder, U extends T> void assignNullThenAssignThroughNestedBoundGetter(
+      U h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  // The upper bound of the receiver's type is not final, so the call might run an overriding
+  // method.
+  @SideEffectsOnly("#1")
+  static <T extends NodeBase> void assignNullThenAssignThroughBoundedOverridableGetter(T h) {
+    h.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNode().value = 1;
+  }
+
   static class StableBase {
     Node stable = new Node();
     Node redirect;
@@ -1254,6 +1277,14 @@ public class ReassignedFieldSeonly {
   // the called method.
   @SideEffectsOnly("#1")
   static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
+    c.redirect = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementThroughGetter(c);
+  }
+
+  // The same is true if the final class is the upper bound of the receiver's type.
+  @SideEffectsOnly("#1")
+  static <T extends RedirectingChild> void reassignThenCallThroughBoundedOverridingGetter(T c) {
     c.redirect = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     incrementThroughGetter(c);

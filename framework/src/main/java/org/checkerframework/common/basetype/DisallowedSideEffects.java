@@ -2070,18 +2070,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the same literal, returns that literal. Otherwise returns null.
    *
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
-   * method is static, private, or final, its class is final, the receiver's type is a final class,
-   * or the receiver is {@code super}), its source code must be available, and its body must consist
-   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, {@code
-   * C.this} for the method's class {@code C}, a field, a field access whose receiver is such an
-   * expression, or an access of an element of such an expression whose index is a literal, as
-   * {@code slots[0]} is. For example, if a final method {@code getNode()} has the body {@code
-   * return node;}, then this method returns {@code p.node} for {@code p.getNode()}. A store that
-   * does not change {@code p.node}, such as {@code p.getNode().value = 1}, does not change what
-   * {@code p.getNode()} returns.
+   * method is static, private, or final, its class is final, the receiver's type is a final class
+   * or has one as its upper bound, or the receiver is {@code super}), its source code must be
+   * available, and its body must consist of a single statement {@code return e;}, where {@code e} is
+   * a literal, {@code this}, {@code C.this} for the method's class {@code C}, a field, a field
+   * access whose receiver is such an expression, or an access of an element of such an expression
+   * whose index is a literal, as {@code slots[0]} is. For example, if a final method {@code
+   * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
+   * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
+   * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
    *
-   * <p>If the receiver's type is a final class, the body that is examined is that of the method
-   * that the class declares or inherits, which might override the call's method.
+   * <p>If the receiver's type is a final class or has one as its upper bound, the body that is
+   * examined is that of the method that the class declares or inherits, which might override the
+   * call's method.
    *
    * @param call a method call
    * @return the chain of field and array accesses or the literal that {@code call} returns, or null
@@ -2113,7 +2114,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return null;
       }
       ExecutableElement implementation =
-          implementationIn(method, TypesUtils.getTypeElement(receiverType));
+          implementationIn(method, TypesUtils.getTypeElement(TypesUtils.upperBound(receiverType)));
       if (implementation == null) {
         return null;
       }
@@ -2211,17 +2212,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given type is a class type whose class is final, so no object of that type
-   * is an instance of a subclass.
+   * Returns true if the given type, or its upper bound if it is a type variable or a wildcard, is a
+   * class type whose class is final, so no object of that type is an instance of a subclass.
    *
    * @param type a type
-   * @return true if {@code type} is the type of a final class
+   * @return true if the upper bound of {@code type} is the type of a final class
    */
   private static boolean isFinalClassType(TypeMirror type) {
-    if (type.getKind() != TypeKind.DECLARED) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    if (upperBound.getKind() != TypeKind.DECLARED) {
       return false;
     }
-    TypeElement typeElt = TypesUtils.getTypeElement(type);
+    TypeElement typeElt = TypesUtils.getTypeElement(upperBound);
     return typeElt != null && typeElt.getModifiers().contains(Modifier.FINAL);
   }
 
@@ -2307,14 +2309,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (element == null) {
         // The method's class has not been attributed.  The field is a member of the class of
         // `qualifier`.  For `this.f`, that is the class that declares the method, and `f` denotes
-        // the field that `f` would denote if no formal parameter were named `f`.  For a field
-        // access through `super`, it is not known.
+        // the field that `f` would denote if no formal parameter were named `f`.  For `super.f`, it
+        // is the superclass of that class, so a field that hides `f` is ignored.
         boolean isSuper =
             qualifier instanceof IdentifierTree id && id.getName().contentEquals("super");
         TypeElement qualifierClass = null;
         if (isThisOf(qualifier, declaringClass)) {
           qualifierClass = declaringClass;
-        } else if (!isSuper) {
+        } else if (isSuper) {
+          qualifierClass = ElementUtils.getSuperClass(declaringClass);
+        } else {
           qualifierChain = fieldChain(qualifier, receiver, declaringClass, method);
           // Java looks up the field in the type that `qualifier` has within the method's class,
           // not in the type that it has at the call.  For example, if a field has type `T`, then
