@@ -51,10 +51,16 @@ public class OffsetEquation {
   /** The equation for 1. */
   public static final OffsetEquation ONE = createOffsetForInt(1);
 
-  /** Mutable list of terms that have been added to this. */
+  /**
+   * Mutable list of terms that have been added to this. It is always sorted, so that two equations
+   * that differ only in the order in which their terms were added are equal.
+   */
   private final List<String> addedTerms;
 
-  /** Mutable list of terms that have been subtracted from this. */
+  /**
+   * Mutable list of terms that have been subtracted from this. It is always sorted, so that two
+   * equations that differ only in the order in which their terms were subtracted are equal.
+   */
   private final List<String> subtractedTerms;
 
   /** The integer offset. */
@@ -102,20 +108,10 @@ public class OffsetEquation {
 
     OffsetEquation that = (OffsetEquation) o;
 
-    if (intValue != that.intValue) {
-      return false;
-    }
-    if (addedTerms.size() != that.addedTerms.size()
-        || !addedTerms.containsAll(that.addedTerms)
-        || !that.addedTerms.containsAll(addedTerms)) {
-      return false;
-    }
-    if (subtractedTerms.size() != that.subtractedTerms.size()
-        || !subtractedTerms.containsAll(that.subtractedTerms)
-        || !that.subtractedTerms.containsAll(subtractedTerms)) {
-      return false;
-    }
-    return error != null ? error.equals(that.error) : that.error == null;
+    return intValue == that.intValue
+        && addedTerms.equals(that.addedTerms)
+        && subtractedTerms.equals(that.subtractedTerms)
+        && Objects.equals(error, that.error);
   }
 
   @Override
@@ -128,18 +124,12 @@ public class OffsetEquation {
     if (addedTerms.isEmpty() && subtractedTerms.isEmpty()) {
       return String.valueOf(intValue);
     }
-    List<String> sortedAdds = new ArrayList<>(addedTerms);
-    Collections.sort(sortedAdds);
-
-    List<String> sortedSubs = new ArrayList<>(subtractedTerms);
-    Collections.sort(sortedSubs);
-
-    String adds = String.join(" + ", sortedAdds);
-    String minus = String.join(" - ", sortedSubs);
-    if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
+    String adds = String.join(" + ", addedTerms);
+    String minus = String.join(" - ", subtractedTerms);
+    if (subtractedTerms.size() == 1 && addedTerms.isEmpty()) {
       // The space prevents "-" and a term such as "-y + z" from forming the token "--".
       minus = (minus.startsWith("-") ? "- " : "-") + minus;
-    } else if (!sortedSubs.isEmpty()) {
+    } else if (!subtractedTerms.isEmpty()) {
       minus = " - " + minus;
     }
     String terms = (adds + minus).trim();
@@ -327,17 +317,29 @@ public class OffsetEquation {
       if (addedTerms.contains(term)) {
         addedTerms.remove(term);
       } else {
-        subtractedTerms.add(term);
+        insertSorted(subtractedTerms, term);
       }
     } else if (operator == '+') {
       if (subtractedTerms.contains(term)) {
         subtractedTerms.remove(term);
       } else {
-        addedTerms.add(term);
+        insertSorted(addedTerms, term);
       }
     } else {
       assert false;
     }
+  }
+
+  /**
+   * Inserts {@code term} into {@code terms}, keeping {@code terms} sorted. If {@code terms} already
+   * contains {@code term}, then {@code terms} will contain another occurrence of {@code term}.
+   *
+   * @param terms a sorted list of terms; this method side-effects it
+   * @param term the term to insert
+   */
+  private static void insertSorted(List<String> terms, String term) {
+    int index = Collections.binarySearch(terms, term);
+    terms.add(index >= 0 ? index : -index - 1, term);
   }
 
   /**
@@ -498,7 +500,9 @@ public class OffsetEquation {
    * If node is an int value known at compile time, then the returned equation is just the int value
    * or, if op is '-', the returned equation is the negation of the int value.
    *
-   * <p>Otherwise, null is returned.
+   * <p>Otherwise, null is returned. In particular, null is returned if the resulting value is at
+   * most {@code Integer.MIN_VALUE} or greater than {@code Integer.MAX_VALUE}, as for the {@code
+   * long} constant {@code 4294967296L}, which narrowing to an int would turn into 0.
    *
    * @param node the Node from which to create an offset equation
    * @param factory a ValueAnnotatedTypeFactory
@@ -513,6 +517,11 @@ public class OffsetEquation {
       if (i != null) {
         if (op == '-') {
           i = -i;
+        }
+        // Integer.MIN_VALUE is excluded, as elsewhere in the Upper Bound Checker, because it has no
+        // int negation.
+        if (i <= Integer.MIN_VALUE || i > Integer.MAX_VALUE) {
+          return null;
         }
         OffsetEquation eq = new OffsetEquation();
         eq.addInt(i.intValue());
