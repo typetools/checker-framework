@@ -445,10 +445,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean containsAccessOfAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
-    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
-    if (seOnlyKind.isPrimitive()
-        || seOnlyKind == TypeKind.NULL
-        || seOnlyExpr instanceof ClassName) {
+    if (!denotesModifiableObject(seOnlyExpr)) {
       return false;
     }
     boolean[] found = {false};
@@ -533,12 +530,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
     if (seOnlyExpr instanceof ArrayCreation arrayCreation) {
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
-        TypeKind initializerKind = initializer.getType().getKind();
         // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand
         // (`Box`), but it denotes a `Class` object, which the call cannot modify.
-        if (!initializerKind.isPrimitive()
-            && initializerKind != TypeKind.NULL
-            && !(initializer instanceof ClassName)
+        if (denotesModifiableObject(initializer)
             && mayBeSameObject(analysis, object, initializer)) {
           return true;
         }
@@ -641,6 +635,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
    *
+   * <p>That is the case when the object that {@code input} denotes might be the same object as
+   * {@code seOnlyExpr}, or might be reached from such an object through final instance fields (see
+   * {@link #mayBeReachedFromAlias}). For example, after a call to a method that is annotated as
+   * {@code @SideEffectsOnly("#1")} with argument {@code b}, the refinement of {@code a.get()} is
+   * discarded because {@code a} might be {@code b}, and {@code get()} might read a field that the
+   * call writes.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
@@ -651,7 +652,24 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
     return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr);
+        || mayChangeValue(analysis, input, seOnlyExpr)
+        || (denotesModifiableObject(input)
+            && denotesModifiableObject(seOnlyExpr)
+            && mayBeReachedFromAlias(analysis, input, seOnlyExpr));
+  }
+
+  /**
+   * Returns true if {@code expr} might denote an object that a call can modify: that is, if it does
+   * not have a primitive type, is not the null literal, and is not a class name. A class name, such
+   * as the receiver of a static call or a class literal such as {@code Box.class}, has the type of
+   * the class it names, but it denotes no object that a call can modify.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} might denote an object that a call can modify
+   */
+  private static boolean denotesModifiableObject(JavaExpression expr) {
+    TypeKind kind = expr.getType().getKind();
+    return !kind.isPrimitive() && kind != TypeKind.NULL && !(expr instanceof ClassName);
   }
 
   /**

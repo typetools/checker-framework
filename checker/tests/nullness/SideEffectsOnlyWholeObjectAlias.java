@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -195,6 +196,69 @@ public class SideEffectsOnlyWholeObjectAlias {
     if (a.inner.item != null) {
       clearOther(o);
       a.inner.item.toString();
+    }
+  }
+
+  static class Getter {
+    @Nullable Object item;
+
+    @Pure
+    @Nullable Object get() {
+      return item;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearGetter(Getter g) {
+    g.item = null;
+  }
+
+  @Pure
+  static @Nullable Object getItem(Getter g) {
+    return g.item;
+  }
+
+  // `a` might be `b`, and `get()` reads a field that the call writes.
+  void callOnAlias(Getter a, Getter b) {
+    if (a.get() != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      a.get().toString();
+    }
+  }
+
+  // `a` might be `b`, and `getItem` reads a field that the call writes.
+  void callWithAliasArgument(Getter a, Getter b) {
+    if (getItem(a) != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      getItem(a).toString();
+    }
+  }
+
+  static class GetterHolder {
+    final Getter getter = new Getter();
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearHeldGetter(GetterHolder k) {
+    k.getter.item = null;
+  }
+
+  // `h` might be `k`, and `h.getter` is reached from `h` through a final field.
+  void callOnFinalFieldOfAlias(GetterHolder h, GetterHolder k) {
+    if (h.getter.get() != null) {
+      clearHeldGetter(k);
+      // :: error: (dereference.of.nullable)
+      h.getter.get().toString();
+    }
+  }
+
+  // No object is both a Getter and an Other.
+  void callOnUnrelated(Getter a, Other o) {
+    if (a.get() != null) {
+      clearOther(o);
+      a.get().toString();
     }
   }
 }
