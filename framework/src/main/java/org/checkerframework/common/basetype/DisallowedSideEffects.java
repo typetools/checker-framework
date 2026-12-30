@@ -55,6 +55,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -1478,22 +1479,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A receiver whose type is a type variable has the members of its upper bound. For example,
    * the result for {@code b.value} is also {@code String} if {@code b} has type {@code B}, where
-   * {@code B extends Box<String>}. The result can itself be a type variable or a wildcard.
+   * {@code B extends Box<String>} or {@code B extends Box<String> & Runnable}. The result can
+   * itself be a type variable or a wildcard.
    *
    * @param expr an expression
    * @return the type of {@code expr}, in terms of the type arguments of its receivers
    */
   private TypeMirror instantiatedType(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-      TypeMirror receiverType = TypesUtils.upperBound(instantiatedType(fieldAccess.getReceiver()));
       VariableElement field = fieldAccess.getField();
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
-      Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
-      // `asMemberOf` throws an exception if the field is not a member of the type.
-      if (declaringClass != null
-          && receiverType.getKind() == TypeKind.DECLARED
-          && types.isSubtype(types.erasure(receiverType), types.erasure(declaringClass.asType()))) {
-        return types.asMemberOf((DeclaredType) receiverType, field);
+      if (declaringClass != null) {
+        Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
+        DeclaredType receiverType =
+            declaredSubtypeOf(instantiatedType(fieldAccess.getReceiver()), declaringClass, types);
+        // `asMemberOf` throws an exception if the field is not a member of the type.
+        if (receiverType != null) {
+          return types.asMemberOf(receiverType, field);
+        }
       }
     } else if (expr instanceof ArrayAccess arrayAccess) {
       TypeMirror arrayType = instantiatedType(arrayAccess.getArray());
@@ -1502,6 +1505,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return expr.getType();
+  }
+
+  /**
+   * Returns the upper bound of the given type if it is a class or interface type that is a subtype
+   * of the given class. If the upper bound is an intersection type, returns the first of its
+   * components that is such a type. For example, if the upper bound is {@code Box<String> &
+   * Runnable} and the class is {@code Box}, then the result is {@code Box<String>}.
+   *
+   * @param type a type
+   * @param classElt a class or interface
+   * @param types the type utilities
+   * @return the upper bound of {@code type}, or a component of it, that is a subtype of {@code
+   *     classElt}, or null if there is none
+   */
+  private static @Nullable DeclaredType declaredSubtypeOf(
+      TypeMirror type, TypeElement classElt, Types types) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    if (upperBound instanceof IntersectionType intersection) {
+      for (TypeMirror component : intersection.getBounds()) {
+        DeclaredType result = declaredSubtypeOf(component, classElt, types);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
+    if (upperBound.getKind() == TypeKind.DECLARED
+        && types.isSubtype(types.erasure(upperBound), types.erasure(classElt.asType()))) {
+      return (DeclaredType) upperBound;
+    }
+    return null;
   }
 
   /**
@@ -3543,10 +3577,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Integer} that existed before the call. Likewise, this method does not look through a
    * conditional or assignment expression of primitive type.
    *
-   * <p>This method returns false for an assignment expression whose value is an array of
-   * references, such as {@code (x = new Node[1])}. The variable {@code x} is another name for the
-   * array, and {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment
-   * to an element of the array through another name.
+   * <p>This method returns false for an assignment expression whose value {@linkplain
+   * #hasReferenceArrayBranch might be an array of references}, such as {@code (x = new Node[1])} or
+   * {@code (x = b ? new Node[1] : null)}. The variable {@code x} is another name for the array, and
+   * {@link #freshLocals(LocalAssignmentScanner, Set)} does not account for an assignment to an
+   * element of the array through another name.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -3584,15 +3619,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       case ASSIGNMENT -> {
         ExpressionTree value = ((AssignmentTree) t).getExpression();
-        TypeMirror valueType = TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value));
         // As for a conditional expression, boxing the result of an assignment expression of
         // primitive type might yield a cached object.
         yield !TreeUtils.typeOf(t).getKind().isPrimitive()
-            && (valueType.getKind() != TypeKind.ARRAY || isPrimitiveArray(valueType))
+            && !hasReferenceArrayBranch(value)
             && isFreshOrNull(value, freshLocals);
       }
       default -> false;
     };
+  }
+
+  /**
+   * Returns true if the static type of the given expression, ignoring parentheses and reference
+   * casts, is an array of references. For a conditional expression, returns true if this is true of
+   * either branch, and for an assignment expression, returns true if this is true of its right-hand
+   * side. The type of a conditional or assignment expression itself might be less specific: the
+   * type of {@code (b ? (Object) new Node[1] : null)} is {@code Object}.
+   *
+   * @param tree an expression tree
+   * @return true if the given expression, or a branch of it, has a type that is an array of
+   *     references
+   */
+  private static boolean hasReferenceArrayBranch(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (t instanceof ConditionalExpressionTree conditional) {
+      return hasReferenceArrayBranch(conditional.getTrueExpression())
+          || hasReferenceArrayBranch(conditional.getFalseExpression());
+    }
+    if (t instanceof AssignmentTree assignment) {
+      return hasReferenceArrayBranch(assignment.getExpression());
+    }
+    TypeMirror type = TreeUtils.typeOf(t);
+    return type.getKind() == TypeKind.ARRAY && !isPrimitiveArray(type);
   }
 
   /**
