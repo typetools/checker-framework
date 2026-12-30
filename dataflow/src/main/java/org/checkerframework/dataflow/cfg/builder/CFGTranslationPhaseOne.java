@@ -3346,9 +3346,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * though the type arguments conflict.
    *
    * <p>This method assumes that an exception whose type is a type variable satisfies every bound of
-   * the variable. That can be false if a method declared {@code throws E} has an override that javac
-   * accepts with an unchecked warning and that throws an exception that satisfies only the erasure
-   * of {@code E}. Then the result might be false even though the exceptions can be the same.
+   * the variable. That can be false if a method declared {@code throws E} has an override that
+   * javac accepts with an unchecked warning and that throws an exception that satisfies only the
+   * erasure of {@code E}. Then the result might be false even though the exceptions can be the
+   * same.
    *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
@@ -3417,8 +3418,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param visited the sets of the elements of {@code current} that this search has already
    *     examined; side-effected by this method
    * @return true if some class might be a subtype of every type in {@code bounds} and {@code
-   *     current}, or if the search exhausts its budget; false if the elements of {@code current} are
-   *     in {@code visited}
+   *     current}, or if the search exhausts its budget; false if the elements of {@code current}
+   *     are in {@code visited}
    */
   private boolean mayHaveCommonSubclass(
       List<TypeMirror> bounds, List<TypeMirror> current, Set<Set<Element>> visited) {
