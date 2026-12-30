@@ -2,6 +2,7 @@
 // changes the operand's value after evaluating it.  For example, if i is 12, then after the
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
 
+import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class SameLenComparisonChangesOperand {
@@ -146,20 +147,16 @@ public class SameLenComparisonChangesOperand {
   void callReassignsPeerInAnnotation(int[] peer) {
     slot = peer;
     if (peer.length == reset().length) {
-      for (int k = 0; k < peer.length; k++) {
-        // :: error: (array.access.unsafe.high)
-        slot[k] = 0;
-      }
+      // :: error: [assignment]
+      int @SameLen("this.slot") [] stale = peer;
     }
   }
 
   void sideEffectsOnlyCallReassignsPeerInAnnotation(int[] peer) {
     slot = peer;
     if (peer.length == resetOnlySlot().length) {
-      for (int k = 0; k < peer.length; k++) {
-        // :: error: (array.access.unsafe.high)
-        slot[k] = 0;
-      }
+      // :: error: [assignment]
+      int @SameLen("this.slot") [] stale = peer;
     }
   }
 
