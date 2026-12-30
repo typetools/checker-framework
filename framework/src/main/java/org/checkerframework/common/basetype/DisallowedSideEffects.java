@@ -2245,13 +2245,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if a callee that may modify the given expression may also modify an enclosing
    * instance that no expression at the call site is known to denote.
    *
-   * <p>A method whose {@link SideEffectsOnly} annotation lists {@code this} or a formal parameter
-   * may modify the enclosing instances of that object, which are reached through it; see {@link
-   * #containsAsReceiverSameInstances}. For example, if {@code Inner.clear()} is annotated
-   * {@code @SideEffectsOnly("this")}, then the call {@code inner.clear()} may modify the {@code
-   * Outer} that encloses {@code inner}. If instead the object is {@code this} at the call site,
-   * then the enclosing instance is {@code Outer.this}, which dataflow does not distinguish from
-   * {@code this}.
+   * <p>A method whose {@link SideEffectsOnly} annotation lists {@code this}, a formal parameter, or
+   * an array element such as {@code #1[0]} may modify the enclosing instances of that object, which
+   * are reached through it; see {@link #containsAsReceiverSameInstances}. For example, if {@code
+   * Inner.clear()} is annotated {@code @SideEffectsOnly("this")}, then the call {@code
+   * inner.clear()} may modify the {@code Outer} that encloses {@code inner}. If instead the object
+   * is {@code this} at the call site, then the enclosing instance is {@code Outer.this}, which
+   * dataflow does not distinguish from {@code this}.
    *
    * <p>This method examines only the declared class of the object. If that is a class or interface
    * that has no enclosing instance, such as {@code Iterator}, then the result is false, even though
@@ -2277,8 +2277,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (atDeclaration instanceof ThisReference thisReference
         && !isPossiblyEnclosingInstance(thisReference.getType(), declaringThisType)) {
       type = method.getEnclosingElement().asType();
-    } else if (atDeclaration instanceof FormalParameter formalParameter) {
-      type = formalParameter.getType();
+    } else if (atDeclaration instanceof FormalParameter || atDeclaration instanceof ArrayAccess) {
+      type = atDeclaration.getType();
       if (type instanceof ArrayType arrayType) {
         // A callee that may modify an array may also modify the objects in it.
         type = TypesUtils.getInnermostComponentType(arrayType);

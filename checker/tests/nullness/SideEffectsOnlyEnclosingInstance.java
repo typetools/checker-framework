@@ -99,6 +99,31 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f.toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static void clearFirst(Inner... inners) {
+    inners[0].clearThroughThis();
+  }
+
+  static void callWithVarargsElement(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
+    outer.f = new Object();
+    clearFirst(inner, outer.new Inner());
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirstRow(Inner[]... rows) {
+    rows[0][0].clearThroughThis();
+  }
+
+  static void callWithNestedArray(
+      SideEffectsOnlyEnclosingInstance outer, Inner[] row1, Inner[] row2) {
+    outer.f = new Object();
+    clearFirstRow(row1, row2);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
   static class Nested {
     @Nullable Object g;
 
