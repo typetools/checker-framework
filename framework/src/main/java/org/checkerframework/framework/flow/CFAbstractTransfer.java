@@ -3298,9 +3298,11 @@ public abstract class CFAbstractTransfer<
             return null;
           }
         };
-    // A cast, as in `switch ((Outer) read())`, is represented as Unknown, which would hide the
-    // method call in its operand.  So also clear the value of the operand of each cast.  Clearing
-    // more values is sound, so this does not distinguish reference casts from primitive ones.
+    // A cast, as in `switch ((Outer) read())`, or a conditional expression, as in `switch (b ?
+    // read() : other)`, is represented as Unknown, which would hide the method call in its operand.
+    // So also clear the value of the operand of each cast and of each branch of each conditional
+    // expression.  Clearing more values is sound, so this does not distinguish reference casts from
+    // primitive ones.
     Deque<Node> parts = new ArrayDeque<>(splitAssignments(n.getSwitchOperand().getExpression()));
     while (!parts.isEmpty()) {
       Node part = parts.removeFirst();
@@ -3317,6 +3319,9 @@ public abstract class CFAbstractTransfer<
       }
       if (part instanceof TypeCastNode cast) {
         parts.addAll(splitAssignments(cast.getOperand()));
+      } else if (part instanceof TernaryExpressionNode ternary) {
+        parts.addAll(splitAssignments(ternary.getThenOperand()));
+        parts.addAll(splitAssignments(ternary.getElseOperand()));
       }
     }
     if (clearModifiable) {
