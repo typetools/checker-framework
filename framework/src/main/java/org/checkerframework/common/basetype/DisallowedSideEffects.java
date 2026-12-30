@@ -1836,8 +1836,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     != isSideEffectFree(atypeFactory, method)) {
               return converted;
             }
-            return new MethodCall(
-                converted.getType(), representative, receiver, converted.getArguments());
+            // Use the return type of `representative`, which can differ from that of `method`,
+            // because the representative of an enclosing method call depends on it.  If the
+            // receiver's type is a type variable, this uses the type arguments in its bound.
+            TypeMirror returnType =
+                TypesUtils.substituteMethodReturnType(
+                    representative, receiverType, atypeFactory.getProcessingEnv());
+            return new MethodCall(returnType, representative, receiver, converted.getArguments());
           }
         };
     return converter.convert(expr);
