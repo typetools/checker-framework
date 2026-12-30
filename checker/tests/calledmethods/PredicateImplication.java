@@ -189,6 +189,13 @@ public class PredicateImplication {
       return this;
     }
 
+    @EnsuresCalledMethods(value = "super", methods = "a")
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This Fluent bThenASuper() {
+      a();
+      return this;
+    }
+
     @SuppressWarnings("calledmethods") // the body is irrelevant
     @This @CalledMethodsPredicate("a") Fluent establishA() {
       return this;
@@ -1218,6 +1225,15 @@ public class PredicateImplication {
       // :: error: argument
       requiresNotB(f);
     }
+
+    void inheritedGenericFieldThroughSuperCallB() {
+      // The type of super.f, adapted to this class, is also "a && !b".
+      super.f.b();
+      requiresA(super.f);
+      requiresB(super.f);
+      // :: error: argument
+      requiresNotA(super.f);
+    }
   }
 
   static void requiresA(OuterFluent.@CalledMethodsPredicate("a") InnerFluent inner) {}
@@ -1768,6 +1784,126 @@ public class PredicateImplication {
     // it.
     h.get().b();
     requiresA(h.get());
+  }
+
+  static class Identity {
+    @Pure
+    static <T extends Req> T id(T t) {
+      return t;
+    }
+  }
+
+  void genericMethodCallB(@CalledMethodsPredicate("a && !b") Req r) {
+    // The declared return type of id() is a type variable, so the checker does not accumulate b
+    // into "a && !b".  But, it does not conclude that a() was not called.
+    Identity.<@CalledMethodsPredicate("a && !b") Req>id(r).b();
+    // :: error: argument
+    requiresNotA(Identity.<@CalledMethodsPredicate("a && !b") Req>id(r));
+  }
+
+  void genericMethodPostcondition(@CalledMethodsPredicate("a && !b") Req r) {
+    callB(Identity.<@CalledMethodsPredicate("a && !b") Req>id(r));
+    // :: error: argument
+    requiresNotA(Identity.<@CalledMethodsPredicate("a && !b") Req>id(r));
+  }
+
+  static class Picker {
+    static @CalledMethodsPredicate("c || d") Fluent current;
+
+    @Pure
+    static @CalledMethodsPredicate("c || d") Fluent pick() {
+      return current;
+    }
+
+    static Object swap(@CalledMethodsPredicate("c || d") Fluent other) {
+      current = other;
+      return other;
+    }
+  }
+
+  void postconditionAfterSwap(@CalledMethodsPredicate("c || d") Fluent other) {
+    // swap() might change what pick() returns, so the postcondition of touch2() might not be about
+    // its receiver.
+    // :: error: argument
+    requiresA(Picker.pick().touch2(Picker.swap(other), Picker.pick()));
+  }
+
+  void postconditionWithoutSwap(Object x) {
+    requiresA(Picker.pick().touch2(x, Picker.pick()));
+  }
+
+  void superPostconditionFluent(@CalledMethodsPredicate("c && !a") Fluent f) {
+    // In the postcondition of bThenASuper(), `super` denotes the receiver.
+    // :: error: argument
+    requiresNotA(f.bThenASuper());
+  }
+
+  void superPostcondition(@CalledMethodsPredicate("c && !a") Fluent f) {
+    f.bThenASuper();
+    requiresA(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void selfAssignThroughCast(@CalledMethodsPredicate("!a") FluentTrue r) {
+    // The assignment does not change which object r denotes.
+    r.m(r = (FluentTrue) r);
+    // :: error: argument
+    requiresNotA(r);
+  }
+
+  // A cast does not change which object the receiver or an argument denotes.
+
+  void castReceiverCallA(@CalledMethodsPredicate("c && !a") Req r) {
+    ((Req) r).a();
+    requiresC(r);
+    // :: error: argument
+    requiresNotA(r);
+  }
+
+  void castReceiverPredicateReturnType(@CalledMethodsPredicate("c && !a") Fluent f) {
+    ((Fluent) f).establishA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void castReceiverPostcondition(@CalledMethodsPredicate("c && !a") Fluent f) {
+    ((Fluent) f).bThenA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void castReceiverInChain(@CalledMethodsPredicate("c && !a") Fluent f) {
+    ((Fluent) f.b()).a();
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void castArgumentPostcondition(@CalledMethodsPredicate("a && !b") Req r) {
+    callB((Req) r);
+    requiresA(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void reassignCastReceiverInArgument(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s) {
+    // b() is called on the original r, not on s, which r refers to after the call.
+    ((Req) r).b(r = s);
+    // :: error: argument
+    requiresB(r);
+  }
+
+  void callBOnEachElement(@CalledMethodsPredicate("a && !b") Req[] arr) {
+    // After the increment, arr[i] denotes a different element, so it has its declared type.  (If an
+    // assignment to an index leaves the index's value unchanged, then the checker misses the call,
+    // just as it misses a call through any other alias.)
+    for (int i = 0; i < arr.length; i++) {
+      requiresANotB(arr[i]);
+      arr[i].b();
+    }
   }
 
   void repeatedEqualityTests(
