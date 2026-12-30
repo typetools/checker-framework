@@ -3984,7 +3984,8 @@ public class ToIndexFileConverterTest {
           "@A.Missing.N was not recorded on the parameter", param.lookup("A.Missing.N"));
       Assert.assertNull("@A.Missing.N was recorded on the type", param.type.lookup("A.Missing.N"));
       assertNoMethod(jaif, "D", "m(L" + pkg.replace('.', '/') + "/A$Missing$Base$Marker;)V");
-      Assert.assertTrue(jaif, jaif.contains("class D:"));
+      // The converter emits `D.m`, whatever its descriptor.
+      Assert.assertEquals(jaif, 1, scene.classes.get(pkg + ".D").methods.size());
     } finally {
       deleteRecursively(packageDir);
     }
