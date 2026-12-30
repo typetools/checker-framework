@@ -81,7 +81,8 @@ public class PathShapeTransfer extends CFTransfer {
       JavaExpression testedExpr = JavaExpression.fromNode(tested);
       // Only an assignment within a later argument can change a local variable.  A method that a
       // later argument calls can change any other expression, such as a field, and `mightAssignTo`
-      // ignores method calls.  So can a class initializer that runs because a later argument reads a
+      // ignores method calls.  So can a class initializer that runs because a later argument reads
+      // a
       // static field.
       boolean mightChange =
           testedExpr instanceof LocalVariable

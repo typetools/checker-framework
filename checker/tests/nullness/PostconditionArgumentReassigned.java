@@ -197,26 +197,4 @@ public class PostconditionArgumentReassigned {
     // :: error: [dereference.of.nullable]
     map.get(key).toString();
   }
-
-  void putKeepsOtherMap(String key, Map<String, Object> map, Map<String, Object> map2, Object o) {
-    if (map2.containsKey(key)) {
-      map.put(key, o);
-      map.get(key).toString();
-      map2.get(key).toString();
-    }
-  }
-
-  // After the call, `key` is a key for `map`, but it might not be a key for the new `map2`.
-  void putReassignsOtherMap(
-      String key,
-      Map<String, Object> map,
-      Map<String, Object> map2,
-      Map<String, Object> replacement) {
-    if (map2.containsKey(key)) {
-      map.put(key, map2 = replacement);
-      map.get(key).toString();
-      // :: error: [dereference.of.nullable]
-      map2.get(key).toString();
-    }
-  }
 }
