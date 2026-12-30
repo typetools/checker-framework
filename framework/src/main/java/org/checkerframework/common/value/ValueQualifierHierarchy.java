@@ -3,12 +3,11 @@ package org.checkerframework.common.value;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.LongStream;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -186,51 +185,23 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     // `doubles`, as in `isSubtypeQualifiers`.  So 0 is not permitted by `@DoubleVal(-0.0)`, and
     // 9007199254740993 is permitted by `@DoubleVal(9007199254740992.0)`.
     List<Double> doubleValues = atypeFactory.getDoubleValues(doubles);
-    List<Long> candidates;
+    List<Long> result;
     if (integersIsList) {
-      candidates = atypeFactory.getIntValues(integers);
+      result = new ArrayList<>(atypeFactory.getIntValues(integers));
     } else {
       Range range = getNonNullRange(integers);
-      List<Long> rangeValues = ValueCheckerUtils.getValuesFromRange(range, Long.class);
-      if (rangeValues != null) {
-        candidates = rangeValues;
-      } else {
-        // The range is too wide to enumerate.  Use the integers in the range that convert to a
-        // value of `doubles`.  A value of `doubles` beyond 2^53 is the conversion of each integer
-        // within half the spacing of adjacent doubles from it, not only of `(long) d`.
-        candidates = new ArrayList<>();
-        for (double d : doubleValues) {
-          // No `long` converts to a value beyond 2^63 in magnitude.  Each `long` from 2^63 - 512
-          // to `Long.MAX_VALUE` converts to 2^63, for which `(long) d` saturates to
-          // `Long.MAX_VALUE`.
-          if (d != Math.rint(d) || !(d >= -0x1p63 && d <= 0x1p63)) {
-            continue;
-          }
-          long center = (long) d;
-          long halfDown = (long) ((d - Math.nextDown(d)) / 2);
-          long halfUp = (long) ((Math.nextUp(d) - d) / 2);
-          long from = center < Long.MIN_VALUE + halfDown ? Long.MIN_VALUE : center - halfDown;
-          long to = center > Long.MAX_VALUE - halfUp ? Long.MAX_VALUE : center + halfUp;
-          from = Math.max(from, range.from);
-          to = Math.min(to, range.to);
-          for (long l = from; l <= to; l++) {
-            if ((double) l == d) {
-              candidates.add(l);
-            }
-            if (l == Long.MAX_VALUE) {
-              break;
-            }
-          }
-        }
+      result = new ArrayList<>();
+      for (double d : doubleValues) {
+        // Each integer that converts to `d` lies between the two doubles that are adjacent to `d`.
+        // If the magnitude of `d` is less than 2^53, then no integer other than `d` converts to it.
+        LongStream.rangeClosed(
+                Math.max(range.from, (long) Math.ceil(Math.nextDown(d))),
+                Math.min(range.to, (long) Math.floor(Math.nextUp(d))))
+            .forEach(result::add);
       }
     }
-    Set<Long> result = new LinkedHashSet<>();
-    for (Long l : candidates) {
-      if (doubleValues.contains(Double.valueOf((double) l))) {
-        result.add(l);
-      }
-    }
-    return atypeFactory.createIntValAnnotation(new ArrayList<>(result));
+    result.removeIf(l -> !doubleValues.contains((double) l));
+    return atypeFactory.createIntValAnnotation(result);
   }
 
   /**
