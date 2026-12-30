@@ -1186,6 +1186,20 @@ public class ReassignedFieldSeonly {
     b2.next.value++;
   }
 
+  // `s.fixedSlot()` is always 0, so a store to `s.items[1]` does not change the element.
+  @SideEffectsOnly("#1")
+  static void assignOtherSlotThenWriteThroughFixedSlot(FixedSlotted s, Node q) {
+    s.items[1] = q;
+    s.items[s.fixedSlot()].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignSameSlotThenWriteThroughFixedSlot(FixedSlotted s, Node q) {
+    s.items[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    s.items[s.fixedSlot()].value++;
+  }
+
   static class Gettable {
     Node next;
 
@@ -1349,6 +1363,26 @@ public class ReassignedFieldSeonly {
     scratch.next = SHARED;
     int i = 0;
     p.pick(i).value++;
+  }
+
+  // But a primitive argument might be read from an object that the method created, so a store to
+  // that object might change which object the call returns.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassField(IndexPicker p) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(scratch.value).value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassCopyOfField(IndexPicker p) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    int i = scratch.value;
+    int j = i + 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(j).value++;
   }
 
   // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
@@ -2704,6 +2738,32 @@ public class ReassignedFieldSeonly {
     h.next = other;
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getNext().value++;
+  }
+
+  static class QualifierHolder {
+    int value;
+    QualifierHolder next;
+
+    class Part {
+      @SideEffectFree
+      Part() {}
+    }
+  }
+
+  static class ParameterQualifiedSuperCall extends QualifierHolder.Part {
+    // The qualifier of the superclass constructor call assigns `p.next`.
+    @SideEffectsOnly("#1.next")
+    ParameterQualifiedSuperCall(QualifierHolder p, QualifierHolder q) {
+      (p.next = q).super();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1.next")
+    ParameterQualifiedSuperCall(QualifierHolder p) {
+      p.super();
+      p.next.value++;
+    }
   }
 }
 
