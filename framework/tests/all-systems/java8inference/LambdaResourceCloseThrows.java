@@ -197,12 +197,32 @@ public class LambdaResourceCloseThrows {
             .get();
   }
 
+  interface NotAutoCloseable {
+    void close() throws IOException;
+  }
+
+  interface ThrowsTypeArgumentAndIO<E extends Exception>
+      extends ThrowsTypeArgument<E>, ThrowsTypeArgument2<E>, NotAutoCloseable {}
+
+  // Two of the inherited declarations of `close()` throw the same captured type variable. All three
+  // declarations permit `IOException`. Without the declaration in `NotAutoCloseable`, javac would
+  // reject the `try` statement, because javac does not capture the type of a resource.
+  static void closeThrowsWildcard(ThrowsTypeArgumentAndIO<? super IOException> r) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (r) {
+                    return "";
+                  }
+                })
+            .get();
+  }
+
+  // Before JDK 26, javac ignores a warning suppression that is on `close()` itself.
+  @SuppressWarnings("unchecked") // The throws clause of `close()` requires unchecked conversion.
   interface UncheckedOverride<E extends Exception> extends ThrowsTypeArgument<E> {
     @Override
-    @SuppressWarnings({
-      "unchecked", // The throws clause requires unchecked conversion.
-      "lock:override.receiver" // True positive.
-    })
+    @SuppressWarnings("lock:override.receiver") // True positive.
     void close() throws Exception;
   }
 
