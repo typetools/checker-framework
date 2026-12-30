@@ -34,7 +34,6 @@ import org.checkerframework.framework.util.typeinference8.util.Java8InferenceCon
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
-import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Utility methods for operating on types while ignoring some of their annotations.
@@ -115,26 +114,17 @@ final class IgnoredAnnotations {
    *   <li>If both types are arrays, then the primary annotations of each component type are ignored
    *       only in the hierarchies in which the component type is an ignored position of the array.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
-   *       corresponding position in the other type. Positions correspond after this method views
-   *       {@code sub}, or its component type if both types are arrays, as the class of {@code sup}
-   *       or of its component type; this method views an intersection type as that class through
-   *       its first declared component whose class is a subtype of that class. If {@code sub} is a
-   *       type variable and {@code sup} is a declared type, then this method views the upper bound
-   *       of {@code sub} that way, and the result holds that upper bound rather than {@code sub}
-   *       itself.
+   *       corresponding position in the other type. Positions correspond after {@code sub}, or its
+   *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
+   *       component type. If {@code sub} is a type variable and {@code sup} is a declared type,
+   *       then the result holds the upper bound of {@code sub} rather than {@code sub} itself. No
+   *       position nested in an intersection type corresponds to a position nested in a declared
+   *       type; see {@code AbstractType#checkAnnotationSubtypeOfIntersectionSubtypeBounds}.
    * </ul>
    *
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
    * {@code sup}.
-   *
-   * <p>Several declared components of an intersection type can be subtypes of the class, and they
-   * can differ in their annotations, but this method uses only the first one. So {@link
-   * AbstractType#checkAnnotationSubtype(ProperType)} does not call this method on such an
-   * intersection type whose components are proper types, or on an array of one; it compares each
-   * such component separately (see {@code
-   * AbstractType#checkAnnotationSubtypeOfIntersectionSubtypeBounds} and {@code
-   * AbstractType#checkAnnotationSubtypeOfArrayByComponents}).
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
@@ -457,8 +447,9 @@ final class IgnoredAnnotations {
 
   /**
    * Returns the annotated types of the arrays {@code sub} and {@code sup} with their ignored
-   * annotations replaced, as {@link #replaceIgnoredForSubtype} does, or null if either component
-   * type is not available.
+   * annotations replaced, as {@link #replaceIgnoredForSubtype} does. Returns null if either
+   * component type is not available, or if the component type of {@code sub} is a type variable
+   * whose upper bound is an intersection type, unless array components are invariant.
    *
    * <p>The component types of arrays of different classes, such as {@code ArrayList<A>[]} and
    * {@code List<B>[]}, are of different classes too, so their positions do not line up. The type
@@ -524,6 +515,11 @@ final class IgnoredAnnotations {
               withoutIgnoreAnnotations(supComponent),
               atypeFactory,
               types);
+    }
+    if (components.type1().getKind() == TypeKind.INTERSECTION) {
+      // `components.type1()` is the upper bound of the component type of `sub`.  It cannot replace
+      // that component type, because Java has no array of an intersection type.
+      return null;
     }
     AnnotatedTypeMirror subComponentATM = components.type1().deepCopy();
     AnnotatedTypeMirror supComponentATM = components.type2().deepCopy();
@@ -1012,18 +1008,11 @@ final class IgnoredAnnotations {
    * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
    * {@code List} is {@code List<String>}. If both are array types, the same is done for their
    * component types; for example, the supertype of {@code ArrayList<String>[]} whose class is
-   * {@code List[]} is {@code List<String>[]}. If {@code type} is an intersection type and {@code
-   * superType} is a declared type, then the result is that supertype of the declared component of
-   * {@code type} whose class is a subtype of that of {@code superType}, with the primary
-   * annotations of {@code type}. Returns {@code type} itself if they are not both declared types or
-   * both array types and {@code type} is not such an intersection type, if they are both declared
-   * types or both array types and their erasures are the same, if {@code type} is an intersection
-   * type with no such declared component (for example, if only a type-variable component is a
-   * subtype of {@code superType}) or whose origin (see {@link ProperType#getOrigin}) has no such
-   * declared component, if {@code type} has no such supertype that is a proper type, or if {@code
-   * type} is an array type that has an origin (see {@link ProperType#getOrigin}) but the supertype
-   * does not, because then the supertype has lost the record of the ignored positions of {@code
-   * type}.
+   * {@code List[]} is {@code List<String>[]}. Returns {@code type} itself if they are not both
+   * declared types or both array types, if their erasures are the same, if {@code type} has no such
+   * supertype that is a proper type, or if {@code type} is an array type that has an origin (see
+   * {@link ProperType#getOrigin}) but the supertype does not, because then the supertype has lost
+   * the record of the ignored positions of {@code type}.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -1032,29 +1021,10 @@ final class IgnoredAnnotations {
    */
   static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
     TypeKind kind = type.getTypeKind();
-    // The erasure of an intersection type is that of its first component, so the test of the
-    // erasures applies only to declared and array types.
-    boolean intersectionAsDeclared =
-        kind == TypeKind.INTERSECTION && superType.getKind() == TypeKind.DECLARED;
-    if (!intersectionAsDeclared
-        && ((kind != TypeKind.DECLARED && kind != TypeKind.ARRAY)
-            || superType.getKind() != kind
-            || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
+    if ((kind != TypeKind.DECLARED && kind != TypeKind.ARRAY)
+        || superType.getKind() != kind
+        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
       return type;
-    }
-    if (intersectionAsDeclared) {
-      // AsSuperVisitor projects an intersection type only through a declared component, and
-      // throws BugInCF if none is a subtype of `superType`, even if a type-variable component is.
-      // ProperType#asSuper projects the origin of `type` if it has one, and a component of the
-      // origin can be a use of an inference variable where `type` has a declared component, so
-      // test the origin too.
-      if (!hasDeclaredComponentThatIsSubtype(type, superType, types)) {
-        return type;
-      }
-      InferenceType origin = type.getOrigin();
-      if (origin != null && !hasDeclaredComponentThatIsSubtype(origin, superType, types)) {
-        return type;
-      }
     }
     AbstractType asSuper = type.asSuper(superType);
     if (asSuper == null || !asSuper.isProper()) {
@@ -1231,30 +1201,6 @@ final class IgnoredAnnotations {
     // The ignored positions of a type are found from the current instantiations, so its annotated
     // type must be made from them too.
     return type.getOrigin() != null ? type.applyInstantiations() : type;
-  }
-
-  /**
-   * Returns true if {@code type} is an intersection type with a declared component whose erasure is
-   * a subtype of the erasure of {@code superType}.
-   *
-   * @param type a type
-   * @param superType a type
-   * @param types the type utilities
-   * @return true if {@code type} is an intersection type with a declared component whose erasure is
-   *     a subtype of the erasure of {@code superType}
-   */
-  private static boolean hasDeclaredComponentThatIsSubtype(
-      AbstractType type, TypeMirror superType, Types types) {
-    if (!(type.getAnnotatedType() instanceof AnnotatedIntersectionType intersection)) {
-      return false;
-    }
-    for (AnnotatedTypeMirror bound : intersection.getBounds()) {
-      if (bound.getKind() == TypeKind.DECLARED
-          && TypesUtils.isErasedSubtype(bound.getUnderlyingType(), superType, types)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**

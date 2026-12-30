@@ -315,8 +315,8 @@ public class InferenceFactory {
    * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
    * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
    * inference fails without the default, then it should be tried again with the default. For
-   * example, for {@code <T> T pick(T a, T b)} and {@code U u}, inference for {@code U local =
-   * pick(u, null);} succeeds only with the default.
+   * example, for {@code <T> T id(T t)} and {@code @Nullable U nble}, inference for {@code U local =
+   * id(nble);} succeeds only with the default.
    *
    * @return true if the local-variable default changes the target type
    */
