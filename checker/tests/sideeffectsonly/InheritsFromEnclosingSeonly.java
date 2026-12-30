@@ -403,6 +403,12 @@ public class InheritsFromEnclosingSeonly {
 
   static class CounterParent {
     int n;
+    int[] array;
+
+    @Pure
+    final int[] getArray() {
+      return array;
+    }
 
     @SideEffectFree
     CounterParent() {}
@@ -465,6 +471,21 @@ public class InheritsFromEnclosingSeonly {
       @SideEffectsOnly("this")
       void bumpViaInterface() {
         DefaultBumper.super.bumpDefault();
+      }
+
+      // `CounterChild.super.getArray()` is reached through `CounterChild.this`, not through the
+      // class `CounterChild`.
+      @SideEffectsOnly("CounterChild")
+      void writeViaQualifiedSuperGetter() {
+        int[] a = CounterChild.super.getArray();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        a[0]++;
+      }
+
+      @SideEffectsOnly("CounterChild.this")
+      void writeViaQualifiedSuperGetterPermitted() {
+        int[] a = CounterChild.super.getArray();
+        a[0]++;
       }
 
       // A constructor may modify the object under construction, but not its enclosing instance.

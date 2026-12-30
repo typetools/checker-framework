@@ -2042,6 +2042,31 @@ public class ReassignedFieldSeonly {
       this.next.value = 1;
     }
 
+    // Each result of the `switch` expression is the object under construction.
+    @SideEffectsOnly("this")
+    Link(String tag) {
+      this.next =
+          switch (tag) {
+            case "a" -> this;
+            default -> {
+              yield Link.this;
+            }
+          };
+      this.next.value = 1;
+    }
+
+    // One result of the `switch` expression existed before the call.
+    @SideEffectsOnly("this")
+    Link(String tag, Link other) {
+      this.next =
+          switch (tag) {
+            case "a" -> this;
+            default -> other;
+          };
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.next.value = 1;
+    }
+
     // Each branch is either the object under construction or `null`.
     @SideEffectsOnly("this")
     Link(boolean b) {

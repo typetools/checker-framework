@@ -1,6 +1,6 @@
 // Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables:
 // conditional arrays, stores through call results, boxed array indexes and dimensions, implicit
-// enclosing instances, `catch` parameters, and `switch` selectors.
+// enclosing instances, `catch` parameters, `switch` selectors, and assignment expressions.
 
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -96,6 +96,53 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyFirstElement(new Cell[] {(flag ? new Cell[] {new Cell()} : p)[0]});
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(new Cell[] {(flag ? new Cell[] {p[0]} : this.left)[0]});
+  }
+
+  // The value of the assignment expression is a new array that the assignment also publishes.
+  @SideEffectsOnly("this")
+  void freshArrayPublishedByAssignmentExpression(Cell n) {
+    Cell[] a = (this.left = new Cell[1]);
+    this.left[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // The new array is stored only into a new object.
+  @SideEffectsOnly("this")
+  void freshArrayStoredInFreshObjectByAssignmentExpression(Cell n) {
+    Cell[][] box = new Cell[1][];
+    Cell[] a = (box[0] = new Cell[] {new Cell()});
+    this.left[0] = n;
+    modifyFirstElement(a);
+  }
+
+  // Each branch is `box`, so the store replaces an element of `box` rather than modifying `clean`.
+  @SideEffectsOnly("this")
+  void storeThroughEquivalentConditionalReceiver(Cell n, boolean flag) {
+    Cell[] clean = {new Cell()};
+    Cell[][] box = {clean};
+    // The checker does not determine that the receiver is a new array.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    (flag ? box : box)[0] = new Cell[] {n};
+    modifyFirstElement(clean);
+  }
+
+  @SideEffectsOnly("this")
+  void deepStoreThroughEquivalentConditionalReceiver(Cell n, boolean flag) {
+    Cell[] row = {new Cell()};
+    Cell[][] box = {row};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    (flag ? box : box)[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(row);
+  }
+
+  // The alternatives of an expression of primitive type are not objects.
+  @SideEffectsOnly("this")
+  void primitiveAlternatives(boolean flag) {
+    int x = flag ? 0 : 1;
+    int y = (x = 2);
+    this.total = flag ? x : y;
   }
 
   static class Saver {
@@ -195,6 +242,35 @@ public class AliasedLocalSeonlyEdgeCases {
         }
       }
       new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  // The class whose constructor throws is a member of a local class.
+  @SideEffectsOnly("this")
+  void freshExceptionThrownByMemberOfLocalClass(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Wrapper {
+      @SideEffectFree
+      Wrapper() {}
+
+      class Raising {
+        @SideEffectFree
+        Raising() {
+          throw a;
+        }
+      }
+    }
+    try {
+      new Wrapper().new Raising();
     } catch (CellException ex) {
       this.saved = ex;
     }
