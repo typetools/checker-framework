@@ -1,6 +1,7 @@
 // A default for a bound applies to an unwritten qualifier in the prefix of a member type that is
-// within a bound.  In `? extends Child<String>.Inner`, `Inner` is a member of `Parent`, a superclass
-// of `Child`, so the validator checks the prefix `Child<String>` separately from the wildcard.
+// within a bound.  In `? extends Child<String>.Inner`, `Inner` is a member of `Parent`, a
+// superclass of `Child`, so the validator checks the prefix `Child<String>` separately from the
+// wildcard.
 
 import java.util.List;
 import org.checkerframework.checker.tainting.qual.Tainted;

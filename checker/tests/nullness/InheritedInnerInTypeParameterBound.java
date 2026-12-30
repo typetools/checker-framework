@@ -44,8 +44,7 @@ public class InheritedInnerInTypeParameterBound {
   }
 
   // The qualifier is written in the extends clause rather than in the bound.
-  static class ClauseSub<
-          S extends @Nullable Object, U extends ClauseSub<@NonNull String, U>.Inner>
+  static class ClauseSub<S extends @Nullable Object, U extends ClauseSub<@NonNull String, U>.Inner>
       extends Super<@Nullable S> {
     void use(U u) {
       // :: error: [assignment]
