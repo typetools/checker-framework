@@ -3,16 +3,12 @@
 // object, no matter how the constructor refers to it.
 
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class StoredThisSeonly {
 
   int count;
-
-  interface Action {
-    @SideEffectsOnly("this")
-    void act();
-  }
 
   @SideEffectsOnly("#1")
   static void bumpAll(Inner[] inners) {
@@ -24,6 +20,21 @@ public class StoredThisSeonly {
     inner.bumpThroughThis();
   }
 
+  static class Node {
+
+    int val;
+
+    Node next;
+
+    @SideEffectFree
+    Node() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      val++;
+    }
+  }
+
   class Inner {
 
     int own;
@@ -32,7 +43,9 @@ public class StoredThisSeonly {
 
     Inner[] inners;
 
-    Action action;
+    Inner[][] rows;
+
+    Node node;
 
     @SideEffectsOnly("StoredThisSeonly.this")
     void bumpOuter() {
@@ -92,6 +105,61 @@ public class StoredThisSeonly {
       bumpAll(inners);
     }
 
+    // The object is stored in an array through an alias of the field that holds the array.
+    @SideEffectsOnly("this")
+    Inner(short s) {
+      inners = new Inner[1];
+      Inner[] alias = inners;
+      alias[0] = this;
+      Inner receiver = inners[0];
+      // :: error: (purity.unknown.sideeffectsonly)
+      receiver.bumpOuter();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(inners);
+    }
+
+    // The object is stored in an array that is an element of another array.
+    @SideEffectsOnly("this")
+    Inner(byte b) {
+      rows = new Inner[1][1];
+      Inner[] row = rows[0];
+      row[0] = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(rows[0]);
+    }
+
+    // The `this` of a local class is not the object under construction.
+    @SideEffectsOnly("this")
+    Inner(float f) {
+      class Local extends Node {
+        Local() {
+          next = this;
+        }
+      }
+      node = new Node();
+      node.next = new Node();
+      node.next.bump();
+    }
+
+    // The `this` of a lambda, and a qualified `this`, are the object under construction.
+    @SideEffectsOnly("this")
+    Inner(boolean flag) {
+      Runnable r = () -> self = this;
+      // :: error: (purity.unknown.sideeffectsonly)
+      self.bumpOuter();
+    }
+
+    @SideEffectsOnly("this")
+    Inner(String s) {
+      class Local {
+        void store() {
+          self = Inner.this;
+        }
+      }
+      // :: error: (purity.unknown.sideeffectsonly)
+      self.bumpOuter();
+    }
+
     // A method call might return an array that holds its argument.
     @SideEffectsOnly("#1")
     Inner(Inner p) {
@@ -100,34 +168,6 @@ public class StoredThisSeonly {
       bumpAll(a);
       Inner[] ofP = p.wrap(p);
       bumpAll(ofP);
-    }
-
-    // Within a local class, `this` is an instance of the local class, not the object under
-    // construction.
-    @SideEffectsOnly("#1")
-    Inner(Inner p, int i) {
-      class Local implements Action {
-        void save() {
-          p.action = this;
-        }
-
-        @Override
-        @SideEffectsOnly("this")
-        public void act() {}
-      }
-      p.action.act();
-    }
-
-    // Within a local class, `Inner.this` is the object under construction.
-    @SideEffectsOnly("#1")
-    Inner(Inner p, long l) {
-      class Local {
-        void save() {
-          p.self = Inner.this;
-        }
-      }
-      // :: error: (purity.unknown.sideeffectsonly)
-      p.self.bumpOuter();
     }
 
     // The annotation permits modification of the enclosing instance.

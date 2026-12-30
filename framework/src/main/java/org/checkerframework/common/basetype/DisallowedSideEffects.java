@@ -169,8 +169,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>Also contains, mapped to false, each other variable in which the constructor might store the
    * object under construction: a field, as in {@code self = this;}, a formal parameter, and a
-   * variable that holds an array, as in {@code cells[0] = this;}. A field is treated the same no
-   * matter which object it is a field of.
+   * variable that might hold the array, as in {@code cells[0] = this;}. A field is treated the same
+   * no matter which object it is a field of.
    *
    * <p>Empty if the code being checked is not a constructor. See {@link
    * #resolveObjectUnderConstruction}.
@@ -300,6 +300,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             mightHold.add(entry.getKey());
             changed = true;
           }
+          if (mightHold.contains(entry.getKey())) {
+            // If an array that is assigned to the variable is the one that holds the object, then
+            // so does every other variable that refers to the array.
+            for (JavaExpression value : entry.getValue()) {
+              changed |= addArrayVariables(value, mightHold);
+            }
+          }
         }
       }
     }
@@ -310,6 +317,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
     alwaysHold.retainAll(values.keySet());
     alwaysHold.removeAll(storedValues.keySet());
+    alwaysHold.removeIf(variable -> variable.asType().getKind() == TypeKind.ARRAY);
     changed = true;
     while (changed) {
       changed = false;
@@ -333,12 +341,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is {@code this}, which in a constructor is the object
-   * under construction, or one of the given local variables.
+   * Adds to {@code variables} each local variable, formal parameter, and field through which the
+   * given expression obtains an array, if the expression's value is an array. For example, adds
+   * {@code a} for {@code a}, for {@code a[0]} if {@code a} is an array of arrays, and for {@code
+   * new Inner[][] {a}}; and adds {@code f} for {@code x.f}. Adds nothing for a method call.
    *
-   * <p>{@code expr} might come from the body of a class that is nested in the constructor; see
-   * {@link LocalAssignmentScanner}. There, an unqualified {@code this} is an instance of the nested
-   * class, not the object under construction.
+   * @param expr an expression
+   * @param variables the set to add to
+   * @return true if {@code variables} changed
+   */
+  private static boolean addArrayVariables(JavaExpression expr, Set<VariableElement> variables) {
+    if (expr.getType().getKind() != TypeKind.ARRAY) {
+      return false;
+    }
+    if (expr instanceof LocalVariable localVariable) {
+      return variables.add(localVariable.getElement());
+    }
+    if (expr instanceof FieldAccess fieldAccess) {
+      return variables.add(fieldAccess.getField());
+    }
+    if (expr instanceof ArrayAccess arrayAccess) {
+      return addArrayVariables(arrayAccess.getArray(), variables);
+    }
+    List<JavaExpression> parts;
+    if (expr instanceof ArrayCreation arrayCreation) {
+      parts = arrayCreation.getInitializers();
+    } else if (expr instanceof UnknownAlternatives unknown) {
+      parts = unknown.possibleValues;
+    } else {
+      return false;
+    }
+    boolean changed = false;
+    for (JavaExpression part : parts) {
+      changed |= addArrayVariables(part, variables);
+    }
+    return changed;
+  }
+
+  /**
+   * Returns true if the given expression is {@code this}, which in a constructor is the object
+   * under construction, or one of the given local variables. The {@code this} of a local or
+   * anonymous class that the constructor declares is a different object.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
@@ -348,6 +391,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean isObjectUnderConstruction(
       JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases) {
     if (expr instanceof ThisReference thisReference) {
+      // This is false for the `this` of a local or anonymous class that the constructor declares,
+      // whose type is that class.
       return denotesThis(thisReference, thisType);
     }
     return expr instanceof LocalVariable localVariable
@@ -369,9 +414,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * whose type is an interface that only a subclass of the class being constructed implements.
    *
    * <p>An array is known to hold the object only through the variable that the constructor uses to
-   * store it there, and through variables that are assigned that variable. For example, after
-   * {@code Inner[] b = a; b[0] = this;}, this method returns true for {@code b} but not for {@code
-   * a}.
+   * store it there, and through variables that are related to that variable by assignments. For
+   * example, after {@code Inner[] b = a; b[0] = this;}, this method returns true for both {@code a}
+   * and {@code b}. It does not relate {@code b} to an array that a method call returns, as in
+   * {@code Inner[] b = getInners();}, nor to an array over which an enhanced {@code for} loop
+   * iterates.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
