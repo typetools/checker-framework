@@ -1424,6 +1424,20 @@ public class Issue3028 {
     Object a3 = (String[][]) nullableOo;
   }
 
+  interface Source<T> {
+    @NonNull T[] get();
+  }
+
+  // The component type of `source.get()` is a captured type variable whose upper bound is an array.
+  void unsafeCapturedArrayBoundDowncast(Source<? extends @Nullable Number[]> source) {
+    // :: warning: [cast.unsafe]
+    Integer[][] values = (Integer[][]) source.get();
+  }
+
+  void safeCapturedArrayBoundDowncast(Source<? extends @NonNull Number[]> source) {
+    Integer[][] values = (Integer[][]) source.get();
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawArrayList extends ArrayList {}
 
