@@ -2331,10 +2331,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private boolean sideEffectSinceSelector = false;
 
     /**
-     * True if the CFG built so far contains code that might have side effects that the CFG does not
-     * represent, such as a deconstruction pattern that calls a record accessor that is not
-     * side-effect-free, after the evaluation of the selector expression. If so, a store's value for
-     * the switch temporary variable might be stale.
+     * True if the CFG built so far contains code that might have side effects that a store might
+     * not reflect, such as a string conversion that calls {@code toString()}, after the evaluation
+     * of the selector expression. If so, a store's value for the switch temporary variable might be
+     * stale.
      */
     private boolean unrepresentedSideEffectSinceSelector = false;
 

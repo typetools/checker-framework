@@ -29,8 +29,10 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -396,8 +398,10 @@ public class NullnessTransfer
     // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
     // pattern.  But a record accessor that the pattern invokes might reassign the operand, such as
-    // a field, after the test; then the operand expression might be null after the match.
-    if (!instanceOfPatternMightChangeOperand(n)) {
+    // a field, after the test; then the operand expression might be null after the match, unless a
+    // side effect cannot make it null, as for a @MonotonicNonNull field.
+    if (!instanceOfPatternMightChangeOperand(n)
+        || isFieldThatStaysNonNull(thenStore, n.getOperand())) {
       makeNonNull(thenStore, n.getOperand());
     }
     LocalVariableNode bindingVar = n.getBindingPatternVariable();
@@ -405,6 +409,30 @@ public class NullnessTransfer
       makeNonNull(thenStore, bindingVar);
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  /**
+   * Returns true if {@code node} is a field access that, once it is non-null, remains non-null
+   * after code with arbitrary side effects runs. An example is a {@code @MonotonicNonNull} field
+   * whose receiver is {@code this}. The result is false if the receiver might evaluate to a
+   * different object after the side effects.
+   *
+   * @param store a store; not modified
+   * @param node an expression
+   * @return true if {@code node} is a field access that side effects cannot change from non-null to
+   *     null
+   */
+  private boolean isFieldThatStaysNonNull(NullnessStore store, Node node) {
+    if (!(JavaExpression.fromNode(node) instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return false;
+    }
+    NullnessStore storeAfterSideEffect = store.copy();
+    storeAfterSideEffect.insertValue(fieldAccess, NONNULL);
+    storeAfterSideEffect.updateForUnknownSideEffect();
+    NullnessValue value = storeAfterSideEffect.getValue(fieldAccess);
+    return value != null && AnnotationUtils.containsSame(value.getAnnotations(), NONNULL);
   }
 
   @Override

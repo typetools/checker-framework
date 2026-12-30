@@ -54,11 +54,13 @@ import org.checkerframework.javacutil.TypesUtils;
  * <p>Evaluating a lambda expression or a class declaration does not run its body, so the body has
  * no side effect.
  *
- * <p>The CFG does not represent some of the calls above as method invocations, so a store does not
- * reflect their effect: the calls of record accessor methods that a deconstruction pattern makes,
- * and the call of {@code toString()} in string conversion. This class distinguishes such a call
- * that might have a side effect. Conservatively, it treats a constructor call, including the
- * initializers of an anonymous class, in the same way, though the CFG represents it.
+ * <p>The CFG does not represent the call of {@code toString()} in string conversion as a method
+ * invocation, so a store does not reflect its effect. This class distinguishes such a call that
+ * might have a side effect. Conservatively, it treats a constructor call, including the
+ * initializers of an anonymous class, in the same way, though the CFG represents it. The CFG does
+ * not represent the calls of record accessor methods that a deconstruction pattern makes, either,
+ * but the transfer function for the {@code instanceof} or {@code case} that contains the pattern
+ * applies their effect to the store, so this class does not distinguish them.
  *
  * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}. {@link
  * #nodeMightHaveSideEffects} determines which CFG node of the tree has such a side effect.
@@ -70,14 +72,14 @@ import org.checkerframework.javacutil.TypesUtils;
     /** Evaluating the tree has no side effect. */
     NONE,
     /**
-     * Evaluating the tree might have a side effect, but only in code that the CFG represents, such
-     * as a method invocation or an assignment.
+     * Evaluating the tree might have a side effect, but only one that a store reflects: in code
+     * that the CFG represents, such as a method invocation or an assignment, or in a record
+     * accessor that a deconstruction pattern calls.
      */
     REPRESENTED,
     /**
-     * Evaluating the tree might have a side effect in code that the CFG does not represent, such as
-     * a record accessor that a deconstruction pattern calls. A store does not reflect the effect of
-     * that code.
+     * Evaluating the tree might have a side effect that a store might not reflect, such as in a
+     * {@code toString()} method that string conversion calls.
      */
     UNREPRESENTED;
 
@@ -98,8 +100,8 @@ import org.checkerframework.javacutil.TypesUtils;
   private boolean mightHaveSideEffects = false;
 
   /**
-   * True if a scanned tree might have a side effect in code that the CFG does not represent, such
-   * as a record accessor that a deconstruction pattern calls.
+   * True if a scanned tree might have a side effect that a store might not reflect, such as in a
+   * {@code toString()} method that string conversion calls.
    */
   private boolean mightHaveUnrepresentedSideEffects = false;
 
@@ -201,10 +203,10 @@ import org.checkerframework.javacutil.TypesUtils;
     if (tree != null
         && TreeUtils.isDeconstructionPatternTree(tree)
         && recordAccessorsMightHaveSideEffects(TreeUtils.typeOf(tree), annotationProvider)) {
-      // Matching a deconstruction pattern calls the record's accessor methods, which the CFG does
-      // not represent.
+      // Matching a deconstruction pattern calls the record's accessor methods.  The CFG does not
+      // represent the calls, but the transfer functions for `instanceof` and `case` apply their
+      // side effects to the store, so do not set mightHaveUnrepresentedSideEffects.
       mightHaveSideEffects = true;
-      mightHaveUnrepresentedSideEffects = true;
     }
     return super.scan(tree, p);
   }

@@ -1104,8 +1104,10 @@ Likewise, calling a constructor causes the checker to discard its knowledge of
 the refined type, unless the constructor is annotated as
 \refqualclass{dataflow/qual}{SideEffectFree}.  A constructor is
 side-effect-free if it modifies no object that existed before the constructor
-was called; it is permitted to assign the fields of the new object.  To annotate a
-class's default constructor, write the constructor explicitly:
+was called; it is permitted to assign the fields of the new object.
+(If a constructor throws an exception, a \<catch> or \<finally> block that
+handles the exception might unsoundly retain the knowledge.)
+To annotate a class's default constructor, write the constructor explicitly:
 
 \begin{Verbatim}
   @SideEffectFree

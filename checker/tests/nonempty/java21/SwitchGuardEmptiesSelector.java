@@ -135,6 +135,32 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The accessor might empty the list, but if the guard is false, then `ensure(xs)` ran afterward.
+  void recordPatternThenPostconditionInGuard(List<String> xs, Clearing r) {
+    switch (xs) {
+      case List<String> first
+          when (r instanceof Clearing(var items) && items == null) || ensure(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The accessor might empty the list after `ensure(xs)` makes it non-empty.
+  void postconditionThenRecordPatternInGuard(List<String> xs, Clearing r) {
+    switch (xs) {
+      case List<String> first
+          when ensure(xs) || (r instanceof Clearing(var items) && items == null) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // A record pattern in an instanceof outside a switch also applies the accessor's side effects.
   void recordPatternInInstanceof(List<String> xs, Object o) {
     if (xs.isEmpty()) {

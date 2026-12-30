@@ -3747,10 +3747,12 @@ public abstract class CFAbstractTransfer<
    * method uses its operand or its branches, but only if the store has no value for the switch
    * temporary variable; see {@link #getCurrentSelectorValue}.
    *
-   * <p>The result is null if code that the CFG does not represent might have had a side effect,
-   * because the store reflects the effect on neither the switch temporary variable nor the selector
-   * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
-   * {@code items()} might empty the list that the switch tests.
+   * <p>The result is null if code whose effects the store might not reflect might have had a side
+   * effect, because the store's values for the switch temporary variable and the selector
+   * expression might both be stale. For example, in {@code case List<?> l when ("" +
+   * o).isEmpty()}, the call to {@code o.toString()} might empty the list that the switch tests.
+   * This does not apply to a record accessor that a record pattern invokes, because {@link
+   * #visitInstanceOf} and {@link #visitCase} apply its effects to the store.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.

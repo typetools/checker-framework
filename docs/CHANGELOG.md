@@ -29,11 +29,12 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
-A constructor call discards type refinements that the constructor might
-invalidate, just as a method call does.  For example, after `new C(x)`, the
-Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
-non-null.  To retain the refinements, annotate the constructor as
-`@SideEffectFree`.
+A constructor call that returns normally discards type refinements that the
+constructor might invalidate, just as a method call does.  For example, after
+`new C(x)`, the Nullness Checker no longer assumes that a `@Nullable` field
+`x.f` is still non-null.  To retain the refinements, annotate the constructor as
+`@SideEffectFree`.  (If the constructor throws an exception, a `catch` or
+`finally` block that handles it might unsoundly retain the refinements.)
 
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
@@ -51,10 +52,10 @@ case expressions and before the `Types` argument:
   can run between the evaluation of the selector expression and the case.
 * `unrepresentedSideEffectSinceSelector`: code that might have side effects,
   and whose effects the store might not apply, can run between the evaluation
-  of the selector expression and the case.  Examples are a record accessor
-  that a record pattern invokes, a `toString()` call in string conversion, and,
-  conservatively, an impure constructor, even though the CFG represents the
-  constructor call.
+  of the selector expression and the case.  Examples are a `toString()` call in
+  string conversion and, conservatively, an impure constructor, even though the
+  CFG represents the constructor call.  A record accessor that a record pattern
+  invokes is not an example, because the transfer function applies its effects.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
