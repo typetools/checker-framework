@@ -761,19 +761,23 @@ public class NullnessTransfer
           makeNonNull(result, n.getArgument(i));
         }
         if (storeForNonNullAssumption != null) {
-          if (i == methodParams.size() - 1 && TreeUtils.isVarargsCall(tree)) {
-            // The CFG packs the variable arguments into an array.  Handle each of them.
-            AnnotatedTypeMirror componentType =
-                ((AnnotatedArrayType) methodParams.get(i)).getComponentType();
-            if (componentType.hasPrimaryAnnotation(NONNULL)
-                && n.getArgument(i) instanceof ArrayCreationNode varargsArray) {
-              for (Node vararg : varargsArray.getInitializers()) {
-                preserveNonNullInExceptionalStores(result, vararg, storeForNonNullAssumption);
-              }
-            }
-          } else {
-            preserveNonNullInExceptionalStores(result, n.getArgument(i), storeForNonNullAssumption);
-          }
+          // This call has no effect on the array of variable arguments, which the next `if`
+          // statement handles, because the store cannot contain an array creation expression.
+          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeForNonNullAssumption);
+        }
+      }
+    }
+    if (storeForNonNullAssumption != null && TreeUtils.isVarargsCall(tree)) {
+      // The CFG packs the variable arguments into an array.  Handle each of them.  Only the
+      // nullness of the array's component type matters, not that of the array itself, which is
+      // nullable in `void m(Object @Nullable ... args)`.
+      int varargsIndex = methodParams.size() - 1;
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) methodParams.get(varargsIndex)).getComponentType();
+      if (componentType.hasPrimaryAnnotation(NONNULL)
+          && n.getArgument(varargsIndex) instanceof ArrayCreationNode varargsArray) {
+        for (Node vararg : varargsArray.getInitializers()) {
+          preserveNonNullInExceptionalStores(result, vararg, storeForNonNullAssumption);
         }
       }
     }
