@@ -46,6 +46,7 @@ import com.sun.tools.javac.tree.JCTree.JCTypeApply;
 import com.sun.tools.javac.tree.JCTree.JCTypeParameter;
 import com.sun.tools.javac.tree.JCTree.JCVariableDecl;
 import com.sun.tools.javac.tree.JCTree.JCWildcard;
+import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.util.Position;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -1780,13 +1781,29 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
             Main.removeArgs(text).annotationClass().trim().substring(text.startsWith("@") ? 1 : 0);
         String iannNoPackage = Insertion.removePackage(iann).annotation();
         // System.out.printf("Comparing: %s %s %s%n", ann, iann, iannNoPackage);
-        if (ann.equals(iann) || ann.equals(iannNoPackage)) {
+        if (ann.equals(iann) || ann.equals(iannNoPackage) || resolvesTo(at, iann)) {
           dbug.debug("Already present, not reinserting: %s%n", ann);
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given annotation, which might be written as a simple name, is a use of the
+   * annotation interface with the given fully-qualified name. Returns false if the compiler could
+   * not resolve the annotation, such as when its annotation interface is not on the classpath.
+   *
+   * @param at an annotation in the source code
+   * @param annotationName the fully-qualified name of an annotation interface; a member annotation
+   *     interface may be separated from its containing class by either "$" or "."
+   * @return true if {@code at} is a use of the annotation interface named {@code annotationName}
+   */
+  private static boolean resolvesTo(AnnotationTree at, String annotationName) {
+    Symbol sym = TreeInfo.symbol((JCTree) at.getAnnotationType());
+    return sym != null
+        && sym.flatName().toString().replace('$', '.').equals(annotationName.replace('$', '.'));
   }
 
   /**
