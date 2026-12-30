@@ -7,6 +7,7 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 public class SideEffectsOnlyEnclosingInstance {
 
   @Nullable Object f;
+  @Nullable Object g;
 
   class Inner {
     @SideEffectsOnly("SideEffectsOnlyEnclosingInstance.this")
@@ -112,6 +113,24 @@ public class SideEffectsOnlyEnclosingInstance {
     outer.f = new Object();
     nested.clearOwn();
     outer.f.toString();
+  }
+
+  // The superclass of `InnerSubclass` is also its enclosing class.
+  class InnerSubclass extends SideEffectsOnlyEnclosingInstance {
+    // `super.f` is a field of `this`, not of the enclosing instance.
+    @SideEffectsOnly("super.f")
+    void clearSuperField() {
+      super.f = null;
+    }
+  }
+
+  static void callSuperField(SideEffectsOnlyEnclosingInstance outer, InnerSubclass inner) {
+    inner.f = new Object();
+    outer.g = new Object();
+    inner.clearSuperField();
+    outer.g.toString();
+    // :: error: (dereference.of.nullable)
+    inner.f.toString();
   }
 
   void callFromOuter(Inner inner) {
