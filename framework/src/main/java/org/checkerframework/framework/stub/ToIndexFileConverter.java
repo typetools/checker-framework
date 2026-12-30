@@ -3122,8 +3122,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     List<@Identifier String> guessed = name.guessedIdentifiers();
     for (int i = guessed.size() - 1; i >= 0; i--) {
       String identifier = guessed.get(i);
-      @BinaryName String ownerName =
-          binaryName.substring(0, binaryName.length() - identifier.length() - 1);
+      @BinaryName String ownerName = binaryName.substring(0, binaryName.length() - identifier.length() - 1);
       ClassFileInfo info = readClassFileInfo(binaryName);
       if (info != null
           && !(ownerName.equals(info.outerBinaryName()) && identifier.equals(info.simpleName()))) {
