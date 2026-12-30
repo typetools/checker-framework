@@ -489,13 +489,14 @@ public final class AnnotatedTypeProjection {
   }
 
   /**
-   * Returns true if {@code type} mentions a type variable for which {@code test} returns true.
+   * Returns true if {@code type} mentions a type variable for which {@code test} returns true. Does
+   * not examine the bounds of a type variable.
    *
    * @param type a type
    * @param test a predicate on type variables
    * @return true if {@code type} mentions a type variable for which {@code test} returns true
    */
-  private static boolean mentionsTypeVariable(TypeMirror type, Predicate<TypeVariable> test) {
+  public static boolean mentionsTypeVariable(TypeMirror type, Predicate<TypeVariable> test) {
     switch (type.getKind()) {
       case TYPEVAR -> {
         return test.test((TypeVariable) type);

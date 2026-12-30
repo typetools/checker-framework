@@ -60,4 +60,84 @@ public class ImpossibleNestedMatch {
   void conflictingTypeArgument(Supplier<Supplier<String>> s) {
     if (s instanceof Outer<?>(IntegerSupplier(var x))) {}
   }
+
+  record IntegerSupplierUntaintedReceiver<E>(E e) implements Supplier<Integer> {
+    public E e(@Untainted IntegerSupplierUntaintedReceiver<E> this) {
+      return e;
+    }
+
+    public Integer get() {
+      throw new Error();
+    }
+  }
+
+  // No Supplier<String> is a Supplier<Integer>, so the accessor is never invoked.
+  void conflictingProperTypeArgument(Supplier<@Tainted Supplier<String>> s) {
+    if (s instanceof Outer<?>(IntegerSupplierUntaintedReceiver(var x))) {}
+  }
+
+  // A Supplier<V> can be a Supplier<Integer>, so the accessor might be invoked.
+  <V> void typeVariableTypeArgument(Supplier<@Tainted Supplier<V>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(IntegerSupplierUntaintedReceiver(var x))) {}
+  }
+
+  interface HasT<T> {}
+
+  record NumberHasT<U extends Number>(U u) implements HasT<U> {
+    public U u(@Untainted NumberHasT<U> this) {
+      return u;
+    }
+  }
+
+  // No subtype of String is a subtype of Number.
+  void conflictingWildcardBound(Supplier<@Tainted HasT<? extends String>> s) {
+    if (s instanceof Outer<?>(NumberHasT(var x))) {}
+  }
+
+  // An Integer is a Number and a Comparable<Integer>.
+  void compatibleWildcardBound(Supplier<@Tainted HasT<? extends Comparable<Integer>>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(NumberHasT(var x))) {}
+  }
+
+  // V can be instantiated by a subtype of Number, so the record pattern can match.  Inference
+  // cannot relate V to the type parameter of NumberHasT.
+  <V> void typeVariableConflictsWithBound(Supplier<@Tainted HasT<V>> s) {
+    // :: error: [type.arguments.not.inferred]
+    if (s instanceof Outer<?>(NumberHasT(var x))) {}
+  }
+
+  <V> void wildcardConflictsWithBound(Supplier<@Tainted HasT<? extends V>> s) {
+    // :: error: [type.arguments.not.inferred]
+    if (s instanceof Outer<?>(NumberHasT(var x))) {}
+  }
+
+  interface HasTwo<A, B> {}
+
+  record Same<U>(U u) implements HasTwo<U, U> {
+    public U u(@Untainted Same<U> this) {
+      return u;
+    }
+  }
+
+  // No type is both String and Integer.
+  void conflictingEqualBounds(Supplier<@Tainted HasTwo<String, Integer>> s) {
+    if (s instanceof Outer<?>(Same(var x))) {}
+  }
+
+  void conflictingWildcards(Supplier<@Tainted HasTwo<? extends String, ? extends Integer>> s) {
+    if (s instanceof Outer<?>(Same(var x))) {}
+  }
+
+  void compatibleEqualBounds(Supplier<@Tainted HasTwo<String, ? extends CharSequence>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(Same(var x))) {}
+  }
+
+  // V and W can be instantiated by the same type.
+  <V, W> void differentTypeVariables(Supplier<@Tainted HasTwo<V, W>> s) {
+    // :: error: [type.arguments.not.inferred]
+    if (s instanceof Outer<?>(Same(var x))) {}
+  }
 }

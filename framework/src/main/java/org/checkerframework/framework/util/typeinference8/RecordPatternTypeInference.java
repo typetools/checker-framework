@@ -8,13 +8,17 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.util.AnnotatedTypeProjection;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.constraint.Constraint.Kind;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
@@ -50,8 +54,8 @@ import org.checkerframework.javacutil.TypesUtils;
  *   <li>This class omits step 1, because javac has already checked that the matched type is checked
  *       cast convertible to the raw record class.
  *   <li>If the bound set contains the bound false, this class throws {@link BugInCF} rather than
- *       failing, because javac accepted the record pattern. An exception is a nested record pattern
- *       that no value of its matched type can match; see {@link #createImpossibleMatchResult}.
+ *       failing, because javac accepted the record pattern. An exception is a nested record
+ *       pattern; see {@link #createFalseBoundResult}.
  *   <li>Inference fails if the qualifier bounds cannot be satisfied, or if two proper equal bounds
  *       of an inference variable have different qualifiers. JLS 18.5.5 has no qualifiers.
  * </ul>
@@ -156,6 +160,9 @@ public class RecordPatternTypeInference {
     try {
       return inferForGenericRecord(record, matchedType);
     } catch (Exception ex) {
+      if (ex instanceof FalseBoundException && isNested()) {
+        return createFalseBoundResult(matchedType);
+      }
       // javac accepted the record pattern, so an exception here is a bug in the Checker Framework.
       if (!typeFactory
           .getChecker()
@@ -242,6 +249,85 @@ public class RecordPatternTypeInference {
   }
 
   /**
+   * Returns the result of inference for a nested record pattern when the Java types imply the bound
+   * false. See {@link #createImpossibleMatchResult} for why that can happen even though javac
+   * accepted the record pattern.
+   *
+   * <p>If no type argument in {@code matchedType} mentions a type variable, then no value of {@code
+   * matchedType} can match the record pattern. For example, no {@code Supplier<String>} is a {@code
+   * NumberSupplier<?>}, where {@code record NumberSupplier<E extends Number>(E e) implements
+   * Supplier<E>}.
+   *
+   * <p>If a type argument mentions a type variable, then the bound false does not imply that. For
+   * example, a {@code Supplier<V>} can be a {@code NumberSupplier<?>}, because {@code V} can be
+   * instantiated by {@code Integer}. The accessors might be invoked, so inference fails.
+   *
+   * @param matchedType the type of the values that are matched against the record pattern
+   * @return the result of inference
+   */
+  private Result createFalseBoundResult(AnnotatedTypeMirror matchedType) {
+    if (typeArgumentMentionsTypeVariable(matchedType.getUnderlyingType())) {
+      return createFailedResult(
+          matchedType,
+          new Failure(
+              "The matched type " + matchedType + " has a type argument that is a type variable",
+              false));
+    }
+    return createImpossibleMatchResult(matchedType);
+  }
+
+  /**
+   * Returns true if a type argument in {@code type} mentions a type variable. If {@code type} is
+   * itself a type variable or an intersection type, this method examines its upper bounds.
+   *
+   * @param type a type
+   * @return true if a type argument in {@code type} mentions a type variable
+   */
+  private static boolean typeArgumentMentionsTypeVariable(TypeMirror type) {
+    return switch (type.getKind()) {
+      case TYPEVAR -> typeArgumentMentionsTypeVariable(((TypeVariable) type).getUpperBound());
+      case INTERSECTION ->
+          ((IntersectionType) type)
+              .getBounds().stream()
+                  .anyMatch(RecordPatternTypeInference::typeArgumentMentionsTypeVariable);
+      default -> AnnotatedTypeProjection.mentionsTypeVariable(type, typeVariable -> true);
+    };
+  }
+
+  /**
+   * Returns true if {@code type1} and {@code type2} cannot be the same Java type, whatever the
+   * instantiations of the inference variables that they mention, because a part of {@code type1}
+   * and the corresponding part of {@code type2} are different proper types. For example, returns
+   * true for {@code Map<alpha, String>} and {@code Map<beta, Integer>}, where {@code alpha} and
+   * {@code beta} are inference variables. This method does not compare wildcards, and it does not
+   * detect that a type and an inference variable's bounds conflict.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @return true if {@code type1} and {@code type2} have corresponding parts that are different
+   *     proper types
+   */
+  private boolean haveConflictingJavaTypes(AbstractType type1, AbstractType type2) {
+    if (type1.getTypeKind() == TypeKind.WILDCARD || type2.getTypeKind() == TypeKind.WILDCARD) {
+      return false;
+    }
+    if (type1.isProper() && type2.isProper()) {
+      return !typeFactory.types.isSameType(type1.getJavaType(), type2.getJavaType());
+    }
+    List<AbstractType> typeArgs1 = type1.getTypeArguments();
+    List<AbstractType> typeArgs2 = type2.getTypeArguments();
+    if (typeArgs1 == null || typeArgs2 == null || typeArgs1.size() != typeArgs2.size()) {
+      return false;
+    }
+    for (int i = 0; i < typeArgs1.size(); i++) {
+      if (haveConflictingJavaTypes(typeArgs1.get(i), typeArgs2.get(i))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Infers the annotated type of the record pattern, whose record class is {@code record}.
    *
    * @param record the record class of the record pattern; must be generic
@@ -294,18 +380,21 @@ public class RecordPatternTypeInference {
       ConstraintSet constraints =
           new ConstraintSet(
               new Typing("Record pattern " + pattern, tPrime, rPrime, Kind.TYPE_EQUALITY));
-      try {
-        boundSet.incorporateToFixedPoint(constraints.reduce(context));
-      } catch (FalseBoundException ex) {
-        if (isNested()) {
-          return createImpossibleMatchResult(matchedType);
-        }
-        throw ex;
+      // The reduction of an equality constraint between proper types does not compare their Java
+      // types, because javac has usually already checked that they are the same.  If a type
+      // argument
+      // mentions a type variable, then different Java types can have the same instantiation, so
+      // inference continues.
+      if (isNested()
+          && haveConflictingJavaTypes(tPrime, rPrime)
+          && !typeArgumentMentionsTypeVariable(matchedType.getUnderlyingType())) {
+        return createImpossibleMatchResult(matchedType);
       }
+      boundSet.incorporateToFixedPoint(constraints.reduce(context));
     }
     if (boundSet.containsFalse()) {
       if (isNested()) {
-        return createImpossibleMatchResult(matchedType);
+        return createFalseBoundResult(matchedType);
       }
       // javac accepted the record pattern, so a false bound is a bug in the Checker Framework.
       throw new BugInCF(
@@ -316,16 +405,21 @@ public class RecordPatternTypeInference {
       return createFailedResult(matchedType, new Failure(boundSet.errorMsg, false));
     }
     // Incorporation of two proper bounds v = S1 and v = S2 implies <S1 = S2>, whose reduction
-    // ignores qualifiers, so check that each proper equal bound of v has the same qualifiers as
-    // v's instantiation.
+    // compares neither Java types nor qualifiers, so check that each proper equal bound of v has
+    // the same Java type and the same qualifiers as v's instantiation.
     for (Variable v : map.values()) {
       ProperType instantiation = v.getInstantiation();
       if (instantiation == null) {
         continue;
       }
       for (AbstractType bound : v.getBounds().getBoundsOfKind(BoundKind.EQUAL)) {
-        if (bound.isProper()
-            && ((ProperType) bound).checkAnnotationEquality(instantiation) != ConstraintSet.TRUE) {
+        if (!bound.isProper()) {
+          continue;
+        }
+        if (isNested() && haveConflictingJavaTypes(bound, instantiation)) {
+          return createFalseBoundResult(matchedType);
+        }
+        if (((ProperType) bound).checkAnnotationEquality(instantiation) != ConstraintSet.TRUE) {
           return createFailedResult(
               matchedType,
               new Failure(

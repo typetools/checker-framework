@@ -636,8 +636,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *   <li>in {@code recordPattern}, the accessor of each component that precedes that of {@code
    *       accessor}, and the accessors that the corresponding nested patterns invoke
    *   <li>in each record pattern that encloses {@code recordPattern}, the accessor of every
-   *       component, and the accessors that the other nested patterns invoke. (A Java compiler can
-   *       invoke all the accessors of a record pattern before it matches any nested pattern.)
+   *       component, and the accessors that the preceding nested patterns invoke. (A Java compiler
+   *       can invoke all the accessors of a record pattern before it matches any nested pattern.)
    * </ul>
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
@@ -645,7 +645,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return true if an accessor that is not side-effect-free might be invoked before {@code
    *     accessor}
    */
-  private boolean earlierAccessorsMightHaveSideEffects(
+  protected boolean earlierAccessorsMightHaveSideEffects(
       Tree recordPattern, ExecutableElement accessor) {
     List<ExecutableElement> accessors = getRecordPatternAccessors(recordPattern);
     List<? extends Tree> nestedPatterns =
@@ -672,8 +672,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return true;
         }
       }
-      for (Tree sibling : DeconstructionPatternUtils.getNestedPatterns(parent)) {
-        if (sibling != child && patternMightHaveSideEffects(sibling)) {
+      List<? extends Tree> siblings = DeconstructionPatternUtils.getNestedPatterns(parent);
+      for (Tree sibling : siblings.subList(0, siblings.indexOf(child))) {
+        if (patternMightHaveSideEffects(sibling)) {
           return true;
         }
       }
@@ -3489,32 +3490,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (value != null) {
         AnnotationMirrorSet annos = value.getAnnotations();
         inferredAnno = qualHierarchy.findAnnotationInSameHierarchy(annos, anno);
-      } else {
-        // If the expression is "this", then get the type of the method receiver.
-        // TODO: There are other expressions that can be converted to trees, "#1" for
-        // example.
-        if (expressionString.equals("this")) {
-          AnnotatedTypeMirror atype = receiverType.get();
-          if (atype != null) {
-            AnnotationMirrorSet annos = atype.getAnnotations();
-            inferredAnno = qualHierarchy.findAnnotationInSameHierarchy(annos, anno);
+      }
+      // If the expression is "this", then use the type of the method receiver if it is more
+      // specific than the store's value.  For example, the values that a record pattern matches are
+      // non-null, but the store before the record pattern might say that the matched expression is
+      // nullable.
+      // TODO: There are other expressions that can be converted to trees, "#1" for
+      // example.
+      if (expressionString.equals("this")) {
+        AnnotatedTypeMirror atype = receiverType.get();
+        if (atype != null) {
+          AnnotationMirror receiverAnno =
+              qualHierarchy.findAnnotationInSameHierarchy(atype.getAnnotations(), anno);
+          if (receiverAnno != null
+              && (inferredAnno == null
+                  || qualHierarchy.isSubtypeShallow(
+                      receiverAnno, inferredAnno, atype.getUnderlyingType()))) {
+            inferredAnno = receiverAnno;
           }
         }
-
-        if (inferredAnno == null) {
-          // If there is no information in the store (possible if e.g., no refinement
-          // of the field has occurred), use top instead of automatically
-          // issuing a warning. This is not perfectly precise: for example,
-          // if jeExpr is a field it would be more precise to use the field's
-          // declared type rather than top. However, doing so would be unsound
-          // in at least three circumstances where the type of the field depends
-          // on the type of the receiver: (1) all fields in Nullness Checker,
-          // because of possibility that the receiver is under initialization,
-          // (2) polymorphic fields, and (3) fields whose type is a type variable.
-          // Using top here instead means that there is no need for special cases
-          // for these situations.
-          inferredAnno = qualHierarchy.getTopAnnotation(anno);
-        }
+      }
+      if (value == null && inferredAnno == null) {
+        // If there is no information in the store (possible if e.g., no refinement
+        // of the field has occurred), use top instead of automatically
+        // issuing a warning. This is not perfectly precise: for example,
+        // if jeExpr is a field it would be more precise to use the field's
+        // declared type rather than top. However, doing so would be unsound
+        // in at least three circumstances where the type of the field depends
+        // on the type of the receiver: (1) all fields in Nullness Checker,
+        // because of possibility that the receiver is under initialization,
+        // (2) polymorphic fields, and (3) fields whose type is a type variable.
+        // Using top here instead means that there is no need for special cases
+        // for these situations.
+        inferredAnno = qualHierarchy.getTopAnnotation(anno);
       }
       if (!checkContract(exprJe, anno, inferredAnno, store)) {
         if (exprJe != null) {
