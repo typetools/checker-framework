@@ -6,12 +6,11 @@ public class Issue7693 {
   <X extends Throwable> void call(CheckedRunnable<X> runnable) throws X {}
 
   void test() throws Exception {
-    call(
-        () -> {
-          try {
-            System.out.println();
-          } catch (RuntimeException e) {
-          }
-        });
+    call(() -> {
+      try {
+        System.out.println();
+      } catch (RuntimeException e) {
+      }
+    });
   }
 }

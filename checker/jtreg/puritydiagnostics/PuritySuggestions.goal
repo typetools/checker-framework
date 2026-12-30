@@ -1,0 +1,2 @@
+PuritySuggestions.java:7:10: compiler.warn.proc.messager: [purity.more.pure] the method pure could be declared as @Pure
+1 warning

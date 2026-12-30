@@ -19,9 +19,11 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
 import com.sun.tools.javac.code.Symbol.PackageSymbol;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Type.ArrayType;
 import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -34,6 +36,7 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -45,7 +48,10 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException.JavaExpressionParseExceptionUnchecked;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.Resolver;
+import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.trees.TreeBuilder;
 import org.plumelib.javacparse.JavacParse;
@@ -71,11 +77,18 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
           Tree.Kind.GREATER_THAN,
           Tree.Kind.GREATER_THAN_EQUAL);
 
+  /** The shift operators. */
+  private static final Set<Tree.Kind> SHIFT_OPERATORS =
+      EnumSet.of(Tree.Kind.LEFT_SHIFT, Tree.Kind.RIGHT_SHIFT, Tree.Kind.UNSIGNED_RIGHT_SHIFT);
+
   /** The processing environment. */
   private final ProcessingEnvironment env;
 
   /** The type utilities. */
   private final Types types;
+
+  /** The javac type utilities, which can test whether a cast is legal. */
+  private final com.sun.tools.javac.code.Types javacTypes;
 
   /** The resolver. Computed from the environment, but lazily initialized. */
   private @MonotonicNonNull Resolver resolver = null;
@@ -138,6 +151,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     this.localVarPath = localVarPath;
     this.env = env;
     this.types = env.getTypeUtils();
+    this.javacTypes = com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     this.stringTypeMirror = ElementUtils.getTypeElement(env, String.class).asType();
     this.booleanTypeMirror = types.getPrimitiveType(TypeKind.BOOLEAN);
     this.enclosingType = enclosingType;
@@ -613,15 +627,25 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     JavaExpression receiverExprTmp; // null if not yet computed
     TypeMirror receiverType;
     String methodName;
+    // True if the receiver is a class literal, like `Foo.class` in `Foo.class.getName()`.
+    boolean isClassLiteralReceiver;
     if (methodSelect instanceof MemberSelectTree memberSelect) {
       // Method call with explicit receiver, like `obj.method()` or `Class.staticMethod()`.
       receiverExprTmp = memberSelect.getExpression().accept(this, null);
-      receiverType = receiverExprTmp.getType();
+      isClassLiteralReceiver =
+          TreeUtils.isClassLiteral(TreeUtils.withoutParens(memberSelect.getExpression()));
+      // A class literal is a ClassName, but its value is a Class object, whose methods are those of
+      // java.lang.Class rather than those of the named class.
+      receiverType =
+          isClassLiteralReceiver
+              ? classLiteralType(receiverExprTmp.getType())
+              : receiverExprTmp.getType();
       methodName = memberSelect.getIdentifier().toString();
     } else if (methodSelect instanceof IdentifierTree identifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       methodName = identifierTree.getName().toString();
       receiverExprTmp = null;
+      isClassLiteralReceiver = false;
       receiverType = enclosingType;
     } else {
       throw new JavaExpressionParseExceptionUnchecked(
@@ -672,21 +696,26 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       // Method call with explicit receiver, like `obj.method()` or `Class.staticMethod()`.
       assert receiverExprTmp != null : "@AssumeAssertion(nullness): established in `if` above";
       receiverExpr = receiverExprTmp;
-      if (isInstance && receiverExpr instanceof ClassName) {
+      if (isInstance && receiverExpr instanceof ClassName && !isClassLiteralReceiver) {
         throw new JavaExpressionParseExceptionUnchecked(
             JavaExpressionParseException.construct(
                 invocation.toString(),
                 "Use a value, not a class name, as the receiver when calling an instance"
                     + " method"));
-      } else if (isStatic && !(receiverExpr instanceof ClassName)) {
+      } else if (isStatic && (isClassLiteralReceiver || !(receiverExpr instanceof ClassName))) {
         // TODO: Should we instead issue an error "Use a class name, not a value, as the receiver
         // when calling a static method"?
-        receiverExpr = new ClassName(receiverExpr.getType());
+        receiverExpr = new ClassName(receiverType);
       }
     } else if (methodSelect instanceof IdentifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       if (isInstance) {
-        assert thisReference != null : "@AssumeAssertion(nullness): isInstance => thisReference";
+        if (thisReference == null) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  invocation.toString(),
+                  "an instance method cannot be called without a receiver in a static context"));
+        }
         receiverExpr = thisReference;
       } else {
         Element classElem = methodElement.getEnclosingElement();
@@ -705,6 +734,25 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     }
 
     return new MethodCall(returnType, methodElement, receiverExpr, arguments);
+  }
+
+  /**
+   * Returns the type of the class literal for the given type, such as {@code Class<String>} for
+   * {@code String.class} and {@code Class<Integer>} for {@code int.class}.
+   *
+   * @param type a type that a class literal names, such as {@code String} in {@code String.class}
+   * @return the type of the class literal for the type
+   */
+  private TypeMirror classLiteralType(TypeMirror type) {
+    TypeMirror typeArgument;
+    if (type.getKind().isPrimitive()) {
+      typeArgument = types.boxedClass((PrimitiveType) type).asType();
+    } else if (type.getKind() == TypeKind.VOID) {
+      typeArgument = ElementUtils.getTypeElement(env, Void.class).asType();
+    } else {
+      typeArgument = types.erasure(type);
+    }
+    return types.getDeclaredType(ElementUtils.getTypeElement(env, Class.class), typeArgument);
   }
 
   /**
@@ -829,6 +877,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   @Override
   public JavaExpression visitNewArray(NewArrayTree exprTree, Void unused) {
+    Tree elementTypeTree = exprTree.getType();
+    if (elementTypeTree == null) {
+      // `exprTree` is a nested array initializer, such as `{1}` in `new int[][] {{1}}`.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(), "a nested array initializer is not supported"));
+    }
     List<@Nullable JavaExpression> dimensions = new ArrayList<>();
     for (ExpressionTree dim : exprTree.getDimensions()) {
       dimensions.add(dim == null ? null : dim.accept(this, null));
@@ -842,11 +897,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         initializers.add(init.accept(this, null));
       }
     }
-    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) exprTree.getType());
+    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) elementTypeTree);
     if (arrayType == null) {
       throw new JavaExpressionParseExceptionUnchecked(
-          JavaExpressionParseException.construct(
-              exprTree.getType().toString(), "type not parsable"));
+          JavaExpressionParseException.construct(elementTypeTree.toString(), "type not parsable"));
     }
     for (int i = 0; i < dimensions.size(); i++) {
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
@@ -858,14 +912,19 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   public JavaExpression visitUnary(UnaryTree exprTree, Void unused) {
     Tree.Kind treeKind = exprTree.getKind();
     JavaExpression operand = exprTree.getExpression().accept(this, null);
-    // This eliminates + and performs constant-folding for -; it could also do so for other
-    // operations.
+    TypeMirror type = unaryOperationType(treeKind, operand.getType());
+    // This eliminates + when it does not change the type and performs constant-folding for -; it
+    // could also do so for other operations.
     switch (treeKind) {
       case UNARY_PLUS -> {
-        return operand;
+        if (types.isSameType(type, operand.getType())) {
+          return operand;
+        }
       }
       case UNARY_MINUS -> {
-        if (operand instanceof ValueLiteral valueLiteral) {
+        // A literal of a non-numeric type, such as a boolean, is not folded.
+        if (operand instanceof ValueLiteral valueLiteral
+            && TypesUtils.isNumericPrimitive(valueLiteral.getType())) {
           if (valueLiteral.getValue() instanceof Character c) {
             // Unary numeric promotion: the negation of a char is an int.
             valueLiteral = new ValueLiteral(types.getPrimitiveType(TypeKind.INT), (int) c);
@@ -875,7 +934,32 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       }
       default -> {} // No optimization for this operand
     }
-    return new UnaryOperation(operand.getType(), treeKind, operand);
+    return new UnaryOperation(type, treeKind, operand);
+  }
+
+  /**
+   * Returns the type of the unary operation of the given kind whose operand has the given type.
+   *
+   * @param operationKind a unary operation's kind, such as {@code Tree.Kind.UNARY_MINUS}
+   * @param operandType the type of the operation's operand
+   * @return the type of the unary operation
+   */
+  private TypeMirror unaryOperationType(Tree.Kind operationKind, TypeMirror operandType) {
+    return switch (operationKind) {
+      case UNARY_PLUS, UNARY_MINUS, BITWISE_COMPLEMENT -> {
+        // Unary numeric promotion (JLS 5.6):  for example, the negation of a byte is an int.
+        TypeMirror unboxedType = TypesUtils.unboxedTypeOrSelf(operandType, types);
+        TypeKind unboxedKind = unboxedType.getKind();
+        yield (unboxedKind == TypeKind.BYTE
+                || unboxedKind == TypeKind.SHORT
+                || unboxedKind == TypeKind.CHAR)
+            ? types.getPrimitiveType(TypeKind.INT)
+            : unboxedType;
+      }
+      case LOGICAL_COMPLEMENT -> booleanTypeMirror;
+      // An increment or decrement has the type of its variable.
+      default -> operandType;
+    };
   }
 
   @Override
@@ -885,6 +969,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     JavaExpression rightJe = exprTree.getRightOperand().accept(this, null);
     TypeMirror leftType = leftJe.getType();
     TypeMirror rightType = rightJe.getType();
+    TypeMirror leftUnboxedType = TypesUtils.unboxedTypeOrSelf(leftType, types);
+    TypeMirror rightUnboxedType = TypesUtils.unboxedTypeOrSelf(rightType, types);
     TypeMirror type;
     // isSubtype() first does the cheaper test isSameType(), so no need to do it here.
     if (operator == Tree.Kind.PLUS
@@ -892,6 +978,60 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       // JLS 15.18.1 says, "If only one operand expression is of type String, then string
       // conversion is performed on the other operand to produce a string at run time."
       type = stringTypeMirror;
+    } else if (SHIFT_OPERATORS.contains(operator)) {
+      // JLS 15.19:  each operand of a shift must be convertible to a primitive integral type.
+      if (!TypesUtils.isIntegralPrimitive(leftUnboxedType)
+          || !TypesUtils.isIntegralPrimitive(rightUnboxedType)) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format(
+                    "non-integral operand types %s %s for %s", leftType, rightType, exprTree)));
+      }
+      // The type of a shift is the type of its left operand after unary numeric promotion, which
+      // converts a byte, short, or char to int.  The right operand is promoted independently.
+      type =
+          types.getPrimitiveType(
+              TypeKindUtils.widenedNumericType(leftUnboxedType.getKind(), TypeKind.INT));
+    } else if (operator == Tree.Kind.CONDITIONAL_AND || operator == Tree.Kind.CONDITIONAL_OR) {
+      // JLS 15.23 and 15.24:  each operand of && or || must be of type boolean or Boolean.
+      if (leftUnboxedType.getKind() != TypeKind.BOOLEAN
+          || rightUnboxedType.getKind() != TypeKind.BOOLEAN) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format(
+                    "non-boolean operand types %s %s for %s", leftType, rightType, exprTree)));
+      }
+      type = booleanTypeMirror;
+    } else if ((operator == Tree.Kind.EQUAL_TO || operator == Tree.Kind.NOT_EQUAL_TO)
+        && !leftType.getKind().isPrimitive()
+        && !rightType.getKind().isPrimitive()) {
+      // Reference equality (JLS 15.21.3):  the operands are not unboxed, and a casting conversion
+      // must be able to convert the type of one operand to the type of the other.  For example,
+      // `i == l` is illegal for `Integer i` and `Long l`, but `t == u` is legal for type variables
+      // `<T, U>`.  javac performs the same test.
+      if (javacTypes.isCastable((Type) leftType, (Type) rightType, new Warner())) {
+        type = booleanTypeMirror;
+      } else {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format("inconsistent types %s %s for %s", leftType, rightType, exprTree)));
+      }
+    } else if (TypesUtils.isNumericPrimitive(leftUnboxedType)
+        && TypesUtils.isNumericPrimitive(rightUnboxedType)) {
+      // Binary numeric promotion (JLS 5.6), after unboxing if necessary:  for example, the sum of
+      // two shorts is an int, and the sum of an Integer and a long is a long.
+      type =
+          COMPARISON_OPERATORS.contains(operator)
+              ? booleanTypeMirror
+              : types.getPrimitiveType(
+                  TypeKindUtils.widenedNumericType(leftUnboxedType, rightUnboxedType));
+    } else if (leftUnboxedType.getKind() == TypeKind.BOOLEAN
+        && rightUnboxedType.getKind() == TypeKind.BOOLEAN) {
+      // An operation on two booleans, after unboxing if necessary, such as == or &&.
+      type = booleanTypeMirror;
     } else if (COMPARISON_OPERATORS.contains(operator)) {
       if (types.isSubtype(leftType, rightType) || types.isSubtype(rightType, leftType)) {
         type = booleanTypeMirror;
@@ -922,6 +1062,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param typeTree a type
    * @return a TypeMirror corresponding to {@code typeTree}, or null if {@code typeTree} isn't
    *     handled
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} contains an unknown name
    */
   private @Nullable TypeMirror convertTreeToTypeMirror(JCTree typeTree) {
     if (typeTree instanceof MemberSelectTree memberSelectTree) {
@@ -937,11 +1078,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         throw new BugInCF(msg);
       }
     } else if (typeTree instanceof IdentifierTree identTree2) {
-      try {
-        return identTree2.accept(this, null).getType();
-      } catch (Throwable e) {
-        throw new BugInCF("Problem while parsing " + typeTree, e);
-      }
+      return identTree2.accept(this, null).getType();
     } else if (typeTree instanceof JCTree.JCPrimitiveTypeTree primitiveTypeTree) {
       return switch (primitiveTypeTree.getPrimitiveTypeKind()) {
         case BOOLEAN -> types.getPrimitiveType(TypeKind.BOOLEAN);

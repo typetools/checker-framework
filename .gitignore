@@ -153,6 +153,9 @@ target/
 
 ## Tests
 
+checker/tests/command-line/boxing-found-type/BoxingFoundType.actual
+checker/tests/command-line/boxing-found-type/BoxingNarrowingFoundType.actual
+checker/tests/command-line/boxing-found-type/WideningFoundType.actual
 checker/tests/command-line/issue618/TwoCheckers.class
 checker/tests/command-line/issue618/out.txt
 checker/tests/command-line/override-message/OverrideMessage.actual
@@ -186,8 +189,11 @@ dataflow/tests/busyexpr/Test-test-int.dot
 dataflow/tests/busyexpr/Test-test-int.dot.pdf
 dataflow/tests/busyexpr/methods.txt
 dataflow/tests/cfgconstruction/*.class
+dataflow/tests/constant-boxing/Out.txt
+dataflow/tests/constant-boxing/*.class
 dataflow/tests/constant-propagation/Out.txt
 dataflow/tests/constant-propagation/*.class
+dataflow/tests/implicit-this/*.class
 dataflow/tests/issue3447/Out.txt
 dataflow/tests/issue3447/*.class
 dataflow/tests/live-variable/Out.txt

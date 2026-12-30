@@ -33,6 +33,7 @@ import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
@@ -1144,50 +1145,41 @@ public final class AnnotatedTypes {
       }
     }
 
-    parameters = new ArrayList<>(parameters.subList(0, parameters.size() - 1));
-    for (int i = args.size() - parameters.size(); i > 0; --i) {
-      parameters.add(varargs.getComponentType().deepCopy());
-    }
-
-    return parameters;
+    return expandVarargsParameters(parameters, args.size());
   }
 
   /**
-   * Returns the method parameters for the invoked method, with the same number of formal parameters
-   * as the arguments in the given list.
+   * Returns a new list that contains the elements of {@code params}, except that the last element
+   * (the varargs parameter) is replaced by a copy of its component type for each of the {@code
+   * numArgs} arguments beyond the fixed ones. There might be no such argument. This method does not
+   * modify {@code params}.
    *
-   * @param method the method's type
-   * @param args the types of the arguments at the call site
-   * @return the method parameters, with varargs replaced by instances of its component type
+   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
+   *     its last element is the varargs parameter
+   * @param numArgs the number of arguments to which the method is applied
+   * @return the parameter types that the {@code numArgs} arguments correspond to
    */
-  public static List<AnnotatedTypeMirror> expandVarargsParametersFromTypes(
-      AnnotatedExecutableType method, List<AnnotatedTypeMirror> args) {
-    List<AnnotatedTypeMirror> parameters = method.getParameterTypes();
-    if (!method.getElement().isVarArgs()) {
-      return parameters;
+  public static List<AnnotatedTypeMirror> expandVarargsParameters(
+      List<AnnotatedTypeMirror> params, int numArgs) {
+    int numFixed = params.size() - 1;
+    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
+    // one argument for each fixed parameter (JLS 15.12.2.4).
+    if (numFixed < 0
+        || numArgs < numFixed
+        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
+      throw new BugInCF(
+          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
+          numArgs, params);
     }
-
-    AnnotatedArrayType varargs = (AnnotatedArrayType) parameters.get(parameters.size() - 1);
-
-    if (parameters.size() == args.size()) {
-      // Check if the client passed an element or an array.
-      AnnotatedTypeMirror lastArg = args.get(args.size() - 1);
-      if (lastArg.getKind() == TypeKind.ARRAY
-          && (getArrayDepth(varargs) == getArrayDepth((AnnotatedArrayType) lastArg)
-              // If the array depths don't match, but the component type of the vararg
-              // is a type variable, then that type variable might later be
-              // substituted for an array.
-              || varargs.getComponentType().getKind() == TypeKind.TYPEVAR)) {
-        return parameters;
-      }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
+    result.addAll(params.subList(0, numFixed));
+    AnnotatedTypeMirror component = varargs.getComponentType();
+    // Use a distinct copy for each argument, because clients such as the PolyCollector in
+    // AbstractQualifierPolymorphism visit each type only once, as determined by object identity.
+    while (result.size() < numArgs) {
+      result.add(component.deepCopy());
     }
-
-    parameters = new ArrayList<>(parameters.subList(0, parameters.size() - 1));
-    for (int i = args.size() - parameters.size(); i > 0; --i) {
-      parameters.add(varargs.getComponentType());
-    }
-
-    return parameters;
+    return result;
   }
 
   /**
@@ -1445,7 +1437,7 @@ public final class AnnotatedTypes {
    *     "overrides" the other)
    * @deprecated To compare the signatures of an overriding method and an overridden method, express
    *     both signatures in terms of the same type variables; see {@link
-   *     org.checkerframework.common.basetype.BaseTypeVisitor.OverrideChecker#adaptToOverridden}.
+   *     org.checkerframework.common.basetype.OverrideChecker#adaptToOverridden}.
    */
   @Deprecated(forRemoval = true, since = "4.4.0") // 2026-10-22
   public static boolean areCorrespondingTypeVariables(
@@ -1685,6 +1677,38 @@ public final class AnnotatedTypes {
    */
   public static boolean hasExplicitExtendsBound(AnnotatedTypeMirror wildcard) {
     return TypesUtils.hasExplicitExtendsBound(wildcard.getUnderlyingType());
+  }
+
+  /**
+   * Returns the type parameter that {@code wildcard} instantiates.
+   *
+   * <p>If {@code wildcard} is a type argument of {@code enclosingType}, the result is the
+   * corresponding type parameter of {@code enclosingType}'s class. Otherwise, the result is the
+   * type parameter that javac recorded for the wildcard, which is less reliable: javac overwrites
+   * that record whenever it substitutes the wildcard for a type variable, so it may be a type
+   * parameter of a different class. Which type parameter it is depends on which computations have
+   * already been performed on the wildcard.
+   *
+   * @param wildcard a wildcard type
+   * @param enclosingType a declared type of which {@code wildcard} might be a type argument, or
+   *     null
+   * @return the type parameter that {@code wildcard} instantiates, or null if it is not known
+   */
+  public static @Nullable TypeParameterElement wildcardToTypeParam(
+      @FindDistinct AnnotatedWildcardType wildcard, @Nullable AnnotatedDeclaredType enclosingType) {
+    if (enclosingType != null) {
+      TypeElement typeElement = TypesUtils.getTypeElement(enclosingType.getUnderlyingType());
+      if (typeElement != null) {
+        List<AnnotatedTypeMirror> typeArgs = enclosingType.getTypeArguments();
+        List<? extends TypeParameterElement> typeParams = typeElement.getTypeParameters();
+        for (int i = 0; i < typeArgs.size() && i < typeParams.size(); i++) {
+          if (typeArgs.get(i) == wildcard) {
+            return typeParams.get(i);
+          }
+        }
+      }
+    }
+    return TypesUtils.wildcardToTypeParam(wildcard.getUnderlyingType());
   }
 
   /**

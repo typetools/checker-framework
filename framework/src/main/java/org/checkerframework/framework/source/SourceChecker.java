@@ -653,6 +653,13 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    */
   private @Nullable CompilationUnitTree reportOnceCompilationUnit = null;
 
+  /**
+   * The messages that {@link #messageOnce} has printed, each formatted as its kind, a colon, and
+   * its text, such as "WARNING: Could not read ...". Only the ultimate parent checker's set is
+   * consulted, so all the checkers of a compound checker share one set.
+   */
+  private final Set<String> messageOncePrinted = new HashSet<>();
+
   /** True if the -Afilenames command-line argument was passed. */
   private boolean printFilenames;
 
@@ -693,7 +700,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * TreePathCacher to share between subcheckers. Initialized either in {@link #getTreePathCacher()}
    * or {@link #instantiateSubcheckers(Map)}.
    */
-  protected TreePathCacher treePathCacher = null;
+  protected @MonotonicNonNull TreePathCacher treePathCacher = null;
 
   /** Creates a source checker. */
   protected SourceChecker() {}
@@ -785,8 +792,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   public void setRoot(CompilationUnitTree newRoot) {
     currentRoot = newRoot;
     visitor.setRoot(currentRoot);
-    if (parentChecker == null) {
-      // Only clear the path cache if this is the main checker.
+    // Only clear the path cache if this is the main checker.  The field is null, and there is
+    // nothing to clear, in a checker that has no subcheckers and that creates no
+    // AnnotatedTypeFactory.
+    if (parentChecker == null && treePathCacher != null) {
       treePathCacher.clear();
     }
   }
@@ -1461,10 +1470,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   /**
-   * Reports a diagnostic message at the leaf of the given path, unless this checker or another
-   * checker of the same compound checker has already handled that message at that tree. The first
-   * checker to reach the tree handles the message: it reports the message, or discards it if the
-   * message is suppressed there.
+   * Reports a diagnostic message at the leaf of the given path, unless the message is suppressed
+   * there or this checker or another checker of the same compound checker has already reported that
+   * message at that tree. A checker that suppresses the message does not prevent another checker
+   * from reporting it, because whether a message is suppressed can depend on the checker.
    *
    * <p>Because the message does not depend on which checker computes it, a
    * {@code @SuppressWarnings} whose prefix names any checker of the compound checker suppresses it.
@@ -1481,10 +1490,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    */
   @SuppressWarnings("interning:not.interned") // each compilation unit is a distinct tree
   public void reportOnce(TreePath path, DiagMessage d) {
-    SourceChecker ultimateParent = this;
-    while (ultimateParent.parentChecker != null) {
-      ultimateParent = ultimateParent.parentChecker;
-    }
+    SourceChecker ultimateParent = getUltimateParentChecker();
     // Retaining a tree retains its whole compilation unit, so retain only the trees of the
     // compilation unit that is being processed.  A compilation unit is never processed again after
     // the next one has been processed, so discarding the other compilation units' trees does not
@@ -1494,20 +1500,75 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       ultimateParent.reportOnceReported.clear();
       ultimateParent.reportOnceCompilationUnit = root;
     }
-    if (!ultimateParent.reportOnceReported.add(new TreeAndMessage(path.getLeaf(), d.toString()))) {
-      return;
-    }
     // The message does not depend on which checker computed it, so honor a `@SuppressWarnings`
     // that names any checker of the compound checker, not just the one that computed the message.
     Set<String> prefixes = new HashSet<>(ultimateParent.getSuppressWarningsPrefixesOfSubcheckers());
     String messageKey = d.getMessageKey();
+    // Test suppression before recording the message.  Whether a message is suppressed can depend
+    // on the checker (e.g., via `@AnnotatedFor` and conservative defaults), so a checker that
+    // suppresses the message must not prevent another checker from reporting it.
     if (shouldSuppress(prefixes, getSuppressWarningsStringsFromOption(), messageKey)
         || shouldSuppressWarnings(path, prefixes, messageKey)) {
+      return;
+    }
+    if (!ultimateParent.reportOnceReported.add(new TreeAndMessage(path.getLeaf(), d.toString()))) {
       return;
     }
     // Use the given path rather than `report(Tree, DiagMessage)`, which would recompute the path
     // (and would compute the wrong one if the tree is not in the current compilation unit).
     reportUnsuppressed(path.getLeaf(), root, prefixes, d.getKind(), messageKey, d.getArgs());
+  }
+
+  /**
+   * Reports an error at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported the same error there; see {@link #reportOnce(TreePath,
+   * DiagMessage)}.
+   *
+   * <p>Use this for an error that does not depend on which checker computes it, but that every
+   * checker of a compound checker computes independently, such as a purity error. The string
+   * representation of each element of {@code args} must not depend on the checker either. For
+   * example, an annotated type does not qualify, because its string representation contains the
+   * checker's qualifiers.
+   *
+   * @param tree a tree at which to report the error
+   * @param messageKey the message key
+   * @param args arguments for interpolation in the string corresponding to the given message key
+   */
+  public void reportErrorOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
+    reportOnce(tree, new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args));
+  }
+
+  /**
+   * Reports a warning at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported the same warning there; see {@link #reportErrorOnce}.
+   *
+   * @param tree a tree at which to report the warning
+   * @param messageKey the message key
+   * @param args arguments for interpolation in the string corresponding to the given message key
+   */
+  public void reportWarningOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
+    reportOnce(tree, new DiagMessage(Diagnostic.Kind.MANDATORY_WARNING, messageKey, args));
+  }
+
+  /**
+   * Reports {@code d} at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported it there; see {@link #reportOnce(TreePath, DiagMessage)}. If
+   * {@code tree} is not in the compilation unit that this checker is processing, reports {@code d}
+   * without testing whether another checker has reported it.
+   *
+   * @param tree a tree at which to report the message
+   * @param d the diagnostic message
+   */
+  private void reportOnce(Tree tree, DiagMessage d) {
+    // Like `shouldSuppressWarnings(Tree, String)`, which `report` calls, use `trees.getPath` rather
+    // than `getTreePathCacher()`.  The type factories share that cacher, and it caches null for a
+    // tree that is not in `currentRoot`, such as an artificial tree.
+    TreePath path = currentRoot == null ? null : trees.getPath(currentRoot, tree);
+    if (path == null) {
+      report(tree, d);
+    } else {
+      reportOnce(path, d);
+    }
   }
 
   /**
@@ -1642,6 +1703,39 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       messager = processingEnv.getMessager();
     }
     messager.printMessage(kind, msg);
+  }
+
+  /**
+   * Prints a non-localized message using the javac messager, as {@link #message(Diagnostic.Kind,
+   * String)} does, unless this checker or another checker of the same compound checker has already
+   * printed the same message via this method.
+   *
+   * <p>Use this for a message that does not depend on which checker computes it, but that every
+   * checker of a compound checker computes independently -- such as a message about a file that is
+   * named in a command-line option that all the checkers read.
+   *
+   * @param kind the kind of message to print
+   * @param msg the message text
+   */
+  public void messageOnce(Diagnostic.Kind kind, String msg) {
+    if (getUltimateParentChecker().messageOncePrinted.add(kind + ": " + msg)) {
+      message(kind, msg);
+    }
+  }
+
+  /**
+   * Returns the outermost checker of the compound checker that this checker is part of, or this
+   * checker if it has no parent checker.
+   *
+   * @return the checker that has no parent checker and that this checker is a subchecker of
+   *     (transitively), or this checker if it has no parent checker
+   */
+  private SourceChecker getUltimateParentChecker() {
+    SourceChecker ultimateParent = this;
+    while (ultimateParent.parentChecker != null) {
+      ultimateParent = ultimateParent.parentChecker;
+    }
+    return ultimateParent;
   }
 
   /**
@@ -2520,18 +2614,18 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @return the options passed to this checker and its immediate parent checker
    */
   private Map<String, String> getAllOptions() {
-    if (parentChecker == null) {
+    SourceChecker parent = parentChecker;
+    if (parent == null) {
       return getOptions();
     }
     Map<String, String> allOptions = new HashMap<>(this.getOptions());
-    parentChecker
+    parent
         .getOptions()
-        .forEach(
-            (parentOptKey, parentOptVal) -> {
-              if (parentOptVal != null) {
-                allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
-              }
-            });
+        .forEach((parentOptKey, parentOptVal) -> {
+          if (parentOptVal != null) {
+            allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
+          }
+        });
     return Collections.unmodifiableMap(allOptions);
   }
 
@@ -2548,8 +2642,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *     duplicates
    */
   private String combineOptionValues(String optionValueA, String optionValueB) {
-    Set<String> optionValueASet =
-        Arrays.stream(optionValueA.split(",")).collect(Collectors.toSet());
+    Set<String> optionValueASet = new HashSet<>(Arrays.asList(optionValueA.split(",")));
     Set<String> optionValueBSet =
         Arrays.stream(optionValueB.split(",")).collect(Collectors.toSet());
     optionValueASet.addAll(optionValueBSet);
@@ -3385,7 +3478,9 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         } else if (this.visitor != null) {
           pos = (DiagnosticPosition) this.visitor.lastVisited;
         }
-        if (pos != null) {
+        // `currentRoot` is null if the checker fails before it starts to process a compilation
+        // unit, as in `typeProcessingStart`.
+        if (pos != null && this.currentRoot != null && this.currentRoot.getSourceFile() != null) {
           DiagnosticSource source = new DiagnosticSource(this.currentRoot.getSourceFile(), null);
           int linenr = source.getLineNumber(pos.getStartPosition());
           int col = source.getColumnNumber(pos.getStartPosition(), true);

@@ -6,13 +6,12 @@ import com.sun.source.tree.Tree;
 import java.util.List;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.aliasing.qual.LeakedToResult;
 import org.checkerframework.common.aliasing.qual.NonLeaked;
 import org.checkerframework.common.aliasing.qual.Unique;
-import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
@@ -58,24 +57,48 @@ public class AliasingTransfer extends CFTransfer {
   }
 
   /**
-   * Case 1: For every assignment, the LHS is refined if the RHS has type {@literal @}Unique and is
-   * a method invocation or a new class instance.
+   * Case 1: For every assignment, the LHS is refined if the RHS has type {@code @Unique} and is a
+   * method or constructor invocation. Otherwise, neither the LHS nor the RHS keeps a refinement,
+   * nor does any expression that depends on the LHS or might alias it.
+   *
+   * <p>If the RHS is not a fresh {@code @Unique} expression, this widens the LHS and the RHS, which
+   * are aliases of one another, in the store. Widening the LHS also removes the refinements of
+   * expressions in the store that depend on the LHS or that might alias it, such as {@code x.f}
+   * after an assignment to {@code x}. The value of the assignment expression is also an alias, so
+   * this returns null, and the assignment expression has no value.
    */
   @Override
-  public TransferResult<CFValue, CFStore> visitAssignment(
-      AssignmentNode n, TransferInput<CFValue, CFStore> in) {
-    Node rhs = n.getExpression();
-    Tree treeRhs = rhs.getTree();
-    AnnotatedTypeMirror rhsType = factory.getAnnotatedType(treeRhs);
-
-    if (rhsType.hasPrimaryAnnotation(Unique.class)
-        && (rhs instanceof MethodInvocationNode || rhs instanceof ObjectCreationNode)) {
-      return super.visitAssignment(n, in); // Do normal refinement.
+  protected @Nullable CFValue processCommonAssignment(
+      TransferInput<CFValue, CFStore> in,
+      Node lhs,
+      Node rhs,
+      CFStore store,
+      @Nullable CFValue rhsValue) {
+    if (isFreshUnique(rhs)) {
+      return super.processCommonAssignment(in, lhs, rhs, store, rhsValue);
     }
-    // Widen the type of the rhs if the RHS's declared type wasn't @Unique.
-    JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
-    in.getRegularStore().clearValue(rhsExpr);
-    return new RegularTransferResult<>(null, in.getRegularStore());
+    store.updateForAssignment(lhs, null);
+    store.clearValue(JavaExpression.fromNode(lhs));
+    store.clearValue(JavaExpression.fromNode(rhs));
+    return null;
+  }
+
+  /**
+   * Returns true if {@code rhs} is a method or constructor invocation whose type is
+   * {@code @Unique}.
+   *
+   * <p>If this method returns true, then each evaluation of {@code rhs} yields a new object that
+   * nothing else references. Thus, the store does not represent the expression.
+   *
+   * @param rhs the right-hand side of an assignment
+   * @return true if {@code rhs} is a fresh {@code @Unique} expression
+   */
+  private boolean isFreshUnique(Node rhs) {
+    if (!(rhs instanceof MethodInvocationNode || rhs instanceof ObjectCreationNode)) {
+      return false;
+    }
+    Tree rhsTree = rhs.getTree();
+    return rhsTree != null && factory.getAnnotatedType(rhsTree).hasPrimaryAnnotation(Unique.class);
   }
 
   /**

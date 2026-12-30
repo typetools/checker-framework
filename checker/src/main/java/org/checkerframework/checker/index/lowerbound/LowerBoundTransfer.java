@@ -9,6 +9,7 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
 import org.checkerframework.checker.index.qual.GTENegativeOne;
@@ -16,6 +17,7 @@ import org.checkerframework.checker.index.qual.LowerBoundUnknown;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.index.upperbound.OffsetEquation;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -24,12 +26,14 @@ import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
 import org.checkerframework.dataflow.cfg.node.IntegerDivisionNode;
 import org.checkerframework.dataflow.cfg.node.IntegerRemainderNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.SignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
@@ -38,6 +42,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Implements dataflow refinement rules based on tests: &lt;, &gt;, ==, and their derivatives.
@@ -209,23 +214,48 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
     long intLiteral = integerLiteral.longValue();
 
-    if (intLiteral == 0) {
-      if (atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
-        List<Node> internals = splitAssignments(otherNode);
-        for (Node internal : internals) {
-          JavaExpression je = JavaExpression.fromNode(internal);
-          store.insertValue(je, POS);
-        }
-      }
-    } else if (intLiteral == -1) {
-      if (atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
-        List<Node> internals = splitAssignments(otherNode);
-        for (Node internal : internals) {
-          JavaExpression je = JavaExpression.fromNode(internal);
-          store.insertValue(je, NN);
-        }
+    AnnotationMirror refined;
+    if (intLiteral == 0 && atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
+      refined = POS;
+    } else if (intLiteral == -1 && atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
+      refined = NN;
+    } else {
+      return;
+    }
+
+    List<Node> internals = splitAssignments(otherNode);
+    for (Node internal : internals) {
+      store.insertValue(JavaExpression.fromNode(internal), refined);
+      // A boxed value has the same numeric value as its unboxing, so refine the boxed value too.
+      Node boxed = getUnboxedReceiver(internal);
+      if (boxed != null) {
+        store.insertValue(JavaExpression.fromNode(boxed), refined);
       }
     }
+  }
+
+  /**
+   * Returns the boxed value that {@code node} unboxes, if {@code node} is an unboxing conversion
+   * that the CFG inserted, such as the call {@code n.intValue()} that the CFG inserts for {@code n
+   * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is wrapped
+   * in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}. The boxed
+   * value's type can also be a type variable whose bound is a boxed primitive type, as for {@code t
+   * != 0} when {@code t} is a {@code T extends Integer}.
+   *
+   * @param node a node
+   * @return the boxed value that {@code node} unboxes, or null if {@code node} is not an unboxing
+   *     conversion that the CFG inserted
+   */
+  private @Nullable Node getUnboxedReceiver(Node node) {
+    Node unboxed = node instanceof WideningConversionNode widening ? widening.getOperand() : node;
+    if (unboxed.getInSource()
+        || !(unboxed instanceof MethodInvocationNode methodInvocationNode)
+        || !unboxed.getType().getKind().isPrimitive()) {
+      return null;
+    }
+    Node receiver = methodInvocationNode.getTarget().getReceiver();
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    return TypesUtils.isUnboxable(receiver.getType(), types) ? receiver : null;
   }
 
   /**
@@ -246,6 +276,14 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, secondNode, firstNode);
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
       return result;
+    }
+
+    // If both operands are references, as for two `Integer` values, then the comparison tests
+    // object identity:  distinct objects can hold the same number, so a != b says nothing about
+    // their numeric values.  If either operand is primitive, then the comparison is numeric.
+    if (!TypesUtils.isNumericPrimitive(rfi.left.getType())
+        && !TypesUtils.isNumericPrimitive(rfi.right.getType())) {
+      return rfi.newResult;
     }
 
     // There is also special processing to look for literals on one side of the equals and a

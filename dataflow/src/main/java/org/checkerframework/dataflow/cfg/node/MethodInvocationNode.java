@@ -39,7 +39,12 @@ public class MethodInvocationNode extends Node {
   /** The arguments of the method invocation. */
   protected final List<Node> arguments;
 
-  /** The tree path to the method invocation. */
+  /**
+   * The tree path to the method invocation. For an invocation that is not in the source code (see
+   * {@link #getInSource()}), such as the invocation of {@code iterator()} that an enhanced for loop
+   * desugars to, the path to a tree in the source code that is or contains the construct that the
+   * invocation implements, such as the enhanced for loop.
+   */
   protected final TreePath treePath;
 
   /**
@@ -61,23 +66,72 @@ public class MethodInvocationNode extends Node {
   protected @Nullable EnhancedForLoopTree enhancedForLoop;
 
   /**
-   * Creates a MethodInvocationNode.
+   * Whether a method invocation is a boxing or unboxing conversion that the CFG builder inserted
+   * for an implicit conversion in the source code.
+   */
+  public enum BoxingConversion {
+    /**
+     * The method invocation is not a boxing or unboxing conversion that the CFG builder inserted.
+     */
+    NONE,
+    /**
+     * The method invocation is a boxing conversion that the CFG builder inserted, such as the call
+     * to {@code Integer.valueOf()} in {@code Integer i = anInt;}. The only argument of such a call
+     * is the value being boxed.
+     */
+    BOXING,
+    /**
+     * The method invocation is an unboxing conversion that the CFG builder inserted, such as the
+     * call to {@code intValue()} in {@code int i = anInteger;}. The receiver of such a call is the
+     * value being unboxed.
+     */
+    UNBOXING
+  }
+
+  /**
+   * The implicit boxing or unboxing conversion that this MethodInvocationNode represents, if any.
+   */
+  protected final BoxingConversion boxingConversion;
+
+  /**
+   * Creates a MethodInvocationNode that is not a boxing or unboxing conversion.
    *
    * @param tree the tree for the method invocation
    * @param target the MethodAccessNode for the method being invoked
    * @param arguments arguments of the method invocation
-   * @param treePath path to the method invocation
+   * @param treePath path to the method invocation; see {@link #getTreePath()}
    */
   public MethodInvocationNode(
       @Nullable MethodInvocationTree tree,
       MethodAccessNode target,
       List<Node> arguments,
       TreePath treePath) {
+    this(tree, target, arguments, treePath, BoxingConversion.NONE);
+  }
+
+  /**
+   * Creates a MethodInvocationNode.
+   *
+   * @param tree a tree for a method invocation, or null if the method invocation corresponds to no
+   *     AST tree
+   * @param target the MethodAccessNode for the method being invoked
+   * @param arguments the arguments of the method invocation
+   * @param treePath the path to the method invocation
+   * @param boxingConversion the boxing or unboxing conversion that the method invocation performs,
+   *     if the CFG builder inserted it as one
+   */
+  public MethodInvocationNode(
+      @Nullable MethodInvocationTree tree,
+      MethodAccessNode target,
+      List<Node> arguments,
+      TreePath treePath,
+      BoxingConversion boxingConversion) {
     super(tree != null ? TreeUtils.typeOf(tree) : target.getMethod().getReturnType());
     this.tree = tree;
     this.target = target;
     this.arguments = arguments;
     this.treePath = treePath;
+    this.boxingConversion = boxingConversion;
   }
 
   public MethodInvocationNode(MethodAccessNode target, List<Node> arguments, TreePath treePath) {
@@ -96,6 +150,14 @@ public class MethodInvocationNode extends Node {
     return arguments.get(i);
   }
 
+  /**
+   * Returns the tree path to the method invocation. For an invocation that is not in the source
+   * code (see {@link #getInSource()}), such as the invocation of {@code iterator()} that an
+   * enhanced for loop desugars to, the path to a tree in the source code that is or contains the
+   * construct that the invocation implements, such as the enhanced for loop.
+   *
+   * @return the tree path to the method invocation
+   */
   public TreePath getTreePath() {
     return treePath;
   }
@@ -142,6 +204,28 @@ public class MethodInvocationNode extends Node {
    */
   public void setEnhancedForLoop(@Nullable EnhancedForLoopTree enhancedForLoop) {
     this.enhancedForLoop = enhancedForLoop;
+  }
+
+  /**
+   * Returns true if this MethodInvocationNode is a boxing conversion that the CFG builder inserted,
+   * such as the call to {@code Integer.valueOf()} in {@code Integer i = anInt;}. The only argument
+   * of such a call is the value being boxed.
+   *
+   * @return true if this is a boxing conversion that the CFG builder inserted
+   */
+  public boolean isBoxing() {
+    return boxingConversion == BoxingConversion.BOXING;
+  }
+
+  /**
+   * Returns true if this MethodInvocationNode is an unboxing conversion that the CFG builder
+   * inserted, such as the call to {@code intValue()} in {@code int i = anInteger;}. The receiver of
+   * such a call is the value being unboxed.
+   *
+   * @return true if this is an unboxing conversion that the CFG builder inserted
+   */
+  public boolean isUnboxing() {
+    return boxingConversion == BoxingConversion.UNBOXING;
   }
 
   @Override

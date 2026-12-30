@@ -35,71 +35,67 @@ public class Issue8052 {
   // The Beam shape: a block lambda returning an anonymous class that implements the interface.
   List<Getter<Integer, Object>> beamShape(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              if (cond()) {
-                return new Getter<Integer, Object>() {
-                  @Override
-                  public Object get(Integer rowIndex) {
-                    return v;
-                  }
-                };
-              } else {
-                return new Getter<Integer, Object>() {
-                  @Override
-                  public Object get(Integer rowIndex) {
-                    return v.length();
-                  }
-                };
+        .map(v -> {
+          if (cond()) {
+            return new Getter<Integer, Object>() {
+              @Override
+              public Object get(Integer rowIndex) {
+                return v;
               }
-            })
+            };
+          } else {
+            return new Getter<Integer, Object>() {
+              @Override
+              public Object get(Integer rowIndex) {
+                return v.length();
+              }
+            };
+          }
+        })
         .collect(Collectors.toList());
   }
 
   // One anonymous class and one return statement is enough.
   List<Getter<Integer, Object>> singleReturn(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              return new Getter<Integer, Object>() {
-                @Override
-                public Object get(Integer rowIndex) {
-                  return v;
-                }
-              };
-            })
+        .map(v -> {
+          return new Getter<Integer, Object>() {
+            @Override
+            public Object get(Integer rowIndex) {
+              return v;
+            }
+          };
+        })
         .collect(Collectors.toList());
   }
 
   // The returned expression need not be the class that holds the stray return statement.
   List<Marker<Integer, Object>> doesNotEvenReturnIt(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              Callable<String> unrelated =
-                  new Callable<String>() {
-                    @Override
-                    public String call() {
-                      return "x";
-                    }
-                  };
-              return new Marker<Integer, Object>() {};
-            })
+        .map(v -> {
+          Callable<String> unrelated =
+              new Callable<String>() {
+                @Override
+                public String call() {
+                  return "x";
+                }
+              };
+          return new Marker<Integer, Object>() {};
+        })
         .collect(Collectors.toList());
   }
 
   // A local class in the body has the same effect.
   List<Marker<Integer, Object>> localClass(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              class Local {
-                String s() {
-                  return "x";
-                }
-              }
-              return new Marker<Integer, Object>() {};
-            })
+        .map(v -> {
+          class Local {
+            String s() {
+              return "x";
+            }
+          }
+          return new Marker<Integer, Object>() {};
+        })
         .collect(Collectors.toList());
   }
 
@@ -108,40 +104,37 @@ public class Issue8052 {
   // An expression-bodied lambda does not scan for return statements.
   List<Getter<Integer, Object>> expressionBodiedLambdaOk(List<String> l) {
     return l.stream()
-        .map(
-            (v) ->
-                new Getter<Integer, Object>() {
-                  @Override
-                  public Object get(Integer rowIndex) {
-                    return v;
-                  }
-                })
+        .map(v ->
+            new Getter<Integer, Object>() {
+              @Override
+              public Object get(Integer rowIndex) {
+                return v;
+              }
+            })
         .collect(Collectors.toList());
   }
 
   // An anonymous class that declares no method contributes no stray return statement.
   List<Marker<Integer, Object>> noMethodInAnonymousClassOk(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              return new Marker<Integer, Object>() {
-                String field = v;
-              };
-            })
+        .map(v -> {
+          return new Marker<Integer, Object>() {
+            String field = v;
+          };
+        })
         .collect(Collectors.toList());
   }
 
   // getReturnedExpressions already stops at a nested lambda.
   List<Marker<Integer, Object>> nestedLambdaOk(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              Callable<String> unrelated =
-                  () -> {
-                    return "x";
-                  };
-              return new Marker<Integer, Object>() {};
-            })
+        .map(v -> {
+          Callable<String> unrelated =
+              () -> {
+                return "x";
+              };
+          return new Marker<Integer, Object>() {};
+        })
         .collect(Collectors.toList());
   }
 

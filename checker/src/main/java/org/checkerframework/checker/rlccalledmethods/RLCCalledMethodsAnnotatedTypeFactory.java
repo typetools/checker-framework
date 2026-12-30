@@ -41,10 +41,8 @@ import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.accumulation.AccumulationStore;
 import org.checkerframework.common.accumulation.AccumulationValue;
 import org.checkerframework.common.basetype.BaseTypeChecker;
-import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
-import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -213,7 +211,7 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
    * @return the {@code @MustCall} annotation if present, null otherwise
    * @throws IllegalArgumentException if the input object type is not supported
    */
-  public AnnotationMirror getMustCallAnnotation(Object obj) {
+  public @Nullable AnnotationMirror getMustCallAnnotation(Object obj) {
     MustCallAnnotatedTypeFactory mustCallAnnotatedTypeFactory =
         getTypeFactoryOfSubchecker(MustCallChecker.class);
     AnnotatedTypeMirror mustCallAnnotatedType;
@@ -267,6 +265,20 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
       // contains some must call values.
       return false;
     }
+  }
+
+  /**
+   * Returns true if the given type has no must-call obligations, that is, if its must-call type is
+   * {@code @MustCall({})}. For a type variable or wildcard, uses the must-call type of its upper
+   * bound.
+   *
+   * @param type a type
+   * @return true if {@code type} has no must-call obligations; false if its must-call type is
+   *     non-empty, {@code @MustCallUnknown}, or {@code @PolyMustCall}
+   */
+  public boolean hasEmptyMustCallType(AnnotatedTypeMirror type) {
+    AnnotationMirror mustCallAnnotation = type.getAnnotation(MustCall.class);
+    return mustCallAnnotation != null && getMustCallValues(mustCallAnnotation).isEmpty();
   }
 
   /**
@@ -587,20 +599,5 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   @Override
   public boolean isIgnoredExceptionType(TypeMirror exceptionType) {
     return ((RLCCalledMethodsAnalysis) analysis).isIgnoredExceptionType(exceptionType);
-  }
-
-  /**
-   * Fetches the transfer input for the given block, either from the flowResult, if the analysis is
-   * not running, or else from the analysis itself, if it is still running.
-   *
-   * @param block a block
-   * @return the appropriate TransferInput from the results of running dataflow
-   */
-  public TransferInput<AccumulationValue, AccumulationStore> getInput(Block block) {
-    if (!analysis.isRunning()) {
-      return flowResult.getInput(block);
-    } else {
-      return analysis.getInput(block);
-    }
   }
 }
