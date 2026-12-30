@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -3279,6 +3280,47 @@ public class ToIndexFileConverterTest {
               "}");
       assertMethod(
           jaif, "C", "m(Lorg/checkerframework/framework/stub/malformedunrelated/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter reads the class file of a class whose name contains a non-ASCII character, which
+   * is percent-encoded in the URL of the class file. The classpath class {@code Caf\u00e9} inherits
+   * the member type {@code X} from {@code Base}, and it declares a member type {@code N} that cannot
+   * be loaded, because its superclass is not on the classpath. So, only the class file of {@code
+   * Caf\u00e9} shows that {@code Caf\u00e9} does not declare {@code X}.
+   */
+  @Test
+  public void testMemberTypeOfClassWithNonAsciiName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.nonasciiname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      packageDir.resolve("Caf\u00e9.class");
+    } catch (InvalidPathException e) {
+      Assume.assumeNoException("file names cannot contain non-ASCII characters", e);
+    }
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          // The Unicode escape makes the source file independent of the compiler's default encoding.
+          "class Missing {}"
+              + " class Base { public static class X {} }"
+              + " class Caf\\u00e9 extends Base { public static class N extends Missing {} }",
+          "Base",
+          "Base$X",
+          "Caf\u00e9",
+          "Caf\u00e9$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(Caf\u00e9.X x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$X;)V");
     } finally {
       deleteRecursively(packageDir);
     }

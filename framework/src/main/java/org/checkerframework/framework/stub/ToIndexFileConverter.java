@@ -52,6 +52,7 @@ import java.io.Writer;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -5254,13 +5255,34 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // multi-release JAR file, the class loader selects the entry for the running JVM, such as
       // `jar:file:/lib.jar!/META-INF/versions/9/p/C.class`, which is the class file of `c` too.
       String jarPrefix = "jar:" + locationString + "!/";
-      if (!resourceString.equals(directory + path)
-          && !(resourceString.startsWith(jarPrefix)
-              && isClassFileEntry(resourceString.substring(jarPrefix.length()), path))) {
+      boolean fromLocation;
+      if (resourceString.startsWith(jarPrefix)) {
+        String entry = decodeUrlPath(resourceString.substring(jarPrefix.length()));
+        fromLocation = isClassFileEntry(entry, path);
+      } else {
+        fromLocation =
+            resourceString.startsWith(directory)
+                && decodeUrlPath(resourceString.substring(directory.length())).equals(path);
+      }
+      if (!fromLocation) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Decodes the percent-encoded characters in part of the path of a URL. A class loader encodes
+   * some characters of a resource name, such as non-ASCII letters, in the URL of the resource.
+   *
+   * @param urlPath part of the path of a URL, such as {@code p/Caf%c3%a9.class}
+   * @return {@code urlPath}, without percent-encoding
+   * @throws IllegalArgumentException if {@code urlPath} contains a malformed percent-encoding
+   */
+  private static String decodeUrlPath(String urlPath) {
+    // `URLDecoder` decodes an HTML form, in which `+` represents a space.  In the path of a URL, `+`
+    // represents itself.
+    return URLDecoder.decode(urlPath.replace("+", "%2B"), StandardCharsets.UTF_8);
   }
 
   /**
