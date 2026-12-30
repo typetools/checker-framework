@@ -90,6 +90,10 @@ public class AccumulationTransfer
    * equivalent predicate {@code "c"} says nothing about other values. The store holds such a
    * predicate when other values might have been accumulated; see {@link
    * #forgetNegativeFactsInStore}.
+   *
+   * <p>Likewise, if the value from the type factory has no annotation, as for a type variable, and
+   * the value from the store is a predicate, then this implementation returns the value from the
+   * store. The predicate accounts for accumulations that the upper bound does not.
    */
   @Override
   @Pure
@@ -103,6 +107,9 @@ public class AccumulationTransfer
     }
     AnnotationMirror anno1 = annotationInHierarchy(value1);
     AnnotationMirror anno2 = annotationInHierarchy(value2);
+    if (anno1 == null && anno2 != null && atypeFactory.isPredicate(anno2)) {
+      return value2;
+    }
     if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno1)) {
       return value2;
     }
@@ -252,10 +259,10 @@ public class AccumulationTransfer
    * returns its receiver. On normal return, the declared return type describes the receiver after
    * the invocation. If it is an accumulator, then this method accumulates its values into the
    * receiver (and, in a chain of receiver-returning invocations, into their receivers) in the then
-   * and else stores (or the regular store) of {@code result}. If it is a predicate, then the
-   * invocation might have accumulated values that this method cannot determine, so this method
-   * retains only what the receiver's estimate says about values having been accumulated, and then
-   * accumulates the values that the predicate requires.
+   * and else stores (or the regular store) of {@code result}. If it is a predicate, then this
+   * method accumulates the values that the predicate requires. In that case, the invocation might
+   * also have accumulated values that the predicate does not determine; {@link
+   * #forgetNegativeFactsDueToReturnType} accounts for them.
    *
    * <p>This method does not accumulate values into a receiver whose value an argument might change,
    * for example by invoking a method that assigns a field (see {@link #mightBeReplacedByArgument}):
@@ -272,19 +279,7 @@ public class AccumulationTransfer
    */
   protected void accumulateReturnTypeIntoReceiver(
       MethodInvocationNode node, TransferResult<AccumulationValue, AccumulationStore> result) {
-    MethodInvocationTree tree = node.getTree();
-    if (tree == null || node.getTarget().getReceiver() == null || !atypeFactory.returnsThis(tree)) {
-      return;
-    }
-    ExecutableElement method = TreeUtils.elementFromUse(tree);
-    AnnotationMirror returnAnno =
-        atypeFactory
-            .getAnnotatedType(method)
-            .getReturnType()
-            .getPrimaryAnnotationInHierarchy(atypeFactory.top);
-    if (returnAnno == null) {
-      returnAnno = adaptedReturnAnnotation(tree, method);
-    }
+    AnnotationMirror returnAnno = returnAnnotationIfReturnsReceiver(node);
     if (returnAnno == null) {
       return;
     }
@@ -294,7 +289,6 @@ public class AccumulationTransfer
         accumulateIntoReceivers(node, result, values, 0);
       }
     } else if (atypeFactory.isPredicate(returnAnno)) {
-      accumulateIntoReceivers(node, result, null, 0);
       // The body satisfies the predicate when it returns.  Accumulation is monotonic, so the values
       // that the predicate requires remain accumulated.
       List<String> required = new ArrayList<>(atypeFactory.requiredNames(returnAnno));
@@ -302,6 +296,63 @@ public class AccumulationTransfer
         accumulateIntoReceivers(node, result, required, 0);
       }
     }
+  }
+
+  /**
+   * If the method that {@code node} invokes returns its receiver and its declared return type is a
+   * predicate, then the invocation might have accumulated values that the predicate does not
+   * determine. In that case, this method retains only what the estimate of the receiver (and, in a
+   * chain of receiver-returning invocations, of their receivers) says about values having been
+   * accumulated. It then inserts the postconditions of the invoked method again, because they hold
+   * after the invocation, including what they say about values not having been accumulated.
+   *
+   * <p>Call this method before accumulating any value due to the invocation itself: inserting a
+   * postcondition, such as {@code "a || !m"}, after accumulating {@code m} would yield unjustified
+   * facts, because the postcondition does not account for the invocation of {@code m} itself.
+   *
+   * <p>This method does not modify the exceptional stores of {@code result}.
+   *
+   * @param node a method invocation
+   * @param result the transfer result for {@code node}, which must contain two stores; this method
+   *     modifies them
+   */
+  protected void forgetNegativeFactsDueToReturnType(
+      MethodInvocationNode node, TransferResult<AccumulationValue, AccumulationStore> result) {
+    AnnotationMirror returnAnno = returnAnnotationIfReturnsReceiver(node);
+    MethodInvocationTree tree = node.getTree();
+    if (tree == null || returnAnno == null || !atypeFactory.isPredicate(returnAnno)) {
+      return;
+    }
+    accumulateIntoReceivers(node, result, null, 0);
+    ExecutableElement method = TreeUtils.elementFromUse(tree);
+    AccumulationStore thenStore = result.getThenStore();
+    AccumulationStore elseStore = result.getElseStore();
+    processPostconditions(node, thenStore, method, tree);
+    processPostconditions(node, elseStore, method, tree);
+    processConditionalPostconditions(node, method, tree, thenStore, elseStore);
+  }
+
+  /**
+   * Returns the annotation on the return type of the method that {@code node} invokes, if the
+   * method returns its receiver.
+   *
+   * @param node a method invocation
+   * @return the annotation on the return type of the invoked method, viewpoint-adapted to the type
+   *     of the receiver if the declared return type has no annotation; or null if there is none or
+   *     if the method does not return its receiver
+   */
+  private @Nullable AnnotationMirror returnAnnotationIfReturnsReceiver(MethodInvocationNode node) {
+    MethodInvocationTree tree = node.getTree();
+    if (tree == null || node.getTarget().getReceiver() == null || !atypeFactory.returnsThis(tree)) {
+      return null;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(tree);
+    AnnotationMirror returnAnno =
+        atypeFactory
+            .getAnnotatedType(method)
+            .getReturnType()
+            .getPrimaryAnnotationInHierarchy(atypeFactory.top);
+    return returnAnno != null ? returnAnno : adaptedReturnAnnotation(tree, method);
   }
 
   /**
@@ -409,54 +460,59 @@ public class AccumulationTransfer
         || mightHaveBeenReassigned(node, target, invocationIndex)) {
       return;
     }
-    AccumulationValue nodeValue = valueBeforeAccumulation(node, invocationIndex);
     if (result.containsTwoStores()) {
-      forgetNegativeFactsInStore(result.getThenStore(), target, nodeValue);
-      forgetNegativeFactsInStore(result.getElseStore(), target, nodeValue);
+      forgetNegativeFactsInStore(result.getThenStore(), target);
+      forgetNegativeFactsInStore(result.getElseStore(), target);
     } else {
-      forgetNegativeFactsInStore(result.getRegularStore(), target, nodeValue);
+      forgetNegativeFactsInStore(result.getRegularStore(), target);
     }
   }
 
   /**
-   * Replaces the estimate of {@code target} in {@code store} by one that retains only what the
-   * estimate says about values having been accumulated. A predicate estimate is replaced by one
-   * that has no negative facts. If the checker supports predicates, a non-empty accumulator
-   * estimate, which is treated as saying that no other value has been accumulated, is replaced by a
-   * predicate that says only that its values have been accumulated.
+   * Replaces the estimate of {@code target} in {@code store} by a predicate that retains only what
+   * the estimate says about values having been accumulated. A predicate estimate is replaced by one
+   * that has no negative facts. An accumulator estimate, which is treated as saying that no other
+   * value has been accumulated, is replaced by a predicate that says only that its values have been
+   * accumulated; that predicate is {@code "true"} if there are no such values. Thus, if values are
+   * subsequently accumulated into {@code target}, the new estimate is a predicate, which does not
+   * say that no other value has been accumulated.
+   *
+   * <p>If {@code store} has no estimate for {@code target}, then this method uses the declared type
+   * of {@code target}. It does not use the value of {@code target} before the invocation, because
+   * the store might have no estimate because the invocation might have assigned {@code target}.
+   *
+   * <p>This method does nothing if the checker does not support predicates.
    *
    * @param store a store
    * @param target an insertable JavaExpression
-   * @param nodeValue the value of the target before the invocation, or null if it is not known
    */
-  protected void forgetNegativeFactsInStore(
-      AccumulationStore store, JavaExpression target, @Nullable AccumulationValue nodeValue) {
-    AccumulationValue value = store.getValue(target);
-    if (value == null) {
-      value = nodeValue;
-    }
-    if (value == null) {
-      AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(target);
-      if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
-        store.replaceValue(target, atypeFactory.forgetNegativeFacts(declaredAnno));
-      }
-      return;
-    }
-    if (containsPredicate(value)) {
-      store.replaceValue(target, forgetNegativeFacts(value));
-      return;
-    }
+  protected void forgetNegativeFactsInStore(AccumulationStore store, JavaExpression target) {
     if (!atypeFactory.supportsPredicates()) {
       // Without predicates, an accumulator is never checked against a negative fact.
       return;
     }
-    for (AnnotationMirror anno : value.getAnnotations()) {
-      if (atypeFactory.isAccumulatorAnnotation(anno)
-          && !atypeFactory.getAccumulatedValues(anno).isEmpty()) {
-        store.replaceValue(target, atypeFactory.accumulatorAsOpenPredicate(anno));
-        return;
-      }
+    AccumulationValue value = store.getValue(target);
+    AnnotationMirror anno =
+        value == null ? atypeFactory.declaredAnnotation(target) : annotationInHierarchy(value);
+    if (anno == null) {
+      // For example, the type of target is a type variable.
+      anno = atypeFactory.top;
     }
+    AnnotationMirror positiveAnno;
+    if (atypeFactory.isPredicate(anno)) {
+      positiveAnno = atypeFactory.forgetNegativeFacts(anno);
+    } else if (atypeFactory.isAccumulatorAnnotation(anno)) {
+      positiveAnno = atypeFactory.accumulatorAsOpenPredicate(anno);
+    } else {
+      // The estimate is bottom.
+      return;
+    }
+    store.replaceValue(
+        target,
+        analysis
+            .createSingleAnnotationValue(
+                positiveAnno, value == null ? target.getType() : value.getUnderlyingType())
+            .retainingAccumulatedValuesOf(value, Collections.emptyList()));
   }
 
   /**

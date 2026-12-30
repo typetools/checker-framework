@@ -284,6 +284,27 @@ public class PredicateImplication {
     requiresNotA(f.touch(f));
   }
 
+  void fluentWithPostconditionOnCastReceiverArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // A cast does not change which object the argument denotes.
+    // :: error: argument
+    requiresNotA(f.touch((Fluent) f));
+    requiresA(f.touch(((Fluent) (f))));
+  }
+
+  void fluentWithPostconditionOnConditionalArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Fluent g, boolean cond) {
+    // The argument might be f.
+    // :: error: argument
+    requiresNotA(f.touch(cond ? f : g));
+    // :: error: argument
+    requiresA(f.touch(cond ? f : g));
+  }
+
+  void fluentWithPostconditionOnOtherCastArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Object g) {
+    requiresNotA(f.touch((Fluent) g));
+  }
+
   void fluentWithPostconditionOnOtherArgument(@CalledMethodsPredicate("!a") Fluent f, Fluent g) {
     requiresNotA(f.touch(g));
   }
@@ -1354,6 +1375,82 @@ public class PredicateImplication {
     }
   }
 
+  @EnsuresPredicate(value = "#1", predicate = "true")
+  static void ensuresTrue(Req r) {}
+
+  @EnsuresPredicate(value = "#1", predicate = "c")
+  @SuppressWarnings("calledmethods") // the body is irrelevant
+  static void ensuresC(Req r) {}
+
+  static void requiresC(@CalledMethodsPredicate("c") Req r) {}
+
+  void accumulatorThenTrivialPredicatePostcondition(@CalledMethods("a") Req r) {
+    requiresNotB(r);
+    ensuresTrue(r);
+    requiresA(r);
+    // Methods other than a might have been called.
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void accumulatorThenPredicatePostcondition(@CalledMethods("a") Req r) {
+    ensuresC(r);
+    requiresA(r);
+    requiresC(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void noMethodsThenTrivialPredicatePostcondition(Req r) {
+    ensuresTrue(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  static class AccumulatorBox {
+    @CalledMethods("a") Req f;
+  }
+
+  void accumulatorFieldThenTrivialPredicatePostcondition(AccumulatorBox h) {
+    ensuresTrue(h.f);
+    Req t = h.f;
+    requiresA(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "true")
+  static boolean ensuresAAndTrueIf(Req r) {
+    r.a();
+    return true;
+  }
+
+  void accumulatorAndTrivialPredicatePostconditions(Req r) {
+    if (ensuresAAndTrueIf(r)) {
+      requiresA(r);
+      // :: error: argument
+      requiresNotB(r);
+    }
+  }
+
+  static class SuperReceiverBase {
+    @EnsuresPredicate(value = "this", predicate = "!b")
+    @EnsuresPredicateIf(expression = "#1", result = true, predicate = "true")
+    native boolean ensure(SuperReceiverBase x);
+  }
+
+  static void requiresNotB(@CalledMethodsPredicate("!b") SuperReceiverBase r) {}
+
+  static class SuperReceiverSub extends SuperReceiverBase {
+    void superAndThisPostconditions() {
+      if (super.ensure(this)) {
+        // Both postconditions are about the same object, and both hold here.
+        requiresNotB(this);
+      }
+    }
+  }
+
   static class FluentTrue {
     void a() {}
 
@@ -1537,6 +1634,120 @@ public class PredicateImplication {
     requiresB(t);
     // :: error: argument
     requiresNotB(t);
+  }
+
+  static class GenericOuter<T extends Req> {
+    Inner inner = new Inner();
+
+    class Inner {
+      T f;
+    }
+  }
+
+  void genericEnclosingTypeCallB(GenericOuter<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.inner.f, adapted to the type of h, is "a && !b", even though the type of
+    // h.inner has no type arguments of its own.  The checker accumulates b into it.
+    h.inner.f.b();
+    // A call of requiresA() might assign h.inner, so use a local variable.
+    Req t = h.inner.f;
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req> void boundedArrayCallBThenAssignOtherElement(
+      T[] arr, T x) {
+    arr[0].b();
+    arr[1] = x;
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req> void boundedArrayCallBThenOtherCall(T[] arr) {
+    arr[0].b();
+    // The call might assign arr[0], but it might not, in which case b has been called on it.
+    mightAssign();
+    requiresA(arr[0]);
+    // :: error: argument
+    requiresB(arr[0]);
+    // :: error: argument
+    requiresNotB(arr[0]);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req>
+      void boundedArrayCallBThenAssignOtherElementThenCallB(T[] arr, T x) {
+    arr[0].b();
+    arr[1] = x;
+    arr[0].b();
+    Req t = arr[0];
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req> void boundedArrayCallAThenAssignOtherElement(
+      T[] arr, T x) {
+    // Calling a() does not falsify the bound.
+    arr[0].a();
+    arr[1] = x;
+    requiresANotB(arr[0]);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req> void boundedArrayCallBThenAssignSameElement(
+      T[] arr, T x) {
+    arr[0].b();
+    arr[0] = x;
+    requiresANotB(arr[0]);
+  }
+
+  static class BoundedFieldBox<T extends @CalledMethodsPredicate("a && !b") Req> {
+    T f;
+
+    BoundedFieldBox(T f) {
+      this.f = f;
+    }
+
+    void callBThenOtherCall() {
+      this.f.b();
+      mightAssign();
+      // :: error: argument
+      requiresNotB(this.f);
+    }
+  }
+
+  static class FluentWithPostcondition {
+    void a() {}
+
+    void b() {}
+
+    // The return type says that unknown methods might have been called on the receiver, but the
+    // postcondition says that a() has not been called on it.
+    @EnsuresPredicate(value = "this", predicate = "!a")
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethodsPredicate("true") FluentWithPostcondition m() {
+      return this;
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") FluentWithPostcondition f) {}
+
+  static void requiresNotB(@CalledMethodsPredicate("!b") FluentWithPostcondition f) {}
+
+  void predicateReturnWithPostcondition(FluentWithPostcondition f) {
+    f.m();
+    // The predicate return type does not discard what the postcondition says.
+    requiresNotA(f);
+  }
+
+  void predicateReturnDiscardsEarlierNegativeFact(
+      @CalledMethodsPredicate("!a && !b") FluentWithPostcondition f) {
+    f.m();
+    requiresNotA(f);
+    // The postcondition does not say whether b() has been called.
+    // :: error: argument
+    requiresNotB(f);
   }
 
   static class GetterBox<T extends Req> {
