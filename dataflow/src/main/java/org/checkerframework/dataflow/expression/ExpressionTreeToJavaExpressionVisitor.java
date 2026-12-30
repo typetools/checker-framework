@@ -428,7 +428,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   /**
    * If {@code identifier} is the simple class name of any inner class of {@code type}, returns the
-   * {@link ClassName} for the inner class. If not, returns null.
+   * {@link ClassName} for the inner class. If not, returns null. The inner class may be declared in
+   * {@code type} or inherited from a supertype.
    *
    * @param type the type in which to search for {@code identifier}
    * @param identifier possible simple class name
@@ -440,13 +441,37 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       return null;
     }
 
-    Element outerClass = ((DeclaredType) type).asElement();
+    Element memberClass = findMemberClass(((DeclaredType) type).asElement(), identifier);
+    return memberClass == null ? null : new ClassName(ElementUtils.getType(memberClass));
+  }
+
+  /**
+   * Returns the member class or interface of {@code outerClass} whose simple name is {@code
+   * identifier}, or null if there is none. A member is either declared in {@code outerClass} or
+   * inherited from a supertype. A declared member hides an inherited one (JLS 8.5).
+   *
+   * @param outerClass the class or interface in which to search for {@code identifier}
+   * @param identifier possible simple class name
+   * @return the member class or interface named {@code identifier}, or null
+   */
+  private @Nullable Element findMemberClass(Element outerClass, String identifier) {
     for (Element memberElement : outerClass.getEnclosedElements()) {
       if (!(memberElement.getKind().isClass() || memberElement.getKind().isInterface())) {
         continue;
       }
       if (memberElement.getSimpleName().contentEquals(identifier)) {
-        return new ClassName(ElementUtils.getType(memberElement));
+        return memberElement;
+      }
+    }
+    for (TypeMirror supertype : types.directSupertypes(outerClass.asType())) {
+      if (supertype.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element memberClass = findMemberClass(((DeclaredType) supertype).asElement(), identifier);
+      // For example, a private member class is not inherited.
+      if (memberClass != null
+          && ((Symbol) memberClass).isInheritedIn((Symbol) outerClass, javacTypes)) {
+        return memberClass;
       }
     }
     return null;
@@ -460,8 +485,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    *
    * <ol>
    *   <li>the simple name of {@code type}.
-   *   <li>the simple name of a class declared in {@code type} or in an enclosing type of {@code
-   *       type}.
+   *   <li>the simple name of a class that is declared in or inherited by {@code type} or an
+   *       enclosing type of {@code type}.
    *   <li>the simple name of a class in the java.lang package.
    *   <li>the simple name of a class in the unnamed package.
    * </ol>
