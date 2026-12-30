@@ -83,6 +83,21 @@ public class UnattributedGetterSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getBoxItemNext().value++;
   }
+
+  // The getter returns `h.item.next`, where the type of `item` is a type variable.  Neither write
+  // changes `h.item` or `h.item.next`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughTypeVariableGetter(UnattributedBounded<UnattributedNode> h) {
+    h.other = SHARED;
+    h.getItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughTypeVariableGetter(UnattributedBounded<UnattributedNode> h) {
+    h.item = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getItemNext().value++;
+  }
 }
 
 class UnattributedNode {
@@ -129,6 +144,16 @@ class UnattributedTable {
 
 class UnattributedGeneric<T> {
   T item;
+}
+
+final class UnattributedBounded<T extends UnattributedNode> {
+  T item;
+  UnattributedNode other;
+
+  @Pure
+  UnattributedNode getItemNext() {
+    return item.next;
+  }
 }
 
 final class UnattributedGenericChild extends UnattributedGeneric<UnattributedNode> {

@@ -2155,8 +2155,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               qualifierChain == null
                   ? null
                   : declaredTypeOfChain(qualifierChain, receiver, declaringClass);
-          if (qualifierType != null && qualifierType.getKind() == TypeKind.DECLARED) {
-            qualifierClass = TypesUtils.getTypeElement(qualifierType);
+          if (qualifierType != null) {
+            // The members of a type variable are those of its bound.
+            TypeMirror qualifierBound = TypesUtils.upperBound(qualifierType);
+            if (qualifierBound.getKind() == TypeKind.DECLARED) {
+              qualifierClass = TypesUtils.getTypeElement(qualifierBound);
+            }
           }
         }
         if (qualifierClass != null) {
