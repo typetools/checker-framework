@@ -12,6 +12,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.SimpleTreeVisitor;
 import com.sun.source.util.TreePath;
@@ -710,7 +711,12 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     } else if (methodSelect instanceof IdentifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       if (isInstance) {
-        assert thisReference != null : "@AssumeAssertion(nullness): isInstance => thisReference";
+        if (thisReference == null) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  invocation.toString(),
+                  "an instance method cannot be called without a receiver in a static context"));
+        }
         receiverExpr = thisReference;
       } else {
         Element classElem = methodElement.getEnclosingElement();
@@ -872,6 +878,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   @Override
   public JavaExpression visitNewArray(NewArrayTree exprTree, Void unused) {
+    Tree elementTypeTree = exprTree.getType();
+    if (elementTypeTree == null) {
+      // `exprTree` is a nested array initializer, such as `{1}` in `new int[][] {{1}}`.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(), "a nested array initializer is not supported"));
+    }
     List<@Nullable JavaExpression> dimensions = new ArrayList<>();
     for (ExpressionTree dim : exprTree.getDimensions()) {
       dimensions.add(dim == null ? null : dim.accept(this, null));
@@ -885,16 +898,89 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         initializers.add(init.accept(this, null));
       }
     }
-    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) exprTree.getType());
+    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) elementTypeTree);
     if (arrayType == null) {
       throw new JavaExpressionParseExceptionUnchecked(
-          JavaExpressionParseException.construct(
-              exprTree.getType().toString(), "type not parsable"));
+          JavaExpressionParseException.construct(elementTypeTree.toString(), "type not parsable"));
     }
     for (int i = 0; i < dimensions.size(); i++) {
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
     }
     return new ArrayCreation(arrayType, dimensions, initializers);
+  }
+
+  // Converts a cast of the literal `null` to a reference type into the literal `null` of that type,
+  // which `ValueLiteral.toString()` prints as such a cast.  Keeping the cast type distinguishes,
+  // for example, `lookup((Object) null)` from `lookup((String) null)`.  There is no
+  // `JavaExpression` for any other cast, so this method throws an exception for it.
+  @Override
+  public JavaExpression visitTypeCast(TypeCastTree exprTree, Void unused) {
+    JavaExpression operand = exprTree.getExpression().accept(this, null);
+    if (operand instanceof ValueLiteral literal && literal.getValue() == null) {
+      // The cast's type is looked up only as a type, not as a variable.
+      ClassName castType = typeTreeToClassName(exprTree.getType());
+      if (castType != null
+          && !castType.getType().getKind().isPrimitive()
+          && castType.getType().getKind() != TypeKind.VOID) {
+        TypeMirror type = castType.getType();
+        // A cast's type has no type arguments, because this visitor does not parse a
+        // parameterized type.  The bare name of a generic class denotes its raw type, but
+        // resolving the name yields the declaration's type, such as `G<T>` for `class G<T>`.
+        if (type.getKind() != TypeKind.TYPEVAR) {
+          type = types.erasure(type);
+        }
+        // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor.
+        return new ValueLiteral(type, (Object) null);
+      }
+    }
+    return defaultAction(exprTree, unused);
+  }
+
+  /**
+   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a {@link
+   * ClassName}. A name in such a position names a type even if a variable of the same name is in
+   * scope, so this method, unlike visiting the tree with this visitor, looks the name up only as a
+   * type. For example, {@code String} in {@code (String) null} names a type even in a class that
+   * has a field named {@code String}.
+   *
+   * @param typeTree a tree that appears where Java expects a type
+   * @return the {@code ClassName} for {@code typeTree}, or null if it does not name a type
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} is a kind of type that this
+   *     visitor does not handle, such as a parameterized type
+   */
+  private @Nullable ClassName typeTreeToClassName(Tree typeTree) {
+    if (typeTree instanceof IdentifierTree idTree) {
+      String name = idTree.getName().toString();
+      if (localVarPath != null) {
+        setResolverField();
+        Element classElem = resolver.findClass(name, localVarPath);
+        // If no type is found, `classElem` is javac's error symbol.
+        if (ElementUtils.isTypeDeclaration(classElem)) {
+          return new ClassName(ElementUtils.getType(classElem));
+        }
+      }
+      return getIdentifierAsUnqualifiedClassName(name);
+    } else if (typeTree instanceof MemberSelectTree memberSelect) {
+      // A qualified name, such as `java.lang.String` or `Outer.Inner`.
+      setResolverField();
+      Tree scope = memberSelect.getExpression();
+      String name = memberSelect.getIdentifier().toString();
+      PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
+      if (packageSymbol != null) {
+        ClassSymbol classSymbol =
+            resolver.findClassInPackage(name, packageSymbol, pathToCompilationUnit);
+        return classSymbol == null ? null : new ClassName(classSymbol.asType());
+      }
+      ClassName outer = typeTreeToClassName(scope);
+      return outer == null ? null : getIdentifierAsInnerClassName(outer.getType(), name);
+    } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+      ClassName elementType = typeTreeToClassName(arrayTypeTree.getType());
+      return elementType == null ? null : new ClassName(types.getArrayType(elementType.getType()));
+    } else {
+      // A primitive type, or a kind of type that this visitor does not handle.
+      JavaExpression result = typeTree.accept(this, null);
+      return result instanceof ClassName className ? className : null;
+    }
   }
 
   @Override
@@ -1051,6 +1137,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param typeTree a type
    * @return a TypeMirror corresponding to {@code typeTree}, or null if {@code typeTree} isn't
    *     handled
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} contains an unknown name
    */
   private @Nullable TypeMirror convertTreeToTypeMirror(JCTree typeTree) {
     if (typeTree instanceof MemberSelectTree memberSelectTree) {
@@ -1066,11 +1153,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         throw new BugInCF(msg);
       }
     } else if (typeTree instanceof IdentifierTree identTree2) {
-      try {
-        return identTree2.accept(this, null).getType();
-      } catch (Throwable e) {
-        throw new BugInCF("Problem while parsing " + typeTree, e);
-      }
+      return identTree2.accept(this, null).getType();
     } else if (typeTree instanceof JCTree.JCPrimitiveTypeTree primitiveTypeTree) {
       return switch (primitiveTypeTree.getPrimitiveTypeKind()) {
         case BOOLEAN -> types.getPrimitiveType(TypeKind.BOOLEAN);
