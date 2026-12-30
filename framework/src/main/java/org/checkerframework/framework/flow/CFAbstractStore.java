@@ -271,12 +271,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       returned. No annotation declares which static fields a method reads, so this method
    *       conservatively assumes that the method call within {@code expr} might read the field.
    *       (See {@link #callMayChangeValue}, which does not.)
-   *   <li>An expression of the annotation, viewpoint-adapted to the call, contains a method call,
-   *       and it is {@code expr} or a subexpression of it. For example, a call {@code
-   *       clear(getList())} to a {@code @SideEffectsOnly("#1")} method can change the value that
-   *       {@code getList()} returned. If {@code getList()} is static, {@link #updateForMethodCall}
-   *       keeps its refinement, because the call is not {@link
-   *       JavaExpression#isModifiableByOtherCode}.
+   *   <li>An expression of the annotation, viewpoint-adapted to the call, contains a method call.
+   *       For example, calls {@code clear(getList())} and {@code clear(identity(getList()))} to a
+   *       {@code @SideEffectsOnly("#1")} method can change the value that {@code getList()}
+   *       returned. No annotation declares which object a method returns, so this method
+   *       conservatively assumes that the two method calls might return the same object. If {@code
+   *       getList()} is static, {@link #updateForMethodCall} keeps its refinement, because the call
+   *       is not {@link JavaExpression#isModifiableByOtherCode}.
    * </ul>
    *
    * @param methodInvocationNode a method call
@@ -303,13 +304,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         || !expr.containsOfClass(MethodCall.class)) {
       return false;
     }
-    // As in `isSideEffected`, the side-effected expressions use `this` rather than `super`.
-    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     return seOnlyExpressions.stream()
-        .anyMatch(seOnly ->
-            containsStaticField(seOnly)
-                || (seOnly.containsOfClass(MethodCall.class)
-                    && exprWithThis.containsSyntacticEqualJavaExpression(seOnly)));
+        .anyMatch(
+            seOnly -> containsStaticField(seOnly) || seOnly.containsOfClass(MethodCall.class));
   }
 
   /**
@@ -418,7 +415,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
    * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
    * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
-   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. This is the
+   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. It treats
+   * accesses of a static field through different qualifiers as the same expression. This is the
    * counterpart of the exact-equality test used at the declaration site in {@code
    * DisallowedSideEffects}, which checks what the method body actually modifies.
    *
@@ -457,8 +455,20 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
       // field that hides `f`.
       JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+      if (sideEffectsOnlyExpressions.stream()
+          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly))) {
+        return true;
+      }
+      // `mayChangeValue` compares expressions syntactically, but `A.f` and `B.f` denote the same
+      // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
+      // expressions with each static field qualified by its declaring class.  The comparison above
+      // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
+      JavaExpression exprWithDeclaringClass =
+          JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
       return sideEffectsOnlyExpressions.stream()
-          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly));
+          .map(seOnly ->
+              JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
+          .anyMatch(seOnly -> mayChangeValue(exprWithDeclaringClass, seOnly));
     }
     return true;
   }
@@ -1495,10 +1505,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <ol>
    *   <li value="1">Update the abstract value of other field accesses <em>b.g</em> where the field
    *                 is equal (that is, <em>f=g</em>), and the receiver <em>b</em> might alias the
-   *                 receiver of {@code fieldAccess}, <em>a</em>. This update will raise the
-   *                 abstract value for such field accesses to at least {@code val} (or the old
-   *                 value, if that was less precise). However, this is only necessary if the field
-   *                 <em>g</em> is not final.
+   *                 receiver of {@code fieldAccess}, <em>a</em>, or the field is static. This
+   *                 update will raise the abstract value for such field accesses to at least {@code
+   *                 val} (or the old value, if that was less precise). However, this is only
+   *                 necessary if the field <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where {@code
    *                 fieldAccess} might alias any expression in the receiver <em>b</em>, or where an
    *                 array index in <em>b</em> might read the field <em>f</em>, as {@code
@@ -1530,7 +1540,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
       // case 1:
       else if (fieldAccess.getField().equals(otherFieldAccess.getField())) {
-        if (canAlias(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
+        // A static field is the same location regardless of the receiver, whose type might not be
+        // related to the other receiver's type, as for `Left.f` and `Right.f` where `Left` and
+        // `Right` inherit `f`.
+        if (fieldAccess.isStatic()
+            || canAlias(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
           if (!otherFieldAccess.isFinal()) {
             if (val != null) {
               V newVal = val.leastUpperBound(otherVal);

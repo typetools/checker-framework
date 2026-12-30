@@ -82,6 +82,27 @@ public class RecordAccessorSideEffects {
     }
   }
 
+  @MonotonicNonNull Object monotonicOperand;
+
+  // The accessor might reassign the operand, but cannot make a @MonotonicNonNull field null.
+  void accessorCannotClearMonotonicOperandInInstanceof() {
+    if (monotonicOperand instanceof Clearing(int x)) {
+      monotonicOperand.hashCode();
+    }
+  }
+
+  @Nullable RecordAccessorSideEffects other;
+
+  // The accessor might reassign `other`, so `other.monotonicOperand` might denote a different field
+  // after the match.
+  void accessorChangesReceiverOfMonotonicOperandInInstanceof(RecordAccessorSideEffects start) {
+    other = start;
+    if (other.monotonicOperand instanceof Clearing(int x) && other != null) {
+      // :: error: [dereference.of.nullable]
+      other.monotonicOperand.hashCode();
+    }
+  }
+
   // The accessor cannot reassign a local variable, so the operand is non-null after a match.
   void accessorCannotClearLocalOperandInInstanceof(@Nullable Object o) {
     if (o instanceof Clearing(int x)) {

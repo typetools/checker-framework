@@ -168,6 +168,20 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  // The guard's side effect might change current(), which is a branch of the conditional
+  // expression.
+  void sideEffectOnMethodCallInConditionalSelector(boolean b, Shape other) {
+    if (current() == null) {
+      return;
+    }
+    switch (b ? current() : other) {
+      case Circle c when sideEffect() -> {}
+      default ->
+          // :: error: (dereference.of.nullable)
+          current().toString();
+    }
+  }
+
   static class Holder {
     @Nullable Shape shape;
   }

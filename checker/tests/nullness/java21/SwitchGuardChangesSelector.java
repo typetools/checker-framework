@@ -1,3 +1,4 @@
+import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // @below-java21-jdk-skip-test
@@ -107,6 +108,51 @@ public class SwitchGuardChangesSelector {
         local.toString();
         // :: error: [dereference.of.nullable]
         stringField.toString();
+      }
+    }
+  }
+
+  // A side effect might assign a @MonotonicNonNull selector field, but cannot make it null.
+
+  @MonotonicNonNull Object monotonicField;
+
+  static class Impure {
+    Impure() {
+      staticField = null;
+    }
+
+    @Override
+    public String toString() {
+      // The annotated JDK declares Object.toString() to be side-effect-free.
+      // :: error: [purity.assign.field]
+      staticField = null;
+      return "";
+    }
+  }
+
+  void constructorInGuardMonotonic(Object o) {
+    monotonicField = o;
+    switch (monotonicField) {
+      case Object first when new Impure().hashCode() == 0 -> {}
+      case Object last -> monotonicField.toString();
+    }
+  }
+
+  void stringConversionInGuardMonotonic(Object o, Impure impure) {
+    monotonicField = o;
+    switch (monotonicField) {
+      case Object first when ("" + impure).isEmpty() -> {}
+      case Object last -> monotonicField.toString();
+    }
+  }
+
+  void constructorInGuardNullable(Object o) {
+    staticField = o;
+    switch (staticField) {
+      case Object first when new Impure().hashCode() == 0 -> {}
+      case Object last -> {
+        // :: error: [dereference.of.nullable]
+        staticField.toString();
       }
     }
   }

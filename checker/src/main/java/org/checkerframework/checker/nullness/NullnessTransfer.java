@@ -20,6 +20,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -29,10 +30,13 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -396,8 +400,10 @@ public class NullnessTransfer
     // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
     // pattern.  But a record accessor that the pattern invokes might reassign the operand, such as
-    // a field, after the test; then the operand expression might be null after the match.
-    if (!instanceOfPatternMightChangeOperand(n)) {
+    // a field, after the test; then the operand expression might be null after the match, unless a
+    // side effect cannot make it null, as for a @MonotonicNonNull field.
+    if (!instanceOfPatternMightChangeOperand(n)
+        || isFieldThatStaysNonNull(thenStore, n.getOperand())) {
       makeNonNull(thenStore, n.getOperand());
     }
     LocalVariableNode bindingVar = n.getBindingPatternVariable();
@@ -406,6 +412,30 @@ public class NullnessTransfer
     }
     return new ConditionalTransferResult<>(
         result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
+  }
+
+  /**
+   * Returns true if {@code node} is a field access that, once it is non-null, remains non-null
+   * after code with arbitrary side effects runs. An example is a {@code @MonotonicNonNull} field
+   * whose receiver is {@code this}. The result is false if the receiver might evaluate to a
+   * different object after the side effects.
+   *
+   * @param store a store; not modified
+   * @param node an expression
+   * @return true if {@code node} is a field access that side effects cannot change from non-null to
+   *     null
+   */
+  private boolean isFieldThatStaysNonNull(NullnessStore store, Node node) {
+    if (!(JavaExpression.fromNode(node) instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return false;
+    }
+    NullnessStore storeAfterSideEffect = store.copy();
+    storeAfterSideEffect.insertValue(fieldAccess, NONNULL);
+    storeAfterSideEffect.updateForUnknownSideEffect();
+    NullnessValue value = storeAfterSideEffect.getValue(fieldAccess);
+    return value != null && AnnotationUtils.containsSame(value.getAnnotations(), NONNULL);
   }
 
   @Override
@@ -509,7 +539,23 @@ public class NullnessTransfer
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
         if (storeBeforeInvocation != null) {
+          // This call has no effect on the array of variable arguments, which the next `if`
+          // statement handles, because the store cannot contain an array creation expression.
           preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+        }
+      }
+    }
+    if (storeBeforeInvocation != null && TreeUtils.isVarargsCall(tree)) {
+      // The CFG packs the variable arguments into an array.  Handle each of them.  Only the
+      // nullness of the array's component type matters, not that of the array itself, which is
+      // nullable in `void m(Object @Nullable ... args)`.
+      int varargsIndex = methodParams.size() - 1;
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) methodParams.get(varargsIndex)).getComponentType();
+      if (componentType.hasPrimaryAnnotation(NONNULL)
+          && n.getArgument(varargsIndex) instanceof ArrayCreationNode varargsArray) {
+        for (Node vararg : varargsArray.getInitializers()) {
+          preserveNonNullInExceptionalStores(result, vararg, storeBeforeInvocation);
         }
       }
     }
