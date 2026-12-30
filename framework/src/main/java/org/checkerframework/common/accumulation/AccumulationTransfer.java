@@ -631,7 +631,7 @@ public class AccumulationTransfer
    *
    * <p>If {@code invocationNode} is a method invocation, then {@link
    * #processConditionalPostconditions} must be called afterward, on {@code store} and on a copy of
-   * it.
+   * it, unless {@code store} is subsequently used only to look up values.
    */
   @Override
   protected void processPostconditions(

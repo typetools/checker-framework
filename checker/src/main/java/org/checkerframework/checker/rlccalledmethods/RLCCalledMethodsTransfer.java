@@ -82,6 +82,18 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   public TransferResult<AccumulationValue, AccumulationStore> visitMethodInvocation(
       MethodInvocationNode node, TransferInput<AccumulationValue, AccumulationStore> input) {
 
+    // Do this before the call to super, which merges the invoked method's postconditions into the
+    // store.  If a postcondition about the receiver were merged into an entry for the same field of
+    // a different enclosing object, then `accumulate` would discard the postcondition too.
+    if (JavaExpression.fromNode(node.getTarget().getReceiver()) instanceof FieldAccess target) {
+      if (input.containsTwoStores()) {
+        discardOtherEnclosingObject(input.getThenStore(), target);
+        discardOtherEnclosingObject(input.getElseStore(), target);
+      } else {
+        discardOtherEnclosingObject(input.getRegularStore(), target);
+      }
+    }
+
     TransferResult<AccumulationValue, AccumulationStore> result =
         super.visitMethodInvocation(node, input);
 
@@ -196,6 +208,29 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       return false;
     }
     return super.mightHaveBeenReassigned(node, target, invocationIndex);
+  }
+
+  /**
+   * Returns a copy of {@code store} in which every fact about {@code field} comes from the
+   * postconditions of the method that {@code invocation} invokes. The result does not reflect any
+   * other effect of the invocation.
+   *
+   * @param invocation a method invocation
+   * @param store the store before {@code invocation}; it is not side-effected
+   * @param field a field access
+   * @return a copy of {@code store} whose facts about {@code field} are those that the
+   *     postconditions of the invoked method guarantee
+   */
+  /*package-private*/ AccumulationStore withOnlyPostconditionsAbout(
+      MethodInvocationNode invocation, AccumulationStore store, JavaExpression field) {
+    AccumulationStore result = store.copy();
+    result.clearValue(field);
+    // There is no need to call processConditionalPostconditions afterward, because clients only
+    // look
+    // up values in the result.
+    processPostconditions(
+        invocation, result, invocation.getTarget().getMethod(), invocation.getTree());
+    return result;
   }
 
   /**
