@@ -3,11 +3,13 @@ package org.checkerframework.checker.lock;
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -964,7 +966,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   public Void visitAnnotation(AnnotationTree tree, Void p) {
     if (atypeFactory.areSameByClass(
             TreeUtils.annotationFromAnnotationTree(tree), checkerGuardSatisfiedClass)
-        && lacksTypeUseLocation(getCurrentPath())) {
+        && isDisallowedButNotRestricted(getCurrentPath())) {
       checker.reportError(tree, "guardsatisfied.location.disallowed");
     }
 
@@ -972,26 +974,41 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   }
 
   /**
-   * Returns true if an annotation is written on a class declaration, a type parameter declaration,
-   * or an object or array creation expression. {@link
-   * org.checkerframework.framework.qual.TypeUseLocation} has no constant for those locations, so
-   * {@link org.checkerframework.framework.qual.TargetLocations} does not restrict them.
+   * Returns true if {@code @GuardSatisfied} is disallowed at a location, but its {@link
+   * org.checkerframework.framework.qual.TargetLocations} meta-annotation does not forbid it there.
+   * There are two kinds of such locations:
    *
-   * @param annotationPath the path to an annotation
-   * @return true if the annotation is written on a class declaration, a type parameter declaration,
-   *     or an object or array creation expression
+   * <ul>
+   *   <li>a class declaration, a type parameter declaration, an enum constant, or an object or
+   *       array creation expression, for which {@link
+   *       org.checkerframework.framework.qual.TypeUseLocation} has no constant
+   *   <li>a lambda parameter, which {@code @TargetLocations} does not distinguish from a method
+   *       parameter
+   * </ul>
+   *
+   * @param annotationPath the path to a {@code @GuardSatisfied} annotation
+   * @return true if the annotation is disallowed but its {@code @TargetLocations} does not forbid
+   *     it
    */
-  private static boolean lacksTypeUseLocation(TreePath annotationPath) {
+  private static boolean isDisallowedButNotRestricted(TreePath annotationPath) {
     TreePath parentPath = annotationPath.getParentPath();
     Tree parent = parentPath.getLeaf();
-    if (parent instanceof ModifiersTree) {
-      return parentPath.getParentPath().getLeaf() instanceof ClassTree;
-    } else if (parent instanceof AnnotatedTypeTree) {
-      Tree grandparent = parentPath.getParentPath().getLeaf();
-      return grandparent instanceof NewClassTree || grandparent instanceof NewArrayTree;
-    } else {
+    if (!(parent instanceof ModifiersTree || parent instanceof AnnotatedTypeTree)) {
       return parent instanceof TypeParameterTree || parent instanceof NewArrayTree;
     }
+    TreePath annotatedPath = parentPath.getParentPath();
+    Tree annotated = annotatedPath.getLeaf();
+    if (annotated instanceof VariableTree variableTree) {
+      if (parent instanceof ModifiersTree && variableTree.getType() instanceof ArrayTypeTree) {
+        // The annotation is on the array's element type, which @TargetLocations forbids.
+        return false;
+      }
+      return annotatedPath.getParentPath().getLeaf() instanceof LambdaExpressionTree
+          || TreeUtils.elementFromDeclaration(variableTree).getKind() == ElementKind.ENUM_CONSTANT;
+    }
+    return (parent instanceof ModifiersTree && annotated instanceof ClassTree)
+        || annotated instanceof NewClassTree
+        || annotated instanceof NewArrayTree;
   }
 
   /**

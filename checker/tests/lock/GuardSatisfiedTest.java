@@ -271,10 +271,24 @@ public class GuardSatisfiedTest {
   // :: error: [type.annotations.on.location]
   void testGuardSatisfiedOnArray4(Object[][] @GuardSatisfied [] array) {}
 
-  // The locations below have no TypeUseLocation, so the Lock Checker itself issues the error.
+  // The @TargetLocations of @GuardSatisfied does not forbid the locations below, so the Lock
+  // Checker itself issues the error.
 
   // :: error: [guardsatisfied.location.disallowed]
   <@GuardSatisfied T> void testGuardSatisfiedOnTypeParameter(T t) {}
+
+  enum GuardSatisfiedOnEnumConstant {
+    // :: error: [guardsatisfied.location.disallowed]
+    @GuardSatisfied CONSTANT;
+  }
+
+  void testGuardSatisfiedOnLambdaParameter() {
+    // :: error: [guardsatisfied.location.disallowed]
+    java.util.function.Consumer<Object> c1 = (@GuardSatisfied Object o) -> {};
+    // :: error: [type.annotations.on.location]
+    // :: error: [lambda.param]
+    java.util.function.Consumer<Object[]> c2 = (@GuardSatisfied Object[] o) -> {};
+  }
 
   void testGuardSatisfiedOnArrayCreation() {
     // :: error: [guardsatisfied.location.disallowed]
