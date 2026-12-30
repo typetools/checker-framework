@@ -92,17 +92,9 @@ public class ArrayCreation extends JavaExpression {
    */
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    for (JavaExpression dimension : dimensions) {
-      if (dimension != null && dimension.containsModifiableAliasOf(store, other)) {
-        return true;
-      }
-    }
-    for (JavaExpression initializer : initializers) {
-      if (initializer.containsModifiableAliasOf(store, other)) {
-        return true;
-      }
-    }
-    return super.containsModifiableAliasOf(store, other);
+    // The created array is a new object, so only its dimensions and initializers read locations.
+    return listContainsModifiableAliasOf(dimensions, store, other)
+        || listContainsModifiableAliasOf(initializers, store, other);
   }
 
   @Override
