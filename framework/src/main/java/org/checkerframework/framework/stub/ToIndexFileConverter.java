@@ -1071,7 +1071,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     Class<?> annoClass;
     try {
-      annoClass = loadClass(binaryName);
+      // If the annotation interface is a member type that cannot be loaded, then a class with its
+      // binary name that can be loaded is unrelated, such as a top-level class whose name contains
+      // `$`.
+      annoClass = unloadableMemberTypeNames.contains(binaryName) ? null : loadClass(binaryName);
     } catch (ClassFormatError e) {
       // The class file of the annotation interface cannot be read, such as because its version is
       // too new for this JVM.  Its targets are unknown, so the caller treats the annotation as a
@@ -2950,8 +2953,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       int start,
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
-    MemberChainPrefix prefix =
-        unloadableMemberChainPrefix(unloadable.binaryName(), identifiers, start);
+    MemberChainPrefix prefix = unloadableMemberChainPrefix(unloadable, identifiers, start);
     Class<?> loaded = prefix.loaded();
     if (loaded == null) {
       return unloadableMemberTypeName(prefix.binaryName());
@@ -3052,8 +3054,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       } else if (nestedType instanceof UnloadableMemberType unloadable) {
         // `clazz` declares the member type, so the name denotes it, and a later import must not
         // supply the name.  Its binary name is known, though it cannot be loaded.
-        MemberChainPrefix prefix =
-            unloadableMemberChainPrefix(unloadable.binaryName(), identifiers, i + 1);
+        MemberChainPrefix prefix = unloadableMemberChainPrefix(unloadable, identifiers, i + 1);
         Class<?> loaded = prefix.loaded();
         if (loaded == null) {
           return unloadableMemberTypeName(prefix.binaryName());
@@ -3180,8 +3181,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         }
         return null;
       } else if (nestedType instanceof UnloadableMemberType unloadable) {
-        MemberChainPrefix prefix =
-            unloadableMemberChainPrefix(unloadable.binaryName(), identifiers, i + 1);
+        MemberChainPrefix prefix = unloadableMemberChainPrefix(unloadable, identifiers, i + 1);
         Class<?> loaded = prefix.loaded();
         if (loaded == null) {
           return unloadableMemberTypeName(prefix.binaryName());
@@ -3247,8 +3247,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The classpath class declares the member type, so the name denotes it, and a later import
       // must not supply the name.  Its binary name is known, but its member types can be
       // determined only from its class file.
-      MemberChainPrefix prefix =
-          unloadableMemberChainPrefix(unloadable.binaryName(), identifiers, start + 1);
+      MemberChainPrefix prefix = unloadableMemberChainPrefix(unloadable, identifiers, start + 1);
       Class<?> loaded = prefix.loaded();
       if (loaded == null) {
         return unloadableMemberTypeName(prefix.binaryName());
@@ -3302,6 +3301,50 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the longest prefix of a type name that names a member type that cannot be loaded or a
+   * series of such member types, followed by at most one member type that can be loaded, as {@link
+   * #unloadableMemberChainPrefix(String, String[], int)} does.
+   *
+   * @param unloadable the member type that the elements of {@code identifiers} before index {@code
+   *     start} name
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     unloadable}; greater than 0
+   * @return the prefix, as {@link #unloadableMemberChainPrefix(String, String[], int)} returns it
+   * @throws UndeterminedNameException if {@code start} is less than the length of {@code
+   *     identifiers} and the class file with the binary name of {@code unloadable} is absent or is
+   *     that of another class, such as a top-level class whose name contains {@code $}; or as
+   *     {@link #unloadableMemberChainPrefix(String, String[], int)} does
+   */
+  private static MemberChainPrefix unloadableMemberChainPrefix(
+      UnloadableMemberType unloadable, @Identifier String[] identifiers, int start) {
+    @BinaryName String binaryName = unloadable.binaryName();
+    if (start < identifiers.length
+        && !isMemberTypeClassFile(
+            readClassFileInfo(binaryName), binaryName, identifiers[start - 1])) {
+      throw new UndeterminedNameException();
+    }
+    return unloadableMemberChainPrefix(binaryName, identifiers, start);
+  }
+
+  /**
+   * Returns true if a class file is that of the member type that its binary name suggests, rather
+   * than that of an unrelated class, such as a top-level class whose name contains {@code $}.
+   *
+   * @param info what the class file for {@code binaryName} shows, or null if it cannot be read
+   * @param binaryName the binary name of a member type
+   * @param simpleName the simple name of the member type
+   * @return true if {@code info} describes a member type named {@code simpleName} whose binary name
+   *     is {@code binaryName}
+   */
+  private static boolean isMemberTypeClassFile(
+      @Nullable ClassFileInfo info, @BinaryName String binaryName, @Identifier String simpleName) {
+    return info != null
+        && simpleName.equals(info.simpleName())
+        && binaryName.equals(info.outerBinaryName() + "$" + simpleName);
+  }
+
+  /**
+   * Returns the longest prefix of a type name that names a member type that cannot be loaded or a
    * series of such member types, followed by at most one member type that can be loaded. The
    * elements of {@code identifiers} before index {@code start} name a member type that a class on
    * the classpath declares but that cannot be loaded, whose binary name is {@code binaryName}.
@@ -3330,14 +3373,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     names a member type that cannot be loaded, and otherwise the first member type that can be
    *     loaded
    * @throws UndeterminedNameException if the class file of a member type that cannot be loaded
-   *     cannot be read, if it does not list the member type that the next identifier names, or if
-   *     the class file of the class that can be loaded does not confirm that it is that member type
+   *     cannot be read, if it is that of another class, if it does not list the member type that
+   *     the next identifier names, or if the class file of the class that can be loaded does not
+   *     confirm that it is that member type
    */
   private static MemberChainPrefix unloadableMemberChainPrefix(
       @BinaryName String binaryName, @Identifier String[] identifiers, int start) {
     for (int i = start; i < identifiers.length; i++) {
       ClassFileInfo info = readClassFileInfo(binaryName);
-      if (info == null || !info.memberTypeFlags().containsKey(identifiers[i])) {
+      if (info == null
+          || (i > start && !isMemberTypeClassFile(info, binaryName, identifiers[i - 1]))
+          || !info.memberTypeFlags().containsKey(identifiers[i])) {
         throw new UndeterminedNameException();
       }
       @SuppressWarnings("signature") // a binary name, `$`, and an identifier
