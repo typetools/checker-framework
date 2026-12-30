@@ -99,6 +99,18 @@ public class OffsetEquationTest {
     }
   }
 
+  /** Tests that a postfix increment or decrement is an error rather than two binary operators. */
+  @Test
+  public void postfixIncrementAndDecrement() {
+    String[] expressions = {
+      "y++", "y--", "x + (y++)", "x - (y--)", "x + y++", "y++ + x", "y++ - y++", "-(y++)", "x * y--"
+    };
+    for (String expression : expressions) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      Assert.assertTrue(expression, eq.hasError());
+    }
+  }
+
   /** Tests that an operator is distributed over a parenthesized sum. */
   @Test
   public void parenthesizedSums() {

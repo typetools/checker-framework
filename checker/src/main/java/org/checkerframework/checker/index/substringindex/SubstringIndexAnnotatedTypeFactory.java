@@ -7,7 +7,7 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.IndexChecker;
-import org.checkerframework.checker.index.OffsetDependentTypesHelper;
+import org.checkerframework.checker.index.IntegralOffsetDependentTypesHelper;
 import org.checkerframework.checker.index.qual.SubstringIndexBottom;
 import org.checkerframework.checker.index.qual.SubstringIndexFor;
 import org.checkerframework.checker.index.qual.SubstringIndexUnknown;
@@ -70,7 +70,7 @@ public class SubstringIndexAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
    */
   @Override
   protected DependentTypesHelper createDependentTypesHelper() {
-    return new OffsetDependentTypesHelper(this);
+    return new IntegralOffsetDependentTypesHelper(this);
   }
 
   /**

@@ -320,8 +320,8 @@ public class OffsetEquation {
    *   <li>If {@code term} is an integer literal, this method changes the int value of this
    *       equation. If the value of the literal (with the operator applied) is outside the range of
    *       {@code int}, then this equation gets an error.
-   *   <li>If {@code term} starts with {@code ++} or {@code --}, then this equation gets an error.
-   *       For example, {@code "--y"} is a decrement, which is different from {@code "- -y"}.
+   *   <li>If {@code term} starts or ends with {@code ++} or {@code --}, then this equation gets an
+   *       error. For example, {@code "--y"} is a decrement, which is different from {@code "- -y"}.
    *   <li>If {@code term} starts with a sign, this method combines the sign with {@code operator}.
    *       For example, adding {@code "-y"} is the same as subtracting {@code "y"}. This makes an
    *       equation equal to the result of parsing its string representation, in which any added
@@ -364,7 +364,10 @@ public class OffsetEquation {
       intValue = (int) sum;
       return;
     }
-    if (term.startsWith("++") || term.startsWith("--")) {
+    if (term.startsWith("++")
+        || term.startsWith("--")
+        || term.endsWith("++")
+        || term.endsWith("--")) {
       error = term;
       return;
     }
@@ -492,7 +495,7 @@ public class OffsetEquation {
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation. It has an error if an integer
    *     literal, or a sum of the integer literals, is outside the range of {@code int}, or if a
-   *     term starts with a prefix increment or decrement operator.
+   *     term starts or ends with an increment or decrement operator.
    */
   public static OffsetEquation createOffsetFromJavaExpression(String expressionEquation) {
     expressionEquation = expressionEquation.trim();
@@ -546,6 +549,11 @@ public class OffsetEquation {
         case ')', ']', '}' -> depth--;
         case '+', '-' -> {
           if (depth == 0 && afterOperand) {
+            if (i + 1 < code.length() && code.charAt(i + 1) == c) {
+              // A postfix ++ or -- is part of the term.  `afterOperand` remains true.
+              i++;
+              continue;
+            }
             return i;
           }
         }
