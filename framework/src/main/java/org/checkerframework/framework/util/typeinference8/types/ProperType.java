@@ -117,6 +117,7 @@ public class ProperType extends AbstractType {
   }
 
   /** The state of the calls of {@link #refresh} in progress on the current thread. */
+  @SuppressWarnings("nullness:type.argument") // The initial value is non-null and never changes.
   private static final ThreadLocal<RefreshState> refreshState =
       ThreadLocal.withInitial(RefreshState::new);
 
