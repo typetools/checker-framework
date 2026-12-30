@@ -3326,7 +3326,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
    * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
    * parameterizations of the same interface. A final class that implements a raw type, such as
-   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. If a bound is a sealed
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. Likewise, a class that
+   * implements the raw type of a generic interface {@code Leaf<T> extends Tag<Integer>} might be a
+   * {@code Tag<String>}, because the supertypes of a raw type are erased. If a bound is a sealed
    * type, then one of its permitted subclasses must have a common subclass with all the other
    * bounds.
    *
@@ -3450,7 +3452,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       for (TypeMirror permitted : permittedSubclasses) {
         // Do not erase `permitted`.  If it is generic, its erasure has no parameterized supertypes,
         // so mayOverlap would not detect that, for example, no subtype of an interface `Leaf<T>`
-        // that extends Tag<Integer> is a Tag<String>.
+        // that extends Tag<Integer> is a subtype of a non-generic class that implements
+        // Tag<String>.
         if (mayOverlapEach(permitted, bounds) && mayOverlapEach(permitted, current)) {
           List<TypeMirror> next = new ArrayList<>(current);
           next.set(i, permitted);
@@ -3599,11 +3602,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if {@code a} and {@code b} (or their supertypes) are parameterizations of the same
-   * generic type that cannot have a common subclass, such as {@code Tag<String>} and {@code
-   * Tag<Integer>} (JLS 8.1.5), or {@code Tag<String>} and {@code Tag<? extends Number>}. This
-   * method is conservative: if it cannot tell whether two type arguments conflict, as when one is a
-   * type variable or both are wildcards, then it assumes that they do not.
+   * Returns true if {@code a} and {@code b} have supertypes that are parameterizations of the same
+   * generic type and that prevent {@code a} and {@code b} from having a common subclass. For
+   * example, a non-generic class that implements {@code Tag<String>} conflicts with {@code
+   * Tag<Integer>} (JLS 8.1.5) and with {@code Tag<? extends Number>}. This method is conservative:
+   * if it cannot tell whether two type arguments conflict, as when one is a type variable or both
+   * are wildcards, then it assumes that they do not.
+   *
+   * <p>If both {@code a} and {@code b} are parameterized types, then they do not conflict. A class
+   * that implements the raw types of both is assignable to both by unchecked conversions, because
+   * the supertypes of a raw type are erased (JLS 4.8). For example, a class that implements the raw
+   * type {@code Tag} is assignable to both {@code Tag<String>} and {@code Tag<Integer>}. If only
+   * one of them is parameterized, then the raw type does not help: a class cannot inherit both a
+   * parameterization of a generic interface and its raw type (JLS 8.1.5).
    *
    * @param a a type
    * @param b a type
@@ -3612,6 +3623,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
     if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    if (!((DeclaredType) a).getTypeArguments().isEmpty()
+        && !((DeclaredType) b).getTypeArguments().isEmpty()) {
+      // A class might implement the raw types of both.
       return false;
     }
     Map<Element, DeclaredType> aSupertypes = parameterizedSupertypes(a);
