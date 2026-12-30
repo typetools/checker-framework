@@ -5833,6 +5833,51 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The class file of an unrelated class does not determine the access modifier that the stub file
+   * omits. The classpath class {@code Outer} lists a member type {@code Owner}, but the class file
+   * {@code Outer$Owner}, from another compilation, is that of a top-level class, which cannot be
+   * linked and declares a private member type {@code N}. So the stub member type {@code
+   * Outer.Owner.N} is treated as public, and a later import on demand does not supply {@code N}.
+   */
+  @Test
+  public void testOmittedAccessModifierAndUnrelatedUnlinkableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableunrelatedaccess";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Outer { public static class Owner { static class N {} } }",
+          "Outer");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Outer$Owner extends Missing {"
+              + " private static class N {} }",
+          "Outer$Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Outer.Owner.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Outer {",
+              "  public static class Owner {",
+              "    static class N {}",
+              "  }",
+              "}",
+              "package r;",
+              "public class N {}");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Outer$Owner$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A fully qualified name whose qualifying type is on the classpath can name a member type that
    * the stub file declares in a supertype of the qualifying type, as a simple name can. So can a
    * name whose qualifying type is a classpath type of the current package.
