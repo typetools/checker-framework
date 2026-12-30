@@ -73,6 +73,9 @@ public class AnnotatedRecursiveBound {
       // :: error: (dereference.of.nullable)
       C c2 = b.get();
       c2.toString();
+    }
+
+    void fromTreeRefined(B b) {
       if (b != null) {
         b.get().toString();
       }
