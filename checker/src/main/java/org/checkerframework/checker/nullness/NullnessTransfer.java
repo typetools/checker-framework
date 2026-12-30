@@ -229,7 +229,40 @@ public class NullnessTransfer
     }
   }
 
-  /** Refine the given result to @NonNull. */
+  /**
+   * If {@code node} is non-null in {@code storeBeforeInvocation}, sets {@code node} to non-null in
+   * each exceptional store of {@code result}.
+   *
+   * @param result the transfer result of a method invocation
+   * @param node the receiver or an argument of the method invocation
+   * @param storeBeforeInvocation the store after the receiver and all the arguments have been
+   *     evaluated, but before the method is invoked. It accounts for an argument that assigns to
+   *     {@code node}, as in {@code m(x, x = null)}.
+   */
+  private void preserveNonNullInExceptionalStores(
+      TransferResult<NullnessValue, NullnessStore> result,
+      Node node,
+      NullnessStore storeBeforeInvocation) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    JavaExpression expr = JavaExpression.fromNode(node);
+    if (exceptionalStores == null || !CFAbstractStore.canInsertJavaExpression(expr)) {
+      return;
+    }
+    NullnessValue valueBeforeInvocation = storeBeforeInvocation.getValue(expr);
+    if (valueBeforeInvocation == null
+        || !AnnotationUtils.containsSame(valueBeforeInvocation.getAnnotations(), NONNULL)) {
+      return;
+    }
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, node);
+    }
+  }
+
+  /**
+   * Refine the given result to @NonNull.
+   *
+   * @param result the transfer result whose result value to refine
+   */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
     NullnessValue refinedResultValue =
@@ -579,7 +612,10 @@ public class NullnessTransfer
    *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
-   * assumed to be non-null after the invocation.
+   * assumed to be non-null after the invocation. If the invocation throws an exception, this
+   * assumption applies to an argument only if it was non-null before the invocation. It applies to
+   * the receiver even if the receiver was possibly null, because an exception that the invoked
+   * method throws implies that the receiver was non-null.
    *
    * <p>When the flag is turned off, the analysis is sound: the receiver is made non-null only if
    * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
@@ -601,6 +637,11 @@ public class NullnessTransfer
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    // Used only for -AinvocationPreservesArgumentNullness.  The code below, including the call to
+    // `super.visitMethodInvocation()`, side-effects the input store, so copy it first.
+    NullnessStore storeForNonNullAssumption =
+        nonNullAssumptionAfterInvocation ? in.getRegularStore().copy() : null;
+
     MethodInvocationTree tree = n.getTree();
     ExecutableElement method = n.getTarget().getMethod();
 
@@ -630,9 +671,10 @@ public class NullnessTransfer
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
                 || !mayChangeByOtherCode(receiverExpr));
 
-    // The exceptional successors of the invocation get the store before the invocation, which
-    // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
-    // receiver is always non-null, so its exceptional successors need no refinement.
+    // The store before the invocation, or null if the receiver should not be refined on the
+    // exceptional successors of the invocation.  super.visitMethodInvocation modifies the input
+    // store in place.  So, copy it first.  A `this` or `super` receiver is always non-null, so its
+    // exceptional successors need no refinement.
     // The receiver is refined on the exceptional successors if it is refined after normal
     // completion, or if the store's side-effect analysis determines that the invoked method cannot
     // change the receiver expression.  The postconditions of the method, which hold only after
@@ -662,8 +704,10 @@ public class NullnessTransfer
       // for a write through an object that might be the receiver of a field access, and for a
       // static field accessed through different qualifiers, so the receiver is not refined in
       // those cases.
-      // The exceptional successors do not see this refinement, because they get the store before
-      // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
+      // The exceptional stores that super.visitMethodInvocation creates from `in` also contain this
+      // refinement, unless the side-effect analysis discards it.  That is sound, because an
+      // exception that the invocation throws comes from the invoked method, which was entered only
+      // because the receiver is non-null; see refineReceiverOnExceptionalSuccessors.
       if (in.containsTwoStores()) {
         // in.getRegularStore() would return a new store, the least upper bound of these two.
         makeNonNull(in.getThenStore(), receiver);
@@ -681,6 +725,11 @@ public class NullnessTransfer
     }
     if (storeBeforeInvocation != null) {
       result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
+    }
+    if (storeForNonNullAssumption != null && !n.getTarget().isStatic()) {
+      // This applies even if evaluating the arguments might reassign the receiver expression,
+      // because storeForNonNullAssumption accounts for the evaluation of the arguments.
+      preserveNonNullInExceptionalStores(result, receiver, storeForNonNullAssumption);
     }
 
     // The refinements below examine the arguments in the tree.  A synthetic invocation without a
@@ -708,6 +757,9 @@ public class NullnessTransfer
             && !argumentsMayReassign(
                 methodArgs.subList(i + 1, methodArgs.size()), argExpr, in.getRegularStore())) {
           makeNonNull(result, n.getArgument(i));
+        }
+        if (storeForNonNullAssumption != null) {
+          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeForNonNullAssumption);
         }
       }
     }

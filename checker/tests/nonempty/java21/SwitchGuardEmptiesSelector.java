@@ -266,6 +266,55 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard might empty the list, through an alias of the selector expression, before the guard
+  // throws an exception.
+  void sideEffectsOnlyBindingVariableExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when clearOnly(first) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  // The same, but the alias is the target of an assignment in the selector expression.
+  void sideEffectsOnlyAssignmentSelectorExceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    try {
+      switch (saved = xs) {
+        case List<String> first when clearOnly(saved) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  // The guard cannot empty the selector expression's list, even if the guard throws an exception.
+  void sideEffectsOnlyOtherListExceptionHandler(List<String> xs, List<String> other) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> first when clearOnly(other) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      requireNonEmpty(xs);
+    }
+  }
+
   // A side effect on only the selector expression unrefines the binding variable `first`.
   void sideEffectsOnlySelectorUnrefinesBindingVariable(List<String> xs) {
     if (xs.isEmpty()) {
@@ -838,6 +887,76 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // A guard of a nested switch empties the list through `inner`, which aliases `outer`, the binding
+  // variable of the enclosing switch's case.  That unrefines the enclosing switch's temporary
+  // variable as well.
+  void nestedSwitchSideEffectsOnlyLastCase() {
+    switch (fresh()) {
+      case List<String> outer
+          when (switch (outer) {
+            case List<String> inner when clearOnly(inner) -> true;
+            case List<String> ignored -> false;
+          }) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The analysis does not model the side effects of a constructor, so a constructor that is not
+  // side-effect-free might empty the list that the switch tests.
+
+  static class Clears {
+    Clears(List<?> l) {
+      l.clear();
+    }
+  }
+
+  static class DoesNotClear {
+    @SideEffectFree
+    DoesNotClear(List<?> l) {}
+  }
+
+  void constructorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new Clears(first) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void constructorFieldSelectorLastCase() {
+    if (field.isEmpty()) {
+      return;
+    }
+    switch (field) {
+      case List<String> first when new Clears(first) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void sideEffectFreeConstructorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new DoesNotClear(first) == null -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The accessor `items()`, which a record pattern in the guard invokes, might empty the list that
   // the binding variable `first` refers to.
   void recordPatternInGuardUnrefinesBindingVariable(List<String> xs, Clearing r) {
@@ -959,6 +1078,147 @@ public class SwitchGuardEmptiesSelector {
         // :: error: (argument)
         requireNonEmpty(last);
       }
+    }
+  }
+
+  // The same, but the body of a case of the inner switch, rather than its guard, empties `inner`.
+  void sideEffectsOnlyNestedSwitchBodyLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner -> clearOnly(inner);
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the outer switch's selector expression is a method call.
+  void sideEffectsOnlyNestedSwitchBodyMethodCallSelectorLastCase() {
+    switch (fresh()) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner -> clearOnly(inner);
+          } -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  static class Ensures {
+    @EnsuresNonEmpty("#1")
+    Ensures(List<String> l) {
+      l.add("");
+    }
+  }
+
+  // The constructor's postcondition about `xs` applies to its aliases `outer` and `inner`.
+  void constructorPostconditionNestedSwitch(List<String> xs) {
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner when new Ensures(xs) == null || isNonEmpty(inner) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {}
+    }
+  }
+
+  void sideEffectsOnlyCastSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch ((List<String>) xs) {
+      case List<String> first when clearOnly(first) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The last argument of the constructor is a method call, after which the analysis has two stores.
+
+  @SideEffectFree
+  static boolean not(boolean b) {
+    return !b;
+  }
+
+  static class ClearsWithFlag {
+    ClearsWithFlag(List<?> l, boolean b) {
+      l.clear();
+    }
+  }
+
+  static class EnsuresWithFlag {
+    @EnsuresNonEmpty("#1")
+    EnsuresWithFlag(List<String> l, boolean b) {
+      l.add("");
+    }
+  }
+
+  void constructorMethodCallArgumentLastCase(List<String> xs, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new ClearsWithFlag(first, not(b)) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void constructorMethodCallArgumentPostcondition(List<String> xs, boolean b) {
+    new EnsuresWithFlag(xs, not(b));
+    requireNonEmpty(xs);
+  }
+
+  // The selector expression is a switch expression that might yield `xs`, which the guard empties.
+  void switchExpressionSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, int i) {
+    switch (switch (i) {
+      case 0 -> xs;
+      default -> ys;
+    }) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The same, but the switch expression is a branch of a conditional expression.
+  void switchExpressionInConditionalSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, int i, boolean b) {
+    switch (b
+        ? ys
+        : switch (i) {
+          case 0 -> xs;
+          default -> ys;
+        }) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // Neither branch of the conditional expression is `other`, so the guard does not empty the list
+  // that the switch tests.
+  void unrelatedConditionalSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, List<String> other, boolean b) {
+    switch (b ? xs : ys) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> requireNonEmpty(last);
     }
   }
 }
