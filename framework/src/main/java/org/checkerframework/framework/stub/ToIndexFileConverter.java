@@ -2729,6 +2729,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     Object member = staticMemberType(ownerType, identifier, importPackage(cu), cu);
+    if (member == UndeterminedMemberType.PROTECTED_FALLBACK) {
+      // The only candidate is protected in another package.  A static import is not in the body of
+      // a
+      // subclass, so the member type is not accessible to it.
+      return null;
+    }
     if (member instanceof UndeterminedMemberType) {
       // The import might make available a member type named `identifier`, which would shadow every
       // type that a later lookup could find.
@@ -2907,8 +2913,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param cu the stub file's compilation unit in which the import is written, or null; as for
    *     {@link #classMemberType(Class, String, String, String, CompilationUnit)}
    * @return the static member type: a {@link TypeDeclaration} of the stub file, a {@link Class} on
-   *     the classpath, null if there is none, or {@link UndeterminedMemberType#INSTANCE} if whether
-   *     there is one cannot be determined
+   *     the classpath, null if there is none, {@link UndeterminedMemberType#INSTANCE} if whether
+   *     there is one cannot be determined, or {@link UndeterminedMemberType#PROTECTED_FALLBACK} if
+   *     the only candidate cannot be loaded and is protected in a package other than {@code
+   *     usePackage}
    */
   private @Nullable Object staticMemberType(
       @Nullable Object owner,
@@ -3123,8 +3131,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return declaringClass != null && declaringClass.isInterface();
     } catch (LinkageError | SecurityException e) {
       // The declaring class cannot be linked.  A class file records a member type of an interface
-      // as
-      // public, so the declaring class is not an interface.
+      // as public, so the declaring class is not an interface.
       return false;
     }
   }
