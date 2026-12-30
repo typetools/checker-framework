@@ -26,6 +26,10 @@ public class InvocationPreservesArgumentNullness {
 
   void takeNonNull(Object o1, @Nullable Object o2) {}
 
+  void takeVarargs(Object... args) {}
+
+  void takeNullableVarargs(@Nullable Object... args) {}
+
   void receiverRemainsNonNull() {
     // :: error: (dereference.of.nullable)
     f.sideEffect();
@@ -83,6 +87,39 @@ public class InvocationPreservesArgumentNullness {
       } finally {
         f.toString();
       }
+    }
+  }
+
+  void varargsRemainNonNullInCatch(Object x) {
+    if (f != null) {
+      try {
+        takeVarargs(x, f);
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  // The option applies only to an argument that is passed to a non-null parameter.
+  void nullableVarargsInCatch() {
+    if (f != null) {
+      try {
+        takeNullableVarargs(f);
+      } catch (RuntimeException e) {
+        // :: error: (dereference.of.nullable)
+        f.toString();
+      }
+    }
+  }
+
+  void varargReassignedByLaterArgument(Object x) {
+    @Nullable Object local = x;
+    try {
+      // :: error: (argument)
+      takeVarargs(local, local = null);
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      local.toString();
     }
   }
 
