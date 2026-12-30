@@ -6065,14 +6065,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
-    // name of `declaringType`.
+    // name of `declaringType`, even if the class file of the enclosing type lists a member type with
+    // that binary name:  the two class files might come from different compilations.  So, check both
+    // the list of the enclosing type and what each nested class's own class file shows.
     TypeDeclaration<?> decl = declaringType;
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
     while (enclosing != null) {
+      @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+      @Identifier String simpleName = decl.getNameAsString();
       DeclaredMemberTypes enclosingMemberTypes =
           classFileMemberTypeNames(qualifiedStubBinaryName(enclosing));
       if (enclosingMemberTypes == null
-          || !enclosingMemberTypes.accessFlags().containsKey(decl.getNameAsString())) {
+          || !enclosingMemberTypes.accessFlags().containsKey(simpleName)) {
+        return null;
+      }
+      @BinaryName String binaryName = qualifiedStubBinaryName(decl);
+      if (!isMemberTypeClassFile(readClassFileInfo(binaryName), binaryName, simpleName)) {
         return null;
       }
       decl = enclosing;
@@ -7698,7 +7706,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if {@code identifier} starts with an uppercase letter
    */
   private static boolean startsWithUppercase(String identifier) {
-    return !identifier.isEmpty() && Character.isUpperCase(identifier.charAt(0));
+    return !identifier.isEmpty() && Character.isUpperCase(identifier.codePointAt(0));
   }
 
   /**
