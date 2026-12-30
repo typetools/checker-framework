@@ -78,8 +78,8 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
 
   /**
    * Returns the element of {@link #predicatePostconditionExpressions} that represents {@code expr}.
-   * The expressions {@code this} and {@code super} are not equal, but a store has a single value for
-   * both of them, so they have the same representation.
+   * The expressions {@code this} and {@code super} are not equal, but a store has a single value
+   * for both of them, so they have the same representation.
    *
    * @param expr an expression
    * @return the element of {@link #predicatePostconditionExpressions} that represents {@code expr}

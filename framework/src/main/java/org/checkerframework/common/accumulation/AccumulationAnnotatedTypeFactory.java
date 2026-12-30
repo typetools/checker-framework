@@ -400,8 +400,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * if the expression is not deterministic or if evaluating the receiver or an earlier argument
    * might change its value, as in {@code r.touch(r = s, r)} or {@code arr[i++].touch(arr[i++])}. It
    * is also unknown if the receiver or the argument contains an expression that {@link
-   * JavaExpression} cannot represent, as in {@code r.touch(b ? r : s)}. A cast of the receiver or of
-   * the argument is ignored, because it does not change which object the expression denotes. The
+   * JavaExpression} cannot represent, as in {@code r.touch(b ? r : s)}. A cast of the receiver or
+   * of the argument is ignored, because it does not change which object the expression denotes. The
    * expressions {@code this} and {@code Outer.this} are not the same.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
