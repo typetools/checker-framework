@@ -110,7 +110,10 @@ public class FieldAccess extends JavaExpression {
       return false;
     }
 
-    if (fa.getReceiver().equals(getReceiver())) {
+    // A static field has one value, whatever the qualifier through which code accesses it:  if
+    // class B extends A, which declares static field f, then A.f, B.f, and this.f denote the same
+    // variable.
+    if (isStatic() || fa.getReceiver().equals(getReceiver())) {
       return true;
     }
 
@@ -122,7 +125,8 @@ public class FieldAccess extends JavaExpression {
   @Override
   public int hashCode() {
     if (hashCode == 0) {
-      hashCode = Objects.hash(getField(), getReceiver());
+      // The hash code of a static field ignores the receiver, as equals() does.
+      hashCode = isStatic() ? getField().hashCode() : Objects.hash(getField(), getReceiver());
     }
     return hashCode;
   }
