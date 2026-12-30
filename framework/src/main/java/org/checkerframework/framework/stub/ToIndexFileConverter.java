@@ -247,11 +247,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       compilationUnitsByPackage = new HashMap<>();
 
   /**
-   * A cache for {@link #getTargets}. Maps the binary name of an annotation interface to the element
-   * types in its {@code @Target} meta-annotation, or to null if they cannot be determined.
+   * A cache for {@link #getTargets}. Maps an annotation interface to the element types in its
+   * {@code @Target} meta-annotation, or to null if they cannot be determined.
    */
-  private final Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
-      new HashMap<>();
+  private final Map<GetTargetsKey, @Nullable List<ElementType>> getTargetsCache = new HashMap<>();
+
+  /**
+   * Identifies an annotation interface. A top-level type whose name contains {@code $}, such as
+   * {@code p.C$N}, can have the same binary name as an unrelated member type, such as {@code
+   * p.C.N}.
+   *
+   * @param binaryName the binary name of the annotation interface
+   * @param topLevel true if the annotation interface is a top-level type
+   */
+  private record GetTargetsKey(@BinaryName String binaryName, boolean topLevel) {}
 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
@@ -1170,8 +1179,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           ? getTargetsFromDefinition(annotationDefs.get(name))
           : null;
     }
-    if (getTargetsCache.containsKey(binaryName)) {
-      return getTargetsCache.get(binaryName);
+    // A name that denotes a type ends with the type's simple name.  The simple name of a top-level
+    // type is its whole binary name without the package; that of a member type is shorter.
+    String nameInPackage = binaryName.substring(binaryName.lastIndexOf('.') + 1);
+    boolean topLevel = nameInPackage.equals(identifiers[identifiers.length - 1]);
+    GetTargetsKey key = new GetTargetsKey(binaryName, topLevel);
+    if (getTargetsCache.containsKey(key)) {
+      return getTargetsCache.get(key);
     }
     // `annotationDefs` also maps an unambiguous simple name to its definition, which might be the
     // definition of a different annotation interface than the one named `binaryName`.
@@ -1184,7 +1198,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // If the annotation interface is a member type that cannot be loaded, then a class with its
         // binary name that can be loaded is unrelated, such as a top-level class whose name
         // contains `$`.
-        annoClass = unloadableMemberTypeNames.contains(binaryName) ? null : loadClass(binaryName);
+        annoClass =
+            !topLevel && unloadableMemberTypeNames.contains(binaryName)
+                ? null
+                : loadClass(binaryName);
       } catch (ClassFormatError e) {
         // The class file of the annotation interface cannot be read, such as because its version
         // is too new for this JVM.  Its targets are unknown, so the caller treats the annotation as
@@ -1194,7 +1211,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Target target = annoClass == null ? null : annoClass.getAnnotation(Target.class);
       result = target == null ? null : Arrays.asList(target.value());
     }
-    getTargetsCache.put(binaryName, result);
+    getTargetsCache.put(key, result);
     return result;
   }
 
