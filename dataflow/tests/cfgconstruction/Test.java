@@ -44,6 +44,12 @@ public class Test {
     return null;
   }
 
+  // The CFG contains a call to Integer.valueOf() and a call to intValue().
+  public void boxAndUnbox(int i) {
+    Integer boxed = i;
+    int unboxed = boxed;
+  }
+
   void mightThrow() throws IOException {}
 
   void log() {}
@@ -355,10 +361,41 @@ public class Test {
   interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
       extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
 
-  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
-  // exception, even though both have the same bound.
+  // Neither of E and F is a subtype of the other, so javac requires no handler for the implicit
+  // close() call.  But E and F might denote the same subclass of IOException, so the call can throw
+  // IOException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but the type variables are captured.  The upper bound of the first is IOException,
+  // and that of the second is Exception.
+  public void closeOfTwoCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<? extends IOException, ?> resource) {
+    try (CloseThrowsBothTypeVariables<? extends IOException, ?> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The type variable F might denote IOException, though javac considers it unrelated to
+  // IOException.
+  public <F extends Exception> void closeOfClassAndTypeVariable(
+      CloseThrowsBothTypeVariables<IOException, F> resource) {
+    try (CloseThrowsBothTypeVariables<IOException, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // No class is a subclass of both CloseException1 and CloseException2, so the implicit close()
+  // call can throw no checked exception.
+  public <E extends CloseException1, F extends CloseException2>
+      void closeOfTypeVariablesWithDisjointBounds(CloseThrowsBothTypeVariables<E, F> resource) {
     try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
   }
 
@@ -414,10 +451,12 @@ public class Test {
     public void close() throws E {}
   }
 
-  // Unlike in selfSuppressionIntersectionBound, no override of close() can exist, because its
-  // class is final.  So close() can throw only an IntegerTaggedException, never the
-  // UntaggedException that the try block throws, and the addSuppressed() call for that primary
-  // exception cannot throw IllegalArgumentException.
+  // As in selfSuppressionIntersectionBound, close() might throw the UntaggedException that the try
+  // block throws, though the substituted throws clause permits only an IntegerTaggedException.  No
+  // override of close() can exist, because its class is final, but the body of such a close() might
+  // call a method whose override throws any IOException; javac accepts that override with an
+  // unchecked warning.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
   public void selfSuppressionFinalResource(FinalGenericResource<IntegerTaggedException> resource)
       throws IOException {
     try (FinalGenericResource<IntegerTaggedException> r = resource) {
@@ -501,6 +540,28 @@ public class Test {
     }
   }
 
+  public <E extends IOException & Tag<? extends Number>> void throwNumberTagged() throws E {}
+
+  // Like selfSuppressionParameterizedPrimary, but the type argument in the bound is a wildcard.  A
+  // StringTaggedException is not a Tag<? extends Number>.  So the addSuppressed() call for that
+  // primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>> void selfSuppressionWildcardPrimary(
+      CloseThrowsStringTagged resource) throws IOException {
+    try (CloseThrowsStringTagged r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  // An IntegerTaggedException is a Tag<? extends Number>.  So the addSuppressed() call for that
+  // primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryMatching(CloseThrowsIntegerTagged resource)
+          throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
   // A final class that implements the raw type Tag.  javac accepts an instance of it as an argument
   // of type `E extends IOException & Tag<String>`, with an unchecked warning.
   @SuppressWarnings("rawtypes")
@@ -518,6 +579,114 @@ public class Test {
       CloseThrowsRawTagged resource) throws IOException {
     try (CloseThrowsRawTagged r = resource) {
       this.<E>throwStringTagged();
+    }
+  }
+
+  // A RawTaggedException is also assignable to Tag<? extends Number> by an unchecked conversion.
+  // So the addSuppressed() call for that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>> void selfSuppressionRawWildcardPrimary(
+      CloseThrowsRawTagged resource) throws IOException {
+    try (CloseThrowsRawTagged r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  static class StringTaggedNonFinalException extends IOException implements Tag<String> {}
+
+  interface CloseThrowsStringTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws StringTaggedNonFinalException;
+  }
+
+  // Like selfSuppressionWildcardPrimary, but the exception that close() throws is not final.
+  // Still, no subclass of StringTaggedNonFinalException is a Tag<? extends Number>.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryNonFinal(CloseThrowsStringTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  // An IntegerTaggedNonFinalException is a Tag<? extends Number>.  So the addSuppressed() call for
+  // that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryNonFinalMatching(CloseThrowsIntegerTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawTaggedNonFinalException extends IOException implements Tag {}
+
+  interface CloseThrowsRawTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws RawTaggedNonFinalException;
+  }
+
+  // A RawTaggedNonFinalException is assignable to Tag<? extends Number> by an unchecked conversion.
+  // So the addSuppressed() call for that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionRawWildcardPrimaryNonFinal(CloseThrowsRawTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsRawTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  public <E extends IOException & Tag<? super Integer>> void throwSuperIntegerTagged() throws E {}
+
+  // No subclass of StringTaggedNonFinalException is a Tag<? super Integer>.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? super Integer>>
+      void selfSuppressionSuperWildcardPrimaryNonFinal(CloseThrowsStringTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwSuperIntegerTagged();
+    }
+  }
+
+  // The unchecked cast does not check the type argument of Tag, so the primary exception might be
+  // an
+  // IntegerTaggedException, which close() might throw.  So the addSuppressed() call for that
+  // primary
+  // exception might throw IllegalArgumentException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimary(CloseThrowsIntegerTagged resource, Object shared)
+      throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // Like selfSuppressionCastPrimary, but the exception that close() throws is not final.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryNonFinal(
+      CloseThrowsIntegerTaggedNonFinal resource, Object shared) throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // Like selfSuppressionCastPrimary, but close() might throw any IOException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryIOException(CloseThrowsIOException resource, Object shared)
+      throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // The cast does check that the primary exception is a Tag, and an UntaggedException is not.  So
+  // the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryUntagged(CloseThrowsUntagged resource, Object shared)
+      throws IOException {
+    try (CloseThrowsUntagged r = resource) {
+      throw (IOException & Tag<String>) shared;
     }
   }
 
@@ -540,6 +709,132 @@ public class Test {
       CloseThrowsSealed resource) throws IOException {
     try (CloseThrowsSealed r = resource) {
       this.<E>throwTagged();
+    }
+  }
+
+  // A sealed hierarchy in which several paths lead from SealedRoot to each final class.
+  sealed interface SealedRoot permits SealedLeft, SealedRight {}
+
+  sealed interface SealedLeft extends SealedRoot permits SealedBottom1, SealedBottom2 {}
+
+  sealed interface SealedRight extends SealedRoot permits SealedBottom1, SealedBottom2 {}
+
+  static final class SealedBottom1 extends IOException implements SealedLeft, SealedRight {}
+
+  static final class SealedBottom2 extends NonFinalCloseException
+      implements SealedLeft, SealedRight {}
+
+  static class NonFinalCloseException extends IOException {}
+
+  static class OtherNonFinalCloseException extends IOException {}
+
+  interface CloseThrowsNonFinal extends AutoCloseable {
+    @Override
+    void close() throws NonFinalCloseException;
+  }
+
+  interface CloseThrowsOtherNonFinal extends AutoCloseable {
+    @Override
+    void close() throws OtherNonFinalCloseException;
+  }
+
+  public <E extends IOException & SealedRoot> void throwSealedRoot() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because neither
+  // final class in the sealed hierarchy is an OtherNonFinalCloseException.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & SealedRoot> void selfSuppressionSealedDiamond(
+      CloseThrowsOtherNonFinal resource) throws IOException {
+    try (CloseThrowsOtherNonFinal r = resource) {
+      this.<E>throwSealedRoot();
+    }
+  }
+
+  // close() might throw the primary exception of type E that the try block throws, because a
+  // SealedBottom2 is a NonFinalCloseException.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & SealedRoot> void selfSuppressionSealedDiamondMatching(
+      CloseThrowsNonFinal resource) throws IOException {
+    try (CloseThrowsNonFinal r = resource) {
+      this.<E>throwSealedRoot();
+    }
+  }
+
+  interface Left {}
+
+  interface Right {}
+
+  // Each permitted subclass implements only one of Left and Right.
+  abstract static sealed class SplitException extends IOException
+      permits LeftException, RightException {}
+
+  static final class LeftException extends SplitException implements Left {}
+
+  static final class RightException extends SplitException implements Right {}
+
+  interface CloseThrowsSplit extends AutoCloseable {
+    @Override
+    void close() throws SplitException;
+  }
+
+  // One permitted subclass implements both Left and Right.
+  abstract static sealed class JointException extends IOException
+      permits LeftOnlyException, LeftRightException {}
+
+  static final class LeftOnlyException extends JointException implements Left {}
+
+  static final class LeftRightException extends JointException implements Left, Right {}
+
+  interface CloseThrowsJoint extends AutoCloseable {
+    @Override
+    void close() throws JointException;
+  }
+
+  public <E extends IOException & Left & Right> void throwLeftRight() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // single permitted subclass of SplitException implements both Left and Right.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Left & Right> void selfSuppressionSealedSplit(
+      CloseThrowsSplit resource) throws IOException {
+    try (CloseThrowsSplit r = resource) {
+      this.<E>throwLeftRight();
+    }
+  }
+
+  // A LeftRightException is both a Left and a Right.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & Left & Right> void selfSuppressionSealedJoint(
+      CloseThrowsJoint resource) throws IOException {
+    try (CloseThrowsJoint r = resource) {
+      this.<E>throwLeftRight();
+    }
+  }
+
+  static class RightNonFinalException extends IOException implements Right {}
+
+  sealed interface SplitRoot permits SplitLeft, SplitRight {}
+
+  // Implements Left, but is not a RightNonFinalException.
+  static final class SplitLeft extends IOException implements SplitRoot, Left {}
+
+  // Is a RightNonFinalException, but does not implement Left.
+  static final class SplitRight extends RightNonFinalException implements SplitRoot {}
+
+  interface CloseThrowsRightNonFinal extends AutoCloseable {
+    @Override
+    void close() throws RightNonFinalException;
+  }
+
+  public <E extends IOException & SplitRoot & Left> void throwSplitLeft() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // single permitted subclass of SplitRoot is both a Left and a RightNonFinalException.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & SplitRoot & Left> void selfSuppressionSealedSplitBound(
+      CloseThrowsRightNonFinal resource) throws IOException {
+    try (CloseThrowsRightNonFinal r = resource) {
+      this.<E>throwSplitLeft();
     }
   }
 
