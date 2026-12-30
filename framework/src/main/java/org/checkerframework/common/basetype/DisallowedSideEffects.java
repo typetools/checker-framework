@@ -244,6 +244,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private @Nullable MethodInvocationTree explicitConstructorCall;
 
   /**
+   * True while checking a call to another constructor, if the constructor being checked performs no
+   * assignment before that call. Then every expression denotes what it denoted on entry to the
+   * constructor.
+   */
+  private boolean precedesEveryStore = false;
+
+  /**
    * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
    * method's {@linkplain #dispatchRepresentative representative}.
    */
@@ -959,7 +966,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             thisClassOf(statement));
     scanner.explicitConstructorCall = explicitCall;
     if (explicitCall == null) {
+      // The call runs before the instance initializers and the constructor's body.
+      scanner.precedesEveryStore = true;
       scanner.checkImplicitSuperCall(methodTree, constructorElt);
+      scanner.precedesEveryStore = false;
     }
     for (TreePath initializer : initializers) {
       scanner.scan(initializer, null);
@@ -1316,8 +1326,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   // handles it.  A `new` expression is handled by `visitNewClass`.
   @Override
   public Void visitMethodInvocation(MethodInvocationTree node, Void aVoid) {
+    precedesEveryStore = isInitialConstructorCall(node);
     checkMethodInvocation(node);
+    precedesEveryStore = false;
     return super.visitMethodInvocation(node, aVoid);
+  }
+
+  /**
+   * Returns true if the given call is a {@code this()} or {@code super()} call, without arguments,
+   * that is the first statement of the constructor being checked. Such a call runs before every
+   * assignment in the constructor and in the instance initializers.
+   *
+   * @param node a method call
+   * @return true if {@code node} is a constructor call before which the constructor being checked
+   *     runs no other code
+   */
+  private boolean isInitialConstructorCall(MethodInvocationTree node) {
+    if (constructorBeingChecked == null
+        || !node.equals(explicitConstructorCall)
+        || !node.getArguments().isEmpty()) {
+      return false;
+    }
+    return checker.getTypeFactory().declarationFromElement(constructorBeingChecked)
+            instanceof MethodTree constructorTree
+        && constructorTree.getBody().getStatements().get(0)
+            instanceof ExpressionStatementTree firstStatement
+        && node.equals(firstStatement.getExpression());
   }
 
   /**
@@ -4662,7 +4696,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * p.pick().value++} does. If {@code isModifiedObject} is false, then also no assignment in the
    * code being checked stores an object whose modification the annotation does not permit into an
    * object that is reached through {@code objectExpr}, in the sense of {@link
-   * #mightStoreUnpermittedBelow}.
+   * #mightStoreUnpermittedBelow}. An assignment that runs only after the side effect, as described
+   * in {@link #precedesEveryStore}, does not matter.
    *
    * @param objectExpr an expression for an object
    * @param isModifiedObject true if a side effect changes the state of the object that {@code
@@ -4677,6 +4712,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private boolean isNotRedirected(
       JavaExpression objectExpr, boolean isModifiedObject, @Nullable Tree singleExecutionSite) {
+    if (precedesEveryStore) {
+      return true;
+    }
     if (!isModifiedObject && mightStoreUnpermittedBelow(objectExpr)) {
       return false;
     }
@@ -6797,7 +6835,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && TreeUtils.typeOf(stripped).getKind().isPrimitive()) {
       // Boxing the value, as in `Object o = b ? new Integer(1) : new Short((short) 1);`, might
       // yield an object that existed before the call; see `isFreshOrNull`.  The value is unknown.
-      values.add(locationFromTree(stripped, thisType));
+      // Do not call `locationFromTree`, which calls this method for a conditional expression.
+      values.add(new Unknown(stripped));
       return false;
     }
     if (stripped instanceof ConditionalExpressionTree conditional) {

@@ -2000,6 +2000,10 @@ public class AliasedLocalSeonly {
     InnerWithAlias(char c) {
       InnerWithAlias alias = self();
       alias.innerCounter++;
+      // This is a false positive.  Any assignment, such as the one above, might change which object
+      // a call such as `self()` returns, and the check does not consider that `self()` was called
+      // before the assignment.
+      // :: error: (purity.incorrect.sideeffectsonly)
       alias.bumpOwnCounter();
       // :: error: (purity.unknown.sideeffectsonly)
       alias.bumpEnclosing();
