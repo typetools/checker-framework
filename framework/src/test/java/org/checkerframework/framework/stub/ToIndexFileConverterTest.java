@@ -4563,7 +4563,8 @@ public class ToIndexFileConverterTest {
    * The {@code @Target} of an unrelated top-level annotation interface {@code C$N} is not that of
    * the member annotation interface {@code C.N}. The classpath class {@code C} declares {@code N}
    * and cannot be linked, because its superclass is not on the classpath, and the class file named
-   * {@code C$N} is that of the unrelated annotation interface.
+   * {@code C$N} is that of the unrelated annotation interface. A name that denotes the top-level
+   * annotation interface does use its {@code @Target}, whichever name is converted first.
    */
   @Test
   public void testTargetOfUnrelatedTopLevelAnnotationIsNotUsed() throws Exception {
@@ -4578,10 +4579,20 @@ public class ToIndexFileConverterTest {
           "@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
               + " @interface C$N {}",
           "C$N");
-      AScene scene = sceneOfStub("package " + pkg + ";", "class C {", "  @N String f;", "}");
-      AField f = scene.classes.get(pkg + ".C").fields.get("f");
-      Assert.assertNotNull("@N was not recorded on the field", f.lookup("N"));
-      Assert.assertNull("@N was recorded on the type", f.type.lookup("N"));
+      String topLevelName = pkg + ".C$N";
+      String memberField = "  @N String f;";
+      String topLevelField = "  @" + topLevelName + " String g;";
+      for (String[] fields :
+          new String[][] {{memberField, topLevelField}, {topLevelField, memberField}}) {
+        AScene scene = sceneOfStub("package " + pkg + ";", "class C {", fields[0], fields[1], "}");
+        AClass c = scene.classes.get(pkg + ".C");
+        AField f = c.fields.get("f");
+        Assert.assertNotNull("@N was not recorded on the field", f.lookup("N"));
+        Assert.assertNull("@N was recorded on the type", f.type.lookup("N"));
+        AField g = c.fields.get("g");
+        Assert.assertNull("@C$N was recorded on the field", g.lookup(topLevelName));
+        Assert.assertNotNull("@C$N was not recorded on the type", g.type.lookup(topLevelName));
+      }
     } finally {
       deleteRecursively(packageDir);
     }
