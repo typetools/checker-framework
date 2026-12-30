@@ -12,6 +12,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
+import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.qual.GTENegativeOne;
 import org.checkerframework.checker.index.qual.LowerBoundUnknown;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -310,9 +311,15 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
     JavaExpression otherJe = JavaExpression.fromNode(otherNode);
-    if (atypeFactory
-        .getLessThanAnnotatedTypeFactory()
-        .isLessThanOrEqual(leftNode.getTree(), otherJe.toString())) {
+    String other = otherJe.toString();
+    LessThanAnnotatedTypeFactory lessThanFactory = atypeFactory.getLessThanAnnotatedTypeFactory();
+    // `isLessThanOrEqual` assumes that `left < other + 1` implies `left <= other`.  That is not
+    // true of a floating-point value:  if `other` is 0, then `left` might be 0.5.
+    boolean otherIsGreater =
+        TypesUtils.isFloatingPoint(leftNode.getType())
+            ? lessThanFactory.isLessThan(leftNode.getTree(), other)
+            : lessThanFactory.isLessThanOrEqual(leftNode.getTree(), other);
+    if (otherIsGreater) {
       store.insertValue(otherJe, POS);
     }
   }
