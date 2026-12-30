@@ -964,6 +964,11 @@ Type systems that support a run-time test are:
 \item
   \hyperref[map-key-checker]{Map Key Checker} to track which values are
   keys in a map (see \chapterpageref{map-key-checker})
+\iffalse % Path Shape Checker:  remove the "iffalse" when it is added.
+\item
+  \hyperref[path-shape-checker]{Path Shape Checker} to track which paths
+  have a name and which have a parent (see \chapterpageref{path-shape-checker})
+\fi % iffalse
 \item
   \hyperref[optional-checker]{Optional Checker} for errors in using the
   \sunjavadoc{java.base/java/util/Optional.html}{Optional} type (see
@@ -1094,6 +1099,19 @@ the refined type, because the method might assign a field.
 The \refqualclass{dataflow/qual}{SideEffectFree} annotation indicates that
 the method has no side effects, so calling it does not invalidate any
 dataflow facts.
+
+Likewise, calling a constructor causes the checker to discard its knowledge of
+the refined type, unless the constructor is annotated as
+\refqualclass{dataflow/qual}{SideEffectFree}.  A constructor is
+side-effect-free if it modifies no object that existed before the constructor
+was called; it is permitted to assign the fields of the new object.  To annotate a
+class's default constructor, write the constructor explicitly:
+
+\begin{Verbatim}
+  @SideEffectFree
+  MyClass() {}
+\end{Verbatim}
+
 \iffalse
 Alternately, the \refqualclass{dataflow/qual}{SideEffectsOnly}
 annotation specifies all the expressions that the method might side-effect.

@@ -1,12 +1,14 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.NewClassTree;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -24,11 +26,14 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -43,6 +48,7 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -106,7 +112,7 @@ public abstract class CFAbstractAnalysis<
   protected final Types types;
 
   /**
-   * Cache for {@link #getSideEffectsOnlyExpressions}, which would otherwise re-parse the
+   * Cache for the {@code getSideEffectsOnlyExpressions} methods, which would otherwise re-parse the
    * annotation's expressions once per dataflow iteration per call site. A key that is mapped to
    * null stands for the null result, so test membership with {@link Map#containsKey} rather than
    * comparing the result of {@link Map#get} to null.
@@ -114,17 +120,18 @@ public abstract class CFAbstractAnalysis<
    * <p>The keys are nodes of a single control flow graph, so {@link #performAnalysis} clears this.
    *
    * <p>This is an {@link IdentityHashMap} because the cached values are viewpoint-adapted to a
-   * particular call site, but {@link MethodInvocationNode#equals} compares only the target and the
-   * arguments. Two call sites that are equal in that sense need not adapt to the same expressions,
-   * so a hash map keyed by {@code equals} could return one call site's expressions for another. The
-   * same node object is passed on every dataflow iteration, so identity keys still hit.
+   * particular call site, but {@link MethodInvocationNode#equals} and {@link
+   * ObjectCreationNode#equals} do not compare the call site's position in the program. Two call
+   * sites that are equal in that sense need not adapt to the same expressions, so a hash map keyed
+   * by {@code equals} could return one call site's expressions for another. The same node object is
+   * passed on every dataflow iteration, so identity keys still hit.
    */
-  private final IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
+  private final IdentityHashMap<Node, @Nullable List<JavaExpression>>
       sideEffectsOnlyExpressionsCache = new IdentityHashMap<>();
 
   /**
    * Cache for {@link StringToJavaExpression#atMethodDecl}, as called by {@link
-   * #computeSideEffectsOnlyExpressions}. Parsing an expression in the scope of the method that
+   * #parseSideEffectsOnlyExpression}. Parsing an expression in the scope of the method that
    * declares the {@code @SideEffectsOnly} annotation does not depend on the call site, so every
    * call to a given method can share one parse; only the subsequent viewpoint adaptation differs.
    *
@@ -235,6 +242,94 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
+   * Returns the expressions that the invoked constructor side-effects (specified as
+   * arguments/elements of {@code @SideEffectsOnly}), viewpoint-adapted to the given object
+   * creation. The result omits the object under construction, to which no expression at the call
+   * site refers before the call.
+   *
+   * <p>Returns null, which means "the object creation might side-effect anything", if any of the
+   * following holds:
+   *
+   * <ul>
+   *   <li>The invoked constructor has no {@code @SideEffectsOnly} annotation.
+   *   <li>An expression of the annotation cannot be parsed or cannot be represented at the call
+   *       site. For example, {@code this.f} cannot be represented, though its value might be an
+   *       object that existed before the call. This method also treats {@code Outer.this} as an
+   *       expression that cannot be represented.
+   *   <li>The object creation creates an anonymous class that has an instance initializer. The
+   *       constructor's annotation does not describe the side effects of the instance initializer.
+   * </ul>
+   *
+   * <p>The result is cached. Clients should not side-effect the returned value, which is aliased to
+   * internal state.
+   *
+   * @param objectCreationNode an object creation
+   * @return the expressions that the object creation side-effects, or null if it might side-effect
+   *     anything
+   */
+  public @Nullable List<JavaExpression> getSideEffectsOnlyExpressions(
+      ObjectCreationNode objectCreationNode) {
+    if (sideEffectsOnlyExpressionsCache.containsKey(objectCreationNode)) {
+      return sideEffectsOnlyExpressionsCache.get(objectCreationNode);
+    }
+    List<JavaExpression> result = computeSideEffectsOnlyExpressions(objectCreationNode.getTree());
+    sideEffectsOnlyExpressionsCache.put(objectCreationNode, result);
+    return result;
+  }
+
+  /**
+   * Computes the value that {@link #getSideEffectsOnlyExpressions(ObjectCreationNode)} caches and
+   * returns; see that method for the specification.
+   *
+   * @param newClassTree an object creation
+   * @return the expressions that the object creation side-effects, or null if it might side-effect
+   *     anything
+   */
+  private @Nullable List<JavaExpression> computeSideEffectsOnlyExpressions(
+      NewClassTree newClassTree) {
+    ExecutableElement constructor = TreeUtils.getSuperConstructor(newClassTree);
+    // A constructor overrides nothing, so it does not inherit a `@SideEffectsOnly` annotation.
+    AnnotationMirror seOnlyAnno =
+        atypeFactory.getDeclAnnotation(constructor, SideEffectsOnly.class);
+    if (seOnlyAnno == null || TreeUtils.hasInstanceInitializer(newClassTree.getClassBody())) {
+      return null;
+    }
+
+    List<JavaExpression> result = new ArrayList<>();
+    for (String seOnlyExpr : atypeFactory.getSideEffectsOnlyExpressions(seOnlyAnno)) {
+      JavaExpression atDeclaration;
+      try {
+        atDeclaration =
+            JavaExpression.superToThisExceptCallReceivers(
+                parseSideEffectsOnlyExpression(seOnlyExpr, constructor));
+      } catch (JavaExpressionParseException ex) {
+        // Report at the call site because the constructor's declaration might not be under
+        // compilation.
+        checker.reportOnce(
+            newClassTree, BaseTypeVisitor.sideEffectsOnlyParseError(ex, constructor, seOnlyExpr));
+        return null;
+      }
+      // `Outer.this` is also represented as a `ThisReference`, but it is not under construction.
+      if (atDeclaration instanceof ThisReference
+          && Objects.equals(
+              constructor.getEnclosingElement(),
+              TypesUtils.getTypeElement(atDeclaration.getType()))) {
+        continue;
+      }
+      if (atDeclaration.containsOfClass(ThisReference.class)
+          || atDeclaration.containsOfClass(SuperReference.class)) {
+        return null;
+      }
+      JavaExpression atCallSite = atDeclaration.atConstructorInvocation(newClassTree);
+      if (atCallSite.containsUnknown()) {
+        return null;
+      }
+      result.add(JavaExpression.superToThis(atCallSite));
+    }
+    return result;
+  }
+
+  /**
    * Parses one expression of a {@code @SideEffectsOnly} annotation, in the scope of the method that
    * declares the annotation. The result is memoized in {@link #seOnlyParseCache}, because the parse
    * is the same for every call site of {@code declaringMethod}.
@@ -273,8 +368,8 @@ public abstract class CFAbstractAnalysis<
       ExecutableElement declaringMethod, String declExpr, JavaExpression callExpr) {}
 
   /**
-   * Computes the value that {@link #getSideEffectsOnlyExpressions} caches and returns; see that
-   * method for the specification.
+   * Computes the value that {@link #getSideEffectsOnlyExpressions(MethodInvocationNode)} caches and
+   * returns; see that method for the specification.
    *
    * @param method a method
    * @param methodInvocationNode the call site at which the side-effecting expressions will be used
@@ -505,7 +600,7 @@ public abstract class CFAbstractAnalysis<
           && !block.getExceptionalSuccessors().isEmpty()) {
         exceptionBlock = block;
         clearedExceptionalStore = clearedInput.copy().getRegularStore();
-        // A method call that might change one alias of the switch selector expression makes the
+        // A constructor that might change one alias of the switch selector expression makes the
         // refinements of the other aliases stale, even if it throws an exception.
         transferFunction.unrefineSwitchSelectorAliasesForException(node, clearedExceptionalStore);
       }
@@ -529,7 +624,12 @@ public abstract class CFAbstractAnalysis<
    * before the clearing, which still contains the stale values. If the node throws an exception,
    * its side effect might already have occurred, so the exceptional successor must receive the
    * cleared store instead. The cleared store does not contain the facts that the node establishes
-   * when it completes normally, such as a postcondition of a method that it calls.
+   * when it completes normally.
+   *
+   * <p>If the node is a method call, {@code result} already has a store for each exceptional
+   * successor, unless an override of {@link CFAbstractTransfer#visitMethodInvocation} discards the
+   * stores that {@link CFAbstractTransfer#visitMethodInvocation} supplies, which reflect the side
+   * effects of the call.
    *
    * @param result the result of the transfer function for the node of {@code block}
    * @param block the exception block whose node the transfer function analyzed

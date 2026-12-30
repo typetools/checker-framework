@@ -199,12 +199,12 @@ public class CaseNode extends Node {
   /**
    * Returns true if code that might have side effects, and that the CFG does not represent, can run
    * between the evaluation of the switch selector expression and this node. An example is a call to
-   * a record accessor that is not side-effect-free, which a record pattern makes. Such code also
-   * includes a call to a constructor that is not side-effect-free: the CFG represents the call, but
-   * a store does not apply its side effects. A store does not reflect the effect of such code, so a
-   * store's value for the synthetic variable (the left-hand side of {@link #getSwitchOperand()}) or
-   * for the selector expression might be stale: for example, the accessor might mutate the object
-   * that the switch tests. If this is true, then {@link #sideEffectSinceSelector()} is also true.
+   * a record accessor that is not side-effect-free, which a record pattern makes. Conservatively,
+   * such code also includes a call to a constructor that is not side-effect-free, even though the
+   * CFG represents the call. A store might not reflect the effect of such code, so a store's value
+   * for the synthetic variable (the left-hand side of {@link #getSwitchOperand()}) or for the
+   * selector expression might be stale: for example, the accessor might mutate the object that the
+   * switch tests. If this is true, then {@link #sideEffectSinceSelector()} is also true.
    *
    * @return true if code that might have side effects, and that the CFG does not represent, can run
    *     between the evaluation of the switch selector expression and this node
