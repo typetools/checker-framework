@@ -2898,22 +2898,27 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if a class that encloses the innermost class that encloses {@code path} has a
-   * field named {@code name}, which might be inherited.
+   * Returns true if a class that encloses the innermost class that encloses {@code path} might have
+   * a field named {@code name}, which might be inherited. The result is true if the fields of such
+   * a class are unknown because the class has not been attributed.
    *
    * @param path a location
    * @param name the name of a field
-   * @return true if a class that encloses the innermost class that encloses {@code path} has a
-   *     field named {@code name}
+   * @return true if a class that encloses the innermost class that encloses {@code path} might have
+   *     a field named {@code name}
    */
   private boolean enclosingClassHasField(TreePath path, Name name) {
     TreePath classPath = TreePathUtil.pathTillClass(path);
     TreePath p = classPath == null ? null : classPath.getParentPath();
     while (p != null) {
       if (p.getLeaf() instanceof ClassTree classTree) {
+        TypeElement classElement = TreeUtils.elementFromDeclaration(classTree);
+        if (classElement == null) {
+          // The class has not been attributed, so its fields are unknown.
+          return true;
+        }
         for (VariableElement field :
-            ElementUtils.getAllFieldsIn(
-                TreeUtils.elementFromDeclaration(classTree), factory.getElementUtils())) {
+            ElementUtils.getAllFieldsIn(classElement, factory.getElementUtils())) {
           if (field.getSimpleName().contentEquals(name)) {
             return true;
           }
@@ -2992,7 +2997,8 @@ public class DependentTypesHelper {
    * is so if the outermost method, initializer, or field declaration that encloses {@code path}
    * (see {@link #outermostMember}), within which the facts of the store at {@code path} and of the
    * variables that the code at {@code path} captures are written, declares another local variable
-   * with the same name as {@code local}. It is also so if that code cannot be determined.
+   * with the same name as {@code local}. It is also so if that code cannot be determined, or if it
+   * declares a variable with the same name that has not been attributed.
    *
    * @param local a local variable, as parsed at {@code path}
    * @param path a location
@@ -3026,9 +3032,11 @@ public class DependentTypesHelper {
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)) {
           VariableElement declared = TreeUtils.elementFromDeclaration(variableTree);
+          // If `declared` is null, the variable has not been attributed, so its type is unknown.
           // Compare LocalVariables rather than elements, because parsing an expression creates a
           // copy of the element of a local variable that is declared in a method body.
-          if (!local.equals(new LocalVariable(declared)) && typeTest.test(declared.asType())) {
+          if (declared == null
+              || (!local.equals(new LocalVariable(declared)) && typeTest.test(declared.asType()))) {
             found[0] = true;
           }
         }
