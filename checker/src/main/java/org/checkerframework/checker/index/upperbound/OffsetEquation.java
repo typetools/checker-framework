@@ -53,10 +53,16 @@ public class OffsetEquation {
   /** The equation for 1. */
   public static final OffsetEquation ONE = createOffsetForInt(1);
 
-  /** Mutable list of terms that have been added to this. */
+  /**
+   * Mutable list of terms that have been added to this. It is always sorted, so that two equations
+   * that differ only in the order in which their terms were added are equal.
+   */
   private final List<String> addedTerms;
 
-  /** Mutable list of terms that have been subtracted from this. */
+  /**
+   * Mutable list of terms that have been subtracted from this. It is always sorted, so that two
+   * equations that differ only in the order in which their terms were subtracted are equal.
+   */
   private final List<String> subtractedTerms;
 
   /** The integer offset. */
@@ -104,20 +110,10 @@ public class OffsetEquation {
 
     OffsetEquation that = (OffsetEquation) o;
 
-    if (intValue != that.intValue) {
-      return false;
-    }
-    if (addedTerms.size() != that.addedTerms.size()
-        || !addedTerms.containsAll(that.addedTerms)
-        || !that.addedTerms.containsAll(addedTerms)) {
-      return false;
-    }
-    if (subtractedTerms.size() != that.subtractedTerms.size()
-        || !subtractedTerms.containsAll(that.subtractedTerms)
-        || !that.subtractedTerms.containsAll(subtractedTerms)) {
-      return false;
-    }
-    return error != null ? error.equals(that.error) : that.error == null;
+    return intValue == that.intValue
+        && addedTerms.equals(that.addedTerms)
+        && subtractedTerms.equals(that.subtractedTerms)
+        && Objects.equals(error, that.error);
   }
 
   @Override
@@ -130,18 +126,12 @@ public class OffsetEquation {
     if (addedTerms.isEmpty() && subtractedTerms.isEmpty()) {
       return String.valueOf(intValue);
     }
-    List<String> sortedAdds = new ArrayList<>(addedTerms);
-    Collections.sort(sortedAdds);
-
-    List<String> sortedSubs = new ArrayList<>(subtractedTerms);
-    Collections.sort(sortedSubs);
-
-    String adds = String.join(" + ", sortedAdds);
-    String minus = String.join(" - ", sortedSubs);
-    if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
+    String adds = String.join(" + ", addedTerms);
+    String minus = String.join(" - ", subtractedTerms);
+    if (subtractedTerms.size() == 1 && addedTerms.isEmpty()) {
       // The space prevents "-" and a term such as "-y + z" from forming the token "--".
       minus = (minus.startsWith("-") ? "- " : "-") + minus;
-    } else if (!sortedSubs.isEmpty()) {
+    } else if (!subtractedTerms.isEmpty()) {
       minus = " - " + minus;
     }
     String terms = (adds + minus).trim();
@@ -257,8 +247,7 @@ public class OffsetEquation {
    */
   /*package-private*/ boolean lessThanOrEqualUpToSameLen(
       OffsetEquation other, BiPredicate<String, String> haveSameLength) {
-    // Do not call `lessThanOrEqual` if there is no error.  It calls `equals`, which ignores how
-    // many times each term occurs: it treats `x + x + y` and `x + y + y` as equal.
+    // An equation that has an error is comparable only to an equal equation.
     if (hasError() || other.hasError()) {
       return this.equals(other);
     }
@@ -466,17 +455,29 @@ public class OffsetEquation {
       if (addedTerms.contains(term)) {
         addedTerms.remove(term);
       } else {
-        subtractedTerms.add(term);
+        insertSorted(subtractedTerms, term);
       }
     } else if (operator == '+') {
       if (subtractedTerms.contains(term)) {
         subtractedTerms.remove(term);
       } else {
-        addedTerms.add(term);
+        insertSorted(addedTerms, term);
       }
     } else {
       assert false;
     }
+  }
+
+  /**
+   * Inserts {@code term} into {@code terms}, keeping {@code terms} sorted. If {@code terms} already
+   * contains {@code term}, then {@code terms} will contain another occurrence of {@code term}.
+   *
+   * @param terms a sorted list of terms; this method side-effects it
+   * @param term the term to insert
+   */
+  private static void insertSorted(List<String> terms, String term) {
+    int index = Collections.binarySearch(terms, term);
+    terms.add(index >= 0 ? index : -index - 1, term);
   }
 
   /**
