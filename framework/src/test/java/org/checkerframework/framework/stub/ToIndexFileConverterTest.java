@@ -3073,6 +3073,56 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A class file whose InnerClasses attribute is malformed does not prove that the class declares
+   * no member type of a given name. The classpath class {@code A} declares {@code N}, whose class
+   * file is missing. After {@code A} is loaded, its class file is changed so that the outer class
+   * of {@code N} is an entry of the constant pool that is not a class. The converter cannot
+   * determine whether {@code A} declares {@code N}, so it must not resolve {@code N}, written in a
+   * subclass of {@code A} that implements {@code I}, to {@code I.N}.
+   */
+  @Test
+  public void testMalformedOuterClassIndexDoesNotProveMemberTypeAbsent() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.malformedouterindex";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class A { static class N {} } interface I { class N {} }"
+              + " class B extends A implements I {}",
+          "A",
+          "I",
+          "I$N",
+          "B");
+      Class.forName(pkg + ".A", false, ToIndexFileConverter.class.getClassLoader());
+      Path classFile = packageDir.resolve("A.class");
+      byte[] bytes = Files.readAllBytes(classFile);
+      // The length and the number of entries of an InnerClasses attribute that has one entry (JVMS
+      // 4.7.6).  The entry's items, each of 2 bytes, follow:  inner_class_info_index,
+      // outer_class_info_index, inner_name_index, and inner_class_access_flags.
+      byte[] attributeStart = {0, 0, 0, 10, 0, 1};
+      int index = indexOf(bytes, attributeStart, 0);
+      Assert.assertTrue("no InnerClasses attribute", index >= 0);
+      Assert.assertTrue(
+          "two possible InnerClasses attributes", indexOf(bytes, attributeStart, index + 1) < 0);
+      int outerClassInfo = index + attributeStart.length + 2;
+      // Replace the outer class by the simple name, which is a CONSTANT_Utf8 entry.
+      System.arraycopy(bytes, outerClassInfo + 2, bytes, outerClassInfo, 2);
+      Files.write(classFile, bytes);
+      String jaif =
+          convert(
+              "package q;", //
+              "class C extends " + pkg + ".B {",
+              "  void m(N x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/I$N;)V");
+      assertMethod(jaif, "C", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An annotation interface whose class file is too new for this JVM has an unknown
    * {@code @Target}, so the converter records an annotation of that interface as a declaration
    * annotation, rather than failing. The classpath class {@code C} declares the annotation

@@ -2930,11 +2930,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         for (int j = 0; j < numberOfClasses; j++) {
           String innerClassName = utf8Entries[classNameIndexes[in.readUnsignedShort()]];
           // An index of 0 yields null, because entry 0 of the constant pool is unused.  The entries
-          // of a local or anonymous class have no outer class.
-          String outerClassName = utf8Entries[classNameIndexes[in.readUnsignedShort()]];
-          String innerName = utf8Entries[in.readUnsignedShort()];
+          // of a local or anonymous class have no outer class, and those of an anonymous class have
+          // no simple name.
+          int outerClassInfoIndex = in.readUnsignedShort();
+          String outerClassName = utf8Entries[classNameIndexes[outerClassInfoIndex]];
+          int innerNameIndex = in.readUnsignedShort();
+          String innerName = utf8Entries[innerNameIndex];
           int innerClassAccessFlags = in.readUnsignedShort();
-          if (innerClassName == null) {
+          if (innerClassName == null
+              || (outerClassName == null && outerClassInfoIndex != 0)
+              || (innerName == null && innerNameIndex != 0)) {
+            // An index refers to a constant pool entry of the wrong kind, so the class file is
+            // malformed.  Ignoring the entry could make a member type appear to be absent.
             return null;
           }
           result.add(
