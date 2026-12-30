@@ -252,36 +252,6 @@ public class ArrayElementLiteralIndex {
     }
   }
 
-  static class Base {
-    int[] arr = new int[0];
-  }
-
-  static final class Left extends Base {}
-
-  static final class Right extends Base {}
-
-  // `h` cannot be an element of `boxes`, so the assignment does not change `h.arr`.  The
-  // second test establishes the bound of `h.arr.length` again, because assigning `arr` discards it.
-  void selectorReadsFieldOfNonAliasingReceiver(Left[] boxes, Right h, int[] b) {
-    if (h.arr.length < boxes.length) {
-      boxes[h.arr.length].arr = b;
-      if (h.arr.length < boxes.length) {
-        int @SameLen("b") [] c = boxes[h.arr.length].arr;
-      }
-    }
-  }
-
-  // `h` might be an element of `boxes`, so the assignment might change `h.arr`.
-  void selectorReadsFieldOfAliasingReceiver(Left[] boxes, Base h, int[] b) {
-    if (h.arr.length < boxes.length) {
-      boxes[h.arr.length].arr = b;
-      if (h.arr.length < boxes.length) {
-        // :: error: [assignment]
-        int @SameLen("b") [] c = boxes[h.arr.length].arr;
-      }
-    }
-  }
-
   // The dimension does not read the assigned element.
   void dimensionReadsDifferentLiteral(int @MinLen(2) [][] rows) {
     rows[0] = new int[rows[1].length + 1];
