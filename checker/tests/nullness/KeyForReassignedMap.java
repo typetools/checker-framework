@@ -162,12 +162,12 @@ public class KeyForReassignedMap {
   // the initializer completes.
   void lambdaInResourceInitializer(Map<Resource, Object> other) {
     try (@KeyFor("this.resources") Resource r =
-        makeResource(
-            (Runnable)
-                () -> {
-                  // :: error: [reassignment.invalidates.type]
-                  this.resources = other;
-                })) {
+            makeResource(
+                (Runnable)
+                    () -> {
+                      // :: error: [reassignment.invalidates.type]
+                      this.resources = other;
+                    })) {
       this.resources.get(r).toString();
     }
   }
