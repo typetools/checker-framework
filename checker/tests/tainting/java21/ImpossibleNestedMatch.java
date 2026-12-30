@@ -9,6 +9,8 @@
 // more specific component type, which no value of the nested record pattern's type can have.
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
@@ -111,6 +113,59 @@ public class ImpossibleNestedMatch {
   <V> void wildcardConflictsWithBound(Supplier<@Tainted HasT<? extends V>> s) {
     // :: error: [type.arguments.not.inferred]
     if (s instanceof Outer<?>(NumberHasT(var x))) {}
+  }
+
+  record SetHasT<U>(U u) implements HasT<Set<U>> {
+    public U u(@Untainted SetHasT<U> this) {
+      return u;
+    }
+  }
+
+  // No HasT<List<String>> is a HasT<Set<U>>, for any U.
+  void conflictingErasure(Supplier<@Tainted HasT<List<String>>> s) {
+    if (s instanceof Outer<?>(SetHasT(var x))) {}
+  }
+
+  void sameErasure(Supplier<@Tainted HasT<Set<String>>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(SetHasT(var x))) {}
+  }
+
+  record SetArrayHasT<U>(U u) implements HasT<Set<U>[]> {
+    public U u(@Untainted SetArrayHasT<U> this) {
+      return u;
+    }
+  }
+
+  // No HasT<List<String>[]> is a HasT<Set<U>[]>, for any U.
+  void conflictingComponentErasure(Supplier<@Tainted HasT<List<String>[]>> s) {
+    if (s instanceof Outer<?>(SetArrayHasT(var x))) {}
+  }
+
+  void sameComponentErasure(Supplier<@Tainted HasT<Set<String>[]>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(SetArrayHasT(var x))) {}
+  }
+
+  static class GenericOuter<A> {
+    class InnerClass<B> {}
+  }
+
+  record InnerClassHasT<U>(U u) implements HasT<GenericOuter<Integer>.InnerClass<U>> {
+    public U u(@Untainted InnerClassHasT<U> this) {
+      return u;
+    }
+  }
+
+  // No GenericOuter<String>.InnerClass<String> is a GenericOuter<Integer>.InnerClass<U>, for any U.
+  void conflictingEnclosingType(
+      Supplier<@Tainted HasT<GenericOuter<String>.InnerClass<String>>> s) {
+    if (s instanceof Outer<?>(InnerClassHasT(var x))) {}
+  }
+
+  void sameEnclosingType(Supplier<@Tainted HasT<GenericOuter<Integer>.InnerClass<String>>> s) {
+    // :: error: [method.invocation]
+    if (s instanceof Outer<?>(InnerClassHasT(var x))) {}
   }
 
   interface HasTwo<A, B> {}

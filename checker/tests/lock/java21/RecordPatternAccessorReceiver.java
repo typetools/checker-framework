@@ -131,6 +131,32 @@ public class RecordPatternAccessorReceiver {
     }
   }
 
+  // The accessor `a()`, which might release the lock, is invoked by an earlier record pattern.
+  void releasedByEarlierMatch(
+      Releasing r,
+      @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver g) {
+    synchronized (staticLock) {
+      if (g instanceof GuardSatisfiedReceiver(int i)) {}
+      if (g instanceof GuardSatisfiedReceiver(int i)) {}
+      if (r instanceof Releasing(int a)) {}
+      // :: error: [lock.not.held]
+      if (g instanceof GuardSatisfiedReceiver(int i)) {}
+    }
+  }
+
+  // The lock might have been released by the previous iteration.
+  void releasedByPreviousIteration(
+      Releasing r,
+      @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver g) {
+    synchronized (staticLock) {
+      for (int n = 0; n < 2; n++) {
+        // :: error: [lock.not.held]
+        if (g instanceof GuardSatisfiedReceiver(int i)) {}
+        if (r instanceof Releasing(int a)) {}
+      }
+    }
+  }
+
   void guardedSwitch(@GuardedBy("lock") Object o) {
     synchronized (lock) {
       switch (o) {
