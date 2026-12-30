@@ -92,8 +92,8 @@ public class SuperReference extends JavaExpression {
    *
    * <p>{@code I.super}, for an interface {@code I}, keeps its qualifier. Clients such as the KeyFor
    * hierarchy compare expressions as strings, and {@code I.super.m()} and {@code J.super.m()} might
-   * invoke different methods, which might return different objects. An unqualified {@code super} has
-   * a class type and prints as {@code super}.
+   * invoke different methods, which might return different objects. An unqualified {@code super}
+   * has a class type and prints as {@code super}.
    */
   @Override
   public String toString() {
