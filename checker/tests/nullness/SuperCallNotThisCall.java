@@ -119,21 +119,21 @@ public class SuperCallNotThisCall {
     }
   }
 
-  // `Inner` is final, extends `Outer`, and does not override `get()`, so its `super.get()` is its
-  // `this.get()`.  But `Outer.this.get()` is a call on the enclosing instance, not on `Inner`'s own
-  // receiver, so it is not the inherited `super.get()`.
-  static class Outer extends Super {
+  static class EnclosingOverridden extends Super {
     @EnsuresNonNull("super.get().content")
-    void initOuter() {
+    void initEnclosing() {
       super.get().content = new Object();
     }
 
-    final class Inner extends Outer {
+    // `InnerOverrider` is final and does not override `get()`, but `EnclosingOverridden.this` is
+    // the enclosing instance, not the receiver, so `EnclosingOverridden.this.get()` is not the
+    // overridden method's `super.get()`.
+    final class InnerOverrider extends EnclosingOverridden {
       @Override
-      @EnsuresNonNull("Outer.this.get().content")
+      @EnsuresNonNull("EnclosingOverridden.this.get().content")
       // :: error: (contracts.postcondition.override)
-      void initOuter() {
-        Outer.this.get().content = new Object();
+      void initEnclosing() {
+        EnclosingOverridden.this.get().content = new Object();
       }
     }
   }

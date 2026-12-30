@@ -1193,7 +1193,10 @@ public final class TypesUtils {
   /**
    * Returns true if every class bound of {@code a} is a subtype or a supertype of every class bound
    * of {@code b}, where the class bounds of a type are its erased bounds (see {@link
-   * #erasedBounds}) that are class types or arrays of class types (see {@link #isClassBound}).
+   * #erasedBounds}) that are class types or arrays of class types (see {@link #isClassBound}). If
+   * {@code a} or {@code b} is a union type, returns true if that holds for at least one of its
+   * alternatives. For example, if {@code E1}, {@code E2}, and {@code E3} are unrelated subclasses
+   * of {@code Base}, this method returns false for {@code E1 | E2} and {@code E3}.
    *
    * <p>If this method returns false, then an expression of type {@code a} and an expression of type
    * {@code b} never evaluate to the same object. That is, unlike {@link #canAlias}, this method is
@@ -1206,10 +1209,24 @@ public final class TypesUtils {
    * @param a the type of an expression
    * @param b the type of another expression
    * @param types the type utilities
-   * @return true if every class bound of {@code a} is related by subtyping to every class bound of
-   *     {@code b}
+   * @return true if every class bound of {@code a} (or of one of its alternatives, if it is a union
+   *     type) is related by subtyping to every class bound of {@code b} (or of one of its
+   *     alternatives, if it is a union type)
    */
   public static boolean classBoundsAreRelated(TypeMirror a, TypeMirror b, Types types) {
+    // As in `canAlias()`, consider each alternative of a union type separately, because the erased
+    // bounds of a union type are those of the alternatives' least upper bound, which is imprecise.
+    if (a.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+        if (classBoundsAreRelated(alternative, b, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.getKind() == TypeKind.UNION) {
+      return classBoundsAreRelated(b, a, types);
+    }
     return classBoundsAreRelated(erasedBounds(a, types), erasedBounds(b, types), types);
   }
 

@@ -1,6 +1,7 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -12,6 +13,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
+import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -998,7 +1000,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       arrayValues.remove(a);
     } else if (expr instanceof ClassName c) {
       classValues.remove(c);
-    } else if (expr instanceof ThisReference) {
+    } else if (expr instanceof ThisReference || expr instanceof SuperReference) {
+      // `this` and `super` denote the same object, so they share a slot, as in insertValue and
+      // getValue.
       thisValue = null;
     } else {
       // No other types of expressions are stored.
@@ -1150,6 +1154,78 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Removes each value in this store that might name {@code variable} (see {@link
+   * CFAbstractValue#mightName}), such as a value that has a dependent type annotation that might
+   * name {@code variable}, or replaces the value by the result of {@code replacement}, if that is
+   * non-null and does not itself name {@code variable}. Call this when {@code variable} is assigned
+   * a new value. For example, after {@code a = c}, {@code replacement} might replace a value
+   * {@code @LTLengthOf({"a", "b"})} by {@code @LTLengthOf("b")}, which remains true.
+   *
+   * <p>If this method kept such a value unchanged, the analysis would be unsound. For example,
+   * suppose that the store holds the type {@code @LTLengthOf("a")} for {@code i}. After {@code a =
+   * c}, that type would unsoundly claim that {@code i} is less than the length of the new array,
+   * because the analysis established that fact only for the old array.
+   *
+   * <p>Removing a value makes a local variable revert to its declared type. That is sound only if
+   * the declared type does not depend on the old value of {@code variable}.
+   *
+   * <p>Removing the whole value also discards its annotations in other qualifier hierarchies, even
+   * though they do not name {@code variable}. An alternative would replace only each annotation
+   * that names {@code variable} by top. The alternative would keep the other annotations, but it
+   * would hide the declared type from code that consults the declared type only when the store has
+   * no value, such as the check of a precondition about {@code this}. Neither choice is more
+   * precise in every case, and removing the whole value is simpler.
+   *
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @param replacement returns a supertype of its argument that does not name {@code variable}, or
+   *     null to remove the value
+   */
+  public void removeValuesThatMightName(
+      VariableElement variable,
+      @Nullable TreePath path,
+      Function<? super V, ? extends @Nullable V> replacement) {
+    Function<V, @Nullable V> newValue =
+        value -> {
+          if (!value.mightName(variable, path)) {
+            return value;
+          }
+          V replaced = replacement.apply(value);
+          return replaced == null || replaced.mightName(variable, path) ? null : replaced;
+        };
+    replaceValues(localVariableValues, newValue);
+    replaceValues(fieldValues, newValue);
+    replaceValues(arrayValues, newValue);
+    replaceValues(methodCallExpressions, newValue);
+    replaceValues(classValues, newValue);
+    replaceValues(iteratedCollectionElements, newValue);
+    if (thisValue != null) {
+      thisValue = newValue.apply(thisValue);
+    }
+  }
+
+  /**
+   * Replaces each value in {@code map} by the result of {@code newValue}, or removes the entry if
+   * that is null.
+   *
+   * @param <K> the type of the keys of {@code map}
+   * @param map a map in this store
+   * @param newValue returns the new value for an old value, or null to remove the entry
+   */
+  private <K> void replaceValues(Map<K, V> map, Function<V, @Nullable V> newValue) {
+    for (Iterator<Map.Entry<K, V>> it = map.entrySet().iterator(); it.hasNext(); ) {
+      Map.Entry<K, V> entry = it.next();
+      V replaced = newValue.apply(entry.getValue());
+      if (replaced == null) {
+        it.remove();
+      } else {
+        entry.setValue(replaced);
+      }
+    }
+  }
+
+  /**
    * Updates the information in the store by considering a field assignment with target {@code
    * fieldAccess}, where the right-hand side has the abstract value {@code val}.
    *
@@ -1159,6 +1235,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForFieldAccessAssignment(FieldAccess fieldAccess, @Nullable V val) {
     removeConflicting(fieldAccess, val);
+    // If an array index in the receiver reads the assigned field, as `holder.arr` does in
+    // `boxes[holder.arr.length].arr = v`, then the assignment might change which element the
+    // receiver denotes:  if `holder` is `boxes[0]`, then afterward `boxes[holder.arr.length]` might
+    // denote a different element than the one whose field was assigned.  Likewise if an index
+    // contains a method call, which might read the field.  removeConflicting has removed any value
+    // for `fieldAccess`; do not store a new one.
+    if (assignmentChangesIndexInReceiver(fieldAccess)) {
+      return;
+    }
     if (!fieldAccess.containsUnknown() && val != null) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
@@ -1168,6 +1253,40 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         fieldValues.put(fieldAccess, val);
       }
     }
+  }
+
+  /**
+   * Returns true if assigning {@code fieldAccess} might change the value of an array index within
+   * the receiver of {@code fieldAccess}, and so which variable {@code fieldAccess} denotes. For
+   * example, returns true for {@code boxes[holder.arr.length].arr} if {@code holder} might be an
+   * element of {@code boxes}, and for {@code boxes[holder.index()].arr}, because {@code index()}
+   * might read the field {@code arr}.
+   *
+   * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
+   * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
+   * than the one that was assigned. Not storing a value for such a common pattern would cause many
+   * false positive warnings.
+   *
+   * @param fieldAccess the target of a field assignment
+   * @return true if assigning {@code fieldAccess} might change the value of an array index within
+   *     the receiver of {@code fieldAccess}
+   */
+  private boolean assignmentChangesIndexInReceiver(FieldAccess fieldAccess) {
+    boolean[] found = {false};
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
+          @Override
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+            if (arrayAccessExpr
+                .getIndex()
+                .containsModifiableAliasOf(CFAbstractStore.this, fieldAccess)) {
+              found[0] = true;
+            }
+            return super.visitArrayAccess(arrayAccessExpr, p);
+          }
+        };
+    scanner.scan(fieldAccess.getReceiver(), null);
+    return found[0];
   }
 
   /**
@@ -1204,6 +1323,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     removeConflicting(receiver);
     if (val != null) {
       localVariableValues.put(receiver, val);
+    } else {
+      localVariableValues.remove(receiver);
     }
   }
 
@@ -1221,12 +1342,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 to at least {@code val} (or the old value, if that was less precise). However,
    *                 this is only necessary if the field <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where the receiver
-   *                 <em>b</em> reads a location that {@code fieldAccess} might denote.
+   *                 <em>b</em> reads a location that {@code fieldAccess} might denote, as {@code
+   *                 boxes[index()].g} does if {@code index()} might read <em>f</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where the array
    *                 <em>b</em> or the index <em>i</em> reads a location that {@code fieldAccess}
-   *                 might denote.
+   *                 might denote, as {@code arr[idx()]} does if {@code idx()} might read
+   *                 <em>f</em>.
    * </ol>
    *
    * @param fieldAccess the field access that is assigned
@@ -1392,7 +1515,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if the objects {@code a} and {@code b} can be aliases, judging by their types.
    * This method returns the result of {@link CFAbstractAnalysis#canAlias}, which does not depend on
    * the contents of the store. It is final so that every client gets the same answer; a checker
-   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
+   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias} (and see
+   * {@link #canAliasConservatively}).
    *
    * <p>Contrary to the specification of {@link Store#canAlias}, the answer is not conservative when
    * an interface type is involved. See https://github.com/typetools/checker-framework/issues/8558.
@@ -1409,7 +1533,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * TypesUtils#classBoundsAreRelated} returns true. Unlike {@link #canAlias}, the latter is
    * conservative even when an interface type is involved. Consulting {@link
    * CFAbstractAnalysis#canAlias} makes the answer at least as conservative as that of a checker
-   * that overrides {@link CFAbstractAnalysis#canAlias}.
+   * that overrides {@link CFAbstractAnalysis#canAlias}. A checker that rules out aliasing for more
+   * expressions must also override this method, because this method determines which refinements an
+   * assignment discards.
    */
   @Override
   public boolean canAliasConservatively(JavaExpression a, JavaExpression b) {

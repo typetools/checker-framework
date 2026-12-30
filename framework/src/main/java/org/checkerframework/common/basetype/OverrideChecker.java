@@ -15,7 +15,6 @@ import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
@@ -1084,13 +1083,13 @@ public class OverrideChecker {
 
     // In a final class, `super.m()` and `this.m()` are the same call if the class does not
     // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
-    // that the class is final.  But `ThisReference.equals` does not distinguish the receiver of the
-    // overriding method from an enclosing instance such as `Outer.this`, so the rewriting would
-    // make `super.m()` equal to `Outer.this.m()`.  So, if a contract names an enclosing instance,
-    // do not rewrite.
+    // that the class is final.  But a `ThisReference` does not record whether it is the method's
+    // own receiver or an enclosing instance such as `Outer.this`, so the rewriting would make
+    // `super.m()` equal to `Outer.this.m()`.  So, if a contract names an enclosing instance, do not
+    // rewrite.
     TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
     if (overriderClass != null
-        && overriderClass.getModifiers().contains(Modifier.FINAL)
+        && ElementUtils.isFinal(overriderClass)
         && !namesEnclosingInstance(mustSubset, overriderClass)
         && !namesEnclosingInstance(set, overriderClass)) {
       mustSubset = superCallsToThisInFinalClass(mustSubset, overriderClass);
@@ -1163,12 +1162,12 @@ public class OverrideChecker {
    * DisallowedSideEffects#superCallsToThisInFinalClass}.
    *
    * @param contracts localized contracts
-   * @param overriderClass the class that declares the overriding method
-   * @return the contracts, with {@code super.m()} replaced by {@code this.m()} where the two are the
-   *     same call
+   * @param thisClass the class of {@code this}
+   * @return the contracts, with each call {@code super.m()} that invokes the same method as {@code
+   *     this.m()} rewritten to {@code this.m()}
    */
   private Set<LocalizedContract> superCallsToThisInFinalClass(
-      Set<LocalizedContract> contracts, TypeElement overriderClass) {
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
     if (contracts.isEmpty()) {
       return contracts;
     }
@@ -1177,7 +1176,7 @@ public class OverrideChecker {
       result.add(
           new LocalizedContract(
               DisallowedSideEffects.superCallsToThisInFinalClass(
-                  contract.expression(), overriderClass, visitor.atypeFactory),
+                  contract.expression(), thisClass, visitor.atypeFactory),
               contract.annotation()));
     }
     return result;
@@ -1185,16 +1184,17 @@ public class OverrideChecker {
 
   /**
    * Returns true if the expression of one of the given contracts contains a {@link ThisReference}
-   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver of
-   * the overriding method.
+   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver
+   * of the method whose body the contracts are localized to.
    *
-   * @param contracts contracts that are localized to the overriding method
-   * @param overriderClass the class that declares the overriding method
+   * @param contracts localized contracts
+   * @param thisClass the class of {@code this} in the method whose body the contracts are localized
+   *     to
    * @return true if one of the contracts might name an enclosing instance
    */
   private static boolean namesEnclosingInstance(
-      Set<LocalizedContract> contracts, TypeElement overriderClass) {
-    TypeMirror thisType = overriderClass.asType();
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
+    TypeMirror thisType = thisClass.asType();
     boolean[] found = {false};
     JavaExpressionScanner<Void> scanner =
         new JavaExpressionScanner<Void>() {

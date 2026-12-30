@@ -478,7 +478,7 @@ public class NullnessTransfer
         // `super.containsKey(k)` refines, so a key for either one is a key for the map, whichever
         // of the two is the receiver.
         String mapName =
-            KeyForAnnotatedTypeFactory.normalizeMap(JavaExpression.fromNode(receiver)).toString();
+            KeyForAnnotatedTypeFactory.superMapToThis(JavaExpression.fromNode(receiver)).toString();
         isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
       } else {
         isKeyFor = assumeKeyFor;
