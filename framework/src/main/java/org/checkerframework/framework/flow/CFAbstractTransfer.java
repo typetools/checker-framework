@@ -2450,11 +2450,10 @@ public abstract class CFAbstractTransfer<
    * {@code case List<String> outer when (switch (outer) { case List<String> inner when
    * clearOnly(inner) -> ... })}, the call changes {@code inner}, which aliases {@code outer}, which
    * is the binding variable of the enclosing switch's case. So this method also unrefines the parts
-   * of each switch that shares a stable expression with a switch whose parts it unrefines, and of
-   * each switch that shares any expression with a nested switch whose parts it unrefines. The same
-   * holds if {@code tree} is in a case body, rather than a guard, of the nested switch, except that
-   * this method unrefines only those parts of the nested switch that are effectively final. The
-   * body might have reassigned any other part, so it might no longer be an alias.
+   * of each switch that shares an expression with a switch whose parts it unrefines. The same holds
+   * if {@code tree} is in a case body, rather than a guard, of the nested switch, except that this
+   * method unrefines only those parts of the nested switch that are effectively final. The body
+   * might have reassigned any other part, so it might no longer be an alias.
    *
    * @param tree a method call or an object creation
    * @param mightChange returns true if evaluating {@code tree} might change the value of a part
@@ -2691,11 +2690,10 @@ public abstract class CFAbstractTransfer<
    * given how the call might change the values that the other switches test. This is a helper
    * method for {@link #effectOnGroup(List, int, Predicate)}.
    *
-   * <p>The groups' switches are nested. An unstable expression of an affected switch, such as a
-   * non-final field, might also alias an expression of an enclosing switch. The store cannot tell
-   * whether it still does, so this method conservatively regards the enclosing switch as affected
-   * if it shares any expression with an affected switch that it encloses. An affected switch
-   * affects a switch that is nested in it only if they share a stable expression.
+   * <p>The groups' switches are nested. If two switches share an unstable expression, such as a
+   * non-final field, then the expression might have evaluated to the same object in both. The store
+   * cannot tell whether it did, because code between the two evaluations might have reassigned the
+   * field, so this method conservatively assumes that it did.
    *
    * @param groups the alias groups of the switches in whose cases the call is, innermost first
    * @param index the index of a group in {@code groups}
@@ -2714,9 +2712,7 @@ public abstract class CFAbstractTransfer<
             return true;
           }
           for (int j = 0; j < effects.length; j++) {
-            // The groups are innermost first, so group j encloses the group at `index` if j >
-            // index.
-            if (j == index || (j > index && !isStableSelectorPart(expr))) {
+            if (j == index) {
               continue;
             }
             SelectorAliasGroup other = groups.get(j);
