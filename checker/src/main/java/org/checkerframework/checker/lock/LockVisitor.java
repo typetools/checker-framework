@@ -3,16 +3,20 @@ package org.checkerframework.checker.lock;
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
-import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ModifiersTree;
+import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SynchronizedTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
@@ -958,124 +962,36 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
   @Override
   public Void visitAnnotation(AnnotationTree tree, Void p) {
-    ArrayList<AnnotationTree> annotationTreeList = new ArrayList<>(1);
-    annotationTreeList.add(tree);
-    List<AnnotationMirror> amList =
-        TreeUtils.annotationsFromTypeAnnotationTrees(annotationTreeList);
-
-    for (AnnotationMirror annotationMirror : amList) {
-      if (atypeFactory.areSameByClass(annotationMirror, checkerGuardSatisfiedClass)) {
-        issueErrorIfGuardSatisfiedAnnotationInUnsupportedLocation(tree);
-      }
+    if (atypeFactory.areSameByClass(
+            TreeUtils.annotationFromAnnotationTree(tree), checkerGuardSatisfiedClass)
+        && lacksTypeUseLocation(getCurrentPath())) {
+      checker.reportError(tree, "guardsatisfied.location.disallowed");
     }
 
     return super.visitAnnotation(tree, p);
   }
 
   /**
-   * Issues an error if a GuardSatisfied annotation is found in a location other than a method
-   * return type or parameter (including the receiver).
+   * Returns true if an annotation is written on a class declaration, a type parameter declaration,
+   * or an object or array creation expression. {@link
+   * org.checkerframework.framework.qual.TypeUseLocation} has no constant for those locations, so
+   * {@link org.checkerframework.framework.qual.TargetLocations} does not restrict them.
    *
-   * @param annotationTree an AnnotationTree used for error reporting and to help determine that an
-   *     array parameter has no GuardSatisfied annotations except on the array type
+   * @param annotationPath the path to an annotation
+   * @return true if the annotation is written on a class declaration, a type parameter declaration,
+   *     or an object or array creation expression
    */
-  // TODO: Remove this method once @TargetLocations are enforced (i.e. once
-  // issue https://github.com/typetools/checker-framework/issues/1919 is closed).
-  private void issueErrorIfGuardSatisfiedAnnotationInUnsupportedLocation(
-      AnnotationTree annotationTree) {
-    TreePath currentPath = getCurrentPath();
-    TreePath path = getPathForLocalVariableRetrieval(currentPath);
-    if (path != null) {
-      Tree tree = path.getLeaf();
-      Tree.Kind kind = tree.getKind();
-
-      if (kind == Tree.Kind.METHOD) {
-        // The @GuardSatisfied annotation is on the return type.
-        return;
-      } else if (kind == Tree.Kind.VARIABLE) {
-        VariableTree varTree = (VariableTree) tree;
-        Tree varTypeTree = varTree.getType();
-        if (varTypeTree != null) {
-          TreePath parentPath = path.getParentPath();
-          if (parentPath != null && parentPath.getLeaf() instanceof MethodTree) {
-            Tree.Kind varTypeTreeKind = varTypeTree.getKind();
-            if (varTypeTreeKind == Tree.Kind.ANNOTATED_TYPE) {
-              AnnotatedTypeTree annotatedTypeTree = (AnnotatedTypeTree) varTypeTree;
-
-              if (!(annotatedTypeTree.getUnderlyingType() instanceof ArrayTypeTree)
-                  || annotatedTypeTree.getAnnotations().contains(annotationTree)) {
-                // Method parameter
-                return;
-              }
-            } else if (varTypeTreeKind != Tree.Kind.ARRAY_TYPE) {
-              // Method parameter or receiver
-              return;
-            }
-          }
-        }
-      }
+  private static boolean lacksTypeUseLocation(TreePath annotationPath) {
+    TreePath parentPath = annotationPath.getParentPath();
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof ModifiersTree) {
+      return parentPath.getParentPath().getLeaf() instanceof ClassTree;
+    } else if (parent instanceof AnnotatedTypeTree) {
+      Tree grandparent = parentPath.getParentPath().getLeaf();
+      return grandparent instanceof NewClassTree || grandparent instanceof NewArrayTree;
+    } else {
+      return parent instanceof TypeParameterTree || parent instanceof NewArrayTree;
     }
-
-    checker.reportError(annotationTree, "guardsatisfied.location.disallowed");
-  }
-
-  /**
-   * The JavaExpression parser requires a path for retrieving the scope that will be used to resolve
-   * local variables. One would expect that simply providing the path to an AnnotationTree would
-   * work, since the compiler (as called by the org.checkerframework.javacutil.Resolver class) could
-   * walk up the path from the AnnotationTree to determine the scope. Unfortunately this is not how
-   * the compiler works. One must provide the path at the right level (not so deep that it results
-   * in a symbol not being found, but not so high up that it is out of the scope at hand). This is a
-   * problem when trying to retrieve local variables, since one could silently miss a local variable
-   * in scope and accidentally retrieve a field with the same name. This method returns the correct
-   * path for this purpose, given a path to an AnnotationTree.
-   *
-   * <p>Note: this is definitely necessary for local variable retrieval. It has not been tested
-   * whether this is strictly necessary for fields or other identifiers.
-   *
-   * <p>Only call this method from visitAnnotation.
-   *
-   * @param path the TreePath whose leaf is an AnnotationTree
-   * @return a TreePath that can be passed to methods in the Resolver class to locate local
-   *     variables
-   */
-  private @Nullable TreePath getPathForLocalVariableRetrieval(TreePath path) {
-    assert path.getLeaf() instanceof AnnotationTree;
-
-    // TODO: handle annotations in trees of kind NEW_CLASS (and add test coverage for this
-    // scenario).
-    // Currently an annotation in such a tree, such as "new @GuardedBy("foo") Object()",
-    // results in a "constructor.invocation" error. This must be fixed first.
-
-    path = path.getParentPath();
-
-    if (path == null) {
-      return null;
-    }
-
-    // A MODIFIERS tree for a VARIABLE or METHOD parent tree would be available at this level,
-    // but it is not directly handled. Instead, its parent tree (one level higher) is handled.
-    // Other tree kinds are also handled one level higher.
-
-    path = path.getParentPath();
-
-    if (path == null) {
-      return null;
-    }
-
-    Tree tree = path.getLeaf();
-    Tree.Kind kind = tree.getKind();
-
-    return switch (kind) {
-      case ARRAY_TYPE, VARIABLE, TYPE_CAST, INSTANCE_OF, METHOD, NEW_ARRAY, TYPE_PARAMETER ->
-          // TODO: visitAnnotation does not currently visit annotations on wildcard bounds.
-          // Address this for the Lock Checker somehow and enable these, as well as the
-          // corresponding test cases in ChapterExamples.java
-          // case EXTENDS_WILDCARD:
-          // case SUPER_WILDCARD:
-          path;
-      default -> null;
-    };
   }
 
   /**

@@ -500,10 +500,10 @@ public class TestTreeKinds {
     // :: error: [immutable.type.guardedby]
     @GuardedBy int b = 0;
     // :: error: [type.annotations.on.location]
-    // :: error: [immutable.type.guardedby] :: error: [guardsatisfied.location.disallowed]
+    // :: error: [immutable.type.guardedby]
     @GuardSatisfied int c = 0;
     // :: error: [type.annotations.on.location]
-    // :: error: [immutable.type.guardedby] :: error: [guardsatisfied.location.disallowed]
+    // :: error: [immutable.type.guardedby]
     @GuardSatisfied(1) int d = 0;
     int e = 0;
     // :: error: [immutable.type.guardedby]

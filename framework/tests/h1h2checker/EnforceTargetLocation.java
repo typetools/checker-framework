@@ -51,6 +51,7 @@ public class EnforceTargetLocation<T extends @H2OnlyOnLB Object> {
     // :: warning: [instanceof.unsafe]
     // :: error: [type.annotations.on.location]
     boolean instanceOf = value instanceof @H2OnlyOnReturn String;
+    // :: warning: [instanceof.pattern.unsafe]
     // :: error: [type.annotations.on.location]
     if (value instanceof @H2OnlyOnReturn String pattern) {
       return pattern;

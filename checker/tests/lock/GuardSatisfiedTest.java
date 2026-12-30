@@ -219,19 +219,15 @@ public class GuardSatisfiedTest {
   // method declaration, but other locations can be.
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   @GuardSatisfied Object field;
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   void testGuardSatisfiedOnArrayElementAndLocalVariable(@GuardSatisfied Object[] array) {
     // :: error: [type.annotations.on.location]
-    // :: error: [guardsatisfied.location.disallowed]
     @GuardSatisfied Object local;
   }
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   <T extends @GuardSatisfied Object> T testGuardSatisfiedOnBound(T t) {
     return t;
   }
@@ -245,18 +241,15 @@ public class GuardSatisfiedTest {
 
     void testGuardSatisfiedOnArrayComponentOfParameterizedType(
         // :: error: [type.annotations.on.location]
-        // :: error: [guardsatisfied.location.disallowed]
         @GuardSatisfied MyParameterizedClass1<T>[] array) {}
   }
 
   void testGuardSatisfiedOnWildCardExtendsBound(
       // :: error: [type.annotations.on.location]
-      // :: error: [guardsatisfied.location.disallowed]
       MyParameterizedClass1<? extends @GuardSatisfied Object> l) {}
 
   void testGuardSatisfiedOnWildCardSuperBound(
       // :: error: [type.annotations.on.location]
-      // :: error: [guardsatisfied.location.disallowed]
       MyParameterizedClass1<? super @GuardSatisfied String> l) {}
 
   @GuardSatisfied(1) Object testGuardSatisfiedOnParameters(
@@ -270,16 +263,26 @@ public class GuardSatisfiedTest {
   void testGuardSatisfiedOnArray1(Object @GuardSatisfied [][][] array) {}
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   void testGuardSatisfiedOnArray2(@GuardSatisfied Object[][][] array) {}
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   void testGuardSatisfiedOnArray3(Object[] @GuardSatisfied [][] array) {}
 
   // :: error: [type.annotations.on.location]
-  // :: error: [guardsatisfied.location.disallowed]
   void testGuardSatisfiedOnArray4(Object[][] @GuardSatisfied [] array) {}
+
+  // The locations below have no TypeUseLocation, so the Lock Checker itself issues the error.
+
+  // :: error: [guardsatisfied.location.disallowed]
+  <@GuardSatisfied T> void testGuardSatisfiedOnTypeParameter(T t) {}
+
+  void testGuardSatisfiedOnArrayCreation() {
+    // :: error: [guardsatisfied.location.disallowed]
+    // :: error: [assignment]
+    Object[] elements = new @GuardSatisfied Object[1];
+    // :: error: [guardsatisfied.location.disallowed]
+    Object[] array = new Object @GuardSatisfied [1];
+  }
 }
 
 class Foo {
