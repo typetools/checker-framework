@@ -24,6 +24,7 @@ import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypeSystemError;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.MapsP;
 
 /**
@@ -1142,7 +1143,9 @@ public abstract class UBQualifier {
 
       OffsetEquation newOffset = OffsetEquation.createOffsetFromNode(node, factory, op);
       LessThanLengthOf nodeOffsetQualifier = null;
-      if (!newOffset.hasError()) {
+      // An OffsetEquation uses algebraic identities, which floating-point arithmetic does not
+      // satisfy because it rounds.
+      if (!newOffset.hasError() && !TypesUtils.isFloatingPoint(node.getType())) {
         UBQualifier nodeOffsetQualifierMaybe = addOffset(newOffset);
         if (!(nodeOffsetQualifierMaybe instanceof UpperBoundUnknownQualifier)) {
           nodeOffsetQualifier = (LessThanLengthOf) nodeOffsetQualifierMaybe;
