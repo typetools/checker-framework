@@ -882,10 +882,27 @@ public final class IndexFileParser {
     return def != null && def.name.equals(fullName);
   }
 
+  /**
+   * Parses zero or more {@code inner-type} clauses, and adds the annotations in each clause to the
+   * corresponding inner type of {@code e}.
+   *
+   * @param e the type whose inner types the clauses annotate
+   * @throws IOException if there is trouble reading the file
+   * @throws ParseException if a clause is malformed
+   */
   private void parseInnerTypes(ATypeElement e) throws IOException, ParseException {
     parseInnerTypes(e, 0);
   }
 
+  /**
+   * Parses zero or more {@code inner-type} clauses, and adds the annotations in each clause to the
+   * corresponding inner type of {@code e}.
+   *
+   * @param e the type whose inner types the clauses annotate
+   * @param offset a number to add to the first number of the location in each clause
+   * @throws IOException if there is trouble reading the file
+   * @throws ParseException if a clause is malformed
+   */
   private void parseInnerTypes(ATypeElement e, int offset) throws IOException, ParseException {
     while (matchKeyword("inner-type")) {
       ArrayList<Integer> locNumbers = new ArrayList<>();

@@ -79,4 +79,24 @@ public class IndexFileSpecificationTest {
     Assert.assertEquals(Collections.singleton("A"), alwaysQualify(DEFINE_A + DEFINE_P_A));
     Assert.assertEquals(Collections.singleton("A"), alwaysQualify(DEFINE_P_A + DEFINE_A));
   }
+
+  /**
+   * The short name of an annotation is its name without its package. For a member annotation {@code
+   * p.Outer$A}, that is {@code Outer$A}, which the annotator abbreviates the annotation to unless
+   * another annotation, such as {@code q.Outer$A} or one in the unnamed package, has that short
+   * name. The name {@code A} is not a short name of {@code p.Outer$A}.
+   *
+   * @throws IOException if there is trouble writing or parsing a JAIF
+   */
+  @Test
+  public void memberAnnotation() throws IOException {
+    String defineP = "package p:\nannotation @Outer$A:\n";
+    String defineQ = "package q:\nannotation @Outer$A:\n";
+    String defineUnnamed = "package:\nannotation @Outer$A:\n";
+    Assert.assertEquals(Collections.emptySet(), alwaysQualify(defineP));
+    Assert.assertEquals(Collections.emptySet(), alwaysQualify(defineUnnamed));
+    Assert.assertEquals(Collections.singleton("Outer$A"), alwaysQualify(defineP + defineQ));
+    Assert.assertEquals(Collections.singleton("Outer$A"), alwaysQualify(defineP + defineUnnamed));
+    Assert.assertEquals(Collections.singleton("Outer$A"), alwaysQualify(defineUnnamed + defineP));
+  }
 }
