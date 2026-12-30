@@ -3674,7 +3674,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // The type of the method, not its declaration, gives the exceptions that the call might throw.
     // For example, if `r` has type `R<IOException>` and `R<E extends Exception>` declares `void m()
     // throws E`, then `r.m()` throws IOException, not every subtype of Exception.
-    extendWithInvocationNode(node, method, methodType.getThrownTypes());
+    List<? extends TypeMirror> thrownTypes = methodType.getThrownTypes();
+    // If the receiver's type inherits several declarations of the method, then the type of the
+    // method might lack a checked exception that the call can throw.
+    List<TypeMirror> droppedTypes =
+        ElementUtils.getCheckedTypesDroppedByMerging(method, receiver.getType(), env);
+    if (!droppedTypes.isEmpty()) {
+      List<TypeMirror> allThrownTypes = new ArrayList<>(thrownTypes);
+      allThrownTypes.addAll(droppedTypes);
+      thrownTypes = allThrownTypes;
+    }
+    extendWithInvocationNode(node, method, thrownTypes);
     return node;
   }
 
