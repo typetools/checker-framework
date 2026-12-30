@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
@@ -823,14 +824,12 @@ final class IgnoredAnnotations {
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(typeAsSuper, atm, qh);
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherIgnored =
         ignoredPositions(otherAsSuper, otherATM, qh);
+    PerHierarchyTest test =
+        (position, otherPosition, direction, otherDirection, isCompared) ->
+            ignoredHierarchies(otherIgnored, otherPosition)
+                .containsAll(ignoredHierarchies(ignored, position, isCompared));
     for (PartPair part : parts) {
-      if (!allCorrespondingPositionsMatch(
-          part.part1(),
-          part.part2(),
-          (position, otherPosition, direction, otherDirection) ->
-              ignoredHierarchies(otherIgnored, otherPosition)
-                  .containsAll(ignoredHierarchies(ignored, position)),
-          types)) {
+      if (!allCorrespondingPositionsMatch(part.part1(), part.part2(), test, types)) {
         return false;
       }
     }
@@ -1277,6 +1276,29 @@ final class IgnoredAnnotations {
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored, AnnotatedTypeMirror position) {
     AnnotationMirrorSet result = ignored.get(position);
     return result != null ? result : AnnotationMirrorSet.emptySet();
+  }
+
+  /**
+   * Returns the top annotations of the hierarchies that satisfy {@code isCompared} and in which the
+   * annotations at {@code position} are ignored, according to {@code ignored}.
+   *
+   * @param ignored ignored positions, as returned by {@link #ignoredPositions}
+   * @param position a position
+   * @param isCompared a predicate on the top annotation of a hierarchy
+   * @return the top annotations of the hierarchies that satisfy {@code isCompared} and in which the
+   *     annotations at {@code position} are ignored
+   */
+  private static AnnotationMirrorSet ignoredHierarchies(
+      Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored,
+      AnnotatedTypeMirror position,
+      Predicate<AnnotationMirror> isCompared) {
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror top : ignoredHierarchies(ignored, position)) {
+      if (isCompared.test(top)) {
+        result.add(top);
+      }
+    }
+    return result;
   }
 
   /**
@@ -1876,16 +1898,16 @@ final class IgnoredAnnotations {
           }
         }
       }
-      PositionTest test =
-          (position1, position2, into1, into2) -> {
+      PerHierarchyTest test =
+          (position1, position2, into1, into2, isCompared) -> {
             if (withinCovariantLower.contains(position2)) {
               return true;
             }
             // Whether a position is ignored is decided by the position itself, which is a
             // wildcard's bound if the other position corresponds to that bound.  A copy from a
             // wildcard's bound has the wildcard's direction, which the directions express.
-            AnnotationMirrorSet hierarchies1 = ignoredHierarchies(ignored1, position1);
-            AnnotationMirrorSet hierarchies2 = ignoredHierarchies(ignored2, position2);
+            AnnotationMirrorSet hierarchies1 = ignoredHierarchies(ignored1, position1, isCompared);
+            AnnotationMirrorSet hierarchies2 = ignoredHierarchies(ignored2, position2, isCompared);
             if (hierarchies1.isEmpty() && hierarchies2.isEmpty()) {
               return true;
             }
@@ -2356,6 +2378,32 @@ final class IgnoredAnnotations {
         Direction into2);
 
     /**
+     * Returns true if the test holds for {@code position1} and {@code position2} in the hierarchies
+     * that satisfy {@code isCompared}. The type hierarchy does not compare the annotations of the
+     * two positions in the other hierarchies (see {@link #forAnnotatedUses}).
+     *
+     * <p>This implementation tests every hierarchy. A test that can be applied to types of
+     * different classes should be a {@link PerHierarchyTest}, which does not.
+     *
+     * @param position1 a position of the first type
+     * @param position2 the corresponding position of the second type
+     * @param into1 how an annotation at {@code position1} must relate to the annotation at {@code
+     *     position2}
+     * @param into2 how an annotation at {@code position2} must relate to the annotation at {@code
+     *     position1}
+     * @param isCompared a predicate on the top annotation of a hierarchy
+     * @return true if the test holds for {@code position1} and {@code position2}
+     */
+    default boolean test(
+        AnnotatedTypeMirror position1,
+        AnnotatedTypeMirror position2,
+        Direction into1,
+        Direction into2,
+        Predicate<AnnotationMirror> isCompared) {
+      return test(position1, position2, into1, into2);
+    }
+
+    /**
      * Returns true if the type hierarchy compares array component types covariantly, that is, if
      * the {@code -AinvariantArrays} command-line option is not given. Then the component types of
      * an array that is the bound of a wildcard are compared in the wildcard's direction (see {@link
@@ -2376,14 +2424,15 @@ final class IgnoredAnnotations {
      * @return {@code test}, with array component types covariant
      */
     static PositionTest withCovariantArrays(PositionTest test) {
-      return new PositionTest() {
+      return new PerHierarchyTest() {
         @Override
         public boolean test(
             AnnotatedTypeMirror position1,
             AnnotatedTypeMirror position2,
             Direction into1,
-            Direction into2) {
-          return test.test(position1, position2, into1, into2);
+            Direction into2,
+            Predicate<AnnotationMirror> isCompared) {
+          return test.test(position1, position2, into1, into2, isCompared);
         }
 
         @Override
@@ -2392,6 +2441,77 @@ final class IgnoredAnnotations {
         }
       };
     }
+
+    /**
+     * Returns a test that applies {@code test} only to the annotations that a subclass's
+     * declaration of its supertype writes on uses of type parameters, or only to all other
+     * annotations. Where the declaration annotates a use of a type parameter, such as
+     * {@code @Nullable X} in {@code class Child<X> implements Parent<@Nullable X>}, the type
+     * hierarchy uses that annotation in its hierarchy, and it uses the annotation of the subclass's
+     * type argument in each other hierarchy.
+     *
+     * @param test a test
+     * @param annotatedUses a map from each position of the superclass type at which the declaration
+     *     annotates a use of a type parameter to that use, whose primary annotations are only those
+     *     of the declaration; compared by identity
+     * @param superIsFirst true if the superclass type is part of the first of the two types being
+     *     compared
+     * @param fromDeclaration if true, the result applies {@code test} only at the positions in
+     *     {@code annotatedUses}, in the hierarchies in which the declaration annotates the use; if
+     *     false, it applies {@code test} everywhere except there
+     * @return a test that applies {@code test} to some positions and hierarchies
+     */
+    static PositionTest forAnnotatedUses(
+        PositionTest test,
+        Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses,
+        boolean superIsFirst,
+        boolean fromDeclaration) {
+      return new PerHierarchyTest() {
+        @Override
+        public boolean test(
+            AnnotatedTypeMirror position1,
+            AnnotatedTypeMirror position2,
+            Direction into1,
+            Direction into2,
+            Predicate<AnnotationMirror> isCompared) {
+          AnnotatedTypeMirror use = annotatedUses.get(superIsFirst ? position1 : position2);
+          if (use == null) {
+            return fromDeclaration || test.test(position1, position2, into1, into2, isCompared);
+          }
+          Predicate<AnnotationMirror> isTested =
+              top ->
+                  isCompared.test(top)
+                      && (use.getPrimaryAnnotationInHierarchy(top) != null) == fromDeclaration;
+          return test.test(position1, position2, into1, into2, isTested);
+        }
+
+        @Override
+        public boolean arrayComponentsAreCovariant() {
+          return test.arrayComponentsAreCovariant();
+        }
+      };
+    }
+  }
+
+  /** A {@link PositionTest} that can be restricted to some hierarchies. */
+  @FunctionalInterface
+  private interface PerHierarchyTest extends PositionTest {
+    @Override
+    default boolean test(
+        AnnotatedTypeMirror position1,
+        AnnotatedTypeMirror position2,
+        Direction into1,
+        Direction into2) {
+      return test(position1, position2, into1, into2, top -> true);
+    }
+
+    @Override
+    boolean test(
+        AnnotatedTypeMirror position1,
+        AnnotatedTypeMirror position2,
+        Direction into1,
+        Direction into2,
+        Predicate<AnnotationMirror> isCompared);
   }
 
   /**
@@ -2661,8 +2781,11 @@ final class IgnoredAnnotations {
    * gives {@code Outer<X>.Parent} as the supertype of {@code Child}. A part of that declaration
    * that uses no type parameter, such as {@code @NonNull String} in {@code class Fixed implements
    * Parent<@NonNull String>}, has annotations of its own, which correspond to the same position of
-   * the superclass type's type arguments; see {@link #fixedPartsMatch}. Otherwise, no type
-   * arguments correspond.
+   * the superclass type's type arguments; see {@link #fixedPartsMatch}. So does an annotation that
+   * the declaration writes on a use of a type parameter, such as {@code @Nullable X} in {@code
+   * class Child<X> implements Parent<@Nullable X>}: in the hierarchy of that annotation, it, rather
+   * than the annotation of the type argument, corresponds to the position of the superclass type.
+   * Otherwise, no type arguments correspond.
    *
    * @param dt1 a declared type
    * @param dt2 a declared type of a different class than {@code dt1}
@@ -2697,45 +2820,49 @@ final class IgnoredAnnotations {
     AnnotatedDeclaredType subDT = firstIsSubclass ? dt1 : dt2;
     AnnotatedDeclaredType superDT = firstIsSubclass ? dt2 : dt1;
     SubclassArguments sub = SubclassArguments.of(subDT, firstIsSubclass);
-    // This matches the type arguments of `supertype` (unless the declaration of the supertype is
-    // raw) and then its enclosing type with those of the superclass type.
-    if (!occurrencesMatch(supertype, superDT, sub, test, visitedWildcards, types)) {
+    // The parts of `supertype` that use no type parameter have annotations of their own, and so do
+    // the annotated uses of type parameters.  `projected` holds them.
+    AnnotatedDeclaredType projected =
+        annotatedSupertypeOfClass(
+            withoutArgumentAnnotations(subDT), firstIsSubclass ? element2 : element1, types);
+    Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses = new IdentityHashMap<>();
+    if (projected != null
+        && !fixedArgumentsMatch(
+            supertype,
+            projected,
+            superDT,
+            Direction.EQUAL,
+            sub,
+            annotatedUses,
+            test,
+            visitedWildcards,
+            types)) {
       return false;
     }
-    // The parts of `supertype` that use no type parameter have annotations of their own, which the
-    // annotated supertype of `subDT` holds.
-    if (!hasFixedPart(supertype, sub, types)) {
-      return true;
-    }
-    AnnotatedDeclaredType projected =
-        annotatedSupertypeOfClass(subDT, firstIsSubclass ? element2 : element1, types);
-    return projected == null
-        || fixedArgumentsMatch(
-            supertype, projected, superDT, Direction.EQUAL, sub, test, visitedWildcards, types);
+    PositionTest argumentTest =
+        annotatedUses.isEmpty()
+            ? test
+            : PositionTest.forAnnotatedUses(test, annotatedUses, !firstIsSubclass, false);
+    // This matches the type arguments of `supertype` (unless the declaration of the supertype is
+    // raw) and then its enclosing type with those of the superclass type.
+    return occurrencesMatch(supertype, superDT, sub, argumentTest, visitedWildcards, types);
   }
 
   /**
-   * Returns true if some type argument of {@code pattern}, or of one of its enclosing types, is not
-   * a type parameter of {@code sub}, so that it has a part with annotations of its own; see {@link
-   * #fixedPartsMatch}.
+   * Returns a copy of {@code type} in which its type arguments, and those of its enclosing types,
+   * have no primary annotations. In a supertype of the result, a position at which the declaration
+   * of the supertype uses a type parameter has a primary annotation only in the hierarchies in
+   * which the declaration annotates that use.
    *
-   * @param pattern the subclass's declaration of its supertype
-   * @param sub the type arguments of the subclass
-   * @param types the type utilities
-   * @return true if some type argument of {@code pattern} or of its enclosing types is not a type
-   *     parameter of {@code sub}
+   * @param type a declared type that is not raw
+   * @return a copy of {@code type} whose type arguments have no primary annotations
    */
-  private static boolean hasFixedPart(DeclaredType pattern, SubclassArguments sub, Types types) {
-    for (TypeMirror t = pattern; t.getKind() == TypeKind.DECLARED; ) {
-      DeclaredType dt = (DeclaredType) t;
-      for (TypeMirror typeArg : dt.getTypeArguments()) {
-        if (argumentFor(typeArg, sub, types) == null) {
-          return true;
-        }
-      }
-      t = dt.getEnclosingType();
+  private static AnnotatedDeclaredType withoutArgumentAnnotations(AnnotatedDeclaredType type) {
+    AnnotatedDeclaredType result = type.deepCopy();
+    for (AnnotatedTypeMirror arg : SubclassArguments.of(result, true).args()) {
+      arg.clearPrimaryAnnotations();
     }
-    return false;
+    return result;
   }
 
   /**
@@ -2760,6 +2887,9 @@ final class IgnoredAnnotations {
    *     Direction#ABOVE} if it must be above {@code part}, so that each must contain that of {@code
    *     part}; or {@link Direction#EQUAL} if they are compared for equality
    * @param sub the type arguments of the subclass
+   * @param annotatedUses a map from positions of the supertype being compared to the annotated uses
+   *     of type parameters that correspond to them (see {@link PositionTest#forAnnotatedUses});
+   *     side-effected by this method
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
@@ -2774,6 +2904,7 @@ final class IgnoredAnnotations {
       AnnotatedDeclaredType part,
       Direction containment,
       SubclassArguments sub,
+      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses,
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
       Types types) {
@@ -2802,6 +2933,7 @@ final class IgnoredAnnotations {
                   partArg,
                   containment,
                   sub,
+                  annotatedUses,
                   test,
                   visitedWildcards,
                   types);
@@ -2812,7 +2944,15 @@ final class IgnoredAnnotations {
                   : Direction.EQUAL;
           argsMatch =
               fixedPartsMatch(
-                  patternArg, projectedArg, partArg, intoArg, sub, test, visitedWildcards, types);
+                  patternArg,
+                  projectedArg,
+                  partArg,
+                  intoArg,
+                  sub,
+                  annotatedUses,
+                  test,
+                  visitedWildcards,
+                  types);
         }
         if (!argsMatch) {
           return false;
@@ -2831,6 +2971,7 @@ final class IgnoredAnnotations {
             partEnclosing,
             containment,
             sub,
+            annotatedUses,
             test,
             visitedWildcards,
             types);
@@ -2867,6 +3008,9 @@ final class IgnoredAnnotations {
    *     is a type argument with the corresponding part of the supertype; see {@link
    *     #fixedArgumentsMatch}
    * @param sub the type arguments of the subclass
+   * @param annotatedUses a map from positions of the supertype being compared to the annotated uses
+   *     of type parameters that correspond to them (see {@link PositionTest#forAnnotatedUses});
+   *     side-effected by this method
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
@@ -2881,6 +3025,7 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror part,
       Direction containment,
       SubclassArguments sub,
+      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses,
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
       Types types) {
@@ -2897,7 +3042,15 @@ final class IgnoredAnnotations {
     if (!(part instanceof AnnotatedWildcardType partWT)) {
       Direction intoPart = patternSuper != null ? Direction.BELOW : Direction.ABOVE;
       return fixedPartsMatch(
-          patternBound, projectedBound, part, intoPart, sub, test, visitedWildcards, types);
+          patternBound,
+          projectedBound,
+          part,
+          intoPart,
+          sub,
+          annotatedUses,
+          test,
+          visitedWildcards,
+          types);
     }
     if ((patternSuper != null) != (partWT.getSuperBound().getKind() != TypeKind.NULL)) {
       // One wildcard has a lower bound and the other does not.
@@ -2910,6 +3063,7 @@ final class IgnoredAnnotations {
         boundOf(partWT),
         boundDirection,
         sub,
+        annotatedUses,
         test,
         visitedWildcards,
         types);
@@ -2925,11 +3079,15 @@ final class IgnoredAnnotations {
    * implements Parent<@NonNull String>}, in {@code Fixed} and {@code Parent<@B String>}, {@code
    * Parent}'s {@code @NonNull String} corresponds to {@code @B String}.
    *
-   * <p>The uses of type parameters of {@code sub} are matched by {@link #occurrencesMatch}, so this
-   * method does not match them. Where {@code pattern} is a declared type or an array type that uses
-   * a type parameter of {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull
-   * String>}, its primary annotations are its own, and its type arguments or component type are
-   * matched in the same way. The type hierarchy compares that declared type or array type with
+   * <p>Where {@code pattern} is a use of a type parameter of {@code sub} that the declaration
+   * annotates, such as {@code @Nullable X}, this method matches its primary annotations, only in
+   * the hierarchies in which the declaration annotates it, and adds it to {@code annotatedUses}.
+   * Otherwise, uses of type parameters are matched by {@link #occurrencesMatch}.
+   *
+   * <p>Where {@code pattern} is a declared type or an array type that uses a type parameter of
+   * {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull String>}, its
+   * primary annotations are its own, and its type arguments or component type are matched in the
+   * same way. The type hierarchy compares that declared type or array type with
    * {@code part}, or with the bound of {@code part} if it is a wildcard, in direction {@code
    * intoPart}; so its primary annotations are matched in that direction, and so is the component
    * type of an array if array component types are covariant. The type arguments of a declared type
@@ -2951,6 +3109,9 @@ final class IgnoredAnnotations {
    *     to its bound if {@code part} is a wildcard; this is the wildcard's direction (see {@link
    *     Direction#toBoundOf}) if {@code part} is a wildcard
    * @param sub the type arguments of the subclass
+   * @param annotatedUses a map from positions of the supertype being compared to the annotated uses
+   *     of type parameters that correspond to them (see {@link PositionTest#forAnnotatedUses});
+   *     side-effected by this method
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
@@ -2965,6 +3126,7 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror part,
       Direction intoPart,
       SubclassArguments sub,
+      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses,
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
       Types types) {
@@ -2976,6 +3138,26 @@ final class IgnoredAnnotations {
           ? allCorrespondingPositionsMatch(projected, part, into, test, visitedWildcards, types)
           : allCorrespondingPositionsMatch(
               part, projected, into.converse(), test, visitedWildcards, types);
+    }
+    if (pattern.getKind() == TypeKind.TYPEVAR) {
+      if (projected.getPrimaryAnnotations().isEmpty()) {
+        // The declaration does not annotate this use of a type parameter.
+        return true;
+      }
+      annotatedUses.put(part, projected);
+      if (part instanceof AnnotatedWildcardType partWT) {
+        // The test is applied to the bounds of a wildcard, not only to the wildcard itself.
+        annotatedUses.put(partWT.getExtendsBound(), projected);
+        annotatedUses.put(partWT.getSuperBound(), projected);
+      }
+      PositionTest declarationTest =
+          PositionTest.forAnnotatedUses(test, annotatedUses, !sub.isFirst(), true);
+      Direction into = part.getKind() == TypeKind.WILDCARD ? Direction.EQUAL : intoPart;
+      return sub.isFirst()
+          ? allCorrespondingPositionsMatch(
+              projected, part, into, declarationTest, visitedWildcards, types)
+          : allCorrespondingPositionsMatch(
+              part, projected, into.converse(), declarationTest, visitedWildcards, types);
     }
     AnnotatedTypeMirror bound = boundOf(part);
     switch (pattern.getKind()) {
@@ -3010,7 +3192,15 @@ final class IgnoredAnnotations {
           projectedView = projectedAsBound;
         }
         return fixedArgumentsMatch(
-            patternView, projectedView, boundDT, intoPart, sub, test, visitedWildcards, types);
+            patternView,
+            projectedView,
+            boundDT,
+            intoPart,
+            sub,
+            annotatedUses,
+            test,
+            visitedWildcards,
+            types);
       }
       case ARRAY -> {
         // `bound` can be a declared type that is a supertype of every array, such as Object.
@@ -3037,6 +3227,7 @@ final class IgnoredAnnotations {
             boundArray.getComponentType(),
             componentInto,
             sub,
+            annotatedUses,
             test,
             visitedWildcards,
             types);
@@ -3147,14 +3338,12 @@ final class IgnoredAnnotations {
    * declaration. This method does not test it; {@link #alignedTypeArgumentsMatch} tests it, using
    * the annotated supertype of the subclass type (see {@link #fixedPartsMatch}).
    *
-   * <p>TODO: Where the declaration annotates a use of a type parameter, such as {@code @NonNull X}
-   * in {@code class Child<X> extends Parent<@NonNull X>}, the type hierarchy uses that annotation,
-   * rather than that of the subclass's type argument, in each hierarchy that it is in. This method
-   * tests the type argument, so an ignored position of {@code superPart} gets the annotation of the
-   * type argument rather than that of the declaration. Fixing this requires using the annotated
-   * supertype of the subclass type as the source of the primary annotations of that position, while
-   * still mapping its other positions to the subclass's type argument, so that a copy into an
-   * ignored type argument takes effect.
+   * <p>Where the declaration annotates a use of a type parameter, such as {@code @NonNull X} in
+   * {@code class Child<X> extends Parent<@NonNull X>}, the type hierarchy uses that annotation,
+   * rather than that of the subclass's type argument, in each hierarchy that it is in. {@link
+   * #alignedTypeArgumentsMatch} passes a test that ignores the type argument's annotation there
+   * (see {@link PositionTest#forAnnotatedUses}), and {@link #fixedPartsMatch} tests the
+   * declaration's.
    *
    * <p>Where {@code pattern} has a wildcard and {@code superPart} has a type argument that is not a
    * wildcard, the type hierarchy compares them for containment, so the bound of the wildcard
