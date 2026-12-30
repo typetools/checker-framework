@@ -739,6 +739,83 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
+   * Returns the annotation, in this hierarchy, on the upper bound of the declared type of {@code
+   * expr}, if the declared type is a type variable or wildcard that has no primary annotation. For
+   * example, if {@code arr} has type {@code T[]} and the upper bound of {@code T} is annotated as
+   * {@code @CalledMethodsPredicate("a && !b")}, then the result for {@code arr[0]} is that
+   * annotation.
+   *
+   * @param expr an expression
+   * @return the annotation on the upper bound of the declared type of {@code expr}, or null if it
+   *     is not known or if {@link #declaredAnnotation} returns an annotation
+   */
+  /*package-private*/ @Nullable AnnotationMirror declaredUpperBoundAnnotation(JavaExpression expr) {
+    AnnotatedTypeMirror declared = declaredType(expr);
+    return declared == null || declared.getPrimaryAnnotationInHierarchy(top) != null
+        ? null
+        : upperBoundAnnotation(declared);
+  }
+
+  /**
+   * Returns the annotation, in this hierarchy, on the upper bound of a type variable or wildcard.
+   *
+   * @param type a type that has no primary annotation in this hierarchy
+   * @return the annotation on the upper bound of {@code type}, or null if there is none or if
+   *     {@code type} is neither a type variable nor a wildcard
+   */
+  private @Nullable AnnotationMirror upperBoundAnnotation(AnnotatedTypeMirror type) {
+    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD
+        ? AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true)
+        : null;
+  }
+
+  /**
+   * Returns an annotation that describes an expression whose type is a type variable or wildcard
+   * with the given upper bound, given what dataflow has inferred about the expression. The inferred
+   * value of a type variable can record accumulated values even if it has no annotation.
+   *
+   * <p>If dataflow has inferred that values have been accumulated, then the result is the result of
+   * accumulating them into the upper bound. If dataflow has inferred a predicate, then values that
+   * neither the upper bound nor the predicate determines might have been accumulated, so the result
+   * combines the predicate with only what the upper bound says about values having been
+   * accumulated.
+   *
+   * @param upperBound the upper bound of the type of the expression; it must be a predicate
+   * @param value the inferred value of the expression
+   * @return an annotation that describes the expression, or null if dataflow has inferred nothing
+   *     about accumulated values, in which case the upper bound describes the expression
+   */
+  /*package-private*/ @Nullable AnnotationMirror refineUpperBound(
+      AnnotationMirror upperBound, AccumulationValue value) {
+    AnnotationMirror valueAnno =
+        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), top);
+    AnnotationMirror base = upperBound;
+    boolean isRefined = false;
+    Set<String> accumulated = new LinkedHashSet<>();
+    if (valueAnno != null) {
+      if (isPredicate(valueAnno)) {
+        base =
+            qualHierarchy.greatestLowerBoundQualifiersOnly(
+                valueAnno, forgetNegativeFacts(upperBound));
+        if (base == null) {
+          throw new BugInCF("no glb of %s and %s", valueAnno, upperBound);
+        }
+        isRefined = true;
+      } else if (isAccumulatorAnnotation(valueAnno)) {
+        accumulated.addAll(getAccumulatedValues(valueAnno));
+      } else {
+        // The value is bottom.
+        return null;
+      }
+    }
+    Set<String> valueAccumulated = value.getAccumulatedValues();
+    if (valueAccumulated != null) {
+      accumulated.addAll(valueAccumulated);
+    }
+    return isRefined || !accumulated.isEmpty() ? accumulateIntoPredicate(base, accumulated) : null;
+  }
+
+  /**
    * Returns the declared type of {@code expr}: the declared type of a variable or field, the
    * declared return type of a method, or the declared component type of an array. The declared type
    * of an instance field, or the declared return type of an instance method, that might contain a
@@ -792,7 +869,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * expression that is accessed through an expression of type {@code type}. That is the case if
    * {@code type} is a type variable or a wildcard, as for a field of type {@code T}; if it is a
    * parameterized type, as for a field of type {@code Box<T>}, whose own fields might have type
-   * {@code T}; or if it is an array of such a type, as for a field of type {@code T[]}.
+   * {@code T}; if a type that encloses it is a parameterized type, as for a field whose type is an
+   * inner class of {@code Outer<T>}; or if it is an array of such a type, as for a field of type
+   * {@code T[]}.
    *
    * @param type a type
    * @return true if {@code type} might contain a type variable
@@ -801,10 +880,17 @@ public abstract class AccumulationAnnotatedTypeFactory
     while (type instanceof AnnotatedArrayType arrayType) {
       type = arrayType.getComponentType();
     }
-    return type.getKind() == TypeKind.TYPEVAR
-        || type.getKind() == TypeKind.WILDCARD
-        || (type instanceof AnnotatedDeclaredType declaredType
-            && !declaredType.getTypeArguments().isEmpty());
+    if (type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD) {
+      return true;
+    }
+    if (type instanceof AnnotatedDeclaredType declaredType) {
+      for (AnnotatedDeclaredType t = declaredType; t != null; t = t.getEnclosingType()) {
+        if (!t.getTypeArguments().isEmpty()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -984,7 +1070,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * this implementation gives {@code type} the primary annotation that results from accumulating
    * those values into the upper bound. For example, after {@code b} is accumulated into a value
    * whose type is a type variable with upper bound {@code "a && !b"}, its type is {@code "b &&
-   * (a)"}, which does not satisfy {@code "!b"}.
+   * (a)"}, which does not satisfy {@code "!b"}. See {@link #refineUpperBound}.
    */
   @Override
   protected void applyInferredAnnotations(AnnotatedTypeMirror type, AccumulationValue inferred) {
@@ -996,22 +1082,13 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (inferredAnno != null && (isPredicate(inferredAnno) || isPredicate(primary))) {
         type.replaceAnnotation(inferredAnno);
       }
-    } else if ((type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD)
-        && (inferredAnno == null || isAccumulatorAnnotation(inferredAnno))) {
-      // The inferred value of a type variable can record accumulated values even if it has no
-      // annotation.
-      Set<String> accumulated = new LinkedHashSet<>();
-      if (inferredAnno != null) {
-        accumulated.addAll(getAccumulatedValues(inferredAnno));
-      }
-      Set<String> inferredAccumulated = inferred.getAccumulatedValues();
-      if (inferredAccumulated != null) {
-        accumulated.addAll(inferredAccumulated);
-      }
-      AnnotationMirror upperBound =
-          AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true);
-      if (!accumulated.isEmpty() && upperBound != null && isPredicate(upperBound)) {
-        type.replaceAnnotation(accumulateIntoPredicate(upperBound, accumulated));
+    } else {
+      AnnotationMirror upperBound = upperBoundAnnotation(type);
+      if (upperBound != null && isPredicate(upperBound)) {
+        AnnotationMirror refined = refineUpperBound(upperBound, inferred);
+        if (refined != null) {
+          type.replaceAnnotation(refined);
+        }
       }
     }
   }

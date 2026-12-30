@@ -241,6 +241,10 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * assigned {@code h.f}. In that case, this implementation returns what the declared predicate
    * says about values having been accumulated, such as {@code "c"}. That holds both for the object
    * that {@code h.f} denoted and for any new value, which must satisfy the declared type.
+   *
+   * <p>Likewise if the declared type of {@code expr} is a type variable whose upper bound is a
+   * predicate, as for {@code arr[0]} where {@code arr} has type {@code T[]} and the upper bound of
+   * {@code T} is annotated as {@code "c && !a"}.
    */
   @Override
   protected @Nullable AccumulationValue newValueAfterPossibleAssignment(
@@ -248,6 +252,10 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
     AccumulationAnnotatedTypeFactory accumulationAtf =
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
     AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(expr);
+    boolean isUpperBound = declaredAnno == null;
+    if (isUpperBound) {
+      declaredAnno = accumulationAtf.declaredUpperBoundAnnotation(expr);
+    }
     if (declaredAnno == null || !accumulationAtf.isPredicate(declaredAnno)) {
       return null;
     }
@@ -257,11 +265,21 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       return null;
     }
     QualifierHierarchy qualHierarchy = accumulationAtf.getQualifierHierarchy();
-    AnnotationMirror oldAnno =
-        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), accumulationAtf.top);
-    if (oldAnno != null
-        && value.getAccumulatedValues() == null
-        && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
+    AnnotationMirror oldAnno;
+    if (isUpperBound) {
+      oldAnno = accumulationAtf.refineUpperBound(declaredAnno, value);
+      if (oldAnno == null) {
+        // The upper bound describes the store's value, so it holds after the side effect.
+        return null;
+      }
+    } else {
+      oldAnno =
+          value.getAccumulatedValues() != null
+              ? null
+              : qualHierarchy.findAnnotationInHierarchy(
+                  value.getAnnotations(), accumulationAtf.top);
+    }
+    if (oldAnno != null && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
       // The store's value satisfies the declared type, so the declared type holds after the side
       // effect, unless a call accumulates values through an alias (see the manual).
       return null;
