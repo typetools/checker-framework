@@ -4460,12 +4460,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * fields, formal parameters, and arrays.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
-   * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
-   * a local variable only if the body itself declares that variable: Java permits the body to use a
-   * local variable of an enclosing method only if that variable is effectively final, and assigning
-   * to a variable makes it not effectively final. Therefore, the extra variables that this scanner
-   * finds in such a body are ones that the code being checked cannot refer to, and no assignment to
-   * a local variable of the code being checked goes unseen.
+   * {@link DisallowedSideEffects} itself does not scan. For an assignment to a local variable, that
+   * is harmless. Such a body can assign to a local variable only if the body itself declares that
+   * variable: Java permits the body to use a local variable of an enclosing method only if that
+   * variable is effectively final, and assigning to a variable makes it not effectively final.
+   * Therefore, the extra local variables that this scanner finds in such a body are ones that the
+   * code being checked cannot refer to, and no assignment to a local variable of the code being
+   * checked goes unseen.
+   *
+   * <p>By contrast, such a body can store a value in a field or an array that the code being
+   * checked also uses. This scanner records that store in {@link #storedValues}, because the body
+   * might run before a call that the store affects. This is conservative: in {@code Runnable r = ()
+   * -> p.self = this; p.self.bumpOuter();}, the call to {@code bumpOuter()} is treated as if {@code
+   * p.self} might be {@code this}, even though the lambda never runs.
    */
   private static class LocalAssignmentScanner extends TreeScanner<Void, Void> {
 
