@@ -1375,8 +1375,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param fqName a fully qualified type name
    * @return the binary name of the type that {@code fqName} names, and whether an identifier of
    *     {@code fqName} names a member type that cannot be loaded, as for {@link #memberName}; or
-   *     null if no prefix of {@code fqName} is the fully qualified name of a top-level type that the
-   *     stub file declares
+   *     null if no prefix of {@code fqName} is the fully qualified name of a top-level type that
+   *     the stub file declares
    * @throws UndeterminedNameException if whether an identifier names a member type cannot be
    *     determined
    */
@@ -2346,8 +2346,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * SimpleEntry} via {@code import java.util.AbstractMap.*;}, it is the stub declaration of {@code
    * java.util.AbstractMap.SimpleEntry}, if the stub file declares that type.
    *
-   * <p>{@link #memberName} yields the binary name of the type that the whole class name
-   * names. This record does not hold that binary name, because computing it can throw {@link
+   * <p>{@link #memberName} yields the binary name of the type that the whole class name names. This
+   * record does not hold that binary name, because computing it can throw {@link
    * UndeterminedNameException}, and an inaccessible type does not determine the type that the class
    * name names.
    *
