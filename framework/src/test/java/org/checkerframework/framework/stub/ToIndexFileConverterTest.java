@@ -3247,9 +3247,9 @@ public class ToIndexFileConverterTest {
   /**
    * The converter reads the class file of a class whose name contains a non-ASCII character, which
    * is percent-encoded in the URL of the class file. The classpath class {@code Caf\u00e9} inherits
-   * the member type {@code X} from {@code Base}, and it declares a member type {@code N} that cannot
-   * be loaded, because its superclass is not on the classpath. So, only the class file of {@code
-   * Caf\u00e9} shows that {@code Caf\u00e9} does not declare {@code X}.
+   * the member type {@code X} from {@code Base}, and it declares a member type {@code N} that
+   * cannot be loaded, because its superclass is not on the classpath. So, only the class file of
+   * {@code Caf\u00e9} shows that {@code Caf\u00e9} does not declare {@code X}.
    */
   @Test
   public void testMemberTypeOfClassWithNonAsciiName() throws Exception {
@@ -3264,7 +3264,8 @@ public class ToIndexFileConverterTest {
       writeClassFiles(
           packageDir,
           pkg,
-          // The Unicode escape makes the source file independent of the compiler's default encoding.
+          // The Unicode escape makes the source file independent of the compiler's default
+          // encoding.
           "class Missing {}"
               + " class Base { public static class X {} }"
               + " class Caf\\u00e9 extends Base { public static class N extends Missing {} }",
@@ -7908,8 +7909,7 @@ public class ToIndexFileConverterTest {
   @Test
   public void testUnresolvedQualifiedTypeWithSupplementaryCharacter() throws Exception {
     String jaif =
-        convert(
-            "package mypackage;", "class MyClass {", "  void m(\uD801\uDC00.Inner x) {}", "}");
+        convert("package mypackage;", "class MyClass {", "  void m(\uD801\uDC00.Inner x) {}", "}");
     assertMethod(jaif, "MyClass", "m(Lmypackage/\uD801\uDC00$Inner;)V");
   }
 
