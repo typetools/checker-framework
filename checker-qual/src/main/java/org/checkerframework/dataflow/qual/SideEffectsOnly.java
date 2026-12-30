@@ -30,6 +30,11 @@ import org.checkerframework.framework.qual.JavaExpression;
  * rebind the caller's variable {@code p}. (Such a callee might assign {@code p.next}, but the
  * checking does not account for that assignment.)
  *
+ * <p>The result of a method call, such as {@code p.pick()}, is an exception to that rule. It might
+ * be a different object after an assignment to a field or array element that the method might read.
+ * For example, after {@code p.next = null;}, a write to {@code p.pick().value} might be a write to
+ * a different object, even though nothing assigns to {@code p.pick()} itself.
+ *
  * <p>This annotation is inherited by subtypes, just as if it were meta-annotated with
  * {@code @InheritedAnnotation}.
  *
