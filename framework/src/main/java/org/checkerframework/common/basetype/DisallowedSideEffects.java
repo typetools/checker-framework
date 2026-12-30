@@ -337,6 +337,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private final Set<LocalVariable> localsMightHoldNewObject = new HashSet<>(2);
 
   /**
+   * The local variables in {@link #aliasValues} that some assignment might set to the {@code null}
+   * literal, which {@link #aliasValues} omits.
+   */
+  private final Set<LocalVariable> localsMightBeAssignedNull = new HashSet<>(2);
+
+  /**
    * True if the code being checked is a constructor whose object under construction does not
    * escape: no expression that is reached through an object that existed before the call can denote
    * it. See {@link LocalAssignmentScanner#thisMightEscape}. A constructor of a class whose
@@ -4503,6 +4509,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * each array index. For example, for {@code alias.next.items[alias.index]} and {@code p}, this
    * returns {@code p.next.items[p.index]}.
    *
+   * <p>If {@code root} contains an array access, then the array indexes are left unchanged; {@link
+   * #withIndexAliasesResolved} resolves the local variables in them. Otherwise, repeated
+   * substitution could yield an expression of exponential size, as after {@code a1 =
+   * a0.children[a0.index]; a2 = a1.children[a1.index];} and so on, because each replacement of a
+   * local variable would double the number of occurrences of the next one.
+   *
    * @param expr a chain of non-static field accesses and array accesses that starts from a local
    *     variable
    * @param root the expression to start the result from
@@ -4510,11 +4522,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static JavaExpression withRoot(JavaExpression expr, JavaExpression root) {
     JavaExpression oldRoot = chainRoot(expr);
+    boolean convertIndexes = !root.containsOfClass(ArrayAccess.class);
     JavaExpressionConverter indexConverter =
         new JavaExpressionConverter() {
           @Override
           protected JavaExpression visitLocalVariable(LocalVariable localVarExpr, Void unused) {
-            return localVarExpr.equals(oldRoot) ? root : localVarExpr;
+            return convertIndexes && localVarExpr.equals(oldRoot) ? root : localVarExpr;
           }
         };
     return withRoot(expr, root, indexConverter);
@@ -4544,6 +4557,159 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           indexConverter.convert(arrayAccess.getIndex()));
     } else {
       return root;
+    }
+  }
+
+  /**
+   * Returns the given expression, with each array index in it written as in the {@link
+   * SideEffectsOnly} annotation if the two surely have the same value. If the expression or one of
+   * its receivers equals a listed expression except that local variables in its array indexes are
+   * aliases of what the annotation lists, then that listed expression replaces it. For example,
+   * under {@code @SideEffectsOnly("#1.children[#1.index]")}, after {@code Indexed b = p;}, the
+   * result for {@code p.children[b.index]} is {@code p.children[p.index]}.
+   *
+   * <p>The result assumes that the value of the listed index does not change. A client must test
+   * that; see {@link #mightChangeIndexWithin}.
+   *
+   * @param expr a canonicalized expression
+   * @return {@code expr}, with aliases in its array indexes resolved
+   */
+  private JavaExpression withIndexAliasesResolved(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayAccess.class)) {
+      return expr;
+    }
+    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+      if (seOnlyExpression.containsOfClass(ArrayAccess.class)
+          && isListedUpToIndexAliases(expr, seOnlyExpression)) {
+        return seOnlyExpression;
+      }
+    }
+    if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      return new FieldAccess(
+          withIndexAliasesResolved(fieldAccess.getReceiver()),
+          fieldAccess.getType(),
+          fieldAccess.getField());
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      return new ArrayAccess(
+          arrayAccess.getType(),
+          withIndexAliasesResolved(arrayAccess.getArray()),
+          arrayAccess.getIndex());
+    } else {
+      return expr;
+    }
+  }
+
+  /**
+   * Returns true if the given expressions are the same chain of non-static field accesses and array
+   * accesses, starting from the same expression, and each array index in {@code expr} {@linkplain
+   * #hasListedValue surely has the value} of the corresponding one in {@code listed}.
+   *
+   * @param expr a canonicalized expression
+   * @param listed an expression in the {@link SideEffectsOnly} annotation, or a receiver of one
+   * @return true if {@code expr} is {@code listed}, except for aliases in its array indexes
+   */
+  private boolean isListedUpToIndexAliases(JavaExpression expr, JavaExpression listed) {
+    if (expr instanceof ArrayAccess access && listed instanceof ArrayAccess listedAccess) {
+      return isListedUpToIndexAliases(access.getArray(), listedAccess.getArray())
+          && hasListedValue(
+              access.getIndex(), listedAccess.getIndex(), false, new IdentityHashMap<>(2));
+    }
+    if (expr instanceof FieldAccess access
+        && listed instanceof FieldAccess listedAccess
+        && !access.isStatic()
+        && access.getField().equals(listedAccess.getField())) {
+      return isListedUpToIndexAliases(access.getReceiver(), listedAccess.getReceiver());
+    }
+    return expr.syntacticEquals(listed)
+        && sameInstances(thisReferences(expr), thisReferences(listed), thisType);
+  }
+
+  /**
+   * Returns true if {@code expr} surely has the same value as {@code listed}, assuming that no
+   * assignment changes the value of {@code listed}: the two are equal, except that {@code expr} may
+   * contain a local variable in place of a part of {@code listed} if every value that is assigned
+   * to the local variable satisfies this predicate for that part.
+   *
+   * @param expr an expression within an array index, or a value that is assigned to a local
+   *     variable in it
+   * @param listed an expression within an array index of the {@link SideEffectsOnly} annotation
+   * @param isDereferenced true if evaluating the expression that contains {@code expr} throws an
+   *     exception if {@code expr} is {@code null}
+   * @param visited for each part of the annotation, the local variables that have been compared
+   *     with it; this method adds to it. Every comparison must succeed for the whole comparison to
+   *     succeed, so making one twice would be redundant. Java's definite assignment rules ensure
+   *     that a cycle of copies starts from a value that is compared.
+   * @return true if {@code expr} surely has the same value as {@code listed}
+   */
+  private boolean hasListedValue(
+      JavaExpression expr,
+      JavaExpression listed,
+      boolean isDereferenced,
+      IdentityHashMap<JavaExpression, Set<LocalVariable>> visited) {
+    if (expr.syntacticEquals(listed)
+        && sameInstances(thisReferences(expr), thisReferences(listed), thisType)) {
+      return true;
+    }
+    if (expr instanceof LocalVariable local) {
+      List<JavaExpression> values = aliasValues.get(local);
+      if (values == null
+          || values.isEmpty()
+          || localsMightHoldNewObject.contains(local)
+          || (!isDereferenced && localsMightBeAssignedNull.contains(local))) {
+        return false;
+      }
+      if (!visited.computeIfAbsent(listed, k -> new HashSet<>(2)).add(local)) {
+        return true;
+      }
+      TypeKind localKind = local.getType().getKind();
+      for (JavaExpression value : values) {
+        TypeKind valueKind = value.getType().getKind();
+        if ((localKind.isPrimitive() || valueKind.isPrimitive()) && localKind != valueKind) {
+          // The assignment converts the value, which might change it.
+          return false;
+        }
+        if (!hasListedValue(
+            canonicalize(value, thisType, checker.getTypeFactory(), representatives),
+            listed,
+            isDereferenced,
+            visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (expr instanceof FieldAccess access && listed instanceof FieldAccess listedAccess) {
+      return !access.isStatic()
+          && access.getField().equals(listedAccess.getField())
+          && hasListedValue(access.getReceiver(), listedAccess.getReceiver(), true, visited);
+    } else if (expr instanceof ArrayAccess access && listed instanceof ArrayAccess listedAccess) {
+      return hasListedValue(access.getArray(), listedAccess.getArray(), true, visited)
+          && hasListedValue(access.getIndex(), listedAccess.getIndex(), false, visited);
+    } else if (expr instanceof MethodCall call && listed instanceof MethodCall listedCall) {
+      List<JavaExpression> arguments = call.getArguments();
+      List<JavaExpression> listedArguments = listedCall.getArguments();
+      if (!call.getElement().equals(listedCall.getElement())
+          || arguments.size() != listedArguments.size()
+          || !hasListedValue(call.getReceiver(), listedCall.getReceiver(), true, visited)) {
+        return false;
+      }
+      for (int i = 0; i < arguments.size(); i++) {
+        if (!hasListedValue(arguments.get(i), listedArguments.get(i), false, visited)) {
+          return false;
+        }
+      }
+      return true;
+    } else if (expr instanceof UnaryOperation unary
+        && listed instanceof UnaryOperation listedUnary) {
+      return unary.getOperationKind() == listedUnary.getOperationKind()
+          && hasListedValue(unary.getOperand(), listedUnary.getOperand(), false, visited);
+    } else if (expr instanceof BinaryOperation binary
+        && listed instanceof BinaryOperation listedBinary) {
+      return binary.getOperationKind() == listedBinary.getOperationKind()
+          && hasListedValue(binary.getLeft(), listedBinary.getLeft(), false, visited)
+          && hasListedValue(binary.getRight(), listedBinary.getRight(), false, visited);
+    } else {
+      return false;
     }
   }
 
@@ -4621,6 +4787,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       @Nullable Tree singleExecutionSite,
       Set<JavaExpression> active,
       Set<JavaExpression> completed) {
+    target = withIndexAliasesResolved(target);
     JavaExpression receiver = receiverOfTarget(target);
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       // `syntacticEquals` does not distinguish `this` from an enclosing instance such as
@@ -5057,7 +5224,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return true;
     }
     JavaExpression canonicalExpr =
-        canonicalize(objectExpr, thisType, checker.getTypeFactory(), representatives);
+        withIndexAliasesResolved(
+            canonicalize(objectExpr, thisType, checker.getTypeFactory(), representatives));
     // `containsAsReceiver` assumes that a side-effect-free method returns a part of its receiver.
     // If a call's method is known to return some other expression, such as a static field, then
     // the result is reached through that expression instead.
@@ -6863,6 +7031,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (addPossibleValues(value, values, thisType)) {
           mightHoldNewObject.add(localVariable);
         }
+        if (mightBeNullLiteral(value)) {
+          localsMightBeAssignedNull.add(localVariable);
+        }
       }
       candidates.put(localVariable, values);
     }
@@ -6998,6 +7169,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       values.add(locationFromTree(stripped, thisType));
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given tree might evaluate to a {@code null} literal within it: the tree is
+   * the {@code null} literal, or it is a conditional expression, a {@code switch} expression, or an
+   * assignment expression one of whose alternatives satisfies this predicate.
+   *
+   * @param tree an expression tree
+   * @return true if {@code tree} might evaluate to a {@code null} literal within it
+   */
+  private static boolean mightBeNullLiteral(ExpressionTree tree) {
+    ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (stripped instanceof ConditionalExpressionTree conditional) {
+      return mightBeNullLiteral(conditional.getTrueExpression())
+          || mightBeNullLiteral(conditional.getFalseExpression());
+    } else if (stripped instanceof AssignmentTree assignment) {
+      return mightBeNullLiteral(assignment.getExpression());
+    } else if (stripped instanceof SwitchExpressionTree switchExpression) {
+      for (ExpressionTree result : switchResults(switchExpression)) {
+        if (mightBeNullLiteral(result)) {
+          return true;
+        }
+      }
+      return false;
+    } else {
+      return stripped.getKind() == Tree.Kind.NULL_LITERAL;
+    }
   }
 
   /**
@@ -8595,7 +8793,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     TypeMirror type = readerType;
     while (type.getKind() == TypeKind.ARRAY) {
       type = ((ArrayType) type).getComponentType();
-      if (TypesUtils.isCastable(objectType, type, env)) {
+      // A cast from a reference type to a primitive type might be legal, because it unboxes the
+      // value, but an array of primitives holds no object.
+      if (!type.getKind().isPrimitive() && TypesUtils.isCastable(objectType, type, env)) {
         return true;
       }
     }
@@ -9561,13 +9761,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         new ArrayDeque<>(1);
 
     /**
-     * For each class that is declared in the code being checked -- a local or anonymous class, or a
-     * member class of one -- the values that its constructors, instance initializers, and field
-     * initializers might throw, and those that its superclass's might throw if that is also such a
-     * class. Creating an object of the class runs that code, so a {@code catch} clause that
-     * encloses the creation might catch them; see {@link #visitNewClass}.
+     * For each constructor of a class that is declared in the code being checked -- a local or
+     * anonymous class, or a member class of one -- the values that might leave the constructor as
+     * exceptions. This includes the values that are thrown by the initializers that the constructor
+     * runs and by the constructors that it invokes. Creating an object runs a constructor, so a
+     * {@code catch} clause that encloses the creation might catch them; see {@link #visitNewClass}.
      */
-    private final Map<TypeElement, List<ThrownAlternative>> creationThrows = new HashMap<>(1);
+    private final Map<ExecutableElement, List<ThrownAlternative>> creationThrows =
+        new HashMap<>(1);
+
+    /**
+     * For each class that is declared in the code being checked, the values that its instance
+     * initializers and instance field initializers might throw. The keys are the classes whose
+     * constructors are in {@link #creationThrows}.
+     */
+    private final Map<TypeElement, List<ThrownAlternative>> initializerThrows = new HashMap<>(1);
 
     /**
      * The local variables that each named local class that is declared in the code being checked
@@ -10308,14 +10516,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Returns the values that the given {@code new} expression might throw from the body of a local
-     * or anonymous class; see {@link #creationThrows(ClassTree, TypeElement)}. If a constructor
-     * throws one of its formal parameters, then the result also contains the corresponding argument
-     * of the {@code new} expression. If the constructor is not the one that the {@code new}
-     * expression invokes, but might be run by it through {@code this(...)} or {@code super(...)},
-     * then the result contains each argument whose type is compatible with the formal parameter's.
+     * or anonymous class, or of a member class of one; see {@link #creationThrows}. If the invoked
+     * constructor throws one of its formal parameters, then the result contains the corresponding
+     * argument of the {@code new} expression.
      *
      * @param node a {@code new} expression
-     * @return the values that {@code node} might throw from the body of a local or anonymous class
+     * @return the values that {@code node} might throw from the body of a class that is declared in
+     *     the code being checked
      */
     private List<ThrownAlternative> thrownByCreation(NewClassTree node) {
       ClassTree body = node.getClassBody();
@@ -10326,39 +10533,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (createdClass == null) {
         return Collections.emptyList();
       }
-      List<ThrownAlternative> thrown = creationThrows.get(createdClass);
-      if (thrown == null) {
-        if (body == null) {
-          return Collections.emptyList();
-        }
-        // An anonymous class within a class body that this scanner has not yet visited.
-        thrown = creationThrows(body, createdClass);
-      }
       ExecutableElement constructor = TreeUtils.elementFromUse(node);
-      List<? extends ExpressionTree> arguments = node.getArguments();
-      List<ThrownAlternative> result = new ArrayList<>(thrown);
+      if (createdClass.equals(constructor.getEnclosingElement())
+          && creationThrows.containsKey(constructor)) {
+        return thrownByConstructor(constructor, node.getArguments());
+      }
+      return thrownByAnyConstructor(createdClass, node.getArguments());
+    }
+
+    /**
+     * Returns the values that the given constructor might throw when it is passed the given
+     * arguments, according to {@link #creationThrows}. The result is empty if the constructor's
+     * class is not declared in the code being checked.
+     *
+     * @param constructor a constructor
+     * @param arguments the arguments
+     * @return the values that the constructor might throw
+     */
+    private List<ThrownAlternative> thrownByConstructor(
+        ExecutableElement constructor, List<? extends ExpressionTree> arguments) {
+      List<ThrownAlternative> thrown = creationThrows.get(constructor);
+      if (thrown == null) {
+        return Collections.emptyList();
+      }
+      List<ThrownAlternative> result = new ArrayList<>(thrown.size());
       for (ThrownAlternative alternative : thrown) {
-        if (!(alternative.value() instanceof IdentifierTree identifier)
-            || !(TreeUtils.elementFromUse(identifier) instanceof VariableElement parameter)
-            || parameter.getKind() != ElementKind.PARAMETER
-            || parameter.getEnclosingElement().getKind() != ElementKind.CONSTRUCTOR
-            || !(parameter.getEnclosingElement().getEnclosingElement()
-                instanceof TypeElement declaringClass)
-            || !creationThrows.containsKey(declaringClass)) {
+        VariableElement parameter = thrownParameter(alternative);
+        if (parameter == null) {
+          addAlternative(result, alternative);
           continue;
         }
+        if (!ElementUtils.isEffectivelyFinal(parameter)) {
+          // The constructor might throw a value that it assigned to the formal parameter.
+          addAlternative(result, alternative);
+        }
         int index = constructor.getParameters().indexOf(parameter);
+        // If the numbers differ, then the correspondence between the formal parameters and the
+        // arguments is not known.
+        boolean isKnown = index != -1 && constructor.getParameters().size() == arguments.size();
         for (int i = 0; i < arguments.size(); i++) {
-          if (index != -1 && index != i) {
-            continue;
-          }
-          for (ThrownAlternative argument : thrownAlternatives(arguments.get(i))) {
-            // The thrown value is of both types, so the more specific one is used.
-            if (types.isSubtype(argument.type(), alternative.type())) {
-              result.add(argument);
-            } else if (types.isSubtype(alternative.type(), argument.type())) {
-              result.add(new ThrownAlternative(argument.value(), alternative.type()));
-            }
+          if (!isKnown || index == i) {
+            addArgument(result, alternative, arguments.get(i));
           }
         }
       }
@@ -10366,93 +10581,360 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Records, in {@link #creationThrows}, the values that creating an object of the given class
-     * might throw, and likewise for each of its member classes. The member classes are recorded
-     * first, because the class's own constructors might create objects of them.
+     * Returns the values that creating an object of the given class might throw, if it is not known
+     * which constructor runs. Each formal parameter that is thrown might be any argument of a
+     * compatible type.
+     *
+     * @param createdClass a class
+     * @param arguments the arguments of the constructor invocation
+     * @return the values that some constructor of the class might throw
+     */
+    private List<ThrownAlternative> thrownByAnyConstructor(
+        TypeElement createdClass, List<? extends ExpressionTree> arguments) {
+      List<ThrownAlternative> result = new ArrayList<>(0);
+      for (TypeElement c = createdClass; c != null; c = ElementUtils.getSuperClass(c)) {
+        List<ThrownAlternative> thrownByInitializers = initializerThrows.get(c);
+        if (thrownByInitializers == null) {
+          // The class is not declared in the code being checked, so neither is its superclass.
+          break;
+        }
+        addAlternatives(result, thrownByInitializers);
+        boolean hasConstructor = false;
+        for (ExecutableElement constructor : ElementFilter.constructorsIn(c.getEnclosedElements())) {
+          List<ThrownAlternative> thrown = creationThrows.get(constructor);
+          if (thrown == null) {
+            continue;
+          }
+          hasConstructor = true;
+          for (ThrownAlternative alternative : thrown) {
+            addAlternative(result, alternative);
+            if (thrownParameter(alternative) != null) {
+              for (ExpressionTree argument : arguments) {
+                addArgument(result, alternative, argument);
+              }
+            }
+          }
+        }
+        if (hasConstructor) {
+          // The constructors' values include those of the superclass's constructors.
+          break;
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Returns the constructor's formal parameter that the given value is, or null if it is not one.
+     *
+     * @param alternative a value that a constructor might throw
+     * @return the constructor's formal parameter that {@code alternative} is, or null
+     */
+    private @Nullable VariableElement thrownParameter(ThrownAlternative alternative) {
+      if (alternative.value() instanceof IdentifierTree identifier
+          && TreeUtils.elementFromUse(identifier) instanceof VariableElement parameter
+          && parameter.getKind() == ElementKind.PARAMETER
+          && parameter.getEnclosingElement() instanceof ExecutableElement constructor
+          && creationThrows.containsKey(constructor)) {
+        return parameter;
+      }
+      return null;
+    }
+
+    /**
+     * Adds to {@code result} each value that the given argument might evaluate to and that the
+     * given formal parameter might hold when it is thrown.
+     *
+     * @param result the list to which to add
+     * @param parameter a formal parameter that a constructor throws
+     * @param argument an argument that is passed to the constructor
+     */
+    private void addArgument(
+        List<ThrownAlternative> result, ThrownAlternative parameter, ExpressionTree argument) {
+      for (ThrownAlternative alternative : thrownAlternatives(argument)) {
+        ThrownAlternative narrowed = narrow(alternative, parameter.type());
+        if (narrowed != null) {
+          addAlternative(result, narrowed);
+        }
+      }
+    }
+
+    /**
+     * Adds the given values to {@code result}, omitting those that it already contains; see {@link
+     * #addAlternative}.
+     *
+     * @param result the list to which to add
+     * @param alternatives the values to add
+     */
+    private void addAlternatives(
+        List<ThrownAlternative> result, List<ThrownAlternative> alternatives) {
+      for (ThrownAlternative alternative : alternatives) {
+        addAlternative(result, alternative);
+      }
+    }
+
+    /**
+     * Adds the given value to {@code result}, unless {@code result} already contains the same value
+     * with the same type. This prevents a list from growing exponentially along a chain of
+     * constructors, each of which creates several objects of the previous class.
+     *
+     * @param result the list to which to add
+     * @param alternative the value to add
+     */
+    @SuppressWarnings("interning:not.interned") // tests for the same occurrence of an expression
+    private void addAlternative(List<ThrownAlternative> result, ThrownAlternative alternative) {
+      ExpressionTree value = alternative.value();
+      for (ThrownAlternative existing : result) {
+        boolean sameValue =
+            existing.value() == value
+                || (existing.value() instanceof IdentifierTree existingIdentifier
+                    && value instanceof IdentifierTree identifier
+                    && TreeUtils.elementFromUse(existingIdentifier)
+                        .equals(TreeUtils.elementFromUse(identifier)));
+        if (sameValue && types.isSameType(existing.type(), alternative.type())) {
+          return;
+        }
+      }
+      result.add(alternative);
+    }
+
+    /**
+     * Records, in {@link #creationThrows} and {@link #initializerThrows}, the values that creating
+     * an object of the given class might throw, and likewise for each class that is declared within
+     * it. Does nothing for a class that has already been recorded.
      *
      * @param node the declaration of a class within the code being checked: a local or anonymous
      *     class, or a member class of one
      */
     private void recordCreationThrows(ClassTree node) {
-      for (Tree member : node.getMembers()) {
-        if (member instanceof ClassTree memberClass) {
-          recordCreationThrows(memberClass);
+      List<ClassTree> classes = new ArrayList<>(1);
+      new TreeScanner<Void, Void>() {
+        @Override
+        public Void visitClass(ClassTree t, Void p) {
+          TypeElement classElt = TreeUtils.elementFromDeclaration(t);
+          if (classElt != null && !initializerThrows.containsKey(classElt)) {
+            initializerThrows.put(classElt, Collections.emptyList());
+            for (Tree member : t.getMembers()) {
+              if (member instanceof MethodTree method && TreeUtils.isConstructor(method)) {
+                ExecutableElement constructor = TreeUtils.elementFromDeclaration(method);
+                if (constructor != null) {
+                  creationThrows.put(constructor, Collections.emptyList());
+                }
+              }
+            }
+            classes.add(t);
+          }
+          return super.visitClass(t, p);
         }
-      }
-      TypeElement classElt = TreeUtils.elementFromDeclaration(node);
-      if (classElt != null) {
-        creationThrows.put(classElt, creationThrows(node, classElt));
+      }.scan(node, null);
+      // The classes' constructors might create objects of one another, so compute a fixed point.
+      // It exists because the recorded lists only grow, and their elements are expressions in the
+      // code being checked, with types that appear in it.
+      boolean changed = !classes.isEmpty();
+      while (changed) {
+        changed = false;
+        for (ClassTree classTree : classes) {
+          if (updateCreationThrows(classTree)) {
+            changed = true;
+          }
+        }
       }
     }
 
     /**
-     * Returns the values that creating an object of the given class, which is a local or anonymous
-     * class or a member class of one, might throw from code in the class's body: its constructors,
-     * instance initializers, and instance field initializers, but not code within a lambda body or
-     * class body nested in them. Also includes the values that the superclass's such code might
-     * throw, if {@link #creationThrows} already contains the superclass, and the values that a
-     * {@code new} expression in the code might throw; see {@link #thrownByCreation}. Each
-     * conditional or {@code switch} expression is split into its {@linkplain #thrownAlternatives
-     * alternatives}.
+     * Recomputes, according to the current contents of {@link #creationThrows}, the values that the
+     * constructors and the initializers of the given class might throw.
      *
-     * @param node the declaration of a local or anonymous class, or of a member class of one
-     * @param classElt the element for {@code node}
-     * @return the values that creating an object of the class might throw
+     * @param node the declaration of a class whose constructors are in {@link #creationThrows}
+     * @return true if {@link #creationThrows} or {@link #initializerThrows} changed
      */
-    private List<ThrownAlternative> creationThrows(ClassTree node, TypeElement classElt) {
-      List<ThrownAlternative> result = new ArrayList<>(0);
-      TreeScanner<Void, Void> throwCollector =
-          new TreeScanner<>() {
-            @Override
-            public Void visitThrow(ThrowTree t, Void p) {
-              super.visitThrow(t, p);
-              result.addAll(thrownAlternatives(t.getExpression()));
-              return null;
-            }
-
-            @Override
-            public Void visitNewClass(NewClassTree t, Void p) {
-              super.visitNewClass(t, p);
-              result.addAll(thrownByCreation(t));
-              return null;
-            }
-
-            @Override
-            public Void visitLambdaExpression(LambdaExpressionTree t, Void p) {
-              // The lambda body does not run here.
-              return null;
-            }
-
-            @Override
-            public Void visitClass(ClassTree t, Void p) {
-              // A nested class body does not run here.
-              return null;
-            }
-          };
+    private boolean updateCreationThrows(ClassTree node) {
+      TypeElement classElt = TreeUtils.elementFromDeclaration(node);
+      if (classElt == null) {
+        return false;
+      }
+      EscapingThrowScanner initializerScanner = new EscapingThrowScanner();
       for (Tree member : node.getMembers()) {
-        if (member instanceof MethodTree method) {
-          if (TreeUtils.isConstructor(method) && method.getBody() != null) {
-            throwCollector.scan(method.getBody(), null);
-          }
-        } else if (member instanceof BlockTree block) {
+        if (member instanceof BlockTree block) {
           if (!block.isStatic()) {
-            throwCollector.scan(block, null);
+            initializerScanner.scan(block, null);
           }
         } else if (member instanceof VariableTree field) {
-          if (!field.getModifiers().getFlags().contains(Modifier.STATIC)
-              && field.getInitializer() != null) {
-            throwCollector.scan(field.getInitializer(), null);
+          if (!field.getModifiers().getFlags().contains(Modifier.STATIC)) {
+            initializerScanner.scan(field.getInitializer(), null);
           }
         }
       }
-      TypeElement superclass = ElementUtils.getSuperClass(classElt);
-      if (superclass != null) {
-        List<ThrownAlternative> superThrows = creationThrows.get(superclass);
-        if (superThrows != null) {
-          result.addAll(superThrows);
+      List<ThrownAlternative> thrownByInitializers = initializerScanner.escaping;
+      List<ThrownAlternative> oldThrownByInitializers =
+          initializerThrows.put(classElt, thrownByInitializers);
+      boolean changed =
+          oldThrownByInitializers == null
+              || oldThrownByInitializers.size() != thrownByInitializers.size();
+      for (Tree member : node.getMembers()) {
+        if (!(member instanceof MethodTree method) || !TreeUtils.isConstructor(method)) {
+          continue;
+        }
+        ExecutableElement constructor = TreeUtils.elementFromDeclaration(method);
+        if (constructor == null) {
+          continue;
+        }
+        EscapingThrowScanner scanner = new EscapingThrowScanner();
+        scanner.scan(method.getBody(), null);
+        List<ThrownAlternative> thrown = scanner.escaping;
+        if (!scanner.callsThis) {
+          // A constructor that calls `this(...)` leaves running the initializers to that
+          // constructor.
+          addAlternatives(thrown, thrownByInitializers);
+          TypeElement superclass = ElementUtils.getSuperClass(classElt);
+          if (!scanner.callsSuper && superclass != null) {
+            // The constructor implicitly calls `super()`.
+            addAlternatives(thrown, thrownByAnyConstructor(superclass, Collections.emptyList()));
+          }
+        }
+        List<ThrownAlternative> oldThrown = creationThrows.put(constructor, thrown);
+        if (oldThrown == null || oldThrown.size() != thrown.size()) {
+          changed = true;
         }
       }
-      return result;
+      return changed;
+    }
+
+    /**
+     * Collects the values that might leave the scanned code as exceptions: those that a {@code
+     * throw} statement or the creation of an object throws, other than those that a {@code catch}
+     * clause in the scanned code surely catches and those that a {@code finally} block discards.
+     * Does not scan lambda bodies and class bodies, which do not run where they appear.
+     *
+     * <p>Each conditional or {@code switch} expression is split into its {@linkplain
+     * #thrownAlternatives alternatives}. A thrown {@code catch} parameter also yields the values
+     * that the {@code catch} clause might have caught.
+     */
+    private class EscapingThrowScanner extends TreeScanner<Void, Void> {
+      /** The values that might leave the code that is currently being scanned. */
+      List<ThrownAlternative> escaping = new ArrayList<>(0);
+
+      /** True if the scanned code calls {@code this(...)}. */
+      boolean callsThis = false;
+
+      /** True if the scanned code calls {@code super(...)}. */
+      boolean callsSuper = false;
+
+      /** For each {@code catch} parameter, the values that its {@code catch} clause might catch. */
+      private final Map<Element, List<ThrownAlternative>> caughtValues = new HashMap<>(1);
+
+      /** Creates an EscapingThrowScanner. */
+      EscapingThrowScanner() {}
+
+      /**
+       * Adds the given values to {@link #escaping}, along with the values that each one that is a
+       * {@code catch} parameter might hold.
+       *
+       * @param thrown values that the scanned code throws
+       */
+      private void addThrown(List<ThrownAlternative> thrown) {
+        for (ThrownAlternative alternative : thrown) {
+          addAlternative(escaping, alternative);
+          if (alternative.value() instanceof IdentifierTree identifier) {
+            List<ThrownAlternative> caught = caughtValues.get(TreeUtils.elementFromUse(identifier));
+            if (caught != null) {
+              for (ThrownAlternative caughtValue : caught) {
+                ThrownAlternative narrowed = narrow(caughtValue, alternative.type());
+                if (narrowed != null) {
+                  addAlternative(escaping, narrowed);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      @Override
+      public Void visitThrow(ThrowTree node, Void p) {
+        super.visitThrow(node, p);
+        addThrown(thrownAlternatives(node.getExpression()));
+        return null;
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree node, Void p) {
+        super.visitNewClass(node, p);
+        addThrown(thrownByCreation(node));
+        return null;
+      }
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree node, Void p) {
+        super.visitMethodInvocation(node, p);
+        boolean isThisCall = TreeUtils.isThisConstructorCall(node);
+        boolean isSuperCall = TreeUtils.isSuperConstructorCall(node);
+        if (isThisCall || isSuperCall) {
+          callsThis |= isThisCall;
+          callsSuper |= isSuperCall;
+          addThrown(thrownByConstructor(TreeUtils.elementFromUse(node), node.getArguments()));
+        }
+        return null;
+      }
+
+      @Override
+      public Void visitTry(TryTree node, Void p) {
+        List<ThrownAlternative> outer = escaping;
+        escaping = new ArrayList<>(0);
+        scan(node.getResources(), p);
+        scan(node.getBlock(), p);
+        List<ThrownAlternative> thrownInBlock = escaping;
+        escaping = new ArrayList<>(0);
+        for (ThrownAlternative alternative : thrownInBlock) {
+          if (!recordCaught(alternative, node.getCatches())) {
+            addAlternative(escaping, alternative);
+          }
+        }
+        scan(node.getCatches(), p);
+        List<ThrownAlternative> thrownBeforeFinally = escaping;
+        escaping = outer;
+        BlockTree finallyBlock = node.getFinallyBlock();
+        if (finallyBlock == null || !cannotCompleteNormally(finallyBlock)) {
+          addAlternatives(escaping, thrownBeforeFinally);
+        }
+        scan(finallyBlock, p);
+        return null;
+      }
+
+      /**
+       * Records, in {@link #caughtValues}, the given value for each of the given {@code catch}
+       * clauses that might catch it.
+       *
+       * @param alternative a value that is thrown in the block of a {@code try} statement
+       * @param catches the {@code catch} clauses of the {@code try} statement
+       * @return true if one of the {@code catch} clauses surely catches the value
+       */
+      private boolean recordCaught(
+          ThrownAlternative alternative, List<? extends CatchTree> catches) {
+        for (CatchTree catchTree : catches) {
+          VariableElement catchParameter =
+              TreeUtils.elementFromDeclaration(catchTree.getParameter());
+          if (catchParameter == null) {
+            continue;
+          }
+          if (mightBeCaught(alternative.type(), catchParameter)) {
+            addAlternative(
+                caughtValues.computeIfAbsent(catchParameter, k -> new ArrayList<>(1)), alternative);
+          }
+          if (isSurelyCaught(alternative.type(), catchParameter)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree node, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree node, Void p) {
+        return null;
+      }
     }
 
     @Override
@@ -10698,9 +11180,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * expression, those of both branches; for a {@code switch} expression, those of its {@linkplain
      * #switchResults results}; and otherwise the expression itself. Parentheses and casts are
      * removed, but the type of a cast still constrains the thrown value: a value that is not of
-     * that type is not thrown, because the cast throws a {@code ClassCastException} instead. The
-     * {@code null} literal is omitted: throwing {@code null} throws a new {@code
-     * NullPointerException}.
+     * that type is not thrown, because the cast throws a {@code ClassCastException} instead. So an
+     * expression whose value cannot be of that type is omitted; see {@link #narrow}. The {@code
+     * null} literal is omitted: throwing {@code null} throws a new {@code NullPointerException}.
      *
      * @param thrown a thrown expression
      * @return the expressions that {@code thrown} might evaluate to
@@ -10711,11 +11193,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         TypeMirror castType = types.erasure(TreeUtils.typeOf(cast));
         List<ThrownAlternative> result = new ArrayList<>(1);
         for (ThrownAlternative alternative : thrownAlternatives(cast.getExpression())) {
-          // A value that is thrown is of both types, so the more specific one is used.
-          result.add(
-              types.isSubtype(alternative.type(), castType)
-                  ? alternative
-                  : new ThrownAlternative(alternative.value(), castType));
+          ThrownAlternative narrowed = narrow(alternative, castType);
+          if (narrowed != null) {
+            result.add(narrowed);
+          }
         }
         return result;
       } else if (t instanceof ConditionalExpressionTree conditional) {
@@ -10737,6 +11218,89 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
+     * Returns the given value with the more specific of its type and the given type, if the value
+     * might be of both types. Returns null if the value cannot be of the given type: the two types
+     * are unrelated classes, such as {@code CellException} and {@code OtherException}.
+     *
+     * @param alternative a value
+     * @param type an erased type
+     * @return the given value, if it is of the given type, or null if it cannot be
+     */
+    private @Nullable ThrownAlternative narrow(ThrownAlternative alternative, TypeMirror type) {
+      if (types.isSubtype(alternative.type(), type)) {
+        return alternative;
+      }
+      ThrownAlternative narrowed = new ThrownAlternative(alternative.value(), type);
+      if (types.isSubtype(type, alternative.type())) {
+        return narrowed;
+      }
+      TypeElement alternativeClass = TypesUtils.getTypeElement(alternative.type());
+      TypeElement classElt = TypesUtils.getTypeElement(type);
+      if (alternativeClass == null || classElt == null) {
+        return narrowed;
+      }
+      if (classElt.getKind().isInterface()) {
+        // A subclass of the value's class might implement the interface.
+        return alternative;
+      }
+      return alternativeClass.getKind().isInterface() ? narrowed : null;
+    }
+
+    /**
+     * Returns true if the given {@code catch} parameter's clause catches every value of the given
+     * type that reaches it.
+     *
+     * @param thrownType the erased type of a thrown value
+     * @param catchParameter a {@code catch} parameter
+     * @return true if the clause surely catches the value
+     */
+    private boolean isSurelyCaught(TypeMirror thrownType, VariableElement catchParameter) {
+      for (TypeMirror caughtType : caughtTypes(catchParameter)) {
+        if (types.isSubtype(thrownType, caughtType)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if the given {@code catch} parameter's clause might catch a value of the given
+     * type that reaches it.
+     *
+     * @param thrownType the erased type of a thrown value
+     * @param catchParameter a {@code catch} parameter
+     * @return true if the clause might catch the value
+     */
+    private boolean mightBeCaught(TypeMirror thrownType, VariableElement catchParameter) {
+      for (TypeMirror caughtType : caughtTypes(catchParameter)) {
+        // The run-time class of the thrown value might be a subclass of the caught type.
+        if (types.isSubtype(thrownType, caughtType) || types.isSubtype(caughtType, thrownType)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns the erased types that the given {@code catch} parameter's clause catches.
+     *
+     * @param catchParameter a {@code catch} parameter
+     * @return the erased types of the exceptions that the clause catches
+     */
+    private List<TypeMirror> caughtTypes(VariableElement catchParameter) {
+      TypeMirror catchType = catchParameter.asType();
+      List<? extends TypeMirror> alternatives =
+          catchType instanceof UnionType unionType
+              ? unionType.getAlternatives()
+              : List.of(catchType);
+      List<TypeMirror> result = new ArrayList<>(alternatives.size());
+      for (TypeMirror alternative : alternatives) {
+        result.add(types.erasure(alternative));
+      }
+      return result;
+    }
+
+    /**
      * Links the given thrown value to the parameter of each {@code catch} clause that might catch
      * it, as described in {@link #visitThrow}.
      *
@@ -10748,27 +11312,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       outer:
       for (List<VariableElement> handlers : enclosingCatchParameters) {
         for (VariableElement catchParameter : handlers) {
-          boolean surelyCaught = false;
-          boolean mightBeCaught = false;
-          TypeMirror catchType = catchParameter.asType();
-          List<? extends TypeMirror> caughtTypes =
-              catchType instanceof UnionType unionType
-                  ? unionType.getAlternatives()
-                  : List.of(catchType);
-          for (TypeMirror caughtType : caughtTypes) {
-            TypeMirror erasedCaughtType = types.erasure(caughtType);
-            if (types.isSubtype(thrownType, erasedCaughtType)) {
-              surelyCaught = true;
-              mightBeCaught = true;
-            } else if (types.isSubtype(erasedCaughtType, thrownType)) {
-              // The run-time class of the thrown value might be a subclass of the caught type.
-              mightBeCaught = true;
-            }
-          }
-          if (mightBeCaught) {
+          if (mightBeCaught(thrownType, catchParameter)) {
             recordCaughtValue(catchParameter, exception);
           }
-          if (surelyCaught) {
+          if (isSurelyCaught(thrownType, catchParameter)) {
             break outer;
           }
         }

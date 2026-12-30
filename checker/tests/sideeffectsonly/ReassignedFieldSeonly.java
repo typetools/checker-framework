@@ -1009,6 +1009,32 @@ public class ReassignedFieldSeonly {
     a.children[a.index] = null;
   }
 
+  // The alias in the index differs from the alias in the array.
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void assignElementThroughSeparateIndexAlias(Indexed p) {
+    Indexed a = p;
+    Indexed b = a;
+    a.children[b.index] = null;
+    p.children[b.index].value++;
+  }
+
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void assignElementThroughMixedIndexAlias(Indexed p, Indexed q, boolean flag) {
+    Indexed a = p;
+    Indexed b = flag ? p : q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.children[b.index] = null;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenAssignElementThroughSeparateIndexAlias(Indexed p) {
+    Indexed a = p;
+    Indexed b = a;
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.children[b.index] = null;
+  }
+
   @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
   static void reassignIndexThenAssignElementThroughAlias(Indexed p) {
     Indexed a = p;

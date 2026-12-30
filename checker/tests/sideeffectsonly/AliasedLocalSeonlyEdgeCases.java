@@ -335,6 +335,116 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyChild(b);
   }
 
+  // The constructor that throws the object that `a` holds is not the one that runs.
+  @SideEffectsOnly("this")
+  void freshExceptionThrownByOtherConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising() {
+        throw a;
+      }
+
+      @SideEffectFree
+      Raising(int ignored) {}
+    }
+    try {
+      new Raising(0);
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The constructor that runs delegates to the one that throws the object that `a` holds.
+  @SideEffectsOnly("this")
+  void freshExceptionThrownByDelegatedConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising(int ignored) {
+        this(a);
+      }
+
+      @SideEffectFree
+      Raising(CellException e) {
+        throw e;
+      }
+    }
+    try {
+      new Raising(0);
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  // The constructor catches the object that it throws, so the outer handler cannot catch it.
+  @SideEffectsOnly("this")
+  void freshExceptionCaughtWithinLocalConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising() {
+        try {
+          throw a;
+        } catch (CellException ignored) {
+          // Nothing to do.
+        }
+      }
+    }
+    try {
+      new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The constructor rethrows the object that it catches.
+  @SideEffectsOnly("this")
+  void freshExceptionRethrownWithinLocalConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising() {
+        try {
+          throw a;
+        } catch (CellException caught) {
+          throw caught;
+        }
+      }
+    }
+    try {
+      new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
   // A lambda body does not run where the lambda is declared, so a `catch` clause that encloses the
   // declaration cannot catch a value that the body throws.
   @SideEffectsOnly("this")
@@ -464,6 +574,24 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (OtherException ex) {
       this.savedOther = ex;
     } catch (CellException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The cast fails for the object that `a` holds, so the handler that publishes its parameter
+  // cannot catch that object.
+  @SideEffectsOnly("this")
+  void castConditionalExceptionNotCaughtByHandlerOfCastType(Cell n, boolean flag) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw (OtherException) (flag ? (RuntimeException) new OtherException() : a);
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    } catch (ClassCastException ex) {
       // Nothing to do.
     }
     this.saved.child[0] = n;
