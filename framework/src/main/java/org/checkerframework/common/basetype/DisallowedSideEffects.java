@@ -363,15 +363,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * whose type is an interface that only a subclass of the class being constructed implements.
    *
    * <p>An array is known to hold the object only through the variable that the constructor uses to
-   * store it there, and through variables that are assigned that variable. For example, after {@code
-   * Inner[] b = a; b[0] = this;}, this method returns true for {@code b} but not for {@code a}.
+   * store it there, and through variables that are assigned that variable. For example, after
+   * {@code Inner[] b = a; b[0] = this;}, this method returns true for {@code b} but not for {@code
+   * a}.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
-   * @param aliases variables that might hold the object under construction or an array that holds it
+   * @param aliases variables that might hold the object under construction or an array that holds
+   *     it
    * @param types the type utilities
-   * @return true if {@code expr} might evaluate to the object under construction or to an array that
-   *     holds it
+   * @return true if {@code expr} might evaluate to the object under construction or to an array
+   *     that holds it
    */
   private static boolean mightBeObjectUnderConstruction(
       JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases, Types types) {
@@ -413,7 +415,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param exprs expressions
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
-   * @param aliases variables that might hold the object under construction or an array that holds it
+   * @param aliases variables that might hold the object under construction or an array that holds
+   *     it
    * @param types the type utilities
    * @return true if any of {@code exprs} might evaluate to the object under construction or to an
    *     array that holds it
