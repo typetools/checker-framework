@@ -52,6 +52,7 @@ import java.io.Writer;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -4619,13 +4620,35 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // multi-release JAR file, the class loader selects the entry for the running JVM, such as
       // `jar:file:/lib.jar!/META-INF/versions/9/p/C.class`, which is the class file of `c` too.
       String jarPrefix = "jar:" + locationString + "!/";
-      if (!resourceString.equals(directory + path)
-          && !(resourceString.startsWith(jarPrefix)
-              && isClassFileEntry(resourceString.substring(jarPrefix.length()), path))) {
+      boolean fromLocation;
+      if (resourceString.startsWith(jarPrefix)) {
+        String entry = decodeUrlPath(resourceString.substring(jarPrefix.length()));
+        fromLocation = isClassFileEntry(entry, path);
+      } else {
+        fromLocation =
+            resourceString.startsWith(directory)
+                && decodeUrlPath(resourceString.substring(directory.length())).equals(path);
+      }
+      if (!fromLocation) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Decodes the percent-encoded characters in part of the path of a URL. A class loader encodes
+   * some characters of a resource name, such as non-ASCII letters, in the URL of the resource.
+   *
+   * @param urlPath part of the path of a URL, such as {@code p/Caf%c3%a9.class}
+   * @return {@code urlPath}, without percent-encoding
+   * @throws IllegalArgumentException if {@code urlPath} contains a malformed percent-encoding
+   */
+  private static String decodeUrlPath(String urlPath) {
+    // `URLDecoder` decodes an HTML form, in which `+` represents a space.  In the path of a URL,
+    // `+`
+    // represents itself.
+    return URLDecoder.decode(urlPath.replace("+", "%2B"), StandardCharsets.UTF_8);
   }
 
   /**
@@ -4881,14 +4904,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
-    // name of `declaringType`.
+    // name of `declaringType`, even if the class file of the enclosing type lists a member type
+    // with
+    // that binary name:  the two class files might come from different compilations.  So, check
+    // both
+    // the list of the enclosing type and what each nested class's own class file shows.
     TypeDeclaration<?> decl = declaringType;
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
     while (enclosing != null) {
+      @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+      @Identifier String simpleName = decl.getNameAsString();
       DeclaredMemberTypes enclosingMemberTypes =
           classFileMemberTypes(qualifiedStubBinaryName(enclosing));
       if (enclosingMemberTypes == null
-          || !enclosingMemberTypes.bySimpleName().containsKey(decl.getNameAsString())) {
+          || !enclosingMemberTypes.bySimpleName().containsKey(simpleName)) {
+        return null;
+      }
+      @BinaryName String binaryName = qualifiedStubBinaryName(decl);
+      if (!isMemberTypeClassFile(readClassFileInfo(binaryName), binaryName, simpleName)) {
         return null;
       }
       decl = enclosing;
