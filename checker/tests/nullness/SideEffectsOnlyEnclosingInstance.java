@@ -34,12 +34,38 @@ public class SideEffectsOnlyEnclosingInstance {
       f.toString();
     }
 
-    // When the receiver is `this`, only the refinements of `this` and its enclosing instances are
-    // discarded.
-    void callOnThisKeepsOther(SideEffectsOnlyEnclosingInstance other) {
+    // `other` might be the enclosing instance of `this`.
+    void callOnThisMightClearOther(SideEffectsOnlyEnclosingInstance other) {
       other.f = new Object();
       clear();
+      // :: error: (dereference.of.nullable)
       other.f.toString();
+    }
+
+    void callOnThisMightClearOtherField(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      clearField();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    void callThroughThisMightClearOther(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      clearThroughThis();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    // When the receiver is `this`, only the refinements of objects that might be `this` or its
+    // enclosing instances are discarded.  `nested` cannot be one of them.
+    void callOnThisKeepsNested(Nested nested) {
+      nested.g = new Object();
+      clear();
+      nested.g.toString();
+      clearField();
+      nested.g.toString();
+      clearThroughThis();
+      nested.g.toString();
     }
   }
 

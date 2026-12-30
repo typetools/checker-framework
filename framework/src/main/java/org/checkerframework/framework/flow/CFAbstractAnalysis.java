@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -23,11 +24,11 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -44,6 +45,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.CollectionsP;
 
 /**
  * {@link CFAbstractAnalysis} is an extensible org.checkerframework.dataflow analysis for the
@@ -325,6 +327,8 @@ public abstract class CFAbstractAnalysis<
           JavaExpression atDeclaration =
               DisallowedSideEffects.superToThisExceptCallReceivers(
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod), declaringThisType);
+          JavaExpression receiver =
+              JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver());
           JavaExpression exprJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
@@ -333,14 +337,9 @@ public abstract class CFAbstractAnalysis<
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
           } else if (DisallowedSideEffects.mentionsUnknownEnclosingInstance(
-              atDeclaration,
-              declaringThisType,
-              JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
-              atypeFactory)) {
-            // The expression mentions an enclosing instance of the callee, such as `Outer.this`.
-            // Viewpoint adaptation would replace it by the receiver, which is a different object.
-            // (If the receiver is `this`, that is harmless: every `ThisReference` is equal, so a
-            // side effect on `this` also discards the refinements of enclosing instances' fields.)
+              atDeclaration, declaringThisType, receiver, atypeFactory)) {
+            // The expression mentions an enclosing instance of the callee, such as `Outer.this`,
+            // that no expression at the call site is known to denote.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(),
@@ -349,9 +348,17 @@ public abstract class CFAbstractAnalysis<
             // At a call that passes several arguments to a varargs formal parameter, an element of
             // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that
             // modifies the element modifies the argument.
+            // An enclosing instance that the expression mentions, such as `Outer.this`, denotes the
+            // same object at the call site.  Retain it, rather than replacing it by the receiver:
+            // its type determines which expressions might be aliases of it.
             exprJe =
-                ArrayAccess.resolveInitializers(
-                    atDeclaration.atMethodInvocation(methodInvocationNode));
+                DisallowedSideEffects.replaceThisAndParameters(
+                    atDeclaration,
+                    declaringThisType,
+                    receiver,
+                    UnaryOperator.identity(),
+                    CollectionsP.mapList(
+                        JavaExpression::fromNode, methodInvocationNode.getArguments()));
             if (DisallowedSideEffects.coversUnknownEnclosingInstance(
                 atDeclaration, declaringThisType, method, exprJe)) {
               // For example, `inner.clear()`, where `clear` is annotated
@@ -377,6 +384,12 @@ public abstract class CFAbstractAnalysis<
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
+            if (exprJe instanceof ThisReference thisReference) {
+              // The callee may also modify the enclosing instances, which are reached through
+              // `this`.  They have different types than `this`, so different expressions might be
+              // aliases of them.
+              seOnlyExpressions.addAll(DisallowedSideEffects.enclosingInstances(thisReference));
+            }
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
         } catch (JavaExpressionParseException ex) {

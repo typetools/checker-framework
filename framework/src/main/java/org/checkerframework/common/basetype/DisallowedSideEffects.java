@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1763,7 +1764,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param arguments the replacements for the formal parameters
    * @return the expression, with {@code this}, enclosing instances, and formal parameters replaced
    */
-  private static JavaExpression replaceThisAndParameters(
+  public static JavaExpression replaceThisAndParameters(
       JavaExpression expr,
       TypeMirror calleeThisType,
       JavaExpression ownThis,
@@ -1857,8 +1858,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * #containsAsReceiverSameInstances}. For example, if {@code Inner.clear()} is annotated
    * {@code @SideEffectsOnly("this")}, then the call {@code inner.clear()} may modify the {@code
    * Outer} that encloses {@code inner}. If instead the object is {@code this} at the call site,
-   * then the enclosing instance is {@code Outer.this}, which dataflow does not distinguish from
-   * {@code this}.
+   * then the enclosing instance is {@code Outer.this}, so the result is false; see {@link
+   * #enclosingInstances}.
    *
    * <p>This method examines only the declared type of the object. If that type {@linkplain
    * #typeHasEnclosingInstance has no enclosing instance}, as is the case for {@code Iterator}, then
@@ -1889,6 +1890,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             || atDeclaration instanceof FieldAccess
             || atDeclaration instanceof MethodCall)
         && typeHasEnclosingInstance(atDeclaration.getType());
+  }
+
+  /**
+   * Returns an expression, such as {@code Outer.this}, for each enclosing instance that is reached
+   * through the given {@code this} or enclosing instance: those of its class and of its
+   * superclasses, and their enclosing instances in turn. A callee that may modify {@code
+   * thisReference} may also modify them.
+   *
+   * <p>An enclosing instance of a superclass might be an object that no expression denotes. The
+   * result represents it by a {@link ThisReference} of its type, which is adequate for determining
+   * what it might alias, but not for determining which object it is.
+   *
+   * @param thisReference {@code this} or an enclosing instance
+   * @return an expression for each enclosing instance that is reached through {@code thisReference}
+   */
+  public static List<JavaExpression> enclosingInstances(ThisReference thisReference) {
+    Set<TypeElement> enclosingClasses = new LinkedHashSet<>(2);
+    addEnclosingInstanceClasses(
+        TypesUtils.getTypeElement(thisReference.getType()), enclosingClasses);
+    List<JavaExpression> result = new ArrayList<>(enclosingClasses.size());
+    for (TypeElement enclosingClass : enclosingClasses) {
+      result.add(new ThisReference(enclosingClass.asType()));
+    }
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} the class of each enclosing instance that is reached through an object
+   * of the given class; see {@link #enclosingInstances}.
+   *
+   * @param classElt a class, or null to add nothing
+   * @param result the set to add to
+   */
+  private static void addEnclosingInstanceClasses(
+      @Nullable TypeElement classElt, Set<TypeElement> result) {
+    for (TypeElement c = classElt; c != null; c = ElementUtils.getSuperClass(c)) {
+      TypeElement enclosingClass = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c);
+      if (enclosingClass != null && result.add(enclosingClass)) {
+        addEnclosingInstanceClasses(enclosingClass, result);
+      }
+    }
   }
 
   /**
