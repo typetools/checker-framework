@@ -1543,6 +1543,44 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name in an import on demand can pass through a member type whose partial stub declaration
+   * omits its superclass. Here, the class {@code Bridge}, which is only on the classpath, inherits
+   * {@code Line2D.Float}. The stub declaration of {@code Line2D.Float} does not name its superclass
+   * {@code Line2D}, from which it inherits {@code Line2D.Double}.
+   */
+  @Test
+  public void testOnDemandImportOfMemberTypeInheritedByPartialStubMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.partialstubmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Bridge extends java.awt.geom.Line2D.Float {}", "Bridge");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Sub.Float.Double.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N n) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Sub extends Bridge {}",
+              "package java.awt.geom;",
+              "public class Line2D {",
+              "  public static class Float {}",
+              "  public static class Double {",
+              "    public static class N {}",
+              "  }",
+              "}",
+              "package r;",
+              "public class N {}");
+      assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
