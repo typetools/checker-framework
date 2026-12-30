@@ -504,7 +504,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * getAnnotationForMinus handles the following cases:
+   * getAnnotationForMinus handles the following cases. For a floating-point subtraction, it always
+   * returns lbu.
    *
    * <pre>
    *      * - lit &rarr; call plus(*, -1 * the value of the lit)
@@ -519,6 +520,13 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    */
   private AnnotationMirror getAnnotationForMinus(
       BinaryOperationNode minusNode, TransferInput<CFValue, CFStore> p) {
+
+    if (TypesUtils.isFloatingPoint(minusNode.getType())) {
+      // The rules below are only for integers.  Subtracting 1 from a positive floating-point value
+      // such as 0.5 can yield a negative value.  Also, offset equations use algebraic identities,
+      // which floating-point arithmetic does not satisfy because it rounds.
+      return UNKNOWN;
+    }
 
     // Check if the right side's value is known at compile time.
     Long valRight =
@@ -544,12 +552,6 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
         result = atypeFactory.anmFromVal(minLen - valRight);
       }
       return result;
-    }
-
-    if (TypesUtils.isFloatingPoint(minusNode.getType())) {
-      // Offset equations use algebraic identities, which floating-point arithmetic does not
-      // satisfy because it rounds.
-      return UNKNOWN;
     }
 
     OffsetEquation leftExpression =
