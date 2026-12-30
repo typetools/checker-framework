@@ -3611,8 +3611,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * sealed interfaces permit the same two interfaces. {@code visited} prevents examining the same
    * types once per path, because the number of paths can be exponential in the depth of the sealed
    * hierarchy. The elements of {@code current} determine the result of a search for given {@code
-   * bounds}, because each type in {@code current} is either in {@code bounds} or is the erasure of
-   * a permitted subclass. Searches for different {@code bounds} must not share {@code visited}.
+   * bounds}, because each type in {@code current} is either in {@code bounds} or is the declared
+   * type of a permitted subclass. Searches for different {@code bounds} must not share {@code
+   * visited}.
    *
    * <p>The number of different sets of types can be exponential in the number of sealed types in
    * {@code bounds}. So, once the search has examined {@link #COMMON_SUBCLASS_SEARCH_BUDGET} sets,
@@ -3662,10 +3663,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // No type in `current` is a subtype of another, so a common subclass is a proper subclass of
       // the sealed type.  Therefore, it is a subtype of one of the permitted subclasses.
       for (TypeMirror permitted : permittedSubclasses) {
-        TypeMirror permittedErased = types.erasure(permitted);
-        if (mayOverlapEach(permittedErased, bounds) && mayOverlapEach(permittedErased, current)) {
+        // Do not erase `permitted`.  If it is generic, its erasure has no parameterized supertypes,
+        // so mayOverlap would not detect that, for example, no subtype of an interface `Leaf<T>`
+        // that extends Tag<Integer> is a Tag<String>.
+        if (mayOverlapEach(permitted, bounds) && mayOverlapEach(permitted, current)) {
           List<TypeMirror> next = new ArrayList<>(current);
-          next.set(i, permittedErased);
+          next.set(i, permitted);
           if (mayHaveCommonSubclass(bounds, mostSpecificTypes(next), visited)) {
             return true;
           }
