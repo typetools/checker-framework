@@ -1299,24 +1299,19 @@ public final class JavaParserUtil {
 
     @Override
     public void visit(AnnotationMemberDeclaration node, Void p) {
-      if (node.getDefaultValue().orElse(null) instanceof AnnotationExpr) {
-        // The default value, such as `@B` in `B value() default @B;`, is a value rather than a
-        // modifier, so do not remove it or anything within it.
-        node.getAnnotations().clear();
-        node.getType().accept(this, p);
-      } else {
-        super.visit(node, p);
-      }
+      // Do not call `defaultAction`, which would remove a default value that is an annotation.  The
+      // default value, such as `@B` in `B value() default @B;`, is a value rather than a modifier.
+      node.getAnnotations().clear();
+      node.getType().accept(this, p);
+      node.getDefaultValue().ifPresent(defaultValue -> defaultValue.accept(this, p));
     }
 
     @Override
     public void visit(ArrayInitializerExpr node, Void p) {
-      // An annotation that is an array element, such as `@B` in `@A({@B})`, is a value rather than
-      // a modifier, so do not remove the annotation or anything within it.
+      // Do not call `defaultAction`, which would remove an array element that is an annotation.
+      // The array element, such as `@B` in `@A({@B})`, is a value rather than a modifier.
       for (Expression element : node.getValues()) {
-        if (!(element instanceof AnnotationExpr)) {
-          element.accept(this, p);
-        }
+        element.accept(this, p);
       }
     }
   }
