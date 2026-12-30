@@ -275,4 +275,38 @@ public class SideEffectsOnlyWholeObjectAlias {
       a.get().toString();
     }
   }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirst(Box... boxes) {
+    boxes[0].item = null;
+  }
+
+  // `holder.box` might be `a`.  The call passes `holder.box` as an element of a varargs formal
+  // parameter, along with a fresh object.
+  void fieldOfAliasPassedAsVarargsElement(Box a, Holder holder) {
+    if (a.item != null) {
+      clearFirst(holder.box, new Box());
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  static class ArrayHolder {
+    @Nullable Object[] array = new @Nullable Object[1];
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void clearFirstArray(@Nullable Object[]... arrays) {
+    arrays[0][0] = null;
+  }
+
+  // `holder.array` might be `a`.  The call passes `holder.array` as an element of a varargs formal
+  // parameter, along with a fresh array that holds a fresh object.
+  void elementOfAliasPassedAsVarargsElement(@Nullable Object[] a, ArrayHolder holder) {
+    if (a[0] != null) {
+      clearFirstArray(holder.array, new @Nullable Object[] {new Object()});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
 }
