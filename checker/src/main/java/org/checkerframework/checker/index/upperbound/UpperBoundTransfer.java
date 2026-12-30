@@ -56,6 +56,8 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFStore;
@@ -271,6 +273,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code test} is true of an expression that selects which variable {@code
    * target} denotes: the receiver of a field access, or the array or the index of an array access.
+   * A receiver {@code this} or {@code super} always denotes the current object, so this method
+   * returns false for a field access with such a receiver, without testing it.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @param test a test of Java expressions
@@ -279,7 +283,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
     if (target instanceof FieldAccess fieldAccess) {
-      return test.test(fieldAccess.getReceiver().toString());
+      JavaExpression receiver = fieldAccess.getReceiver();
+      if (receiver instanceof ThisReference || receiver instanceof SuperReference) {
+        return false;
+      }
+      return test.test(receiver.toString());
     } else if (target instanceof ArrayAccess arrayAccess) {
       return test.test(arrayAccess.getArray().toString())
           || test.test(arrayAccess.getIndex().toString());
@@ -478,11 +486,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param expression a Java expression
    * @param path the location at which to parse {@code expression}, or null if it is not known
    * @param includeFields if true, an access of a field that is not final also counts
-   * @return true if {@code expression} might read an array element, or (if {@code includeFields}
-   *     is true) a field that is not final
+   * @return true if {@code expression} might read an array element, or (if {@code includeFields} is
+   *     true) a field that is not final
    */
-  private boolean mightReadHeap(
-      String expression, @Nullable TreePath path, boolean includeFields) {
+  private boolean mightReadHeap(String expression, @Nullable TreePath path, boolean includeFields) {
     if (path == null) {
       return true;
     }
