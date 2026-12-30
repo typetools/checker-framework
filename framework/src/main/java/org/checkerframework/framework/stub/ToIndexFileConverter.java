@@ -3555,7 +3555,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws IllegalArgumentException if {@code urlPath} contains a malformed percent-encoding
    */
   private static String decodeUrlPath(String urlPath) {
-    // `URLDecoder` decodes an HTML form, in which `+` represents a space.  In the path of a URL, `+`
+    // `URLDecoder` decodes an HTML form, in which `+` represents a space.  In the path of a URL,
+    // `+`
     // represents itself.
     return URLDecoder.decode(urlPath.replace("+", "%2B"), StandardCharsets.UTF_8);
   }
