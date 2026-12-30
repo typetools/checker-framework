@@ -240,4 +240,20 @@ public class ExpectedErrors {
       param = ((@AinferTop Object) null);
     }
   }
+
+  // A bare null argument is the varargs array itself, not an element of it. Whole-program inference
+  // never performs refinement in the presence of the null literal, so the element type of the
+  // varargs parameter is not refined to @AinferBottom.
+  static class NullVarargs {
+    static void nullVarargs(Object... args) {
+      // :: warning: [assignment]
+      @AinferBottom Object element = args[0];
+    }
+
+    static void client() {
+      // :: warning: non-varargs call of varargs method with inexact argument type for last
+      // parameter;
+      nullVarargs(null);
+    }
+  }
 }
