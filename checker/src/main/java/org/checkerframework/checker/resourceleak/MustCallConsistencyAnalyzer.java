@@ -2296,10 +2296,7 @@ public class MustCallConsistencyAnalyzer {
     // contains a cast. A cast does not change which object the receiver denotes, so the stores'
     // facts about `this.f` also hold for `((C) this).f`; look up the field access without any
     // casts.
-    JavaExpression lhsExpr =
-        lhs.isStatic()
-            ? JavaExpression.fromNodeFieldAccess(lhs)
-            : new FieldAccess(fromNodeWithoutCasts(receiver, currentPath), lhs);
+    JavaExpression lhsExpr = storeExpression(lhs);
 
     // Get the Must Call type for the field. If there's info about this field in the store, use
     // that. Otherwise, use the declared type of the field
@@ -2391,7 +2388,7 @@ public class MustCallConsistencyAnalyzer {
    * @param <V> the type of the values in the store
    * @param <S> the type of the store
    * @param store a store
-   * @param fieldExpr the expression to look up, which represents {@code field} without casts
+   * @param fieldExpr the expression to look up, which is {@code storeExpression(field)}
    * @param field a field access
    * @param path a path to code in the class body that contains {@code field}
    * @return the value of {@code field} in {@code store}, or null if there is none
@@ -2418,7 +2415,7 @@ public class MustCallConsistencyAnalyzer {
         // a difference in type matters only if the type is that of an enclosing object.
         boolean isDifferentObject =
             keyThisClass != null
-                && !keyThisClass.equals(fieldThisClass)
+                && !Objects.equals(keyThisClass, fieldThisClass)
                 && isEnclosingClass(keyThisClass, path);
         return isDifferentObject ? null : value;
       }
@@ -2436,7 +2433,7 @@ public class MustCallConsistencyAnalyzer {
   private static boolean isEnclosingClass(TypeElement clazz, TreePath path) {
     for (TreePath p = path; p != null; p = p.getParentPath()) {
       if (p.getLeaf() instanceof ClassTree classTree
-          && clazz.equals(TreeUtils.elementFromDeclaration(classTree))) {
+          && Objects.equals(clazz, TreeUtils.elementFromDeclaration(classTree))) {
         return true;
       }
     }
@@ -2473,11 +2470,11 @@ public class MustCallConsistencyAnalyzer {
         if (clazz == null) {
           continue;
         }
-        if (clazz.equals(fieldThisClass)) {
+        if (Objects.equals(clazz, fieldThisClass)) {
           // If the receiver's class has not been found, then it is this class or an outer class.
           return foundReceiverClass;
         }
-        if (clazz.equals(receiverClass)) {
+        if (Objects.equals(clazz, receiverClass)) {
           foundReceiverClass = true;
         }
       }
@@ -2600,6 +2597,26 @@ public class MustCallConsistencyAnalyzer {
       }
     }
     return result;
+  }
+
+  /**
+   * Converts a node to the JavaExpression that a store uses for it, ignoring casts of the node and
+   * of the receivers within it. A store uses the result of {@link JavaExpression#fromNode}, which
+   * converts a qualified {@code super}, as in {@code Outer.super.f}, to a {@link FieldAccess}. So,
+   * unlike {@link #fromNodeWithoutCasts}, this method does not convert a qualified {@code super} to
+   * a {@code this} reference: the store would have no value for the resulting expression.
+   *
+   * @param node a node
+   * @return the JavaExpression that a store uses for {@code node}
+   */
+  private static JavaExpression storeExpression(Node node) {
+    node = NodeUtils.removeCasts(node);
+    if (node instanceof FieldAccessNode fan
+        && !fan.isStatic()
+        && !(fan.getReceiver() instanceof ClassNameNode)) {
+      return new FieldAccess(storeExpression(fan.getReceiver()), fan);
+    }
+    return JavaExpression.fromNode(node);
   }
 
   /**
