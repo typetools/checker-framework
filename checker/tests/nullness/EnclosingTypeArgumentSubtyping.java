@@ -63,6 +63,45 @@ public class EnclosingTypeArgumentSubtyping {
     }
   }
 
+  static class Parent<U> {
+    class Inner {}
+
+    class GenericInner<V> {}
+  }
+
+  // Within the body of `ListChild`, `Inner` denotes `Parent<java.util.List<T>>.Inner`.  T has the
+  // bound written in its declaration even though it is nested within a type argument.
+  static class ListChild<T extends @Nullable Object> extends Parent<java.util.List<T>> {
+    void use(
+        Parent<java.util.List<T>>.Inner written,
+        Parent<java.util.List<T>>.GenericInner<String> writtenGeneric) {
+      Inner implicit = written;
+      written = implicit;
+      GenericInner<String> implicitGeneric = writtenGeneric;
+      writtenGeneric = implicitGeneric;
+    }
+
+    Inner identity(Inner param) {
+      Inner local = param;
+      return local;
+    }
+  }
+
+  static class ArrayChild<T extends @Nullable Object> extends Parent<java.util.List<T[]>> {
+    void use(Parent<java.util.List<T[]>>.Inner written) {
+      Inner implicit = written;
+      written = implicit;
+    }
+  }
+
+  static class WildcardChild<T extends @Nullable Object>
+      extends Parent<java.util.List<? extends java.util.List<T>>> {
+    void use(Parent<java.util.List<? extends java.util.List<T>>>.Inner written) {
+      Inner implicit = written;
+      written = implicit;
+    }
+  }
+
   void takeNonNull(Outer<@NonNull String>.Inner inner) {}
 
   void pass(Outer<@Nullable String>.Inner nble) {

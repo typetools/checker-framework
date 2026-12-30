@@ -380,9 +380,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Replaces each type variable that is a type argument of an enclosing type of {@code type} by the
-   * type variable that {@link #getTypeVariableFromDeclaration} returns, which has the annotations
-   * written on the bounds in the type variable's declaration.
+   * Replaces each type variable within a type argument of an enclosing type of {@code type}, at any
+   * depth, by the type variable that {@link #getTypeVariableFromDeclaration} returns, which has the
+   * annotations written on the bounds in the type variable's declaration.
    *
    * <p>A tree that does not write the enclosing type, such as {@code Inner} within the body of
    * {@code class Outer<T extends @Nullable Object>}, denotes a type whose enclosing type, {@code
@@ -405,22 +405,66 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    */
   private void useDeclaredBoundsInEnclosingTypes(
       AnnotatedDeclaredType type, AnnotatedTypeFactory f) {
-    for (AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-        enclosingType != null;
-        enclosingType = enclosingType.getEnclosingType()) {
-      List<AnnotatedTypeMirror> typeArgs = enclosingType.getTypeArguments();
-      if (typeArgs.stream().noneMatch(ta -> ta.getKind() == TypeKind.TYPEVAR)) {
-        continue;
-      }
-      List<AnnotatedTypeMirror> newTypeArgs =
-          CollectionsP.mapList(
-              (AnnotatedTypeMirror ta) ->
-                  ta.getKind() == TypeKind.TYPEVAR
-                      ? getTypeVariableFromDeclaration((AnnotatedTypeVariable) ta, f)
-                      : ta,
-              typeArgs);
-      enclosingType.setTypeArguments(newTypeArgs);
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (enclosingType != null) {
+      withDeclaredBounds(enclosingType, f);
     }
+  }
+
+  /**
+   * Replaces each type variable within {@code type} by the type variable that {@link
+   * #getTypeVariableFromDeclaration} returns. If {@code type} is itself a type variable, returns
+   * its replacement. Otherwise, side-effects {@code type} and returns it.
+   *
+   * <p>For example, if {@code type} is {@code Parent<List<T>>}, this method replaces {@code T}.
+   * This method examines type arguments, including those of enclosing types; array component types;
+   * and the explicit bounds of wildcards. Those are the positions at which a type tree can write a
+   * type variable, so the result is consistent with the type that this visitor creates for such a
+   * tree.
+   *
+   * @param type a type that comes from javac rather than from a tree
+   * @param f a type factory
+   * @return {@code type}, with the declared bounds for each type variable within it
+   */
+  private AnnotatedTypeMirror withDeclaredBounds(AnnotatedTypeMirror type, AnnotatedTypeFactory f) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
+      }
+      case DECLARED -> {
+        for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) type;
+            level != null;
+            level = level.getEnclosingType()) {
+          // The type arguments of a raw type are not written, and they can be recursive.
+          if (level.isUnderlyingTypeRaw() || level.getTypeArguments().isEmpty()) {
+            continue;
+          }
+          level.setTypeArguments(
+              CollectionsP.mapList(
+                  (AnnotatedTypeMirror typeArg) -> withDeclaredBounds(typeArg, f),
+                  level.getTypeArguments()));
+        }
+      }
+      case ARRAY -> {
+        AnnotatedArrayType arrayType = (AnnotatedArrayType) type;
+        arrayType.setComponentType(withDeclaredBounds(arrayType.getComponentType(), f));
+      }
+      case WILDCARD -> {
+        AnnotatedWildcardType wildcardType = (AnnotatedWildcardType) type;
+        // An implicit bound comes from the declaration of a type parameter, and it can be
+        // recursive.  Do not examine it.
+        if (wildcardType.getUnderlyingType().getExtendsBound() != null) {
+          wildcardType.setExtendsBound(withDeclaredBounds(wildcardType.getExtendsBound(), f));
+        }
+        if (wildcardType.getUnderlyingType().getSuperBound() != null) {
+          wildcardType.setSuperBound(withDeclaredBounds(wildcardType.getSuperBound(), f));
+        }
+      }
+      default -> {
+        // Another type contains no type variable.
+      }
+    }
+    return type;
   }
 
   @Override
