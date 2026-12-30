@@ -961,10 +961,11 @@ public class AnnotationFileElementTypes {
   private void prepJdkFromFile(URL jdkDirectory) {
     Path root;
     try {
-      // Do not use `new File(URI)`, which throws an exception if the URI has an authority, as in the
-      // Windows UNC URL "file://server/share/annotated-jdk/".
+      // Do not use `new File(URI)`, which throws an exception if the URI has an authority, as in
+      // the Windows UNC URL "file://server/share/annotated-jdk/".
       @SuppressWarnings("pathtofile:assignment") // a "file:" URL is on the default file system
-      @ToFileSupported Path jdkDirectoryPath = Path.of(jdkDirectory.toURI());
+      @ToFileSupported
+      Path jdkDirectoryPath = Path.of(jdkDirectory.toURI());
       root = jdkDirectoryPath;
     } catch (URISyntaxException e) {
       throw new BugInCF("Cannot parse URL: " + jdkDirectory.toString(), e);
