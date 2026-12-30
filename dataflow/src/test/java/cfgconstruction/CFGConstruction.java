@@ -358,6 +358,21 @@ public class CFGConstruction {
             inputFile, "selfSuppressionSealedSplitBound", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSplitLeft", "E", false);
+    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but a bound of E is
+    // Tag<String> (in selfSuppressionSealedGeneric).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGeneric", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwGenericRootStringTagged", "E", false);
+    // It can if the bound of E is Tag<Integer> (in selfSuppressionSealedGenericMatching).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGenericMatching", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwGenericRootIntegerTagged", "E", true);
     // It can if one permitted subclass satisfies all the bounds (in selfSuppressionSealedJoint).
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
