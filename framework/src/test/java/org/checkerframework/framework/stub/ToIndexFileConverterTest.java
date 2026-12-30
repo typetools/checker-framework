@@ -9596,6 +9596,91 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A qualified name {@code Outer.A} does not use the definition, in the input JAIF file, of a
+   * top-level annotation interface {@code q.Outer$A} that the stub file declares, even if {@code
+   * q.Outer} is not in the stub file or on the classpath, whether or not the input JAIF file
+   * defines {@code q.Outer}. As a control, if the stub file does not declare {@code q.Outer$A},
+   * then the name uses the definition.
+   */
+  @Test
+  public void testQualifiedNameWithJaifOnlyOwnerDoesNotUseDefinitionOfTopLevelStubAnnotation()
+      throws Exception {
+    String typeUse = ": @java.lang.annotation.Target(value={TYPE_USE})";
+    String[][] jaifs = {
+      {"package q:", "annotation @Outer:", "annotation @Outer$A" + typeUse},
+      {"package q:", "annotation @Outer$A" + typeUse}
+    };
+    // Each element is a package, an import, and a name.
+    String[][] uses = {
+      {"q", "", "Outer.A"},
+      {"p", "import q.*;", "Outer.A"},
+      {"p", "import q.Outer;", "Outer.A"},
+      {"p", "", "q.Outer.A"}
+    };
+    for (String[] jaif : jaifs) {
+      for (String[] use : uses) {
+        for (boolean declared : new boolean[] {false, true}) {
+          String anno = use[2];
+          AScene scene =
+              sceneOfStubWithDefs(
+                  jaif,
+                  "package q;",
+                  declared ? "public @interface Outer$A {}" : "class Unrelated {}",
+                  "package " + use[0] + ";",
+                  use[1],
+                  "class C {",
+                  "  @" + anno + " String f;",
+                  "}");
+          AField f = scene.classes.get(use[0] + ".C").fields.get("f");
+          String description =
+              String.join(" ", jaif) + "; " + String.join(" ", use) + "; declared=" + declared;
+          Assert.assertEquals(description, declared, f.lookup(anno) != null);
+          Assert.assertEquals(description, !declared, f.type.lookup(anno) != null);
+        }
+      }
+    }
+  }
+
+  /**
+   * An annotation name that starts with an inherited member type denotes the same annotation
+   * interface whether a static import or a qualified name supplies the member type. The stub class
+   * {@code q.Sub} inherits {@code X} from {@code q.Base}, so {@code q.Sub.X.A} is {@code
+   * q.Base.X.A}, not the {@code q.Sub$X$A} that the input JAIF file defines. As a control, if
+   * {@code q.Base} declares no {@code X}, then the name denotes {@code q.Sub$X$A}.
+   */
+  @Test
+  public void testStaticImportOfInheritedOwnerOfJaifMember() throws Exception {
+    String[][] uses = {
+      {"import static q.Sub.X;", "X.A"}, {"import static q.Sub.*;", "X.A"}, {"", "q.Sub.X.A"}
+    };
+    for (String[] use : uses) {
+      for (boolean inherited : new boolean[] {false, true}) {
+        String anno = use[1];
+        AField f =
+            fieldOfStubWithDefs(
+                new String[] {
+                  "package q:",
+                  "annotation @Base$X$A: @java.lang.annotation.Target(value={FIELD})",
+                  "annotation @Sub$X$A: @java.lang.annotation.Target(value={TYPE_USE})"
+                },
+                "package q;",
+                "public class Base {",
+                inherited ? "  public static class X { public @interface A {} }" : "",
+                "}",
+                "public class Sub extends Base {}",
+                "package p;",
+                use[0],
+                "class C {",
+                "  @" + anno + " String f;",
+                "}");
+        String description = String.join(" ", use) + "; inherited=" + inherited;
+        Assert.assertEquals(description, inherited, f.lookup(anno) != null);
+        Assert.assertEquals(description, !inherited, f.type.lookup(anno) != null);
+      }
+    }
+  }
+
+  /**
    * A static import makes available a member annotation interface that the input JAIF file defines
    * as a member of a loadable class.
    */
