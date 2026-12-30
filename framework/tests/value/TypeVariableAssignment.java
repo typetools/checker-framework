@@ -1,0 +1,100 @@
+import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.common.value.qual.StringVal;
+
+// Tests that the checker checks an assignment, an argument, and a returned value whose type is a
+// type
+// variable that has no annotation of its own.
+public class TypeVariableAssignment {
+
+  interface Box<T extends @IntRange(from = 0, to = 100) Integer> {
+    T get();
+  }
+
+  void takesOne(@IntVal(1) Integer i) {}
+
+  <T extends Integer> void unannotatedBound(T t) {
+    // :: error: [assignment]
+    @IntVal(1) Integer boxed = t;
+    // :: error: [assignment]
+    @IntVal(1) int unboxed = t;
+    // :: error: [argument]
+    takesOne(t);
+  }
+
+  <T extends Integer> @IntVal(1) Integer returned(T t) {
+    // :: error: [return]
+    return t;
+  }
+
+  <T extends @IntVal(1) Integer> void annotatedBound(T t) {
+    @IntVal(1) Integer boxed = t;
+    @IntVal(1) int unboxed = t;
+    T same = t;
+    takesOne(t);
+    // :: error: [assignment]
+    @IntVal(2) Integer wrong = t;
+  }
+
+  <T extends @StringVal("a") String> void stringBound(T t) {
+    @StringVal("a") String a = t;
+    // :: error: [assignment]
+    @StringVal("b") String b = t;
+  }
+
+  void capturedTypeVariable(Box<? extends @IntRange(from = 50, to = 200) Integer> box) {
+    @IntRange(from = 50, to = 100) Integer i = box.get();
+    // :: error: [assignment]
+    @IntVal(42) Integer wrong = box.get();
+  }
+
+  // The rest of this file tests the type of an expression that modifies a variable whose type is a
+  // type variable.
+
+  <T extends Integer> void increment(@IntVal(1) T one) {
+    @IntVal({1, 2, 3}) T t = one;
+    @IntVal(1) int postfix = t++;
+    @IntVal(3) T prefix = ++t;
+    @IntVal(3) Integer postfixDecrement = t--;
+    @IntVal(1) int prefixDecrement = --t;
+    // :: error: [assignment]
+    @IntVal(2) int wrong = t++;
+    // :: error: [assignment]
+    @IntVal(2) int wrong2 = ++t;
+  }
+
+  <T extends Integer> void incrementOutOfRange(@IntVal(3) T three) {
+    @IntVal({1, 2, 3}) T t = three;
+    // :: error: [unary.increment]
+    ++t;
+  }
+
+  <T extends Integer> T incrementUnannotated(T t) {
+    ++t;
+    t++;
+    return t++;
+  }
+
+  <T extends Integer> void nestedAssignment(@IntVal(1) T one) {
+    T t;
+    @IntVal(1) T x = t = one;
+    @IntVal(1) Integer y = (t = one);
+    @IntVal(1) int z = t = one;
+    // :: error: [assignment]
+    @IntVal(2) int wrong = t = one;
+  }
+
+  <T> T nestedAssignmentUnannotated(T param) {
+    T t;
+    T u;
+    u = t = param;
+    return t = u;
+  }
+
+  <T> T returnNestedAssignment(@IntVal(1) T one) {
+    T t;
+    // `@IntVal(1) T` is not a subtype of `T`, because `T` might be `@IntVal(2) Integer`.
+    // :: error: [return]
+    return t = one;
+  }
+}

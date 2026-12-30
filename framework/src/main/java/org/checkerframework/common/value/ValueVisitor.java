@@ -476,7 +476,10 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
 
     AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
     if (anno == null) {
-      return false;
+      // The type is a use of a type variable that has no annotation of its own.  Such a type is
+      // valid.  Returning false would suppress checks, such as that of an assignment, without
+      // issuing an error.
+      return true;
     }
 
     if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTRANGE_NAME)) {
