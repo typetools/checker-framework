@@ -230,8 +230,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree, which is
    * expensive.
    */
-  private final IdentityHashMap<
-          CompilationUnit, Map<ResolveKey, Cached<@Nullable MemberName>>>
+  private final IdentityHashMap<CompilationUnit, Map<ResolveKey, Cached<@Nullable MemberName>>>
       resolveCache = new IdentityHashMap<>();
 
   /**
