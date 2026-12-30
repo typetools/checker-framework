@@ -104,6 +104,11 @@ assignment to a field or array element discards.  Therefore, a checker that
 overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
 also override `CFAbstractStore.canAliasConservatively()`.
 
+New method `CFAbstractTransfer.viewpointAdaptPostconditionAnnotation()`
+viewpoint-adapts the annotation of a postcondition to a method or constructor
+invocation.  Override it to adapt the Java expressions in the annotation
+differently than the expression that the postcondition is about.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
