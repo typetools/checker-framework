@@ -42,6 +42,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -1270,22 +1271,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A receiver whose type is a type variable has the members of its upper bound. For example,
    * the result for {@code b.value} is also {@code String} if {@code b} has type {@code B}, where
-   * {@code B extends Box<String>}. The result can itself be a type variable or a wildcard.
+   * {@code B extends Box<String>} or {@code B extends Box<String> & Runnable}. The result can itself
+   * be a type variable or a wildcard.
    *
    * @param expr an expression
    * @return the type of {@code expr}, in terms of the type arguments of its receivers
    */
   private TypeMirror instantiatedType(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-      TypeMirror receiverType = TypesUtils.upperBound(instantiatedType(fieldAccess.getReceiver()));
       VariableElement field = fieldAccess.getField();
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
-      Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
-      // `asMemberOf` throws an exception if the field is not a member of the type.
-      if (declaringClass != null
-          && receiverType.getKind() == TypeKind.DECLARED
-          && types.isSubtype(types.erasure(receiverType), types.erasure(declaringClass.asType()))) {
-        return types.asMemberOf((DeclaredType) receiverType, field);
+      if (declaringClass != null) {
+        Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
+        DeclaredType receiverType =
+            declaredSubtypeOf(instantiatedType(fieldAccess.getReceiver()), declaringClass, types);
+        // `asMemberOf` throws an exception if the field is not a member of the type.
+        if (receiverType != null) {
+          return types.asMemberOf(receiverType, field);
+        }
       }
     } else if (expr instanceof ArrayAccess arrayAccess) {
       TypeMirror arrayType = instantiatedType(arrayAccess.getArray());
@@ -1294,6 +1297,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return expr.getType();
+  }
+
+  /**
+   * Returns the upper bound of the given type if it is a class or interface type that is a subtype
+   * of the given class. If the upper bound is an intersection type, returns the first of its
+   * components that is such a type. For example, if the upper bound is {@code Box<String> &
+   * Runnable} and the class is {@code Box}, then the result is {@code Box<String>}.
+   *
+   * @param type a type
+   * @param classElt a class or interface
+   * @param types the type utilities
+   * @return the upper bound of {@code type}, or a component of it, that is a subtype of {@code
+   *     classElt}, or null if there is none
+   */
+  private static @Nullable DeclaredType declaredSubtypeOf(
+      TypeMirror type, TypeElement classElt, Types types) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    if (upperBound instanceof IntersectionType intersection) {
+      for (TypeMirror component : intersection.getBounds()) {
+        DeclaredType result = declaredSubtypeOf(component, classElt, types);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
+    if (upperBound.getKind() == TypeKind.DECLARED
+        && types.isSubtype(types.erasure(upperBound), types.erasure(classElt.asType()))) {
+      return (DeclaredType) upperBound;
+    }
+    return null;
   }
 
   /**

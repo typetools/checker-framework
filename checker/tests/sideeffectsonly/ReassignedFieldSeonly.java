@@ -722,6 +722,20 @@ public class ReassignedFieldSeonly {
     incrementContents(b);
   }
 
+  // The upper bound is an intersection type, one component of which has the field.
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<String> & Marker> void assignFieldOfIntersectionThenCallSetter(B b) {
+    b.contents = "y";
+    setContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<Node> & Marker> void assignMutableFieldOfIntersectionThenCall(B b) {
+    b.contents = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementContents(b);
+  }
+
   @SideEffectsOnly("#1.contents")
   static <T> void clearContents(GenericBox<T> b) {
     b.contents = null;
