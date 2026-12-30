@@ -299,23 +299,28 @@ public abstract class AbstractType {
    * exists.
    *
    * <p>A bound's view is consistent with the bounds of the inference variables if, for each type
-   * argument of {@code superType} that is a use of an inference variable without a primary
-   * annotation, the view's corresponding type argument, if it is a proper type, is compatible with
-   * that variable's current proper bounds, and likewise for each such use nested in a type
-   * argument, such as the use of B in {@code Pair<B, @Nullable String>}, in the bound of a
-   * wildcard, such as {@code ? extends B}, or in an enclosing type, such as {@code Outer<B>.Inner};
-   * see {@link #isConsistentWithVariableBounds}. The reduction of the constraint makes that type
-   * argument an equal, lower, or upper bound of the variable, so a view that is not consistent
-   * would make inference fail. For the same reason, if {@code superType} uses a variable more than
-   * once, as in {@code IHolder2<B, B>}, then the bounds that the view gives that variable must also
-   * be compatible with one another.
+   * argument of {@code superType} that is a use of an inference variable, the view's corresponding
+   * type argument, if it is a proper type, is compatible with that variable's current proper
+   * bounds, and likewise for each such use nested in a type argument, such as the use of B in
+   * {@code Pair<B, @Nullable String>}, in the bound of a wildcard, such as {@code ? extends B}, or
+   * in an enclosing type, such as {@code Outer<B>.Inner}; see {@link
+   * #isConsistentWithVariableBounds}. If the use has a primary annotation, then the primary
+   * annotations of the view's type argument are ignored, but not the annotations nested in it, such
+   * as those of its own type arguments. The reduction of the constraint makes that type argument an
+   * equal, lower, or upper bound of the variable, so a view that is not consistent would make
+   * inference fail. For the same reason, if {@code superType} uses a variable more than once, as in
+   * {@code IHolder2<B, B>}, then the bounds that the view gives that variable must also be
+   * compatible with one another.
    *
    * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
    * subtype of {@code superType} with each type argument, at any depth, that is not a proper type
    * replaced by the view's corresponding type argument (see {@link #replaceInferencePositions}).
    * The fixed qualifiers within a type argument that contains an inference variable, such as the
    * {@code @Nullable String} of {@code Pair<B, @Nullable String>}, are kept, so they can
-   * distinguish the bounds.
+   * distinguish the bounds. The type hierarchy ignores enclosing types, so agreement also requires
+   * that corresponding enclosing types be equal: for example, only a view whose type argument has
+   * the enclosing type {@code Outer<@NonNull String>} agrees with the type argument {@code
+   * Outer<@NonNull String>.Inner<B>}.
    *
    * <p>For example, if this type is {@code H extends NonNullIHolder2<U> & NullableIHolder2<U>},
    * where {@code NonNullIHolder2<U>} extends {@code IHolder2<@NonNull U, @NonNull String>} and
@@ -387,7 +392,9 @@ public abstract class AbstractType {
         }
       }
       properSuperATM.setTypeArguments(args);
-      if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)) {
+      if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)
+          && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
+              view.getAnnotatedType(), properSuperATM, context)) {
         return view;
       }
     }
@@ -402,21 +409,23 @@ public abstract class AbstractType {
    * Pair<@NonNull U, @NonNull String>}, then the result is {@code Pair<@NonNull U, @Nullable
    * String>}.
    *
-   * <p>The enclosing type of the result is that of {@code viewArg}. The primary annotations of the
-   * result are those of {@code superArg}, which are fixed, in each hierarchy in which {@code
-   * superArg} has one, and otherwise those of {@code viewArg}: for example, if {@code superArg} is
-   * {@code @Nullable Pair<B, @Nullable String>} and {@code viewArg} is {@code @NonNull
-   * Pair<@NonNull U, @NonNull String>}, then the result is {@code @Nullable Pair<@NonNull
-   * U, @Nullable String>}. If {@code superArg} is a proper type, the result is {@code superArg}'s
-   * annotated type. If both are array types, the component type of the result is computed in the
-   * same way from their component types: for example, if {@code superArg} is {@code
-   * Pair<B, @Nullable String>[]} and {@code viewArg} is {@code Pair<@NonNull U, @NonNull
-   * String>[]}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}. If {@code
-   * superArg} is a wildcard, the result is usually a wildcard whose bound is computed in the same
-   * way; see {@link #replaceInferencePositionsInWildcard}. Otherwise, if {@code superArg} is not a
-   * declared type with the same class and the same number of type arguments as {@code viewArg} (for
-   * example, if it is a use of an inference variable), then the result is {@code viewArg}'s
-   * annotated type.
+   * <p>If both are inner class types, the enclosing type of the result is computed in the same way
+   * from their enclosing types: for example, if {@code superArg} is {@code Outer<@NonNull
+   * String>.Inner<B>}, then the enclosing type of the result is {@code Outer<@NonNull String>},
+   * whatever that of {@code viewArg} is. The primary annotations of the result are those of {@code
+   * superArg}, which are fixed, in each hierarchy in which {@code superArg} has one, and otherwise
+   * those of {@code viewArg}: for example, if {@code superArg} is {@code @Nullable
+   * Pair<B, @Nullable String>} and {@code viewArg} is {@code @NonNull Pair<@NonNull U, @NonNull
+   * String>}, then the result is {@code @Nullable Pair<@NonNull U, @Nullable String>}. If {@code
+   * superArg} is a proper type, the result is {@code superArg}'s annotated type. If both are array
+   * types, the component type of the result is computed in the same way from their component types:
+   * for example, if {@code superArg} is {@code Pair<B, @Nullable String>[]} and {@code viewArg} is
+   * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code Pair<@NonNull
+   * U, @Nullable String>[]}. If {@code superArg} is a wildcard, the result is usually a wildcard
+   * whose bound is computed in the same way; see {@link #replaceInferencePositionsInWildcard}.
+   * Otherwise, if {@code superArg} is not a declared type with the same class and the same number
+   * of type arguments as {@code viewArg} (for example, if it is a use of an inference variable),
+   * then the result is {@code viewArg}'s annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -440,7 +449,6 @@ public abstract class AbstractType {
       List<AbstractType> viewArgArgs = viewArg.getTypeArguments();
       if (superArgArgs != null
           && viewArgArgs != null
-          && !superArgArgs.isEmpty()
           && superArgArgs.size() == viewArgArgs.size()) {
         AnnotatedDeclaredType result =
             (AnnotatedDeclaredType) viewArg.getAnnotatedType().deepCopy();
@@ -449,6 +457,13 @@ public abstract class AbstractType {
           args.add(replaceInferencePositions(superArgArgs.get(i), viewArgArgs.get(i)));
         }
         result.setTypeArguments(args);
+        // getTypeArguments() omits the type arguments of the enclosing type.
+        AbstractType superEnclosing = superArg.getEnclosingType();
+        AbstractType viewEnclosing = viewArg.getEnclosingType();
+        if (superEnclosing != null && viewEnclosing != null) {
+          result.setEnclosingType(
+              (AnnotatedDeclaredType) replaceInferencePositions(superEnclosing, viewEnclosing));
+        }
         result.replaceAnnotations(superArg.getAnnotatedType().getPrimaryAnnotations());
         return result;
       }
@@ -692,8 +707,8 @@ public abstract class AbstractType {
    * <p>This method follows the reduction of the constraint (see {@link
    * org.checkerframework.framework.util.typeinference8.constraint.Typing#reduce}), to find the
    * bounds that the reduction gives to inference variables. The constraint is consistent if each
-   * such bound is compatible with the variable's current proper bounds. A use of a variable that
-   * has a primary annotation is not checked.
+   * such bound is compatible with the variable's current proper bounds. If a use of a variable has
+   * a primary annotation, then the primary annotations of the bound that it gives are ignored.
    *
    * <p>An equal bound X is compatible with the bounds of a variable if each proper lower bound of
    * the variable is a subtype of X, X is a subtype of each proper upper bound, and X has the same
@@ -873,8 +888,9 @@ public abstract class AbstractType {
   /**
    * Returns true if {@code bound}, as a bound of the inference variable that {@code use} is a use
    * of, is compatible with the current proper bounds of that variable and with {@code
-   * impliedBounds}. If so, and if {@code use} has no primary annotation, adds the bound to {@code
-   * impliedBounds}.
+   * impliedBounds}. If so, adds the bound to {@code impliedBounds}. If {@code use} has a primary
+   * annotation, then the primary annotations of {@code bound} are ignored, but not the annotations
+   * nested in it, such as those of its type arguments.
    *
    * @param use a use of an inference variable
    * @param bound a part of a view that is not a wildcard
@@ -892,16 +908,18 @@ public abstract class AbstractType {
       VariableBounds.BoundKind kind,
       boolean qualifiersMustMatch,
       List<ImpliedBound> impliedBounds) {
-    // A use with a primary annotation gives the variable bounds whose annotations are ignored,
-    // so the annotations of `bound` do not constrain it.
-    if (!use.getAnnotatedType().getPrimaryAnnotations().isEmpty()) {
-      return true;
-    }
+    // A use with a primary annotation gives the variable a bound whose primary annotations are
+    // ignored (see UseOfVariable#addBound).  The annotations nested in the bound still constrain
+    // the variable.
+    ProperType variableBound =
+        use.getAnnotatedType().getPrimaryAnnotations().isEmpty()
+            ? bound
+            : bound.withAnnotatedType(bound.getAnnotatedType(), true);
     ImpliedBound impliedBound =
-        new ImpliedBound(use.getVariable(), bound, kind, qualifiersMustMatch);
+        new ImpliedBound(use.getVariable(), variableBound, kind, qualifiersMustMatch);
     VariableBounds variableBounds = use.getVariable().getBounds();
-    if (!isConsistentWithBounds(bound, variableBounds, kind)
-        || (qualifiersMustMatch && !qualifiersMatchBounds(bound, variableBounds))
+    if (!isConsistentWithBounds(variableBound, variableBounds, kind)
+        || (qualifiersMustMatch && !qualifiersMatchBounds(variableBound, variableBounds))
         || !isConsistentWithImpliedBounds(impliedBound, impliedBounds)) {
       return false;
     }
