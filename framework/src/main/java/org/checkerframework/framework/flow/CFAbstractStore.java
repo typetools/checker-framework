@@ -814,7 +814,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
-        if (!areDifferentIntLiterals(arrayAccess.getIndex(), seOnlyIndex)
+        if (!areDifferentLiteralIndices(arrayAccess.getIndex(), seOnlyIndex)
             && analysis.canAlias(arrayAccess.getArray(), seOnlyArray)) {
           found[0] = true;
         }
@@ -825,18 +825,40 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if the given expressions are {@code int} literals with different values.
+   * Returns true if the given array indices are integral or character literals with different
+   * numeric values, as {@code 0} and {@code '\1'} are.
    *
    * @param index1 an array index
    * @param index2 an array index
-   * @return true if the given expressions are {@code int} literals with different values
+   * @return true if {@code index1} and {@code index2} are integral or character literals with
+   *     different numeric values
    */
-  private static boolean areDifferentIntLiterals(JavaExpression index1, JavaExpression index2) {
-    return index1 instanceof ValueLiteral literal1
-        && index2 instanceof ValueLiteral literal2
-        && literal1.getValue() instanceof Integer value1
-        && literal2.getValue() instanceof Integer value2
-        && !value1.equals(value2);
+  private static boolean areDifferentLiteralIndices(JavaExpression index1, JavaExpression index2) {
+    Long value1 = literalIndexValue(index1);
+    Long value2 = literalIndexValue(index2);
+    return value1 != null && value2 != null && !value1.equals(value2);
+  }
+
+  /**
+   * Returns the numeric value of the given array index if it is an integral or character literal,
+   * or null otherwise. For example, the result for {@code '\1'} is 1.
+   *
+   * @param index an array index
+   * @return the numeric value of {@code index} if it is an integral or character literal, or null
+   */
+  private static @Nullable Long literalIndexValue(JavaExpression index) {
+    if (index instanceof ValueLiteral literal) {
+      Object value = literal.getValue();
+      if (value instanceof Integer
+          || value instanceof Long
+          || value instanceof Short
+          || value instanceof Byte) {
+        return ((Number) value).longValue();
+      } else if (value instanceof Character c) {
+        return (long) c.charValue();
+      }
+    }
+    return null;
   }
 
   /**
