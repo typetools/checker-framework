@@ -235,7 +235,9 @@ interface), then it guarantees only what the purity annotations on its
 parameter type's implementation of the functional method promise:  for
 example, nothing if its type is a type variable with no bound, and
 side-effect-freedom if its type is a class whose implementation of the
-functional method is \<@SideEffectFree>.
+functional method is \<@SideEffectFree>.  A type variable whose upper
+bound is a functional interface, as in \code{<T extends Supplier<Integer>{}>},
+is treated as that interface.
 
 At each call to such a method, every argument passed to a functional-interface
 parameter must have the purity that the method promises (side-effect-free for

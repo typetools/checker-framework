@@ -6851,8 +6851,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // So that the result does not depend on the order of the type parameters, a failing candidate
     // is replaced only if it still fails when every other failing candidate has been replaced.  If
     // every failing candidate would pass in that case, then they violate their bounds only
-    // together, and all of them are replaced.  Each iteration replaces at least one candidate, so
-    // the loop terminates.
+    // together, and all of them are replaced.
+    //
+    // A candidate can also make some other ground type argument, such as a fallback, violate its
+    // declared bound.  Once no candidate violates its own bound, such candidates are replaced, too.
+    //
+    // Each iteration but the last replaces at least one candidate, so the loop terminates.
     while (true) {
       // The choice of a fallback depends on the other ground type arguments, so compute the
       // fallbacks again whenever a candidate has been replaced.
@@ -6869,7 +6873,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         }
       }
       if (failing.isEmpty()) {
-        break;
+        Set<Integer> violatingOtherBounds =
+            candidatesViolatingOtherBounds(
+                lambdaParts,
+                fallbackParts,
+                functionalType,
+                groundTargetJavaType,
+                declaredType,
+                typeVarToTypeArg);
+        if (violatingOtherBounds.isEmpty()) {
+          break;
+        }
+        for (int i : violatingOtherBounds) {
+          List<ParameterPart> parts = lambdaParts.remove(i);
+          assert parts != null : "@AssumeAssertion(nullness): i was a key of lambdaParts";
+          fallbackParts.put(i, parts);
+        }
+        // The next iteration computes the fallbacks.
+        continue;
       }
       // The ground type arguments if every failing candidate is replaced by its fallback.
       Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(typeVarToTypeArg);
@@ -6922,6 +6943,111 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // default annotations in places without annotations.
     addDefaultAnnotations(groundFunctionalType);
     return groundFunctionalType;
+  }
+
+  /**
+   * Returns the indexes of the candidates (the ground type arguments that come from the lambda's
+   * parameter types) that should be replaced by their fallbacks because they make some other ground
+   * type argument violate its declared bound.
+   *
+   * <p>For example, suppose that the target of {@code (List<String> a, @Nullable String b) -> null}
+   * is {@code F<? super List<String>, ? super String>}, where {@code F} is declared as {@code F<A
+   * extends List<? super B>, B extends @Nullable Object>}. The ground type argument for {@code A}
+   * is {@code List<String>}, which is not within its declared bound if the ground type argument for
+   * {@code B} is {@code @Nullable String}, but is within it if the latter is {@code String}. So the
+   * result contains the index of {@code B}.
+   *
+   * <p>If replacing the candidates to which a declared bound refers does not repair the violation
+   * of that bound, or if it introduces a different violation, then the result does not contain them
+   * on account of that bound. For example, the target type itself might be ill-formed.
+   *
+   * @param lambdaParts for each index of a candidate, the parts of the lambda's declared parameter
+   *     types that correspond to occurrences of the type parameter at that index
+   * @param fallbackParts like {@code lambdaParts}, but for each index whose ground type argument
+   *     comes from {@link #groundSuperWildcardFromJavac}
+   * @param functionalType the functional interface type
+   * @param groundTargetJavaType javac's ground target type, an instantiation of the generic
+   *     declaration of {@code functionalType}
+   * @param declaredType the generic declaration of {@code functionalType}, whose type arguments are
+   *     its own type parameters
+   * @param groundArgs the ground type argument for every type parameter of {@code declaredType};
+   *     not side-effected
+   * @return the indexes of the candidates to replace, a subset of the keys of {@code lambdaParts}
+   */
+  private Set<Integer> candidatesViolatingOtherBounds(
+      Map<Integer, List<ParameterPart>> lambdaParts,
+      Map<Integer, List<ParameterPart>> fallbackParts,
+      AnnotatedDeclaredType functionalType,
+      DeclaredType groundTargetJavaType,
+      DeclaredType declaredType,
+      Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
+    Set<Integer> result = new HashSet<>();
+    if (lambdaParts.isEmpty()) {
+      return result;
+    }
+    Set<Integer> violations =
+        boundViolations(lambdaParts.keySet(), functionalType, declaredType, groundArgs);
+    for (int i : violations) {
+      Type bound = (Type) ((TypeVariable) declaredType.getTypeArguments().get(i)).getUpperBound();
+      // The candidates to which the violated bound refers.
+      Set<Integer> referenced = new HashSet<>();
+      Map<Integer, List<ParameterPart>> trialFallbackParts = new LinkedHashMap<>(fallbackParts);
+      for (Map.Entry<Integer, List<ParameterPart>> entry : lambdaParts.entrySet()) {
+        int candidate = entry.getKey();
+        if (bound.contains((Type) declaredType.getTypeArguments().get(candidate))) {
+          referenced.add(candidate);
+          trialFallbackParts.put(candidate, entry.getValue());
+        }
+      }
+      if (referenced.isEmpty()) {
+        continue;
+      }
+      // The ground type arguments if every candidate in `referenced` is replaced by its fallback.
+      Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(groundArgs);
+      groundFallbacks(
+          trialFallbackParts, functionalType, groundTargetJavaType, declaredType, trial);
+      Set<Integer> remainingCandidates = new HashSet<>(lambdaParts.keySet());
+      remainingCandidates.removeAll(referenced);
+      Set<Integer> trialViolations =
+          boundViolations(remainingCandidates, functionalType, declaredType, trial);
+      if (!trialViolations.contains(i) && violations.containsAll(trialViolations)) {
+        result.addAll(referenced);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the indexes of the ground type arguments that are not within the declared bounds of
+   * their type parameters, other than those in {@code excluded}.
+   *
+   * @param excluded the indexes of type arguments that this method does not check
+   * @param functionalType the functional interface type
+   * @param declaredType the generic declaration of {@code functionalType}, whose type arguments are
+   *     its own type parameters
+   * @param groundArgs the ground type arguments for type parameters of {@code declaredType}
+   * @return the indexes of the ground type arguments that violate their declared bounds
+   */
+  private Set<Integer> boundViolations(
+      Set<? extends Integer> excluded,
+      AnnotatedDeclaredType functionalType,
+      DeclaredType declaredType,
+      Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
+    Set<Integer> result = new HashSet<>();
+    for (int i = 0; i < declaredType.getTypeArguments().size(); i++) {
+      if (excluded.contains(i)) {
+        continue;
+      }
+      TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
+      AnnotatedTypeMirror arg = groundArgs.get(typeVariable);
+      // A ground type argument that is a wildcard comes from a raw type, so ignore it.
+      if (arg != null
+          && arg.getKind() != TypeKind.WILDCARD
+          && !isWithinDeclaredBound(arg, typeVariable, declaredType, functionalType, groundArgs)) {
+        result.add(i);
+      }
+    }
+    return result;
   }
 
   /**

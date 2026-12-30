@@ -2499,6 +2499,254 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Checks that every call that can run {@code implementation} through one of {@code declarations}
+   * guarantees, of the code that it passes to each functional-interface parameter of {@code
+   * implementation}, the purity that {@code implementation}'s body assumes of it. That is the
+   * purity that {@link PurityChecker#functionalParameterPurity} computes, less the purity that
+   * every call to the parameter's functional method has regardless of the argument: the purity of
+   * the functional method's own annotations and of the command-line assumptions such as {@code
+   * -AassumeSideEffectFree}.
+   *
+   * <p>Under {@code -Ainfer}, the result determines what whole-program inference records, so the
+   * command-line assumptions are not subtracted. Otherwise, an assumption could hide a requirement
+   * on a callback, and inference could record a purity annotation that a later run without the
+   * assumption would not justify.
+   *
+   * <p>{@link PurityChecker#functionalParameterPurity} accounts for each declaration that {@code
+   * implementation} overrides. This method is for a call through a functional method that can run
+   * {@code implementation} without being overridden by it, as when {@code implementation} is used
+   * as a method reference.
+   *
+   * <p>Each call checks its arguments against the declaration that it invokes. The arguments
+   * themselves have the declaration's parameter types as members of the type through which the call
+   * is made, which can be more specific.
+   *
+   * @param reportTree the tree at which to report an error
+   * @param implementation the method that a call through any of {@code declarations} runs
+   * @param declarations the methods through which a call can run {@code implementation}, starting
+   *     with the functional method that {@code implementation} implements
+   * @param offset the index of the functional method's parameter that corresponds to {@code
+   *     implementation}'s first parameter: 1 for an unbound method reference such as {@code C::m},
+   *     whose functional method's first parameter is the receiver, and 0 otherwise
+   * @param receiverType a type that every receiver of a call to {@code implementation} has, or null
+   *     if it is not known
+   * @param exactReceiverClass true if every receiver of a call to {@code implementation} is an
+   *     instance of exactly the class of {@code receiverType}; see {@link
+   *     #mightRelyOnFunctionalParameter(ExecutableElement, VariableElement, ExecutableElement,
+   *     TypeMirror, boolean, boolean)}
+   * @param isSuperReference true if the call is through a {@code super} method reference, which
+   *     runs {@code implementation} itself rather than an override of it
+   * @param messageKey the key of the error message to report, or null to report no error
+   * @return the purity kinds that {@code implementation}'s body assumes of some
+   *     functional-interface argument but that some call might not guarantee of it; empty if every
+   *     call guarantees what the body assumes. An error is reported (when {@code messageKey} is
+   *     non-null) exactly when the result is non-empty.
+   */
+  EnumSet<PurityKind> checkImplementationFunctionalParameters(
+      Tree reportTree,
+      ExecutableElement implementation,
+      List<CallableDeclaration> declarations,
+      int offset,
+      @Nullable TypeMirror receiverType,
+      boolean exactReceiverClass,
+      boolean isSuperReference,
+      @Nullable @CompilerMessageKey String messageKey) {
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
+    if (PurityChecker.functionalParameterKinds(atypeFactory, implementation, env).isEmpty()) {
+      // The implementation assumes nothing of its functional-interface arguments.
+      return result;
+    }
+    List<? extends VariableElement> params = implementation.getParameters();
+    for (int i = 0; i < params.size(); i++) {
+      ExecutableElement parameterFunction =
+          PurityChecker.parameterFunctionalMethod(implementation, i, env);
+      if (parameterFunction == null) {
+        continue;
+      }
+      EnumSet<PurityKind> assumed =
+          PurityChecker.functionalParameterPurity(
+              atypeFactory, implementation, i, parameterFunction, env);
+      if (infer) {
+        // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+        EnumSet<PurityKind> intrinsic = PurityUtils.getPurityKinds(atypeFactory, parameterFunction);
+        PurityUtils.addDeterminismOfVoidCall(intrinsic, parameterFunction.getReturnType());
+        assumed.removeAll(intrinsic);
+      } else {
+        assumed.removeAll(implementationPurityKinds(parameterFunction));
+      }
+      if (assumed.isEmpty()) {
+        continue;
+      }
+      // Whether the body might rely on the parameter; computed when first needed.
+      @Nullable Boolean mightRely = null;
+      boolean reported = false;
+      for (CallableDeclaration callable : declarations) {
+        ExecutableElement declaration = callable.declaration();
+        int declarationIndex = i + offset;
+        if (declarationIndex >= declaration.getParameters().size()) {
+          continue;
+        }
+        // Use the parameter's type in the type through which the call is made, such as the
+        // functional interface type that a method reference implements, so that a type argument
+        // such as the `SafeCallback` of `Target<SafeCallback>` supplies the purity of its
+        // functional method.
+        ExecutableType declarationType =
+            (ExecutableType) types.asMemberOf(callable.receiverType(), declaration);
+        EnumSet<PurityKind> provided =
+            PurityChecker.guaranteedFunctionalArgumentPurity(
+                atypeFactory,
+                declaration,
+                declarationIndex,
+                declarationType.getParameterTypes().get(declarationIndex),
+                parameterFunction,
+                env);
+        if (provided.containsAll(assumed)) {
+          continue;
+        }
+        if (mightRely == null) {
+          mightRely =
+              mightRelyOnFunctionalParameter(
+                  implementation,
+                  params.get(i),
+                  parameterFunction,
+                  receiverType,
+                  exactReceiverClass,
+                  isSuperReference);
+        }
+        if (!mightRely) {
+          break;
+        }
+        EnumSet<PurityKind> missing = EnumSet.copyOf(assumed);
+        missing.removeAll(provided);
+        result.addAll(missing);
+        // The error message names the first declaration whose calls lack the guarantee.
+        if (messageKey != null && !reported) {
+          reported = true;
+          checker.reportErrorOnce(
+              reportTree,
+              messageKey,
+              params.get(i).getSimpleName(),
+              ElementUtils.getSimpleDescription(implementation),
+              purityKindsToString(assumed),
+              ElementUtils.getSimpleDescription(declaration),
+              purityKindsToString(provided));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Checks that every call that can run the method that {@code memberTree} refers to, through
+   * {@code memberTree}, guarantees, of the code that it passes to each functional-interface
+   * parameter of the referenced method, the purity that the referenced method's body assumes of it;
+   * see {@link #checkImplementationFunctionalParameters}.
+   *
+   * @param memberTree a method reference
+   * @param declarations the methods through which a call can run the referenced method, as computed
+   *     by {@link #callableDeclarationsThatRun}
+   * @param messageKey the key of the error message to report, or null to report no error
+   * @return the purity kinds that the referenced method's body assumes of some functional-interface
+   *     argument but that some call might not guarantee of it
+   */
+  EnumSet<PurityKind> checkMethodReferenceFunctionalParameters(
+      MemberReferenceTree memberTree,
+      List<CallableDeclaration> declarations,
+      @Nullable @CompilerMessageKey String messageKey) {
+    MemberReferenceKind kind = MemberReferenceKind.getMemberReferenceKind(memberTree);
+    if (kind == MemberReferenceKind.ARRAY_CTOR) {
+      // An array constructor has no functional-interface parameter.
+      return EnumSet.noneOf(PurityKind.class);
+    }
+    // A `super` method reference runs the referenced method itself, not an override of it.
+    boolean isSuperReference = kind == MemberReferenceKind.SUPER;
+    // The index of the functional method's parameter that corresponds to the referenced method's
+    // first parameter.  It is 1 for an unbound method reference such as `Collection::clear`, whose
+    // functional method's first parameter is the referenced method's receiver.
+    int offset = kind.isUnbound() ? 1 : 0;
+    ReferenceReceiver receiver = referenceReceiver(memberTree, declarations);
+    return checkImplementationFunctionalParameters(
+        memberTree,
+        TreeUtils.elementFromUse(memberTree),
+        declarations,
+        offset,
+        receiver.type(),
+        receiver.exactClass(),
+        isSuperReference,
+        messageKey);
+  }
+
+  /**
+   * The receiver of a call through a method reference.
+   *
+   * @param type a type that every receiver of a call through the method reference has
+   * @param exactClass true if every receiver is an instance of exactly the class of {@code type}
+   */
+  record ReferenceReceiver(TypeMirror type, boolean exactClass) {}
+
+  /**
+   * Returns the receiver of a call through {@code memberTree}.
+   *
+   * <p>The receiver of a call through a bound reference is the value of the qualifier expression.
+   * That of an unbound reference is the functional method's first argument, which has the type that
+   * the qualifier names and also the type of that parameter. The receiver of a bound reference
+   * whose qualifier is a class instance creation expression, as in {@code new Base()::m}, is an
+   * instance of exactly the created class, which might be an anonymous class. A reference cast, as
+   * in {@code ((Base) new Sub())::m}, does not change the object, so the created class is that of
+   * the operand of the cast, not the cast type.
+   *
+   * @param memberTree a method reference
+   * @param declarations the methods through which a call can run the referenced method, as computed
+   *     by {@link #callableDeclarationsThatRun}
+   * @return the receiver of a call through {@code memberTree}
+   */
+  ReferenceReceiver referenceReceiver(
+      MemberReferenceTree memberTree, List<CallableDeclaration> declarations) {
+    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
+    if (MemberReferenceKind.getMemberReferenceKind(memberTree).isUnbound()) {
+      return new ReferenceReceiver(unboundReceiverType(declarations, receiverType), false);
+    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
+        instanceof NewClassTree newClass) {
+      return new ReferenceReceiver(TreeUtils.typeOf(newClass), true);
+    }
+    return new ReferenceReceiver(receiverType, false);
+  }
+
+  /**
+   * Returns a type that every receiver of a call through an unbound method reference has. The
+   * receiver is the first argument of the call, so it has the type of the first parameter of every
+   * method through which a call can run the method reference, as a member of the type through which
+   * the call is made. If those types all have the same erasure, the result is the first of them,
+   * which can be more specific than the type that the qualifier names: for example, a final
+   * subclass of the class that declares the referenced method. Otherwise the result is {@code
+   * qualifierType}.
+   *
+   * @param declarations the methods through which a call can run the referenced method
+   * @param qualifierType the type that the method reference's qualifier names
+   * @return a type that every receiver of a call through the method reference has
+   */
+  private TypeMirror unboundReceiverType(
+      List<CallableDeclaration> declarations, TypeMirror qualifierType) {
+    @Nullable TypeMirror result = null;
+    for (CallableDeclaration callable : declarations) {
+      List<? extends TypeMirror> parameterTypes =
+          ((ExecutableType) types.asMemberOf(callable.receiverType(), callable.declaration()))
+              .getParameterTypes();
+      if (parameterTypes.isEmpty()) {
+        return qualifierType;
+      }
+      TypeMirror first = parameterTypes.get(0);
+      if (result == null) {
+        result = first;
+      } else if (!types.isSameType(types.erasure(result), types.erasure(first))) {
+        return qualifierType;
+      }
+    }
+    return result == null ? qualifierType : result;
+  }
+
+  /**
    * A method through which a call can run an implementation, together with the type through which
    * such a call is made.
    *
@@ -4674,6 +4922,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method was required to check. This is the analogue, for a method reference, of the inference
    * that {@link #checkLambdaPurity} performs for a lambda.
    *
+   * <p>If a call through one of those methods might not guarantee a purity kind that the referenced
+   * method's body assumes of its functional-interface arguments, then the referenced method's
+   * purity of that kind does not hold for such a call, so it is treated as lacking that kind.
+   *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
    * that the functional interface method is purer than one of its implementations.
@@ -4696,7 +4948,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             TreeUtils.elementFromUse(tree),
             TreePathUtil.enclosingMethod(getCurrentPath()),
             atypeFactory.getProcessingEnv()));
-    inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
+    List<CallableDeclaration> declarations = callableDeclarationsThatRun(tree, functionalMethod);
+    // The referenced method's purity holds only for arguments that have the purity that its body
+    // assumes of them.  If a call through one of the methods does not guarantee that, then the
+    // referenced method's purity of each kind that the call does not guarantee says nothing about
+    // the call.  `kindsSafeToInfer` does not account for this, because the corresponding parameter
+    // of such a method need not be a functional-interface parameter:  its type might be a type
+    // variable, for example.
+    referencedKinds.removeAll(checkMethodReferenceFunctionalParameters(tree, declarations, null));
+    inferFunctionalMethodPurity(
+        declarations.stream().map(CallableDeclaration::declaration).toList(),
+        referencedKinds,
+        tree);
   }
 
   /**

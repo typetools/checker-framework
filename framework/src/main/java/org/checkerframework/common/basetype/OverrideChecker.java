@@ -2,7 +2,6 @@ package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodTree;
-import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
@@ -17,7 +16,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
-import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
@@ -25,7 +23,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -34,6 +31,7 @@ import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.CallableDeclaration;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
+import org.checkerframework.common.basetype.BaseTypeVisitor.ReferenceReceiver;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -47,7 +45,6 @@ import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
-import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
@@ -318,7 +315,7 @@ public class OverrideChecker {
       // purity check.  The method reference might implement methods of other types as well, such
       // as other bounds of an intersection type.
       if (isMethodReference) {
-        return checkMethodReferencePurity();
+        checkMethodReferencePurity();
       }
       return true;
     }
@@ -328,7 +325,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      result &= checkMethodReferencePurity();
+      checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -423,7 +420,7 @@ public class OverrideChecker {
    * run it: the functional interface method that the method reference implements, and the other
    * methods that {@link BaseTypeVisitor#methodsThatRun} returns. Also checks the purity that the
    * referenced method assumes of its functional-interface arguments; see {@link
-   * #checkMethodReferenceFunctionalParameters}.
+   * BaseTypeVisitor#checkMethodReferenceFunctionalParameters}.
    *
    * <p>Reports an error for each of those methods that requires a purity kind that the referenced
    * method lacks, except a method whose missing kinds are among those of another reported method
@@ -441,15 +438,13 @@ public class OverrideChecker {
    * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
    * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
    * the same methods.
-   *
-   * @return true if this reported no error
    */
-  private boolean checkMethodReferencePurity() {
+  private void checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return true;
+      return;
     }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
@@ -552,101 +547,8 @@ public class OverrideChecker {
           purityKindsToString(purityKinds(declaration, false), declaration),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
-    boolean functionalParametersOk = checkMethodReferenceFunctionalParameters(declarations);
-    return toReport.isEmpty() && functionalParametersOk;
-  }
-
-  /**
-   * Checks that every call that can run the referenced method through the method reference
-   * guarantees, of the code that it passes to each functional-interface parameter of the referenced
-   * method, the purity that the referenced method's body assumes of it. That is the purity that
-   * {@link PurityChecker#functionalParameterPurity} computes, less the purity that every call to
-   * the parameter's functional method has regardless of the argument: the purity of the functional
-   * method's own annotations and of the command-line assumptions such as {@code
-   * -AassumeSideEffectFree}.
-   *
-   * <p>Each call checks its arguments against the declaration that it invokes. The arguments
-   * themselves have the declaration's parameter types as members of the type through which the call
-   * is made, which can be more specific.
-   *
-   * @param declarations the methods through which a call can run the referenced method, as computed
-   *     by {@link #methodsThatRunReference}
-   * @return true if this reported no error
-   */
-  private boolean checkMethodReferenceFunctionalParameters(List<CallableDeclaration> declarations) {
-    ExecutableElement referenced = overrider.getElement();
-    ProcessingEnvironment env = visitor.atypeFactory.getProcessingEnv();
-    if (PurityChecker.functionalParameterKinds(visitor.atypeFactory, referenced, env).isEmpty()) {
-      // The referenced method assumes nothing of its functional-interface arguments.
-      return true;
-    }
-    boolean result = true;
-    int offset = methodRefParameterOffset();
-    MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
-    // A `super` method reference runs the referenced method itself, not an override of it.
-    boolean isSuperReference =
-        MemberReferenceKind.getMemberReferenceKind(memberTree) == MemberReferenceKind.SUPER;
-    ReferenceReceiver receiver = referenceReceiver(declarations);
-    TypeMirror receiverType = receiver.type();
-    boolean exactReceiverClass = receiver.exactClass();
-    List<? extends VariableElement> params = referenced.getParameters();
-    for (int i = 0; i < params.size(); i++) {
-      ExecutableElement parameterFunction =
-          PurityChecker.parameterFunctionalMethod(referenced, i, env);
-      if (parameterFunction == null) {
-        continue;
-      }
-      EnumSet<PurityKind> assumed =
-          PurityChecker.functionalParameterPurity(
-              visitor.atypeFactory, referenced, i, parameterFunction, env);
-      assumed.removeAll(visitor.implementationPurityKinds(parameterFunction));
-      if (assumed.isEmpty()) {
-        continue;
-      }
-      for (CallableDeclaration callable : declarations) {
-        ExecutableElement declaration = callable.declaration();
-        int declarationIndex = i + offset;
-        if (declarationIndex >= declaration.getParameters().size()) {
-          continue;
-        }
-        // Use the parameter's type in the type through which the call is made, such as the
-        // functional interface type that the method reference implements, so that a type
-        // argument such as the `SafeCallback` of `Target<SafeCallback>` supplies the purity of
-        // its functional method.
-        ExecutableType declarationType =
-            (ExecutableType) types.asMemberOf(callable.receiverType(), declaration);
-        EnumSet<PurityKind> provided =
-            PurityChecker.guaranteedFunctionalArgumentPurity(
-                visitor.atypeFactory,
-                declaration,
-                declarationIndex,
-                declarationType.getParameterTypes().get(declarationIndex),
-                parameterFunction,
-                env);
-        if (!provided.containsAll(assumed)) {
-          // The error message names the first declaration whose calls lack the guarantee.
-          if (visitor.mightRelyOnFunctionalParameter(
-              referenced,
-              params.get(i),
-              parameterFunction,
-              receiverType,
-              exactReceiverClass,
-              isSuperReference)) {
-            result = false;
-            visitor.checker.reportErrorOnce(
-                overriderTree,
-                "purity.methodref.functional.parameter",
-                params.get(i).getSimpleName(),
-                ElementUtils.getSimpleDescription(referenced),
-                BaseTypeVisitor.purityKindsToString(assumed),
-                ElementUtils.getSimpleDescription(declaration),
-                BaseTypeVisitor.purityKindsToString(provided));
-          }
-          break;
-        }
-      }
-    }
-    return result;
+    visitor.checkMethodReferenceFunctionalParameters(
+        (MemberReferenceTree) overriderTree, declarations, "purity.methodref.functional.parameter");
   }
 
   /**
@@ -658,76 +560,6 @@ public class OverrideChecker {
    */
   private List<CallableDeclaration> methodsThatRunReference() {
     return visitor.callableDeclarationsThatRun(overriderTree, overridden.getElement());
-  }
-
-  /**
-   * The receiver of a call through a method reference.
-   *
-   * @param type a type that every receiver of a call through the method reference has
-   * @param exactClass true if every receiver is an instance of exactly the class of {@code type}
-   */
-  private record ReferenceReceiver(TypeMirror type, boolean exactClass) {}
-
-  /**
-   * Returns the receiver of a call through the method reference.
-   *
-   * <p>The receiver of a call through a bound reference is the value of the qualifier expression.
-   * That of an unbound reference is the functional method's first argument, which has the type that
-   * the qualifier names and also the type of that parameter. The receiver of a bound reference
-   * whose qualifier is a class instance creation expression, as in {@code new Base()::m}, is an
-   * instance of exactly the created class, which might be an anonymous class. A reference cast, as
-   * in {@code ((Base) new Sub())::m}, does not change the object, so the created class is that of
-   * the operand of the cast, not the cast type.
-   *
-   * <p>This method requires that {@link #overriderTree} is a method reference.
-   *
-   * @param declarations the methods through which a call can run the referenced method, as computed
-   *     by {@link #methodsThatRunReference}
-   * @return the receiver of a call through the method reference
-   */
-  private ReferenceReceiver referenceReceiver(List<CallableDeclaration> declarations) {
-    MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
-    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
-    if (methodRefParameterOffset() == 1) {
-      return new ReferenceReceiver(unboundReceiverType(declarations, receiverType), false);
-    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
-        instanceof NewClassTree newClass) {
-      return new ReferenceReceiver(TreeUtils.typeOf(newClass), true);
-    }
-    return new ReferenceReceiver(receiverType, false);
-  }
-
-  /**
-   * Returns a type that every receiver of a call through an unbound method reference has. The
-   * receiver is the first argument of the call, so it has the type of the first parameter of every
-   * method through which a call can run the method reference, as a member of the type through which
-   * the call is made. If those types all have the same erasure, the result is the first of them,
-   * which can be more specific than the type that the qualifier names: for example, a final
-   * subclass of the class that declares the referenced method. Otherwise the result is {@code
-   * qualifierType}.
-   *
-   * @param declarations the methods through which a call can run the referenced method
-   * @param qualifierType the type that the method reference's qualifier names
-   * @return a type that every receiver of a call through the method reference has
-   */
-  private TypeMirror unboundReceiverType(
-      List<CallableDeclaration> declarations, TypeMirror qualifierType) {
-    @Nullable TypeMirror result = null;
-    for (CallableDeclaration callable : declarations) {
-      List<? extends TypeMirror> parameterTypes =
-          ((ExecutableType) types.asMemberOf(callable.receiverType(), callable.declaration()))
-              .getParameterTypes();
-      if (parameterTypes.isEmpty()) {
-        return qualifierType;
-      }
-      TypeMirror first = parameterTypes.get(0);
-      if (result == null) {
-        result = first;
-      } else if (!types.isSameType(types.erasure(result), types.erasure(first))) {
-        return qualifierType;
-      }
-    }
-    return result == null ? qualifierType : result;
   }
 
   /**
@@ -1001,7 +833,9 @@ public class OverrideChecker {
                 if (mightBeReassigned == null) {
                   ReferenceReceiver receiver = cachedReceiver[0];
                   if (receiver == null) {
-                    receiver = referenceReceiver(methodsThatRunReference());
+                    receiver =
+                        visitor.referenceReceiver(
+                            (MemberReferenceTree) overriderTree, methodsThatRunReference());
                     cachedReceiver[0] = receiver;
                   }
                   mightBeReassigned =
@@ -1050,7 +884,9 @@ public class OverrideChecker {
               if (methodRefKind.isUnbound()) {
                 ReferenceReceiver receiver = cachedReceiver[0];
                 if (receiver == null) {
-                  receiver = referenceReceiver(methodsThatRunReference());
+                  receiver =
+                      visitor.referenceReceiver(
+                          (MemberReferenceTree) overriderTree, methodsThatRunReference());
                   cachedReceiver[0] = receiver;
                 }
                 if (visitor.isFinalClassImplementing(
