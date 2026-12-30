@@ -388,10 +388,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private record SameLengthReplacement(VariableElement variable, String target, String value) {}
 
   /**
-   * The assignment that {@link #processCommonAssignment} is processing, if its target is a
-   * sequence and the assigned value has the same length as the target's old value; otherwise null.
-   * When it is non-null, {@link #valueNotNaming} converts each bound for the target into a bound
-   * for the assigned value rather than discarding it.
+   * The assignment that {@link #processCommonAssignment} is processing, if its target is a sequence
+   * and the assigned value has the same length as the target's old value; otherwise null. When it
+   * is non-null, {@link #valueNotNaming} converts each bound for the target into a bound for the
+   * assigned value rather than discarding it.
    */
   private @Nullable SameLengthReplacement sameLengthReplacement = null;
 
