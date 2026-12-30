@@ -3434,7 +3434,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * <p>If either type is itself an intersection type, rather than a type variable whose bound is
    * one, then this method disregards the type arguments of its bounds. Such a type usually comes
    * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at
-   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}.
+   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}. An
+   * intersection type that is inferred, as for {@code throw b ? x : y}, is treated the same way,
+   * because the type does not indicate where it came from. For it, the result might be true even
+   * though the type arguments conflict.
+   *
+   * <p>This method assumes that an exception whose type is a type variable satisfies every bound of
+   * the variable. That can be false if a method declared {@code throws E} has an override that javac
+   * accepts with an unchecked warning and that throws an exception that satisfies only the erasure
+   * of {@code E}. Then the result might be false even though the exceptions can be the same.
    *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
@@ -4009,6 +4017,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
+    // Groups that differ only in the predicate of an enclosing finally block, or only in where the
+    // copy rethrows them, then share a copy.  That merges their stores, which is sound but loses
+    // precision:  for example, it might cause a false positive warning in a handler for the
+    // IllegalArgumentException of an enclosing try-with-resources statement.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
