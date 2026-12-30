@@ -53,7 +53,8 @@ public class AnnotatedRecursiveBound {
   }
 
   // The `@Nullable` on `C` in the bound of `B` does not apply to the use of `C` in `Box<C>`.  The
-  // types of `this.a` and `this.b` come from the class's element.
+  // types of `this.a` and `this.b` come from the class's element, and the types of the formal
+  // parameters `a` and `b` come from trees.
   static class NullableRecursiveTypeVariableBound<
       C extends Box<C>, B extends @Nullable C, A extends Box<@Initialized B>> {
     A a;
@@ -64,12 +65,27 @@ public class AnnotatedRecursiveBound {
       this.b = b;
     }
 
+    void fromTree(A a, B b) {
+      // The dereferenced expression is nullable, but the result of the last call is not.
+      // :: error: (dereference.of.nullable)
+      C c1 = a.get().get();
+      c1.toString();
+      // :: error: (dereference.of.nullable)
+      C c2 = b.get();
+      c2.toString();
+      if (b != null) {
+        b.get().toString();
+      }
+    }
+
     void fromElement() {
       // The dereferenced expression is nullable, but the result of the last call is not.
       // :: error: (dereference.of.nullable)
       C c1 = this.a.get().get();
+      c1.toString();
       // :: error: (dereference.of.nullable)
       C c2 = this.b.get();
+      c2.toString();
     }
   }
 }

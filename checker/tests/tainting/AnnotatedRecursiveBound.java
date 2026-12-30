@@ -139,6 +139,27 @@ public class AnnotatedRecursiveBound {
     }
   }
 
+  // The annotation on `C` in the bound of `B` does not apply to the use of `C` in `Box<C>`.
+  static class AnnotatedUseOfRecursive<C extends Box<C>, B extends @Untainted C> {
+    B b;
+
+    AnnotatedUseOfRecursive(B b) {
+      this.b = b;
+    }
+
+    void fromTree(B b) {
+      @Untainted Object b0 = b;
+      // :: error: (assignment)
+      @Untainted Object b1 = b.get();
+    }
+
+    void fromElement() {
+      @Untainted Object b0 = this.b;
+      // :: error: (assignment)
+      @Untainted Object b1 = this.b.get();
+    }
+  }
+
   static class ArrayUse<S extends Box<@Untainted S[]>> {
     void m(S s) {
       // :: error: (assignment)
