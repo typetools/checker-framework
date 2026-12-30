@@ -1926,14 +1926,14 @@ public abstract class CFAbstractTransfer<
    * field access or static method call, which is evaluated before the field or method reads
    * anything, as {@code qualify()} is in {@code qualify().f} and in {@code qualify().holder.item}
    * for a static field {@code holder} and in {@code qualify().items[0]} for a static field {@code
-   * items}. The writes that a candidate performs itself, such as those
-   * of the call in {@code x.g()}, precede its value, and so do the writes of a call that is the
-   * innermost receiver of a chain of field accesses and array accesses, such as {@code holder()} in
-   * {@code holder().item} and {@code s.array()} in {@code s.array()[0]}. So the result omits a
-   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
-   * they might write a variable, field, or array element that an operand of the candidate or of the
-   * call reads, or an index of the chain, as when the call in {@code x.g()} writes {@code x}: a
-   * later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * items}. The writes that a candidate performs itself, such as those of the call in {@code
+   * x.g()}, precede its value, and so do the writes of a call that is the innermost receiver of a
+   * chain of field accesses and array accesses, such as {@code holder()} in {@code holder().item}
+   * and {@code s.array()} in {@code s.array()[0]}. So the result omits a candidate that is {@code
+   * node} or the rhs of the innermost assignment because of them only if they might write a
+   * variable, field, or array element that an operand of the candidate or of the call reads, or an
+   * index of the chain, as when the call in {@code x.g()} writes {@code x}: a later evaluation of
+   * {@code x.g()} reads {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
