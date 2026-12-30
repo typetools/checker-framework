@@ -301,7 +301,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
    * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
    * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
-   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. This is the
+   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. It treats
+   * accesses of a static field through different qualifiers as the same expression. This is the
    * counterpart of the exact-equality test used at the declaration site in {@code
    * DisallowedSideEffects}, which checks what the method body actually modifies.
    *
@@ -362,8 +363,20 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
     // field that hides `f`.
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    if (sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> mayChangeValue(analysis, exprWithThis, seOnly))) {
+      return true;
+    }
+    // `mayChangeValue` compares some expressions syntactically, but `A.f` and `B.f` denote the same
+    // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
+    // expressions with each static field qualified by its declaring class.  The comparison above
+    // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
+    JavaExpression exprWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
     return sideEffectsOnlyExpressions.stream()
-        .anyMatch(seOnly -> mayChangeValue(analysis, exprWithThis, seOnly));
+        .map(seOnly ->
+            JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
+        .anyMatch(seOnly -> mayChangeValue(analysis, exprWithDeclaringClass, seOnly));
   }
 
   /**
