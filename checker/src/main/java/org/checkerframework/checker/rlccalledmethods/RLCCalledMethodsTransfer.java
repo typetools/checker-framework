@@ -96,7 +96,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
     // Do this before the call to super, which merges the invoked method's postconditions into the
     // store.  If a postcondition about the receiver were merged into an entry for the same field of
     // a different enclosing object, then `accumulate` would discard the postcondition too.
-    Node receiverNode = node.getTarget().getReceiver();
+    // `accumulate` and the processing of postconditions ignore a cast of the receiver.
+    Node receiverNode = withoutReferenceCasts(node.getTarget().getReceiver());
     if (JavaExpression.fromNode(receiverNode) instanceof FieldAccess target) {
       if (input.containsTwoStores()) {
         discardOtherEnclosingObject(input.getThenStore(), target, receiverNode);

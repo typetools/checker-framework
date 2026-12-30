@@ -6,6 +6,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,12 +22,15 @@ import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
@@ -83,6 +87,15 @@ public class AccumulationTransfer
    * For example, if the declared type is {@code "m && !a"} and the store holds {@code "m"} after an
    * invocation that might have accumulated {@code a}, then the declared type no longer holds.
    *
+   * <p>However, if the value from the type factory is a predicate and the value from the store is a
+   * non-empty accumulator that does not satisfy it, then values were accumulated into an expression
+   * whose predicate was not known at the time. An example is {@code C.<@CalledMethodsPredicate("a
+   * && !b") Req>id(r).b()}: the declared return type of {@code id} is a type variable, so the store
+   * holds {@code CalledMethods("b")}. That accumulator is treated as saying that no other value,
+   * such as {@code a}, has been accumulated, which is not justified. So, this implementation
+   * returns a predicate, {@code "b"}, that says only that the accumulator's values have been
+   * accumulated.
+   *
    * <p>Likewise, if the two values are equivalent (each is a subtype of the other) and only the
    * value from the store is a predicate, then this implementation returns the value from the store.
    * An accumulator such as {@code CalledMethods("c")} is treated as saying that no other value has
@@ -111,6 +124,14 @@ public class AccumulationTransfer
       return value2;
     }
     if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno1)) {
+      if (atypeFactory.isAccumulatorAnnotation(anno2)
+          && !atypeFactory.getAccumulatedValues(anno2).isEmpty()
+          && !atypeFactory.getQualifierHierarchy().isSubtypeQualifiersOnly(anno2, anno1)) {
+        return analysis
+            .createSingleAnnotationValue(
+                atypeFactory.accumulatorAsOpenPredicate(anno2), value2.getUnderlyingType())
+            .retainingAccumulatedValuesOf(value2, Collections.emptyList());
+      }
       return value2;
     }
     if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno2)) {
@@ -191,7 +212,25 @@ public class AccumulationTransfer
    */
   public void accumulate(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result, String... values) {
-    accumulate(node, result, 0, values);
+    accumulate(withoutReferenceCasts(node), result, 0, values);
+  }
+
+  /**
+   * Returns the given node, with any enclosing reference casts removed. A cast between reference
+   * types does not change which object an expression denotes, but {@link JavaExpression#fromNode}
+   * cannot represent a cast. This method does not remove a cast that involves a primitive type.
+   *
+   * @param node a node
+   * @return the node, without enclosing reference casts
+   */
+  protected static Node withoutReferenceCasts(Node node) {
+    Node result = node;
+    while (result instanceof TypeCastNode cast
+        && !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive()) {
+      result = cast.getOperand();
+    }
+    return result;
   }
 
   /**
@@ -199,7 +238,7 @@ public class AccumulationTransfer
    * receivers of a chain of receiver-returning invocations. See {@link #accumulate(Node,
    * TransferResult, String...)}.
    *
-   * @param node a node whose estimate should be expanded
+   * @param node a node whose estimate should be expanded; it is not a reference cast
    * @param result the transfer result containing the store to be modified
    * @param invocationIndex the index of the invocation being transferred in the list of invocations
    *     whose receiver is {@code node}, directly or through a chain of method invocations, starting
@@ -218,7 +257,7 @@ public class AccumulationTransfer
     if (tree instanceof MethodInvocationTree mit) {
       Node receiver = ((MethodInvocationNode) node).getTarget().getReceiver();
       if (receiver != null && atypeFactory.returnsThis(mit)) {
-        accumulate(receiver, result, invocationIndex + 1, values);
+        accumulate(withoutReferenceCasts(receiver), result, invocationIndex + 1, values);
       }
     }
   }
@@ -403,6 +442,7 @@ public class AccumulationTransfer
     if (receiver == null || tree == null || !atypeFactory.returnsThis(tree)) {
       return;
     }
+    receiver = withoutReferenceCasts(receiver);
     if (values == null) {
       forgetNegativeFactsOfTarget(receiver, result, invocationIndex);
     } else if (!mightBeReplacedByArgument(receiver, invocationIndex)) {
@@ -537,7 +577,8 @@ public class AccumulationTransfer
   /**
    * Returns the invocations whose receiver is {@code node}, directly or through a chain of method
    * invocations, starting with the innermost. For example, if {@code node} is {@code h.f} in {@code
-   * h.f.a(x).b(y)}, then the result contains the invocations of {@code a} and {@code b}.
+   * h.f.a(x).b(y)}, then the result contains the invocations of {@code a} and {@code b}. Casts are
+   * ignored, so the result is the same for {@code ((C) h.f).a(x).b(y)}.
    *
    * @param node a node
    * @return the invocations whose receiver is {@code node}, directly or through a chain of method
@@ -556,7 +597,9 @@ public class AccumulationTransfer
     List<MethodInvocationTree> result = new ArrayList<>();
     while (true) {
       path = path.getParentPath();
-      while (path != null && path.getLeaf() instanceof ParenthesizedTree) {
+      while (path != null
+          && (path.getLeaf() instanceof ParenthesizedTree
+              || path.getLeaf() instanceof TypeCastTree)) {
         path = path.getParentPath();
       }
       if (path == null || !(path.getLeaf() instanceof MemberSelectTree)) {
@@ -719,6 +762,41 @@ public class AccumulationTransfer
   /**
    * {@inheritDoc}
    *
+   * <p>This implementation ignores a reference cast of the receiver or of an argument, because it
+   * does not change which object the expression denotes. For example, a postcondition about {@code
+   * this} applies to {@code r} in {@code ((C) r).b()}.
+   *
+   * <p>This implementation also treats {@code super} in {@code expressionString} as {@code this}.
+   * They denote the same object, and viewpoint adaptation replaces only {@code this}, so otherwise
+   * the postcondition would be about the caller's {@code super} rather than about the receiver.
+   */
+  @Override
+  protected JavaExpression postconditionExpressionAtInvocation(
+      String expressionString, MethodInvocationNode invocationNode)
+      throws JavaExpressionParseException {
+    JavaExpression declaredExpr =
+        JavaExpression.superToThisExceptCallReceivers(
+            StringToJavaExpression.atMethodDecl(
+                expressionString,
+                TreeUtils.elementFromUse(invocationNode.getTree()),
+                atypeFactory.getChecker()));
+    if (declaredExpr.containsOfClass(SuperReference.class)) {
+      // The expression contains a call such as `super.m()`, which invokes the superclass's `m`
+      // directly.  No expression at the call site denotes its result.
+      return new Unknown(declaredExpr.getType(), expressionString);
+    }
+    JavaExpression receiver =
+        JavaExpression.fromNode(withoutReferenceCasts(invocationNode.getTarget().getReceiver()));
+    List<JavaExpression> arguments =
+        CollectionsP.mapList(
+            (Node argument) -> JavaExpression.fromNode(withoutReferenceCasts(argument)),
+            invocationNode.getArguments());
+    return ViewpointAdaptJavaExpression.viewpointAdapt(declaredExpr, receiver, arguments);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>A postcondition is about the values of the receiver and arguments when the method was
    * invoked, but every other part of it, such as a field access, is evaluated when the method
    * returns, after the arguments have been evaluated. Therefore, this implementation returns true
@@ -834,7 +912,9 @@ public class AccumulationTransfer
     if (laterTrees.isEmpty()) {
       return false;
     }
-    JavaExpression captured = JavaExpression.fromTree(capturedTree);
+    // A cast does not change which object the expression denotes.
+    JavaExpression captured =
+        JavaExpression.fromTree(TreeUtils.withoutParensOrReferenceCasts(capturedTree));
     return atypeFactory.mightChangeValueOf(captured, laterTrees);
   }
 
