@@ -2512,6 +2512,41 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  static class QualifierOwner {
+    static final QualifierOwner ROOT = new QualifierOwner();
+    static final QualifierOwner OTHER = new QualifierOwner();
+
+    int value;
+    QualifierOwner next;
+
+    @SideEffectFree
+    QualifierOwner() {}
+
+    class Part {
+      @SideEffectsOnly("QualifierOwner.this")
+      Part() {
+        QualifierOwner.this.next.value++;
+      }
+    }
+  }
+
+  static class QualifiedSuperCall extends QualifierOwner.Part {
+    // The assignment in the qualifier runs before the superclass constructor, which therefore
+    // modifies `OTHER.value`.
+    @SideEffectsOnly("QualifierOwner.ROOT")
+    QualifiedSuperCall() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      (QualifierOwner.ROOT.next = QualifierOwner.OTHER).ROOT.super();
+    }
+
+    // The assignment runs after the superclass constructor.
+    @SideEffectsOnly("QualifierOwner.ROOT")
+    QualifiedSuperCall(int unused) {
+      QualifierOwner.ROOT.super();
+      QualifierOwner.ROOT.next = QualifierOwner.OTHER;
+    }
+  }
+
   // The enclosing instance might be an argument of the constructor, even if the class of the object
   // under construction is a subclass of the class of the enclosing instance.
   static class EnclosingLink {

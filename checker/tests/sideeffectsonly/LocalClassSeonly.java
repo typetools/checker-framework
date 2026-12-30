@@ -654,4 +654,48 @@ public class LocalClassSeonly {
       l.bump();
     }
   }
+
+  // A captured local variable might hold the object under construction, whose enclosing instance
+  // existed before the call.
+  class AliasCapturedByConstructor {
+    @SideEffectsOnly("this")
+    void bumpTotal() {
+      total++;
+    }
+
+    @SideEffectsOnly("this")
+    AliasCapturedByConstructor() {
+      AliasCapturedByConstructor captured = this;
+      class Local {
+        AliasCapturedByConstructor c = captured;
+
+        @SideEffectFree
+        Local() {}
+
+        @SideEffectsOnly("this")
+        void edit() {
+          c.bumpTotal();
+        }
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      ((Local) new Local()).edit();
+    }
+
+    @SideEffectsOnly("LocalClassSeonly.this")
+    AliasCapturedByConstructor(int unused) {
+      AliasCapturedByConstructor captured = this;
+      class Local {
+        AliasCapturedByConstructor c = captured;
+
+        @SideEffectFree
+        Local() {}
+
+        @SideEffectsOnly("this")
+        void edit() {
+          c.bumpTotal();
+        }
+      }
+      ((Local) new Local()).edit();
+    }
+  }
 }
