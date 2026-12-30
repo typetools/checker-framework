@@ -5640,7 +5640,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // annotatedGenericCastTypeAsSuper returned non-null, so exprSuper is a declared type.
     levels.addAll(comparedEnclosingTypes(genericCastSuper, (AnnotatedDeclaredType) exprSuper));
     for (AnnotatedDeclaredType level : levels) {
-      collectDeterminedTypeVariables(level, false, typeParameters, result);
+      if (level.isUnderlyingTypeRaw() || TypesUtils.isClass(level.getUnderlyingType())) {
+        continue;
+      }
+      // Examine the type arguments of `level` rather than `level` itself, whose enclosing types are
+      // in `levels` only if they are compared.
+      List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
+      List<AnnotatedTypeMirror> genericArgs = level.getTypeArguments();
+      for (int i = 0; i < genericArgs.size(); i++) {
+        collectDeterminedTypeVariables(
+            genericArgs.get(i), !covariantIndexes.contains(i), typeParameters, result);
+      }
     }
     removeIncompletelyComparedTypeParameters(
         result, (AnnotatedDeclaredType) castType, levels, true, typeParameters);
@@ -5766,10 +5776,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * not the Java type, because javac drops such a qualifier when it substitutes into an indirect
    * supertype; see {@link #annotatedGenericCastTypeAsSuper}. The type arguments of a {@code
    * java.lang.Class} that is compared by subtyping, which ignores them, determine no type variable.
-   * Neither do the type arguments of an enclosing type, as {@code T} in {@code Outer<T>.Inner},
-   * because {@link TypeHierarchy#isSubtype} does not compare them. (The callers examine the
-   * enclosing types of the supertype itself separately, because {@link #areTypeArgumentsContained}
-   * compares their type arguments; see {@link #comparedEnclosingTypes}.)
+   *
+   * <p>The type arguments of an enclosing type, as {@code T} in {@code Outer<T>.Inner}, determine
+   * type variables as those of {@code type} itself do, because {@link
+   * #areNestedEnclosingTypeArgumentsCompatible} compares them. It does not compare those within a
+   * type argument of {@code java.lang.Class}, so a {@code Class} type that mentions a type variable
+   * in an enclosing type conservatively determines no type variable. (The callers examine the
+   * enclosing types of the supertype itself separately; see {@link #comparedEnclosingTypes}.)
    *
    * @param type an annotated type, which is a part of a result of {@link
    *     #annotatedGenericCastTypeAsSuper}
@@ -5808,8 +5821,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // variable.  Structural equality, which TypeHierarchy#isSubtype uses at a determined
         // position, compares them.
         if (declaredType.isUnderlyingTypeRaw()
-            || typeArgs.isEmpty()
-            || (!determined && TypesUtils.isClass(declaredType.getUnderlyingType()))) {
+            || (TypesUtils.isClass(declaredType.getUnderlyingType())
+                && (!determined
+                    || hasTypeVariableInEnclosingType(declaredType.getUnderlyingType())))) {
           return;
         }
         List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(declaredType);
@@ -5819,11 +5833,42 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           collectDeterminedTypeVariables(
               typeArgs.get(i), determined || !covariantIndexes.contains(i), typeParameters, result);
         }
+        AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
+        if (enclosingType != null) {
+          collectDeterminedTypeVariables(enclosingType, determined, typeParameters, result);
+        }
       }
       default -> {
         // Another type, such as a wildcard, determines no type variable.
       }
     }
+  }
+
+  /**
+   * Returns true if the enclosing type of {@code type}, or of a type within {@code type} but not
+   * within a wildcard, mentions a type variable. For example, returns true for {@code
+   * Class<Outer<T>.Inner>}, but not for {@code Class<T>}.
+   *
+   * @param type a Java type
+   * @return true if an enclosing type within {@code type} mentions a type variable
+   */
+  private static boolean hasTypeVariableInEnclosingType(TypeMirror type) {
+    return switch (type.getKind()) {
+      case ARRAY -> hasTypeVariableInEnclosingType(((ArrayType) type).getComponentType());
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        if (containsTypeVariable(declaredType.getEnclosingType())) {
+          yield true;
+        }
+        for (TypeMirror typeArg : declaredType.getTypeArguments()) {
+          if (hasTypeVariableInEnclosingType(typeArg)) {
+            yield true;
+          }
+        }
+        yield false;
+      }
+      default -> false;
+    };
   }
 
   /**
@@ -5853,7 +5898,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * component types by removing array levels from {@code exprSuper} and {@code castSuper} while
    * both are arrays, and from {@code castType} while it is an array. Returns {@code castSuper}
    * itself if the innermost component types of {@code exprSuper} and {@code castSuper} are not both
-   * declared types or if no type argument is replaced.
+   * declared types or if nothing is replaced.
+   *
+   * <p>This method also replaces the enclosing type of the innermost component type by that of
+   * {@code exprSuper}, so that {@link TypeHierarchy#isSubtype} does not compare the type arguments
+   * of enclosing types. It would compare a covariant one even if the invariant type arguments
+   * determine it. The caller must compare them by calling {@link
+   * #areInnermostComponentTypeArgumentsContained}.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
@@ -5862,8 +5913,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param determinedByOtherBounds the type parameters of the class of the innermost component type
    *     of {@code castType} that the invariant type arguments of other expression bounds determine;
    *     see {@link #invariantlyDeterminedByDowncasts}
-   * @return a copy of {@code castSuper} in which the determined covariant type arguments of the
-   *     innermost component type are those of {@code exprSuper}, or {@code castSuper} itself
+   * @return a copy of {@code castSuper} in which the determined covariant type arguments and the
+   *     enclosing type of the innermost component type are those of {@code exprSuper}, or {@code
+   *     castSuper} itself
    */
   private AnnotatedTypeMirror withDeterminedCovariantTypeArgumentsOf(
       AnnotatedTypeMirror exprSuper,
@@ -5905,10 +5957,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             annotatedGenericCastTypeAsSuper(castType, exprSuper),
             declarationFixedPartsContext(castType, exprSuper, determinedByOtherBounds),
             indexes);
-    if (indexes.isEmpty() && fixedHierarchies.isEmpty() && fixedPartArgs.isEmpty()) {
+    AnnotatedDeclaredType exprEnclosing = ((AnnotatedDeclaredType) exprSuper).getEnclosingType();
+    boolean replaceEnclosing =
+        exprEnclosing != null
+            && ((AnnotatedDeclaredType) castSuperComponent).getEnclosingType() != null;
+    if (indexes.isEmpty()
+        && fixedHierarchies.isEmpty()
+        && fixedPartArgs.isEmpty()
+        && !replaceEnclosing) {
       return castSuper;
     }
-    // Copy castSuper only if some type argument is replaced.
+    // Copy castSuper only if something is replaced.
     AnnotatedTypeMirror result = castSuper.deepCopy();
     AnnotatedTypeMirror resultComponent = result;
     for (int i = 0; i < arrayLevels; i++) {
@@ -5927,6 +5986,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         newArgs.set(entry.getKey(), entry.getValue());
       }
       resultDeclared.setTypeArguments(newArgs);
+    }
+    if (replaceEnclosing) {
+      ((AnnotatedDeclaredType) resultComponent).setEnclosingType(exprEnclosing);
     }
     return result;
   }
@@ -6463,6 +6525,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       AnnotatedDeclaredType castLevelCopy = castLevel.shallowCopy();
       castLevelCopy.replaceAnnotations(exprLevel.getPrimaryAnnotations());
+      // Later iterations of this loop compare the enclosing types, so prevent
+      // TypeHierarchy#isSubtype from comparing them here.  It would compare a covariant type
+      // argument of an enclosing type even if the invariant type arguments determine it.
+      if (exprLevel.getEnclosingType() != null && castLevelCopy.getEnclosingType() != null) {
+        castLevelCopy.setEnclosingType(exprLevel.getEnclosingType());
+      }
       // For UPPER_BOUND, the indexes of the covariant type arguments that the declaration of the
       // class of the cast fixes or that the invariant type arguments determine.  This method does
       // not compare them.  At an enclosing level, the invariant type arguments of every compared
@@ -7049,40 +7117,44 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the covariant type parameters of the class of {@code castType} whose type argument in
-   * {@code castType} is not a wildcard and has no proper supertype (see {@link
-   * #hasNoProperSupertype}). Whatever the type argument of a value of the class of the cast is at
-   * such a type parameter, it is a subtype of the type argument of {@code castType}, so covariance
-   * makes the value an instance of {@code castType} there. The type parameter therefore need not be
-   * determined. For example, for {@code @Covariant(0) interface ReadOnly<T> extends View<CovList<?
-   * super T>>}, every {@code ReadOnly} is a {@code ReadOnly<@Tainted String>}.
+   * Returns the covariant type parameters of the class of {@code castType}, and of the classes of
+   * its enclosing types, whose type argument in {@code castType} is not a wildcard and has no
+   * proper supertype (see {@link #hasNoProperSupertype}). Whatever the type argument of a value of
+   * the class of the cast is at such a type parameter, it is a subtype of the type argument of
+   * {@code castType}, so covariance makes the value an instance of {@code castType} there. The type
+   * parameter therefore need not be determined. For example, for {@code @Covariant(0) interface
+   * ReadOnly<T> extends View<CovList<? super T>>}, every {@code ReadOnly} is a {@code
+   * ReadOnly<@Tainted String>}.
    *
    * @param castType the innermost component type of the type of a cast
    * @param covariantCastTypeParameters the result of {@link #covariantTypeParameters} for {@code
    *     castType}
-   * @return the covariant type parameters of the class of {@code castType} whose type argument has
-   *     no proper supertype
+   * @return the covariant type parameters of the class of {@code castType}, and of the classes of
+   *     its enclosing types, whose type argument has no proper supertype
    */
   private Set<Element> coveringCovariantCastTypeParameters(
       AnnotatedTypeMirror castType, List<TypeParameterElement> covariantCastTypeParameters) {
     if (covariantCastTypeParameters.isEmpty() || castType.getKind() != TypeKind.DECLARED) {
       return Collections.emptySet();
     }
-    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
-    List<? extends TypeParameterElement> typeParameters =
-        ((TypeElement) castDeclaredType.getUnderlyingType().asElement()).getTypeParameters();
-    List<AnnotatedTypeMirror> typeArgs = castDeclaredType.getTypeArguments();
-    if (castDeclaredType.isUnderlyingTypeRaw() || typeArgs.size() != typeParameters.size()) {
-      return Collections.emptySet();
-    }
     Set<Element> result = new HashSet<>();
-    for (int i = 0; i < typeArgs.size(); i++) {
-      TypeParameterElement typeParameter = typeParameters.get(i);
-      AnnotatedTypeMirror typeArg = typeArgs.get(i);
-      if (covariantCastTypeParameters.contains(typeParameter)
-          && typeArg.getKind() != TypeKind.WILDCARD
-          && hasNoProperSupertype(typeArg)) {
-        result.add(typeParameter);
+    for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) castType;
+        level != null;
+        level = level.getEnclosingType()) {
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
+      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      if (level.isUnderlyingTypeRaw() || typeArgs.size() != typeParameters.size()) {
+        continue;
+      }
+      for (int i = 0; i < typeArgs.size(); i++) {
+        TypeParameterElement typeParameter = typeParameters.get(i);
+        AnnotatedTypeMirror typeArg = typeArgs.get(i);
+        if (covariantCastTypeParameters.contains(typeParameter)
+            && typeArg.getKind() != TypeKind.WILDCARD
+            && hasNoProperSupertype(typeArg)) {
+          result.add(typeParameter);
+        }
       }
     }
     return result;
@@ -8369,8 +8441,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * argument of {@code interface W<T> extends V<@NonNull T, Outer<T>.Inner>}, does count: {@link
    * TypeHierarchy#isSubtype} does not compare the type arguments of such an enclosing type, but
    * {@link #areNestedEnclosingTypeArgumentsCompatible} does, unless the enclosing type is within a
-   * type argument of {@code java.lang.Class}. (Such an occurrence still does not <em>determine</em>
-   * a covariant type argument; see {@link #collectDeterminedTypeVariables}.) Any other occurrence
+   * type argument of {@code java.lang.Class}. (Such an occurrence can also <em>determine</em> a
+   * covariant type argument; see {@link #collectDeterminedTypeVariables}.) Any other occurrence
    * within a wildcard that {@link TypeHierarchy#isSubtype} compares by structural equality, which
    * compares only the erasure of the wildcard's upper bound, does not determine the qualifier,
    * unless the upper bound is the type parameter itself or an array of it, as in {@code interface
