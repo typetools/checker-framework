@@ -41,6 +41,41 @@ public class UnattributedGetterSeonly {
     h.items[h.tableSlot()] = null;
   }
 
+  // The getter returns the static field `UnattributedTable.SLOT`.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.classSlot()]"})
+  static void assignNullThenAssignClassSlot(UnattributedHolder h) {
+    h.marker = null;
+    h.items[h.classSlot()] = null;
+  }
+
+  @SideEffectsOnly({"UnattributedTable.class", "#1.items[#1.classSlot()]"})
+  static void reassignStaticThenAssignClassSlot(UnattributedHolder h) {
+    UnattributedTable.SLOT = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.classSlot()] = null;
+  }
+
+  // The getter returns `h.sizes.length`.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.lengthSlot()]"})
+  static void assignNullThenAssignLengthSlot(UnattributedHolder h) {
+    h.marker = null;
+    h.items[h.lengthSlot()] = null;
+  }
+
+  @SideEffectsOnly({"#1.sizes", "#1.items[#1.lengthSlot()]"})
+  static void reassignArrayThenAssignLengthSlot(UnattributedHolder h, int[] sizes) {
+    h.sizes = sizes;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.lengthSlot()] = null;
+  }
+
+  // The getter returns an enum constant, which no store changes.
+  @SideEffectsOnly({"#1.marker", "#1.state()"})
+  static void assignNullThenWriteThroughEnumGetter(UnattributedHolder h) {
+    h.marker = null;
+    h.state().count++;
+  }
+
   // The getter returns `h.items[0].next`, which does not depend on `h.index`.
   @SideEffectsOnly("#1")
   static void writeThenWriteThroughElementGetter(UnattributedHolder h) {
@@ -83,6 +118,21 @@ public class UnattributedGetterSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getBoxItemNext().value++;
   }
+
+  // The getter returns `h.item.next`, where the type of `item` is a type variable.  Neither write
+  // changes `h.item` or `h.item.next`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughTypeVariableGetter(UnattributedBounded<UnattributedNode> h) {
+    h.other = SHARED;
+    h.getItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughTypeVariableGetter(UnattributedBounded<UnattributedNode> h) {
+    h.item = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getItemNext().value++;
+  }
 }
 
 class UnattributedNode {
@@ -96,6 +146,7 @@ final class UnattributedHolder {
   UnattributedNode[] items;
   int index;
   UnattributedTable table;
+  int[] sizes;
 
   @Pure
   UnattributedNode getNext() {
@@ -118,17 +169,49 @@ final class UnattributedHolder {
   }
 
   @Pure
+  int classSlot() {
+    return UnattributedTable.SLOT;
+  }
+
+  @Pure
+  int lengthSlot() {
+    return sizes.length;
+  }
+
+  @Pure
+  UnattributedState state() {
+    return UnattributedState.READY;
+  }
+
+  @Pure
   UnattributedNode getItemNext() {
     return items[0].next;
   }
 }
 
 class UnattributedTable {
+  static int SLOT = 0;
   int index;
+}
+
+enum UnattributedState {
+  READY;
+
+  int count;
 }
 
 class UnattributedGeneric<T> {
   T item;
+}
+
+final class UnattributedBounded<T extends UnattributedNode> {
+  T item;
+  UnattributedNode other;
+
+  @Pure
+  UnattributedNode getItemNext() {
+    return item.next;
+  }
 }
 
 final class UnattributedGenericChild extends UnattributedGeneric<UnattributedNode> {

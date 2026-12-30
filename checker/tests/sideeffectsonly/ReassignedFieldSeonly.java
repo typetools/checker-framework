@@ -1452,6 +1452,20 @@ public class ReassignedFieldSeonly {
     b2.next.value++;
   }
 
+  // `s.fixedSlot()` is always 0, so a store to `s.items[1]` does not change the element.
+  @SideEffectsOnly("#1")
+  static void assignOtherSlotThenWriteThroughFixedSlot(FixedSlotted s, Node q) {
+    s.items[1] = q;
+    s.items[s.fixedSlot()].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignSameSlotThenWriteThroughFixedSlot(FixedSlotted s, Node q) {
+    s.items[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    s.items[s.fixedSlot()].value++;
+  }
+
   static class Gettable {
     Node next;
 
@@ -1615,6 +1629,26 @@ public class ReassignedFieldSeonly {
     scratch.next = SHARED;
     int i = 0;
     p.pick(i).value++;
+  }
+
+  // But a primitive argument might be read from an object that the method created, so a store to
+  // that object might change which object the call returns.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassField(IndexPicker p) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(scratch.value).value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassCopyOfField(IndexPicker p) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    int i = scratch.value;
+    int j = i + 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(j).value++;
   }
 
   // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
@@ -1887,6 +1921,20 @@ public class ReassignedFieldSeonly {
 
   @SideEffectsOnly("#1")
   static <B extends GenericBox<Node>> void assignMutableFieldOfBoundedReceiverThenCall(B b) {
+    b.contents = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementContents(b);
+  }
+
+  // The upper bound is an intersection type, one component of which has the field.
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<String> & Marker> void assignFieldOfIntersectionThenCallSetter(B b) {
+    b.contents = "y";
+    setContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static <B extends GenericBox<Node> & Marker> void assignMutableFieldOfIntersectionThenCall(B b) {
     b.contents = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     incrementContents(b);
@@ -2233,6 +2281,32 @@ public class ReassignedFieldSeonly {
     tmp[0] = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     incrementFirst(scratch);
+  }
+
+  // `scratch` and `p.children` are the same array, even though the type of the conditional
+  // expression is `Object` rather than an array type.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughWidenedConditionalThenCall(Node p, boolean b) {
+    Node[] scratch = (p.children = (Node[]) (b ? (Object) new Node[1] : new Node[1]));
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  // Only a nested branch is an array of references.
+  @SideEffectsOnly("#1")
+  static void assignElementThroughNestedConditionalThenCall(Node p, boolean b, boolean c) {
+    Node[] scratch = (p.children = (Node[]) (b ? null : (c ? (Object) new Node[1] : null)));
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(scratch);
+  }
+
+  // No branch is an array of references.
+  @SideEffectsOnly("#1")
+  static void assignConditionalWithoutReferenceArrayThenCall(ObjectHolder p, boolean b) {
+    Object scratch = (p.data = b ? (Object) new int[1] : new Node());
+    fillObject(scratch);
   }
 
   // `scratch` is a new array, so assigning to its element is not visible to the caller, even though
@@ -2989,6 +3063,32 @@ public class ReassignedFieldSeonly {
     h.next = other;
     // :: error: (purity.incorrect.sideeffectsonly)
     h.getNext().value++;
+  }
+
+  static class QualifierHolder {
+    int value;
+    QualifierHolder next;
+
+    class Part {
+      @SideEffectFree
+      Part() {}
+    }
+  }
+
+  static class ParameterQualifiedSuperCall extends QualifierHolder.Part {
+    // The qualifier of the superclass constructor call assigns `p.next`.
+    @SideEffectsOnly("#1.next")
+    ParameterQualifiedSuperCall(QualifierHolder p, QualifierHolder q) {
+      (p.next = q).super();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1.next")
+    ParameterQualifiedSuperCall(QualifierHolder p) {
+      p.super();
+      p.next.value++;
+    }
   }
 }
 

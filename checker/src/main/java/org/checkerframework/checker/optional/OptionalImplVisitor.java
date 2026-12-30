@@ -318,6 +318,10 @@ public class OptionalImplVisitor
   /**
    * Returns true if the two trees represent the same expression.
    *
+   * <p>Expressions whose operands are in a different order, such as {@code f(a() & b())} and {@code
+   * f(b() & a())}, are not the same: if {@code a()} or {@code b()} has a side effect, then their
+   * values can differ.
+   *
    * <p>This method would ideally be in {@link TreeUtils} as a public static method, but this would
    * introduce the {@code dataflow} package as a dependency in {@code javacutil}, which is
    * undesirable.
@@ -335,7 +339,8 @@ public class OptionalImplVisitor
     // What is a better way to do this than string comparison?
     // Use transfer functions and Store entries.
     if (!r1.containsUnknown() && !r2.containsUnknown()) {
-      return r1.equals(r2);
+      // Don't use `equals()`, which ignores the order of the operands of a commutative operation.
+      return r1.syntacticEquals(r2);
     } else {
       return tree1.toString().equals(tree2.toString());
     }
