@@ -332,29 +332,44 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (notSideEffectedExpression != null && expr.equals(notSideEffectedExpression)) {
       return false;
     }
-    if (sideEffectsOnlyExpressions != null) {
-      // The side-effected expressions use `this` rather than `super` (see
-      // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
-      // `super.f` might use `super`.  The rewritten expression still refers to the same field or
-      // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
-      // field that hides `f`.
-      JavaExpression exprWithThis = JavaExpression.superToThis(expr);
-      if (sideEffectsOnlyExpressions.stream()
-          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly))) {
-        return true;
-      }
-      // `mayChangeValue` compares expressions syntactically, but `A.f` and `B.f` denote the same
-      // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
-      // expressions with each static field qualified by its declaring class.  The comparison above
-      // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
-      JavaExpression exprWithDeclaringClass =
-          JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
-      return sideEffectsOnlyExpressions.stream()
-          .map(seOnly ->
-              JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
-          .anyMatch(seOnly -> mayChangeValue(exprWithDeclaringClass, seOnly));
+    return sideEffectsOnlyExpressions == null
+        || anyMayChangeValue(expr, sideEffectsOnlyExpressions);
+  }
+
+  /**
+   * Returns true if modifying some element of {@code sideEffectsOnlyExpressions} might change the
+   * value of {@code expr}, as {@link #mayChangeValue} determines. Unlike {@link #mayChangeValue},
+   * this method treats {@code super} in {@code expr} as {@code this}, and it treats accesses of a
+   * static field through different qualifiers as the same expression.
+   *
+   * @param expr an expression, which might use {@code super}
+   * @param sideEffectsOnlyExpressions the expressions that a method call might side-effect, which
+   *     use {@code this} rather than {@code super}
+   * @return true if modifying some element of {@code sideEffectsOnlyExpressions} might change the
+   *     value of {@code expr}
+   */
+  private boolean anyMayChangeValue(
+      JavaExpression expr, List<JavaExpression> sideEffectsOnlyExpressions) {
+    // The side-effected expressions use `this` rather than `super` (see
+    // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
+    // `super.f` might use `super`.  The rewritten expression still refers to the same field or
+    // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
+    // field that hides `f`.
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    if (sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly))) {
+      return true;
     }
-    return true;
+    // `mayChangeValue` compares expressions syntactically, but `A.f` and `B.f` denote the same
+    // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
+    // expressions with each static field qualified by its declaring class.  The comparison above
+    // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
+    JavaExpression exprWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
+    return sideEffectsOnlyExpressions.stream()
+        .map(seOnly ->
+            JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
+        .anyMatch(seOnly -> mayChangeValue(exprWithDeclaringClass, seOnly));
   }
 
   /**
@@ -552,7 +567,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation) and the receiver contains no method call, the receiver
    * might change only if modifying one of those expressions might change its value (see {@link
-   * #mayChangeValue}). For example, a call to a {@code @SideEffectsOnly("this.head.f")} method
+   * #anyMayChangeValue}). For example, a call to a {@code @SideEffectsOnly("this.head.f")} method
    * cannot change {@code this.head}.
    *
    * @param fieldAccess a field access
@@ -571,13 +586,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (!receiver.isAssignableByOtherCode()) {
       return false;
     }
-    if (sideEffectsOnlyExpressions == null) {
-      return true;
-    }
-    // See `isSideEffected` for why `super` is replaced by `this`.
-    JavaExpression receiverWithThis = JavaExpression.superToThis(receiver);
-    return sideEffectsOnlyExpressions.stream()
-        .anyMatch(seOnly -> mayChangeValue(receiverWithThis, seOnly));
+    return sideEffectsOnlyExpressions == null
+        || anyMayChangeValue(receiver, sideEffectsOnlyExpressions);
   }
 
   /**

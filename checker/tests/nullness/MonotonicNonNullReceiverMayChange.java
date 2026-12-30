@@ -115,4 +115,36 @@ public class MonotonicNonNullReceiverMayChange {
       currentHeld().nble.act();
     }
   }
+
+  static class ArrayHolder {
+    static MonotonicNonNullReceiverMayChange[] arr = {new MonotonicNonNullReceiverMayChange()};
+  }
+
+  static class ArrayHolderA extends ArrayHolder {}
+
+  static class ArrayHolderB extends ArrayHolder {}
+
+  @SideEffectsOnly("ArrayHolderB.arr[0]")
+  static void replaceElement() {
+    ArrayHolderB.arr[0] = new MonotonicNonNullReceiverMayChange();
+  }
+
+  // The call can reassign the receiver of the field access, so the explicit test no longer applies.
+  void sideEffectsOnlyArrayElementReceiver() {
+    if (ArrayHolderB.arr[0].mnn != null) {
+      replaceElement();
+      // :: error: (dereference.of.nullable)
+      ArrayHolderB.arr[0].mnn.act();
+    }
+  }
+
+  // `ArrayHolderA.arr` and `ArrayHolderB.arr` are the same field, so the call can reassign the
+  // receiver of the field access, and the explicit test no longer applies.
+  void sideEffectsOnlyArrayElementReceiverThroughOtherQualifier() {
+    if (ArrayHolderA.arr[0].mnn != null) {
+      replaceElement();
+      // :: error: (dereference.of.nullable)
+      ArrayHolderA.arr[0].mnn.act();
+    }
+  }
 }
