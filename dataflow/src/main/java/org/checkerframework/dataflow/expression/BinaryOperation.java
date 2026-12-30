@@ -26,8 +26,9 @@ public class BinaryOperation extends JavaExpression {
   /**
    * For a comparison of numbers, the type to which binary numeric promotion (JLS 5.6) converts the
    * operands: {@code DOUBLE}, {@code FLOAT}, or {@code LONG}. {@code LONG} also stands for {@code
-   * INT}, because comparing two ints as longs yields the same result. For any other operation,
-   * {@code NONE}.
+   * INT}, because comparing two ints as longs yields the same result. For a comparison of booleans,
+   * {@code BOOLEAN}. For any other operation, including {@code ==} or {@code !=} on two references
+   * (even if their types are boxed primitives), {@code NONE}.
    *
    * <p>Viewpoint adaptation does not change this, even if it replaces an operand by one of a
    * different type; see {@link #withOperands}.
@@ -88,16 +89,25 @@ public class BinaryOperation extends JavaExpression {
    * @param left the left operand
    * @param right the right operand
    * @return the type in which the operation compares its operands, or {@code NONE} if the operation
-   *     does not compare numbers
+   *     does not compare primitive values
    */
   private static TypeKind comparisonKind(
       Tree.Kind operationKind, JavaExpression left, JavaExpression right) {
     switch (operationKind) {
       case EQUAL_TO, NOT_EQUAL_TO, LESS_THAN, LESS_THAN_EQUAL, GREATER_THAN, GREATER_THAN_EQUAL -> {
+        if ((operationKind == Tree.Kind.EQUAL_TO || operationKind == Tree.Kind.NOT_EQUAL_TO)
+            && !left.getType().getKind().isPrimitive()
+            && !right.getType().getKind().isPrimitive()) {
+          // Reference equality (JLS 15.21.3):  the operands are not unboxed.
+          return TypeKind.NONE;
+        }
         TypeKind leftKind = TypeKindUtils.primitiveOrBoxedToTypeKind(left.getType());
         TypeKind rightKind = TypeKindUtils.primitiveOrBoxedToTypeKind(right.getType());
         if (leftKind == null || rightKind == null) {
           return TypeKind.NONE;
+        }
+        if (leftKind == TypeKind.BOOLEAN && rightKind == TypeKind.BOOLEAN) {
+          return TypeKind.BOOLEAN;
         }
         TypeKind promoted = TypeKindUtils.widenedNumericType(leftKind, rightKind);
         return promoted == TypeKind.INT ? TypeKind.LONG : promoted;

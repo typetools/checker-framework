@@ -75,6 +75,63 @@ public class ArgumentConversionSeonly {
     compareAsLong(h, x, y);
   }
 
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void compareReferences(Holder h, Object x, Object y) {
+    h.cells[Holder.slot(x == y)].value++;
+  }
+
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void compareAsInt(Holder h, int x, int y) {
+    h.cells[Holder.slot(x == y)].value++;
+  }
+
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void compareAsBoolean(Holder h, boolean x, boolean y) {
+    h.cells[Holder.slot(x == y)].value++;
+  }
+
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 < #3)]")
+  static void lessThanAsInt(Holder h, int x, int y) {
+    h.cells[Holder.slot(x < y)].value++;
+  }
+
+  // `==` on two Integers compares references, as `==` on two Objects does.
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void integersComparedAsReferences(Holder h, Integer x, Integer y) {
+    compareReferences(h, x, y);
+  }
+
+  // The callee compares numbers, but `==` on two Integers compares references.
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void integersComparedAsInt(Holder h, Integer x, Integer y) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    compareAsInt(h, x, y);
+  }
+
+  // The callee compares booleans, but `==` on two Booleans compares references.
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void boxedBooleansComparedAsBoolean(Holder h, Boolean x, Boolean y) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    compareAsBoolean(h, x, y);
+  }
+
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void booleansComparedAsBoolean(Holder h, boolean x, boolean y) {
+    compareAsBoolean(h, x, y);
+  }
+
+  // If one operand is primitive, then `==` unboxes the other one.
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 == #3)]")
+  static void mixedComparedAsInt(Holder h, Integer x, int y) {
+    compareAsInt(h, x, y);
+  }
+
+  // Unlike `==`, `<` unboxes its operands even if both of them are boxed.
+  @SideEffectsOnly("#1.cells[Holder.slot(#2 < #3)]")
+  static void integersLessThanAsInt(Holder h, Integer x, Integer y) {
+    lessThanAsInt(h, x, y);
+  }
+
   // No operation is involved, but `x` is rounded to a float before it is converted to a double.
   @SideEffectsOnly("#1.cells[Holder.slotOfDouble(#2)]")
   static void intPassedAsFloat(Holder h, int x) {
