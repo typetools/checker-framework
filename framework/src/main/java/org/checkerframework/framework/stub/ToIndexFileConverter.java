@@ -4660,8 +4660,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
-    // name of `declaringType`, even if the class file of the enclosing type lists a member type with
-    // that binary name:  the two class files might come from different compilations.  So, check both
+    // name of `declaringType`, even if the class file of the enclosing type lists a member type
+    // with
+    // that binary name:  the two class files might come from different compilations.  So, check
+    // both
     // the list of the enclosing type and what each nested class's own class file shows.
     TypeDeclaration<?> decl = declaringType;
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
