@@ -30,6 +30,13 @@ class SameFieldOfEnclosingObject {
     void onlyA1() {
       this.a1();
     }
+
+    @EnsuresCalledMethods(
+        value = "#2.f",
+        methods = {"a1", "a2"})
+    void closeFieldOf(Foo ignored, Base owner) {
+      owner.b();
+    }
   }
 
   @InheritableMustCall("b")
@@ -114,6 +121,17 @@ class SameFieldOfEnclosingObject {
         this.f.a2();
         // This is a false positive:  a store has facts about only one of the two fields.
         // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      @CreatesMustCallFor("Outer.this")
+      void closeOuterByPostconditionWhileReassigningInner() {
+        this.f.a1();
+        this.f.a2();
+        // The call is on the original value of `this.f`, so it does not accumulate into `this.f`,
+        // and the postcondition about `Outer.this.f` is retained.
+        this.f.closeFieldOf(this.f = new Foo(), Outer.this);
         Outer.this.f = new Foo();
       }
     }

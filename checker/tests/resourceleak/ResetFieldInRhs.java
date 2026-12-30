@@ -168,6 +168,27 @@ class ResetFieldInRhs {
       this.f = resetWithoutPostcondition();
     }
 
+    // A cast of the right-hand side does not affect what it resets.
+
+    @CreatesMustCallFor("this")
+    void resetWithoutPostconditionInCastRhs() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = (Foo) this.resetWithoutPostcondition();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetWithoutPostconditionInCastRhsAssignThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      ((Sub) this).f = (Foo) this.resetWithoutPostcondition();
+    }
+
+    @CreatesMustCallFor("this")
+    void finishInCastRhs() {
+      this.f = (Foo) this.finishAndReturn();
+    }
+
     @CreatesMustCallFor("this")
     void refillOtherObjectInRhs(@Owning Sub other) {
       this.f.a();
@@ -318,6 +339,38 @@ class ResetFieldInRhs {
       }
     }
 
+    class FinishesOuter extends Base {
+      @SideEffectFree
+      @CreatesMustCallFor("this")
+      @EnsuresCalledMethods(value = "Outer.this.f", methods = "a")
+      Foo finishOuter() {
+        Outer.this.f.a();
+        return null;
+      }
+
+      @SideEffectFree
+      @EnsuresCalledMethods(value = "Outer.this.f", methods = "a")
+      int finishOuterAndInt() {
+        Outer.this.f.a();
+        return 0;
+      }
+
+      // The postcondition is about the field of the enclosing object, not of `this`.
+
+      @CreatesMustCallFor("this")
+      void finishOuterInRhs() {
+        // :: error: (required.method.not.called)
+        this.f = this.finishOuter();
+      }
+
+      @CreatesMustCallFor("this")
+      void finishOuterBeforeAssignment() {
+        this.finishOuterAndInt();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+    }
+
     // This class is both nested in and a subclass of Outer.
     class InnerExtendsOuter extends Outer {
       @CreatesMustCallFor("Outer.this.f")
@@ -360,6 +413,28 @@ class ResetFieldInRhs {
       // The enclosing object of `inner` might be `this`.
       // :: error: (required.method.not.called)
       this.f = inner.resetOuterF();
+    }
+
+    static void resetLocalThroughInner(@Owning Outer outer, ResetsOuter inner) {
+      outer.f.a();
+      // The enclosing object of `inner` might be `outer`.
+      // :: error: (required.method.not.called)
+      outer.f = inner.resetOuterF();
+      outer.b();
+    }
+
+    static void resetLocalThroughInnerAssignThroughCast(@Owning Outer outer, ResetsOuter inner) {
+      outer.f.a();
+      // :: error: (required.method.not.called)
+      ((Outer) outer).f = inner.resetOuterF();
+      outer.b();
+    }
+
+    static void resetUnrelatedLocalThroughInner(@Owning Sub other, ResetsOuter inner) {
+      other.f.a();
+      // The enclosing object of `inner` cannot be `other`.
+      other.f = inner.resetOuterF();
+      other.b();
     }
 
     @CreatesMustCallFor("this")

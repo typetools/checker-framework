@@ -1,12 +1,14 @@
 package org.checkerframework.checker.rlccalledmethods;
 
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -32,8 +34,10 @@ import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
@@ -128,7 +132,9 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
    * <p>A store has a single entry for {@code this.f} and {@code Outer.this.f}, because {@link
    * ThisReference#equals} ignores the type. If the entry was recorded for the same field of a
    * different enclosing object than {@code node} accesses, then this implementation first discards
-   * the entry, so that the new entry's key and value describe only {@code node}.
+   * the entry, so that the new entry's key and value describe only {@code node}. It retains the
+   * entry if {@code node} might have been reassigned, because then {@code super.accumulate} does
+   * not accumulate into {@code node}.
    */
   @Override
   protected void accumulate(
@@ -136,7 +142,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       TransferResult<AccumulationValue, AccumulationStore> result,
       int invocationIndex,
       String... values) {
-    if (JavaExpression.fromNode(node) instanceof FieldAccess target) {
+    if (JavaExpression.fromNode(node) instanceof FieldAccess target
+        && !mightHaveBeenReassigned(node, target, invocationIndex)) {
       if (result.containsTwoStores()) {
         discardOtherEnclosingObject(result.getThenStore(), target, node);
         discardOtherEnclosingObject(result.getElseStore(), target, node);
@@ -237,6 +244,48 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       return false;
     }
     return super.mightHaveBeenReassigned(node, target, invocationIndex);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also returns true if the postcondition is about an enclosing object of
+   * the receiver, as in {@code @EnsuresCalledMethods(value = "Outer.this.f", methods = "close")} on
+   * a method of an inner class of {@code Outer}. Viewpoint adaptation replaces {@code Outer.this}
+   * by the receiver of the invocation, so {@code expr} denotes a field of the wrong object.
+   */
+  @Override
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
+    return (invocationTree instanceof MethodInvocationTree invocation
+            && refersToEnclosingObject(expressionString, TreeUtils.elementFromUse(invocation)))
+        || super.postconditionExpressionMightHaveBeenReassigned(
+            expr, expressionString, invocationTree);
+  }
+
+  /**
+   * Returns true if {@code expressionString} contains a {@code this}, such as {@code Outer.this},
+   * that denotes an enclosing object of the receiver of {@code method}.
+   *
+   * @param expressionString an expression, as written in an annotation on {@code method}
+   * @param method a method
+   * @return true if {@code expressionString} refers to an enclosing object of the receiver of
+   *     {@code method}
+   */
+  private boolean refersToEnclosingObject(String expressionString, ExecutableElement method) {
+    JavaExpression declaredExpr;
+    try {
+      declaredExpr =
+          StringToJavaExpression.atMethodDecl(expressionString, method, rlTypeFactory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      // The parse at the call site succeeded, so this should not happen.  Be conservative.
+      return true;
+    }
+    ThisReference declaredThis = declaredExpr.containedOfClass(ThisReference.class);
+    return declaredThis != null
+        && !Objects.equals(
+            TypesUtils.getTypeElement(declaredThis.getType()),
+            ElementUtils.enclosingTypeElement(method));
   }
 
   /**

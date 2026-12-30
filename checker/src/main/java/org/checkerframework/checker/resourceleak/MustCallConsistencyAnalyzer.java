@@ -2336,7 +2336,8 @@ public class MustCallConsistencyAnalyzer {
     // `@EnsuresCalledMethods(value = "this.f", methods = "close")`, is about the value that the
     // assignment overwrites.  The store after the RHS reflects the postcondition.
     AccumulationStore cmStore;
-    if (rhs instanceof MethodInvocationNode rhsInvocation) {
+    // A cast of the invocation does not affect what the invocation resets.
+    if (NodeUtils.removeCasts(rhs) instanceof MethodInvocationNode rhsInvocation) {
       cmStore =
           switch (resetOfField(rhsInvocation, lhs, currentPath)) {
             case NONE -> cmAtf.getStoreBefore(rhs);
@@ -2589,7 +2590,8 @@ public class MustCallConsistencyAnalyzer {
       }
       // A qualified `Outer.this` denotes an enclosing object of the receiver of the invocation, but
       // viewpoint adaptation would replace it by the receiver itself.  So, retain it, and
-      // conservatively assume that it is the same object as any `this` that it might be.
+      // conservatively assume that it is the same object as any `this`, or any other expression
+      // such as a local variable, that it might be.
       ThisReference targetThis = target.containedOfClass(ThisReference.class);
       boolean isOuterThis =
           targetThis != null
@@ -2672,9 +2674,11 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param expr1 an expression
    * @param expr2 an expression
-   * @param permitSubclass if true, two {@code this} references match if the class of one is the
-   *     same as, or a subclass of, the class of the other, because they might denote the same
-   *     object; if false, they match only if their classes are the same
+   * @param permitSubclass if true, a {@code this} in {@code expr1} denotes an unknown enclosing
+   *     object of the receiver of an invocation, so it matches any expression, such as a {@code
+   *     this} or a local variable, whose type is the same as, a subtype of, or a supertype of its
+   *     type, because they might denote the same object; if false, two {@code this} references
+   *     match only if their classes are the same
    * @return true if the two expressions are the same
    */
   private boolean areSameField(JavaExpression expr1, JavaExpression expr2, boolean permitSubclass) {
@@ -2682,7 +2686,7 @@ public class MustCallConsistencyAnalyzer {
       return fa1.getField().equals(fa2.getField())
           && (fa1.isStatic() || areSameField(fa1.getReceiver(), fa2.getReceiver(), permitSubclass));
     }
-    if (permitSubclass && expr1 instanceof ThisReference && expr2 instanceof ThisReference) {
+    if (permitSubclass && expr1 instanceof ThisReference) {
       Types types = cmAtf.getProcessingEnv().getTypeUtils();
       return TypesUtils.isErasedSubtype(expr1.getType(), expr2.getType(), types)
           || TypesUtils.isErasedSubtype(expr2.getType(), expr1.getType(), types);
