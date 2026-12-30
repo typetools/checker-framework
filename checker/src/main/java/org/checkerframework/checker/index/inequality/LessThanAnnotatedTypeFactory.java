@@ -368,7 +368,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   /**
    * Returns true if left is less than or equal to right.
    *
-   * @param left the first value to compare
+   * @param left the first value to compare; its type must not be floating-point, because this
+   *     method assumes that {@code left < right + 1} implies {@code left <= right}
    * @param right the second value to compare
    * @return true if left is less than or equal to right
    */
@@ -379,7 +380,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   /**
    * Returns true if left is less than or equal to right.
    *
-   * @param left the first value to compare
+   * @param left the first value to compare (an annotation); it must not be from a floating-point
+   *     type, because this method assumes that {@code left < right + 1} implies {@code left <=
+   *     right}
    * @param right the second value to compare
    * @return true if left is less than or equal to right
    */
