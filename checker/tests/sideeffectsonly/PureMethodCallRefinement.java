@@ -90,12 +90,12 @@ public class PureMethodCallRefinement {
     @Untainted Object y = o.getArr()[0];
   }
 
-  void testUnrelatedReceiver(PureMethodCallRefinement o) {
+  void testPossiblyAliasedReceiver(PureMethodCallRefinement o) {
     makeUntainted(o);
-    // `modifyThis` modifies `this`, which is unrelated to `o` and to `o`'s fields.  Like every
-    // other use of `@SideEffectsOnly` for type refinement, this is unsound if `this` and `o` are
-    // aliases, or if `o` is reachable from `this`.
+    // `modifyThis` modifies `this`.  `this` and `o` have the same type, so they might be aliases,
+    // in which case `modifyThis` might write the field that `o.getF()` reads.
     modifyThis();
+    // :: error: assignment
     @Untainted Object y = o.getF();
   }
 }
