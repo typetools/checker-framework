@@ -3368,9 +3368,15 @@ public abstract class CFAbstractTransfer<
     while (!parts.isEmpty()) {
       Node part = parts.removeFirst();
       JavaExpression partExpr = JavaExpression.fromNode(part);
+      V valueAfterSideEffects =
+          clearModifiable ? getFieldValueAfterSideEffects(result, partExpr) : null;
       methodCallClearer.scan(partExpr, null);
       if (clearModifiable && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
+      }
+      if (valueAfterSideEffects != null && result.getValue(partExpr) == null) {
+        // The code might assign the field, but it cannot falsify this fact.
+        result.insertValue(partExpr, valueAfterSideEffects);
       }
       if (part instanceof TypeCastNode cast) {
         parts.addAll(splitAssignments(cast.getOperand()));
@@ -3391,6 +3397,33 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the part of the value of {@code expr} in {@code store} that code with arbitrary side
+   * effects cannot falsify, if {@code expr} is a field access. For example, if {@code expr} is a
+   * {@code @MonotonicNonNull} field that is non-null, then the field is still non-null after a side
+   * effect that assigns it. This is the value that the store retains for the field at a call to a
+   * method that is not side-effect-free.
+   *
+   * @param store a store; not modified
+   * @param expr an expression
+   * @return the value of {@code expr} after arbitrary side effects; null if {@code expr} is not a
+   *     field access, if {@code store} has no value for it, if its receiver might evaluate to a
+   *     different object after the side effects, or if the side effects might falsify the entire
+   *     value
+   */
+  private @Nullable V getFieldValueAfterSideEffects(S store, JavaExpression expr) {
+    if (analysis.atypeFactory.sideEffectsUnrefineAliases
+        || !(expr instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return null;
+    }
+    V value = store.getValue(fieldAccess);
+    return value == null
+        ? null
+        : store.newFieldValueAfterMethodCall(fieldAccess, analysis.atypeFactory, value);
   }
 
   /**
