@@ -35,14 +35,6 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
-`AbstractValue.leastUpperBound()` may return `this` or the argument rather
-than a fresh object.  Do not side-effect the result.
-
-New method `CFAbstractValue.isLeastUpperBoundWithItself()`.  If it returns true
-(the default), `leastUpperBound()` of two equal values returns the receiver
-without calling `upperBound()`.  Override it if your `upperBound()` can return
-a value different from two equal operands.
-
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
