@@ -2191,6 +2191,8 @@ public class ToIndexFileConverterTest {
               "  class Target {}",
               "}");
       assertNoMethod(jaif, "C$D", "m(Lq/I$Target;)V");
+      // The converter emits `C$D.m`, with the unresolved name.
+      assertMethod(jaif, "C$D", "m(LTarget;)V");
     } finally {
       deleteRecursively(packageDir);
     }
