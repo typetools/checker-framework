@@ -1318,8 +1318,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * identifiers} names. A fully qualified name does not indicate which of its identifiers name
    * packages and which name enclosing types, so this method tries each possibility, starting with
    * the one that has the fewest enclosing types, as {@link #loadClassBinaryName} does. It skips a
-   * definition if the stub file or a class file contradicts the nesting that the definition's binary
-   * name suggests, as {@link #stubContradictsMemberChain} and {@link #isPossibleMemberChain}
+   * definition if the stub file or a class file contradicts the nesting that the definition's
+   * binary name suggests, as {@link #stubContradictsMemberChain} and {@link #isPossibleMemberChain}
    * determine, such as that of a top-level annotation interface {@code q.Outer$A} for the name
    * {@code q.Outer.A}.
    *
