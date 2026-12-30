@@ -3881,11 +3881,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     AnnotatedTypeMirror exprTypeWidened = atypeFactory.getWidenedType(exprType, castType);
+    AnnotationMirrorSet exprAnnos = exprTypeWidened.getAnnotations();
+    if (castTypeKind.isPrimitive() && !exprTypeWidened.getKind().isPrimitive()) {
+      // The cast unboxes the expression (JLS 5.5), but `getWidenedType` did not, because the cast
+      // is to `boolean` or the expression's type is not a boxed primitive, as in `(int) anObject`.
+      exprAnnos = unboxedAnnotations(exprType, castTypeKind);
+    }
     return qualHierarchy.isSubtypeShallow(
-        exprTypeWidened.getAnnotations(),
-        exprTypeWidened.getUnderlyingType(),
-        castAnnos,
-        newCastTM);
+        exprAnnos, exprTypeWidened.getUnderlyingType(), castAnnos, newCastTM);
+  }
+
+  /**
+   * Returns the annotations of the value that results from unboxing a value of type {@code type} to
+   * {@code primitiveKind}. In a hierarchy that the unboxing omits, the result has the effective
+   * annotation of {@code type}.
+   *
+   * @param type a non-primitive type
+   * @param primitiveKind the primitive type to unbox to
+   * @return the annotations of the unboxed value
+   */
+  private AnnotationMirrorSet unboxedAnnotations(AnnotatedTypeMirror type, TypeKind primitiveKind) {
+    AnnotationMirrorSet annos = type.getAnnotations();
+    AnnotationMirrorSet unboxedAnnos =
+        TypesUtils.isUnboxable(type.getUnderlyingType(), types)
+            ? atypeFactory.applyUnboxing(type).getPrimaryAnnotations()
+            : atypeFactory.getUnboxedAnnotations(annos, primitiveKind);
+    AnnotationMirrorSet result = new AnnotationMirrorSet(unboxedAnnos);
+    for (AnnotationMirror anno : annos) {
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(anno);
+      if (qualHierarchy.findAnnotationInHierarchy(unboxedAnnos, top) == null) {
+        result.add(anno);
+      }
+    }
+    return result;
   }
 
   /**

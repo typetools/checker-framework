@@ -581,14 +581,27 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
         AnnotationMirror qualifier1, TypeMirror tm1, AnnotationMirror qualifier2, TypeMirror tm2) {
       boolean tm1NoMustCall = shouldHaveNoMustCallObligation(tm1);
       boolean tm2NoMustCall = shouldHaveNoMustCallObligation(tm2);
-      if (tm1NoMustCall == tm2NoMustCall) {
-        return super.leastUpperBoundShallow(qualifier1, tm1, qualifier2, tm2);
-      } else if (tm1NoMustCall) {
-        // Ignore the qualifier on a type that never has an obligation.
+      // If exactly one of the types never has an obligation, ignore its qualifier, unless the
+      // qualifier names a method, as in `@MustCall("hashCode") String`.
+      if (tm1NoMustCall && !tm2NoMustCall && !namesMethod(qualifier1)) {
         return qualifier2;
-      } else { // if (tm2NoMustCall) {
+      } else if (tm2NoMustCall && !tm1NoMustCall && !namesMethod(qualifier2)) {
         return qualifier1;
+      } else {
+        return super.leastUpperBoundShallow(qualifier1, tm1, qualifier2, tm2);
       }
+    }
+
+    /**
+     * Returns true if the given qualifier is a {@code @MustCall} annotation that names at least one
+     * method.
+     *
+     * @param qualifier a qualifier in the Must Call hierarchy
+     * @return true if {@code qualifier} is a {@code @MustCall} annotation that names a method
+     */
+    private boolean namesMethod(AnnotationMirror qualifier) {
+      return AnnotationUtils.areSameByName(qualifier, MustCall.class.getCanonicalName())
+          && !AnnotationUtils.areSame(qualifier, BOTTOM);
     }
   }
 }
