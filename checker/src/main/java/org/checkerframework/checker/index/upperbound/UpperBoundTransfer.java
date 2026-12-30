@@ -5,6 +5,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
@@ -183,7 +184,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (acNode != null) {
       // Right-hand side of assignment is an array creation expression
       List<Node> nodeList = acNode.getDimensions();
-      if (nodeList.isEmpty()) {
+      // The tree is null only for a varargs array, which is not the right-hand side of an
+      // assignment.
+      if (nodeList.isEmpty() || !(acNode.getTree() instanceof NewArrayTree newArrayTree)) {
         return result;
       }
       Node dim = acNode.getDimension(0);
@@ -202,10 +205,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Tree targetTree = node.getTarget().getTree();
       TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
       Predicate<String> readsHeap = expression -> mightReadHeap(expression, targetPath);
-      if (mightWriteHeap(dims)) {
+      // Use the source code of the dimensions, not the trees of their nodes, because the node for a
+      // postfix increment such as `sizes[0]++` is a use of a synthetic variable.
+      List<? extends ExpressionTree> dimTrees = newArrayTree.getDimensions();
+      if (mightWriteHeap(dimTrees)) {
         namesAssignedInDims = namesAssignedInDims.or(readsHeap);
       }
-      if (mightWriteHeap(laterDims)) {
+      if (mightWriteHeap(dimTrees.subList(1, dimTrees.size()))) {
         namesAssignedInLaterDims = namesAssignedInLaterDims.or(readsHeap);
       }
       // Effectively final, so that a lambda expression can use it.
@@ -392,6 +398,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * might be the assigned one, or a method call other than {@code String.length()} (see {@link
    * DependentTypesHelper#mightRead(String, JavaExpression, TreePath)}). For example, after {@code
    * rows[0] = new int[n + 1]}, the text {@code rows[0].length} denotes the length of the new row.
+   * But {@code cube[0][0] = new int[n + 1]}, where {@code cube} is an {@code int[][][]}, does not
+   * change {@code cube[0]}.
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
@@ -420,7 +428,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if evaluating one of {@code nodes} might assign an array element or might call a
+   * Returns true if evaluating one of {@code trees} might assign an array element or might call a
    * method or constructor that is not side-effect-free. An array element is assigned via an
    * assignment, a compound assignment, or an increment or decrement whose target is an array
    * access. A method or constructor that is not side-effect-free might assign any field or array
@@ -429,11 +437,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * #mightNameVariableAssignedIn}. This method is conservative: it also examines the bodies of
    * lambda expressions and of classes, which might not be evaluated.
    *
-   * @param nodes nodes
-   * @return true if evaluating one of {@code nodes} might assign an array element or might call a
+   * @param trees expressions in the source code
+   * @return true if evaluating one of {@code trees} might assign an array element or might call a
    *     method or constructor that is not side-effect-free
    */
-  private boolean mightWriteHeap(Node... nodes) {
+  private boolean mightWriteHeap(List<? extends ExpressionTree> trees) {
     /* Sets {@code found} if the scanned tree might write the heap. */
     class HeapWriteFinder extends TreeScanner<Void, Void> {
       /* True if the scanned tree might write an array element or call an impure method. */
@@ -489,12 +497,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     HeapWriteFinder finder = new HeapWriteFinder();
-    for (Node node : nodes) {
-      Tree tree = node.getTree();
-      if (tree != null) {
-        finder.scan(tree, null);
-      }
-    }
+    finder.scan(trees, null);
     return finder.found;
   }
 
