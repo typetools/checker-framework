@@ -1005,11 +1005,14 @@ public abstract class CFAbstractTransfer<
    * {@link AssignedVariable} whose {@code variable} is null (see {@link
    * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
    * lambda expression within {@code scope} might run at any time while the code of {@code scope}
-   * runs, or afterward.
+   * runs, or afterward. The result omits final and effectively final local variables, such as a
+   * blank final local variable that is assigned once after its declaration: that assignment
+   * precedes every use of the variable, so it does not change the binding that a fact about the
+   * variable describes.
    *
    * @param scope the body of a method, lambda expression, or initializer
-   * @return the local variables, fields, and array elements that evaluating {@code scope}, or a
-   *     lambda expression within it, assigns
+   * @return the local variables, other than final and effectively final ones, the fields, and the
+   *     array elements that evaluating {@code scope}, or a lambda expression within it, assigns
    */
   private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
     TreePath scopePath = analysis.getTypeFactory().getPath(scope);
@@ -1032,7 +1035,16 @@ public abstract class CFAbstractTransfer<
         .getDependentTypesHelper()
         .assignsVariableThat(
             (variable, path) -> {
-              result.add(new AssignedVariable(variable, path));
+              // A final or effectively final local variable is assigned only once, as `m` is in
+              // `final Map<K, V> m; m = Map.of();`, and that assignment precedes every use of the
+              // variable, so it precedes every fact that names the variable.  It does not change
+              // the binding that such a fact describes.
+              // `variable` is null for an array element.
+              if (variable == null
+                  || variable.getKind().isField()
+                  || !ElementUtils.isEffectivelyFinal(variable)) {
+                result.add(new AssignedVariable(variable, path));
+              }
               return false;
             },
             scope,
