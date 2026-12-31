@@ -18,4 +18,20 @@ public class UncheckedConversionQualifierMismatch {
     // :: error: [type.arguments.not.inferred]
     List<Integer> list = listOf(raw);
   }
+
+  static <T extends List<String>> T same(T t) {
+    return t;
+  }
+
+  static <S> List<@Nullable S> listOfNullable(S s) {
+    throw new AssertionError();
+  }
+
+  // Unchecked conversion is necessary for the call to `same` but not for the call to
+  // `listOfNullable`, so the return type of `listOfNullable` is not erased.
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  static void nestedCall(List raw) {
+    // :: error: [assignment]
+    List<@NonNull List> list = listOfNullable(same(raw));
+  }
 }
