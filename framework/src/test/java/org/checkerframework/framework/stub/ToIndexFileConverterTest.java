@@ -7,6 +7,7 @@ import com.github.javaparser.ast.type.Type;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -629,7 +630,9 @@ public class ToIndexFileConverterTest {
    * types whose search is in progress, takes time that is not exponential in the depth of the
    * hierarchy. Each interface of a layer extends both interfaces of the next layer, the interfaces
    * of the last layer extend {@code T}, and {@code T} extends every interface. Such cyclic
-   * inheritance is illegal, so the converter may give up and leave the name unresolved.
+   * inheritance is illegal, so the converter gives up the search. It nonetheless resolves a name,
+   * such as {@code String}, that denotes no inherited member type, and it issues only one warning
+   * about the name no matter how many times the stub file uses the name.
    */
   @Test(timeout = 60_000)
   public void testInheritedMemberTypeInCyclicLayeredHierarchy() throws Exception {
@@ -638,6 +641,9 @@ public class ToIndexFileConverterTest {
     lines.add("package p;");
     lines.add("class MyClass implements A0 {");
     lines.add("  void myMethod(MyClass.Missing s) {}");
+    lines.add("  void useString1(String s) {}");
+    lines.add("  void useString2(String s) {}");
+    lines.add("  void useString3(String s) {}");
     lines.add("}");
     StringBuilder everyInterface = new StringBuilder("A0");
     for (int i = 0; i < depth; i++) {
@@ -649,10 +655,24 @@ public class ToIndexFileConverterTest {
     lines.add("interface A" + depth + " extends T {}");
     lines.add("interface B" + depth + " extends T {}");
     lines.add("interface T extends " + everyInterface + " {}");
-    String jaif = convert(lines.toArray(new String[0]));
-    if (!hasMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V")) {
-      assertMethod(jaif, "MyClass", "myMethod(LMyClass/Missing;)V");
+    PrintStream originalErr = System.err;
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    String jaif;
+    System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8.name()));
+    try {
+      jaif = convert(lines.toArray(new String[0]));
+    } finally {
+      System.setErr(originalErr);
     }
+    assertMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V");
+    assertMethod(jaif, "MyClass", "useString1(Ljava/lang/String;)V");
+    assertMethod(jaif, "MyClass", "useString2(Ljava/lang/String;)V");
+    assertMethod(jaif, "MyClass", "useString3(Ljava/lang/String;)V");
+    String warnings = err.toString(StandardCharsets.UTF_8.name());
+    Assert.assertEquals(
+        "warnings about String in: " + warnings,
+        1,
+        warnings.split("searches for member type String ", -1).length - 1);
   }
 
   /**

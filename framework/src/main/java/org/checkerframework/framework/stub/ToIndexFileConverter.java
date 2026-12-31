@@ -268,10 +268,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * #resolve}, cyclic inheritance cut a search short because {@link #inheritanceVisiting} already
    * contained a type. {@link #resolve} does not cache such a result. {@link #inheritedMemberType}
    * does not store such a result in {@link #inheritedMemberTypesCache}; it stores the result in
-   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. Each of those
-   * methods, when it computes a result that it might cache, saves the value of this field, clears
-   * it, and on exit combines the saved value into it, so the value outside every such computation
-   * does not matter.
+   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. As an exception,
+   * {@link #inheritedMemberType} stores in {@link #inheritedMemberTypesCache} the result of an
+   * outermost call that reached {@link #MAX_CYCLE_CUT_RESULTS}. Each of those methods, when it
+   * computes a result that it might cache, saves the value of this field, clears it, and on exit
+   * combines the saved value into it, so the value outside every such computation does not matter.
    */
   private boolean inheritanceCycleCut = false;
 
@@ -406,7 +407,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
-   * from the other arguments of {@link #inheritedMemberType} to its result.
+   * from the other arguments of {@link #inheritedMemberType} to its result. It contains a result
+   * that cyclic inheritance cut short only if the search was an outermost one that reached {@link
+   * #MAX_CYCLE_CUT_RESULTS}; then the cache prevents the converter from repeating the expensive
+   * search, and its warning, for each use of a name.
    */
   private final IdentityHashMap<
           TypeDeclaration<?>, Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
@@ -451,9 +455,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * reused only when the same types are in progress (see {@link #isReusable(CycleCutResult)}), and
    * many paths through a cyclic hierarchy can reach a type, each with different types in progress,
    * so the number of such results can be exponential in the size of the hierarchy. Once this many
-   * have been computed, the search gives up, reports that on the standard error stream, and the
-   * member type that it seeks is undetermined. Cyclic inheritance is illegal, so a well-formed stub
-   * file never reaches this limit.
+   * have been computed, {@link #inheritedMemberType} reports that on the standard error stream and
+   * cuts short every further search of a supertype, as if the supertype's search were already in
+   * progress. The outermost call might therefore miss an inherited member type, but a name that
+   * denotes no inherited member type, such as {@code String}, still resolves correctly. Cyclic
+   * inheritance is illegal, so a well-formed stub file never reaches this limit.
    */
   private static final int MAX_CYCLE_CUT_RESULTS = 1000;
 
@@ -2551,19 +2557,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       inheritanceCycleCutCount = 0;
       inheritanceCycleCutLimitReported = false;
     } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
-      // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
-      // and treat the result as cut short, so that no cache outlives the outermost call with it.
+      // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Cut this
+      // search short too.  The result is null rather than undetermined, because an undetermined
+      // result would prevent every name in the body of a type that inherits from this hierarchy,
+      // even `String`, from being resolved in an outer scope.
       if (!inheritanceCycleCutLimitReported) {
         // Report the limit once per outermost call, even if searches that were in progress when
         // the count reached the limit have since taken it past the limit.
         inheritanceCycleCutLimitReported = true;
         System.err.printf(
             "ToIndexFileConverter: cyclic inheritance in the stub file cut short more than %d"
-                + " searches for member type %s inherited by %s; treating it as undetermined%n",
+                + " searches for member type %s inherited by %s; the converter might miss an"
+                + " inherited member type%n",
             MAX_CYCLE_CUT_RESULTS, identifier, declaration.getNameAsString());
       }
       inheritanceCycleCut = true;
-      return UndeterminedMemberType.INSTANCE;
+      return null;
     }
     Map<InheritedMemberTypeKey, List<CycleCutResult>> cycleCache =
         inheritedMemberTypesCycleCache.get(declaration);
@@ -2594,11 +2603,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
       // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
-      // this method does not store it in the cache.  This method leaves `inheritanceCycleCut` set
-      // for its caller, so that `resolve` does not cache a resolution that the incomplete result
-      // affected.
+      // this method does not store it in the cache, unless this is an outermost call that reached
+      // the limit, which is too expensive to repeat for each use of `identifier`.  This method
+      // leaves `inheritanceCycleCut` set for its caller, so that `resolve` does not cache a
+      // resolution that the incomplete result affected.
       node = Visited.of(declaration, visited);
-      if (!inheritanceCycleCut) {
+      if (!inheritanceCycleCut || (outermost && inheritanceCycleCutLimitReported)) {
         cache.put(key, new Cached<>(result, node));
       } else if (!outermost) {
         // Keep the results for other sets of types whose search is in progress, rather than
