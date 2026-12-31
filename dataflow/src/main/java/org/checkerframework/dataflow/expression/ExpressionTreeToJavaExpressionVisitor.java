@@ -710,7 +710,12 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     } else if (methodSelect instanceof IdentifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       if (isInstance) {
-        assert thisReference != null : "@AssumeAssertion(nullness): isInstance => thisReference";
+        if (thisReference == null) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  invocation.toString(),
+                  "an instance method cannot be called without a receiver in a static context"));
+        }
         receiverExpr = thisReference;
       } else {
         Element classElem = methodElement.getEnclosingElement();
@@ -872,6 +877,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   @Override
   public JavaExpression visitNewArray(NewArrayTree exprTree, Void unused) {
+    Tree elementTypeTree = exprTree.getType();
+    if (elementTypeTree == null) {
+      // `exprTree` is a nested array initializer, such as `{1}` in `new int[][] {{1}}`.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(), "a nested array initializer is not supported"));
+    }
     List<@Nullable JavaExpression> dimensions = new ArrayList<>();
     for (ExpressionTree dim : exprTree.getDimensions()) {
       dimensions.add(dim == null ? null : dim.accept(this, null));
@@ -885,11 +897,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         initializers.add(init.accept(this, null));
       }
     }
-    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) exprTree.getType());
+    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) elementTypeTree);
     if (arrayType == null) {
       throw new JavaExpressionParseExceptionUnchecked(
-          JavaExpressionParseException.construct(
-              exprTree.getType().toString(), "type not parsable"));
+          JavaExpressionParseException.construct(elementTypeTree.toString(), "type not parsable"));
     }
     for (int i = 0; i < dimensions.size(); i++) {
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
@@ -1051,6 +1062,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param typeTree a type
    * @return a TypeMirror corresponding to {@code typeTree}, or null if {@code typeTree} isn't
    *     handled
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} contains an unknown name
    */
   private @Nullable TypeMirror convertTreeToTypeMirror(JCTree typeTree) {
     if (typeTree instanceof MemberSelectTree memberSelectTree) {
@@ -1066,11 +1078,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         throw new BugInCF(msg);
       }
     } else if (typeTree instanceof IdentifierTree identTree2) {
-      try {
-        return identTree2.accept(this, null).getType();
-      } catch (Throwable e) {
-        throw new BugInCF("Problem while parsing " + typeTree, e);
-      }
+      return identTree2.accept(this, null).getType();
     } else if (typeTree instanceof JCTree.JCPrimitiveTypeTree primitiveTypeTree) {
       return switch (primitiveTypeTree.getPrimitiveTypeKind()) {
         case BOOLEAN -> types.getPrimitiveType(TypeKind.BOOLEAN);

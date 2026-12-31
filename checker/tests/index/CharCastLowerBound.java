@@ -17,7 +17,7 @@ public class CharCastLowerBound {
   }
 
   Character intersection(Object o) {
-    return (Character & Comparable<Character>) o;
+    return (Character & java.io.Serializable) o;
   }
 
   char positive(int i) {

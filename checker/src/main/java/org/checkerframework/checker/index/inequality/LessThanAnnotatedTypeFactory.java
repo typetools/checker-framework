@@ -27,6 +27,7 @@ import org.checkerframework.common.value.ValueChecker;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
+import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -34,6 +35,8 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
+import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -89,6 +92,36 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   @Override
   protected QualifierHierarchy createQualifierHierarchy() {
     return new LessThanQualifierHierarchy(this.getSupportedTypeQualifiers(), elements);
+  }
+
+  @Override
+  protected TreeAnnotator createTreeAnnotator() {
+    return new ListTreeAnnotator(
+        new CharCastTreeAnnotator(this, LESS_THAN_UNKNOWN) {
+          @Override
+          protected boolean isNonNegative(ExpressionTree tree) {
+            ValueAnnotatedTypeFactory valueATF = getValueAnnotatedTypeFactory();
+            Long minValue = ValueCheckerUtils.getMinValue(tree, valueATF);
+            if (minValue != null) {
+              return minValue >= 0;
+            }
+            // `getMinValue` returns null for a floating-point value that is not an integer range.
+            List<Double> doubleValues =
+                valueATF.getDoubleValues(
+                    valueATF.getAnnotatedType(tree).getPrimaryAnnotation(DoubleVal.class));
+            if (doubleValues == null) {
+              return false;
+            }
+            for (double doubleValue : doubleValues) {
+              // This test fails for NaN.
+              if (!(doubleValue >= 0)) {
+                return false;
+              }
+            }
+            return true;
+          }
+        },
+        super.createTreeAnnotator());
   }
 
   /** LessThanQualifierHierarchy. */

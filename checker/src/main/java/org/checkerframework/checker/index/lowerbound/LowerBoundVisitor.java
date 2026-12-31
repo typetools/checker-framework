@@ -101,9 +101,11 @@ public class LowerBoundVisitor extends BaseTypeVisitor<LowerBoundAnnotatedTypeFa
     // Every char is non-negative, so a cast to char is safe if the cast type permits every
     // non-negative value, whatever the operand's lower bound.  For example, `(char) i` is safe for
     // a negative `i`:  `(char) -1` is 65535.
-    // An intersection cast type is excluded, so that the superclass checks each of its bounds.
+    // Only a cast to `char` or `Character` is handled here.  Other cast types, such as an
+    // intersection or a type variable whose bound is `Character`, are left to the superclass, which
+    // checks each bound of an intersection and may reject an unchecked cast to a type variable.
     TypeMirror castTM = castType.getUnderlyingType();
-    if (castType.getKind() != TypeKind.INTERSECTION
+    if ((castType.getKind() == TypeKind.CHAR || castType.getKind() == TypeKind.DECLARED)
         && TypeKindUtils.primitiveOrBoxedToTypeKind(castTM) == TypeKind.CHAR) {
       AnnotationMirror castAnno = castType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWN);
       if (castAnno != null && qualHierarchy.isSubtypeShallow(atypeFactory.NN, castAnno, castTM)) {

@@ -1,11 +1,8 @@
 package org.checkerframework.common.value;
 
-import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ExpressionTree;
-import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
@@ -927,31 +924,6 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns true if {@code tree} is a cast to a primitive or boxed type that is written with an
-   * {@code @Unsigned} annotation, as in {@code (@Unsigned byte) i}.
-   *
-   * @param tree a typecast
-   * @return true if {@code tree} is a cast to a primitive or boxed type that is written with an
-   *     {@code @Unsigned} annotation
-   */
-  /*package-private*/ static boolean isUnsignedCast(TypeCastTree tree) {
-    if (tree.getType() instanceof IntersectionTypeTree
-        || TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
-      // An `@Unsigned` annotation is irrelevant to a cast to a reference type such as `Object`, and
-      // `getExplicitAnnotationTrees` does not support every cast type, such as `Integer & B`.
-      return false;
-    }
-    // I would like to call
-    //   ((AnnotatedTypeTree) castTree).hasPrimaryAnnotation(Unsigned.class),
-    // but `Unsigned` is in the checker package and this code is in the common package.
-    List<? extends AnnotationTree> annoTrees =
-        TreeUtils.getExplicitAnnotationTrees(null, tree.getType());
-    List<AnnotationMirror> annos = TreeUtils.annotationsFromTypeAnnotationTrees(annoTrees);
-    return AnnotationUtils.containsSameByName(
-        annos, "org.checkerframework.checker.signedness.qual.Unsigned");
-  }
-
-  /**
    * Returns the annotation of the result of casting a value whose annotation is {@code exprAnno} to
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
@@ -967,25 +939,21 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
     exprAnno = saturateToInt(exprAnno, exprType, castType);
-    if (AnnotationUtils.areSameByName(exprAnno, UNKNOWN_NAME)) {
+    if (!isUnsigned && AnnotationUtils.areSameByName(exprAnno, UNKNOWN_NAME)) {
       // A conversion to an integral type produces a value of that type, whatever the operand's
       // value.  For example, `(byte) i` is in `@IntRange(from = -128, to = 127)` even if `i` is
       // unknown.  A cast from a non-numeric type, such as `(Integer) o` for an Object `o`, is a
       // reference cast rather than a conversion, so this rule does not apply to it.
-      // An unsigned cast, such as `(@Unsigned byte) i`, produces a value in the unsigned range of
-      // the type, such as `@IntRange(from = 0, to = 255)`, as `NumberUtils.castNumbers` does
-      // for known values.
+      // The result of an unsigned cast, such as `(@Unsigned byte) i`, remains unknown.  The range
+      // [0, 255] would be unsound for a client that uses the Java value, such as an array access,
+      // because Java sign-extends the byte.
       TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
       TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
       if (exprKind != null
           && TypeKindUtils.isNumericPrimitive(exprKind)
           && castKind != null
           && TypeKindUtils.isIntegral(castKind)) {
-        Range castRange = Range.create(castKind);
-        if (isUnsigned) {
-          castRange = toUnsignedRange(castRange, castKind);
-        }
-        return createIntRangeAnnotation(castRange);
+        return createIntRangeAnnotation(Range.create(castKind));
       }
     }
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
@@ -1000,49 +968,12 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        Range castRange = NumberUtils.castRange(castType, range);
-        if (isUnsigned) {
-          TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-          if (castKind != null) {
-            castRange = toUnsignedRange(castRange, castKind);
-          }
-        }
-        return createIntRangeAnnotation(castRange);
+        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
-    }
-  }
-
-  /**
-   * Returns the range of the unsigned interpretations of the values in {@code signedRange}, which
-   * is a range of values of type {@code kind}. For example, if {@code kind} is {@code byte}, then
-   * the result for {@code [-128, -1]} is {@code [128, 255]}, and the result for {@code [-1, 1]} is
-   * {@code [0, 255]}. Returns {@code signedRange} if {@code kind} is not {@code byte}, {@code
-   * short}, or {@code int}, because {@link NumberUtils#castNumbers} represents an unsigned {@code
-   * long} or a {@code char} by its signed value.
-   *
-   * @param signedRange a range of values of type {@code kind}
-   * @param kind the type of the values
-   * @return the range of the unsigned interpretations of the values in {@code signedRange}
-   */
-  private static Range toUnsignedRange(Range signedRange, TypeKind kind) {
-    long modulus =
-        switch (kind) {
-          case BYTE -> 0x100L;
-          case SHORT -> 0x1_0000L;
-          case INT -> 0x1_0000_0000L;
-          default -> 0L;
-        };
-    if (modulus == 0L || signedRange.isNothing() || signedRange.from >= 0) {
-      return signedRange;
-    } else if (signedRange.to < 0) {
-      return Range.create(signedRange.from + modulus, signedRange.to + modulus);
-    } else {
-      // The range contains both negative and non-negative values.
-      return Range.create(0, modulus - 1);
     }
   }
 
