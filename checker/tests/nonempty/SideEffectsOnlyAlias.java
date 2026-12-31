@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
+import org.checkerframework.framework.qual.DoesNotUnrefineReceiver;
 
 class SideEffectsOnlyAlias {
 
@@ -61,6 +62,41 @@ class SideEffectsOnlyAlias {
     if (!set.isEmpty()) {
       clear(list);
       requireNonEmptySet(set);
+    }
+  }
+
+  static class KeepingList extends ArrayList<String> {
+    @SideEffectsOnly("this")
+    @DoesNotUnrefineReceiver("nonempty")
+    void keep() {}
+
+    @SideEffectsOnly("this")
+    void doNotKeep() {}
+  }
+
+  // A call that does not unrefine its receiver does not unrefine an alias of the receiver, whether
+  // the receiver is written as `this` or as `super`.
+  static class KeepingListSubclass extends KeepingList {
+    void thisReceiver() {
+      List<String> alias = this;
+      if (!alias.isEmpty()) {
+        this.keep();
+        requireNonEmpty(alias);
+        this.doNotKeep();
+        // :: error: [argument]
+        requireNonEmpty(alias);
+      }
+    }
+
+    void superReceiver() {
+      List<String> alias = this;
+      if (!alias.isEmpty()) {
+        super.keep();
+        requireNonEmpty(alias);
+        super.doNotKeep();
+        // :: error: [argument]
+        requireNonEmpty(alias);
+      }
     }
   }
 }
