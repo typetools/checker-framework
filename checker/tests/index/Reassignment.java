@@ -134,6 +134,44 @@ public class Reassignment {
     }
   }
 
+  // An assignment in a case that falls through to the case of the reassignment gives `i` a value.
+  void assignedInCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i;
+        break;
+      case 1:
+        i = a.length;
+      default:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+    }
+  }
+
+  // `i` is declared in the initializer of a basic `for` loop and has no value at the reassignment.
+  void declaredInForInitializerUnassigned(int[] a, int[] c, boolean flag) {
+    for (@LTEqLengthOf("a") int i; flag; ) {
+      a = c;
+      break;
+    }
+  }
+
+  // An earlier iteration of the loop might have given `i` a value.
+  void declaredInForInitializerAssignedInBody(int[] a, int[] c, boolean flag) {
+    for (@LTEqLengthOf("a") int i; flag; ) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+      i = a.length;
+    }
+  }
+
+  // The reassignment of `a` completes before the assignment of `i`, which gives `i` its first
+  // value.
+  void assignmentCompletesAfterReassignment(int[] a, int[] c) {
+    @LTEqLengthOf("a") int i;
+    i = (a = c) == null ? a.length : a.length;
+  }
+
   // The declared type of the local variable `i` names the local variable `a`.
   void declaredLocal(int[] a, int[] c) {
     if (a.length == 0) {
@@ -251,6 +289,11 @@ public class Reassignment {
     }
   }
 
+  // A `double` represents every `int` exactly, so the new value of `a` is the value of `b`.
+  void exactConversion(@LessThan({"#2", "#3"}) int i, double a, int b) {
+    a = b;
+  }
+
   // The declared type of the captured parameter `i` names the field `f`, which a method of an
   // anonymous class reassigns.
   void declaredCapturedByAnonymousClass(@IndexFor("f") int i, int[] c) {
@@ -294,6 +337,42 @@ public class Reassignment {
       {
         // :: error: [reassignment.invalidates.type]
         f = new int[0];
+      }
+    };
+  }
+
+  // The same, where the anonymous class is within a lambda expression.  The enclosing method can
+  // use `i` after the lambda body runs.
+  void anonymousClassInitializerInLambdaReassignsField(@IndexFor("this.f") int i) {
+    i = i;
+    Runnable r =
+        () -> {
+          new Object() {
+            {
+              // :: error: [reassignment.invalidates.type]
+              f = new int[0];
+            }
+          };
+        };
+    r.run();
+    f[i] = 0;
+  }
+
+  // `i` is not effectively final, so the anonymous class whose method contains the reassignment
+  // cannot use it.  It does not matter that, within that method, the reassignment is in a lambda
+  // expression and in an initializer of another anonymous class.
+  void notEffectivelyFinalIsNotCapturedByNestedClass(@IndexFor("this.f") int i, int[] c) {
+    i = i;
+    new Object() {
+      void m() {
+        Runnable r =
+            () -> {
+              new Object() {
+                {
+                  f = c;
+                }
+              };
+            };
       }
     };
   }
@@ -910,6 +989,20 @@ public class Reassignment {
       this.g = Reassignment.this.f;
     }
 
+    // The assigned variable is the field `f` of the enclosing object, which `JavaExpression` prints
+    // as "this.f".  The new value is the current object's `g`, but the declared type of `i` says
+    // only that `i` is an index for the enclosing object's `g`.
+    void declaredEnclosingObjectAssigned(
+        @IndexFor({"Reassignment.this.f", "Reassignment.this.g"}) int i) {
+      // :: error: [reassignment.invalidates.type]
+      Reassignment.this.f = this.g;
+    }
+
+    // Both sides refer to the current object, and `i` is an index for the new value.
+    void declaredCurrentObjectAssigned(@IndexFor({"this.f", "this.g"}) int i) {
+      this.f = this.g;
+    }
+
     // A self-assignment of a field of the current object does not discard a refined type that
     // names the field.
     void thisFieldSelfAssignmentKeepsRefinement(int i) {
@@ -1018,6 +1111,43 @@ public class Reassignment {
     if (i < c.length) {
       a = c;
       a[i] = 0;
+    }
+  }
+
+  static class SuperFieldBase {
+    int[] arr = new int[0];
+
+    Holder h = new Holder();
+
+    Holder hidden = new Holder();
+  }
+
+  static class SuperFieldSub extends SuperFieldBase {
+    // This field hides `super.hidden`.
+    Holder hidden = new Holder();
+
+    // `super.h.arr` and `this.h.arr` are the same field.
+    void superFieldChainRefinedForNewValue(@IndexFor("super.h.arr") int i, int[] c) {
+      if (i < c.length) {
+        this.h.arr = c;
+      }
+    }
+
+    // `super.hidden` and `this.hidden` are different fields, but they might refer to the same
+    // object.
+    void hiddenFieldChain(@IndexFor("super.hidden.arr") int i, int[] c) {
+      if (i < c.length) {
+        // :: error: [reassignment.invalidates.type]
+        this.hidden.arr = c;
+      }
+    }
+
+    // `super.arr` and `this.arr` are the same field, and `i` is less than the length of `c`, so `i`
+    // is still an index for `super.arr` after `this.arr = c`.
+    void superFieldRefinedForNewValue(@IndexFor("super.arr") int i, int[] c) {
+      if (i < c.length) {
+        this.arr = c;
+      }
     }
   }
 
@@ -1338,10 +1468,17 @@ public class Reassignment {
   }
 
   // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
-  // Checker report the error.  The test harness compares sets of diagnostics, so one expectation
-  // matches both, and this test passes if either checker reports the error;
-  // `notSameLenSearchIndexOnly` checks the Search Index Checker's error separately.
+  // Checker report the error.  The test harness treats two expected diagnostics that have the same
+  // line and key as one, so each of these two tests suppresses the error of one checker, to require
+  // the error of the other.
+  @SuppressWarnings("upperbound:reassignment.invalidates.type") // test the Search Index Checker
   void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+  }
+
+  @SuppressWarnings("searchindex:reassignment.invalidates.type") // test the Upper Bound Checker
+  void notSameLenSearchIndexUpperBound(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
     a = c;
   }
@@ -2261,7 +2398,8 @@ public class Reassignment {
     a = new @IndexFor("a") int[] {a[0]};
   }
 
-  // The same, where the new array is one of the possible values of a conditional expression.
+  // The same, where the new array is one of the possible values of a conditional expression.  The
+  // other one, `a` itself, does not change the value of `a`.
   void declaredTypeNamesItselfConditional(int @MinLen(1) [] b, boolean flag) {
     @SuppressWarnings("index") // the test does not verify the initial value
     @IndexFor("a") int[] a = b;
@@ -2298,6 +2436,30 @@ public class Reassignment {
       Object x, String s, @IndexFor({"find(#1)", "find(#2)"}) int i) {
     // :: error: [reassignment.invalidates.type]
     x = s;
+  }
+
+  static class GenericBox<T> {
+    T item;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(Number key) {
+    return f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(Integer key) {
+    return g;
+  }
+
+  // `x` and `y` have the same erasure but different type arguments, so replacing `x` by `y` in
+  // `find(x.item)` would call a different overload of `find`.
+  void declaredOverloadDependsOnTypeArgumentOfReceiver(
+      GenericBox<? extends Number> x,
+      GenericBox<Integer> y,
+      @IndexFor({"find(#1.item)", "find(#2.item)"}) int i) {
+    // :: error: [reassignment.invalidates.type]
+    x = y;
   }
 
   @org.checkerframework.dataflow.qual.Pure

@@ -49,6 +49,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -2960,6 +2961,10 @@ public class DependentTypesHelper {
    * path}. For example, if {@code atm} is {@code @LTLengthOf("a") int}, {@code from} is {@code a},
    * and {@code to} is {@code c}, then the result is {@code @LTLengthOf("c") int}.
    *
+   * <p>A static field is the same variable whatever its qualifier. If class {@code Sub} inherits
+   * the static field {@code f} of class {@code Base}, then {@code Sub.f} and {@code Base.f} are
+   * treated as the same expression.
+   *
    * <p>An expression that cannot be parsed at {@code path} is replaced by an error string (see
    * {@link DependentTypesError}), which contains the original text of the expression.
    *
@@ -2990,15 +2995,20 @@ public class DependentTypesHelper {
     if (!hasDependentType(result)) {
       return result;
     }
+    // Parsing an annotation's expression qualifies each static field by its declaring class.
+    // `from` and `to` might come from trees, which retain the qualifier that the programmer wrote.
+    Types types = factory.getProcessingEnv().getTypeUtils();
+    JavaExpression canonicalFrom = JavaExpression.qualifyStaticFieldsByDeclaringClass(from, types);
+    JavaExpression canonicalTo = JavaExpression.qualifyStaticFieldsByDeclaringClass(to, types);
     // True if `from` occurs within a larger expression.
     boolean[] replacedWithin = {false};
     JavaExpressionConverter replacer =
         new JavaExpressionConverter() {
           @Override
           public JavaExpression convert(JavaExpression javaExpr) {
-            if (javaExpr.syntacticEquals(from)) {
+            if (denotesSameVariable(javaExpr, canonicalFrom)) {
               replacedWithin[0] = true;
-              return to;
+              return canonicalTo;
             }
             return super.convert(javaExpr);
           }
@@ -3008,10 +3018,43 @@ public class DependentTypesHelper {
           JavaExpression expr =
               StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
           // A whole expression that is `from` is not within a larger expression.
-          return expr.syntacticEquals(from) ? to : replacer.convert(expr);
+          return denotesSameVariable(expr, canonicalFrom) ? canonicalTo : replacer.convert(expr);
         },
         result);
     return onlyWholeExpressions && replacedWithin[0] ? null : result;
+  }
+
+  /**
+   * Returns true if {@code expr} is syntactically equal to {@code target}, or if they differ only
+   * in that one uses {@code super} where the other uses {@code this} as the innermost receiver of a
+   * chain of accesses of the same fields. For example, {@code super.a} and {@code this.a} denote
+   * the same variable when the field {@code a} is inherited, and so do {@code super.h.a} and {@code
+   * this.h.a} when the field {@code h} is inherited. If the current class declares a field {@code
+   * h} that hides the inherited one, then {@code super.h.a} and {@code this.h.a} access different
+   * fields {@code h}, so this method returns false.
+   *
+   * @param expr a Java expression
+   * @param target the Java expression for a variable, or the receiver in such an expression
+   * @return true if {@code expr} denotes the same variable or object as {@code target}
+   */
+  private static boolean denotesSameVariable(JavaExpression expr, JavaExpression target) {
+    if (expr.syntacticEquals(target) || (isCurrentObject(expr) && isCurrentObject(target))) {
+      return true;
+    }
+    return expr instanceof FieldAccess exprAccess
+        && target instanceof FieldAccess targetAccess
+        && exprAccess.getField().equals(targetAccess.getField())
+        && denotesSameVariable(exprAccess.getReceiver(), targetAccess.getReceiver());
+  }
+
+  /**
+   * Returns true if {@code receiver} is {@code this} or {@code super}.
+   *
+   * @param receiver a Java expression, such as the receiver of a field access
+   * @return true if {@code receiver} is {@code this} or {@code super}
+   */
+  private static boolean isCurrentObject(JavaExpression receiver) {
+    return receiver instanceof ThisReference || receiver instanceof SuperReference;
   }
 
   /**
