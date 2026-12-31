@@ -1225,7 +1225,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(zs) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
@@ -1250,7 +1251,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(innermost) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
@@ -1512,6 +1514,61 @@ public class SwitchGuardEmptiesSelector {
     switch (b ? xs : ys) {
       case List<String> first when clearOnly(other) -> {}
       case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  static class LinkedStrings extends ArrayList<String> {
+    final LinkedStrings next;
+
+    LinkedStrings(LinkedStrings next) {
+      this.next = next;
+    }
+  }
+
+  // The selector expression reads `x.next` before it assigns `x`.  In the guard, `x.next` denotes a
+  // different list than the one that the switch tests, so the postcondition about `x.next` does not
+  // refine the binding variable.
+  void postconditionReassignedSelectorPartLastCase(LinkedStrings x) {
+    LinkedStrings saved;
+    switch (x = (saved = x.next)) {
+      case LinkedStrings first when ensure(x.next) -> {}
+      case LinkedStrings last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The selector expression does not assign `x`, so `x.next` still denotes the tested list.
+  void postconditionFinalFieldSelectorPartLastCase(LinkedStrings x) {
+    LinkedStrings saved;
+    switch (saved = x.next) {
+      case LinkedStrings first when ensure(x.next) -> {}
+      case LinkedStrings last -> requireNonEmpty(last);
+    }
+  }
+
+  // The assignment to `x` does not prevent a postcondition about `x` from refining the binding
+  // variable.
+  void postconditionAssignedVariableLastCase(LinkedStrings x) {
+    switch (x = x.next) {
+      case LinkedStrings first when ensure(x) -> {}
+      case LinkedStrings last -> requireNonEmpty(last);
+    }
+  }
+
+  // After the selector expression assigns `x`, `x.next` is not an alias of `first`, so the
+  // postcondition about `first` refines `x` and `saved` but not `x.next`.
+  void sideEffectsOnlyPostconditionReassignedSelectorPartLastCase(LinkedStrings x) {
+    LinkedStrings saved;
+    switch (x = (saved = x.next)) {
+      case LinkedStrings first when ensureOnly(first) -> {}
+      case LinkedStrings last -> {
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+        // :: error: (argument)
+        requireNonEmpty(x.next);
+      }
     }
   }
 }
