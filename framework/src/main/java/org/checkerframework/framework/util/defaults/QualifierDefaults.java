@@ -568,7 +568,13 @@ public class QualifierDefaults {
     // The location to take defaults from.
     Element elt;
     switch (tree.getKind()) {
-      case MEMBER_SELECT -> elt = TreeUtils.elementFromUse((MemberSelectTree) tree);
+      case MEMBER_SELECT -> {
+        elt = TreeUtils.elementFromUse((MemberSelectTree) tree);
+        if (ElementUtils.isTypeDeclaration(elt)) {
+          // If the member select is a type, then use the scope of the tree.
+          elt = nearestEnclosingExceptLocal(tree);
+        }
+      }
       case IDENTIFIER -> {
         elt = TreeUtils.elementFromUse((IdentifierTree) tree);
         if (ElementUtils.isTypeDeclaration(elt)) {
