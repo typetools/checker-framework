@@ -222,4 +222,41 @@ public class KeyForReassignedMap {
       m.get(x).toString();
     }
   }
+
+  // The value argument reassigns a map for which `k` was a key before the call.
+  void putReassignsOtherMap(
+      String k, Map<String, Object> m, Map<String, Object> m2, Map<String, Object> other) {
+    if (m2.containsKey(k)) {
+      m.put(k, m2 = other);
+      m.get(k).toString();
+      // :: error: [dereference.of.nullable]
+      m2.get(k).toString();
+    }
+  }
+
+  void putReassignsOtherMapField(String k, Map<String, Object> m, Map<String, Object> other) {
+    if (f.containsKey(k)) {
+      m.put(k, f = other);
+      m.get(k).toString();
+      // :: error: [dereference.of.nullable]
+      f.get(k).toString();
+    }
+  }
+
+  // `k` is still a key for each map that the call does not reassign.
+  void putKeepsOtherMaps(
+      String k,
+      Map<String, Object> m,
+      Map<String, Object> m2,
+      Map<String, Object> m3,
+      Map<String, Object> other) {
+    if (m2.containsKey(k) && m3.containsKey(k)) {
+      m.put(k, m2 = other);
+      m3.get(k).toString();
+      // :: error: [dereference.of.nullable]
+      m2.get(k).toString();
+      m.put(k, "");
+      m3.get(k).toString();
+    }
+  }
 }

@@ -3,6 +3,7 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.util.TreePath;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -16,6 +17,7 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -66,9 +68,18 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
 
       KeyForValue previousKeyValue = in.getValueOfSubNode(node.getArgument(0));
       if (previousKeyValue != null) {
+        DependentTypesHelper dependentTypesHelper = factory.getDependentTypesHelper();
+        List<Node> arguments = node.getArguments();
+        Node[] laterArguments = arguments.subList(1, arguments.size()).toArray(new Node[0]);
         for (AnnotationMirror prevAm : previousKeyValue.getAnnotations()) {
           if (prevAm != null && factory.areSameByClass(prevAm, KeyFor.class)) {
-            keyForMaps.addAll(getKeys(prevAm));
+            for (String map : getKeys(prevAm)) {
+              // `previousKeyValue` was computed before the later arguments were evaluated.  Omit
+              // each map that they might reassign, as in `m.put(k, m2 = other)`.
+              if (!dependentTypesHelper.mightNameVariableAssignedIn(map, laterArguments)) {
+                keyForMaps.add(map);
+              }
+            }
           }
         }
       }
