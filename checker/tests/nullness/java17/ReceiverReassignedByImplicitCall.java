@@ -835,6 +835,64 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  interface PureBroadItems extends Iterable<Object> {
+    @Override
+    @SideEffectFree
+    Iterator<Object> iterator();
+  }
+
+  interface PureIteratorSource {
+    PureIterator iterator();
+  }
+
+  interface BaseIteratorSource {
+    BaseIterator iterator();
+  }
+
+  // PureBroadItems.iterator() has the more restrictive side-effect contract, and
+  // PureIteratorSource.iterator() has the more specific return type.  The method that runs
+  // implements both, so it is side-effect-free and returns a PureIterator.
+  <T extends PureBroadItems & PureIteratorSource> void intersectionCovariantIteratorIsPure(
+      int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  <T extends PureIteratorSource & PureBroadItems> void intersectionCovariantIteratorIsPureReversed(
+      int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // The most specific return type is BaseIterator, and BaseIterator.next() might reassign f.
+  <T extends PureBroadItems & BaseIteratorSource> void intersectionCovariantIteratorClearsReceiver(
+      int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   abstract class PureItemsOf<I extends PureIterator> implements Iterable<Object> {
     @Override
     @SideEffectFree
