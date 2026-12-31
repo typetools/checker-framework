@@ -374,8 +374,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    // The side-effected expressions use `this` rather than `super`, but the receiver of a call
+    // `super.m()` is `super`.
+    JavaExpression notSideEffectedWithThis =
+        notSideEffectedExpression == null
+            ? null
+            : JavaExpression.superToThis(notSideEffectedExpression);
     for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
-      if (!seOnly.equals(notSideEffectedExpression)
+      if (!seOnly.equals(notSideEffectedWithThis)
           && denotesModifiableObject(seOnly)
           && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
         return true;
