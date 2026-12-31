@@ -674,9 +674,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * changes to certain parts of the state.
    *
    * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
-   * greatest lower bound of {@code v} and {@code a}. Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy other than {@code a}'s hierarchy, that
-   * information is preserved.
+   * greatest lower bound of {@code v} and {@code a}. However, if the only common subtype of the two
+   * is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy other than
+   * {@code a}'s hierarchy, that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code a} into the store.
    *
@@ -709,8 +711,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the greatest lower
-   * bound of the new and old value is inserted into the store.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code newAnno}. However, if the only common subtype of
+   * the two is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is {@code newAnno}. That is the only
+   * difference from {@link #insertValue(JavaExpression, AnnotationMirror)}: this method prefers the
+   * new qualifier, because a programmer wrote it, for example in a postcondition.
    *
    * <p>Note that this happens per hierarchy, and if the store already contains information about a
    * hierarchy other than {@code newAnno}'s hierarchy, that information is preserved.
@@ -751,10 +757,46 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
-    insertValue(
+    V newValue = analysis.createSingleAnnotationValue(newAnno, expr.getType());
+    V oldValue = canInsertJavaExpression(expr) ? getValue(expr) : null;
+    if (oldValue == null || !onlyCommonSubtypeIsBottom(oldValue, newAnno)) {
+      insertValue(expr, newValue, permitNondeterministic);
+      return;
+    }
+    computeNewValueAndInsert(
         expr,
-        analysis.createSingleAnnotationValue(newAnno, expr.getType()),
+        newValue,
+        (old, value) -> {
+          assert value != null
+              : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
+          return combineFacts(old, value, /* preferNew= */ true);
+        },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns true if {@code value} has an annotation in the hierarchy of {@code anno}, neither of
+   * the two annotations is the bottom qualifier, and their greatest lower bound is the bottom
+   * qualifier.
+   *
+   * @param value an abstract value
+   * @param anno an annotation
+   * @return true if the bottom qualifier is the only common subtype of {@code anno} and the
+   *     annotation of {@code value} in the same hierarchy, and neither is the bottom qualifier
+   */
+  private boolean onlyCommonSubtypeIsBottom(V value, AnnotationMirror anno) {
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirror valueAnno =
+        qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
+    if (valueAnno == null) {
+      return false;
+    }
+    AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(anno);
+    AnnotationMirror glb = qualHierarchy.greatestLowerBoundQualifiersOnly(valueAnno, anno);
+    return glb != null
+        && AnnotationUtils.areSame(glb, bottom)
+        && !AnnotationUtils.areSame(valueAnno, bottom)
+        && !AnnotationUtils.areSame(anno, bottom);
   }
 
   /** Returns true if {@code expr} can be stored in this store. */
@@ -780,9 +822,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * changes to certain parts of the state.
    *
    * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
-   * greatest lower bound of {@code v} and {@code value}. Note that this happens per hierarchy, and
-   * if the store already contains information about a hierarchy for which {@code value} does not
-   * contain information, then that information is preserved.
+   * greatest lower bound of {@code v} and {@code value}. However, in a hierarchy where the only
+   * common subtype of the two is the bottom qualifier, this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy for which {@code
+   * value} does not contain information, then that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code value} into the
    * store.
@@ -875,7 +919,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return combineFacts(old, newValue);
+          return combineFacts(old, newValue, /* preferNew= */ false);
         },
         permitNondeterministic);
   }
@@ -899,9 +943,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * @param old the previous value, or null
    * @param newValue the new value
+   * @param preferNew true if the preferred argument to {@link QualifierHierarchy#combineFacts} is
+   *     the annotation of {@code newValue}; false if it is the annotation of {@code old}
    * @return a value for an expression that both {@code old} and {@code newValue} describe
    */
-  private V combineFacts(@Nullable V old, V newValue) {
+  private V combineFacts(@Nullable V old, V newValue, boolean preferNew) {
     V glb = newValue.greatestLowerBound(old);
     if (old == null) {
       return glb;
@@ -935,7 +981,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           withoutUnsoundBottom = new AnnotationMirrorSet(glbAnnos);
         }
         withoutUnsoundBottom.remove(glbAnno);
-        withoutUnsoundBottom.add(qualHierarchy.combineFacts(oldAnno, newAnno));
+        withoutUnsoundBottom.add(
+            preferNew
+                ? qualHierarchy.combineFacts(newAnno, oldAnno)
+                : qualHierarchy.combineFacts(oldAnno, newAnno));
       }
     }
     if (withoutUnsoundBottom != null) {
