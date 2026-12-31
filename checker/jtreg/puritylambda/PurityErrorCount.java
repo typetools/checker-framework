@@ -116,4 +116,41 @@ public class PurityErrorCount {
     // methods.
     callee((DetFunction<String, Integer>) t -> impure(t), s);
   }
+
+  void localClassInLambda() {
+    // The checker checks the initializer of `i` both as part of the lambda and as part of the
+    // constructor, but it reports the initializer's field assignment once.
+    PureFunction<String, Integer> f =
+        t -> {
+          class Local {
+            int i = count++;
+
+            @SideEffectFree
+            Local() {}
+          }
+          return 0;
+        };
+  }
+
+  void sameNamedLocalTypes() {
+    class Callback {
+      @SideEffectFree
+      int apply(Function<Function<?, ?>, Integer> f) {
+        return 0;
+      }
+    }
+    Callback callee = new Callback();
+    class Nested {
+      void test() {
+        interface Callback extends Function<Function<?, ?>, Integer> {
+          @Override
+          @SideEffectFree
+          Integer apply(Function<?, ?> x);
+        }
+        // Both methods are named `Callback.apply` and have the same erased parameter types, so the
+        // message uses the binary names of their declaring types.
+        callee.apply((Callback) x -> count++);
+      }
+    }
+  }
 }
