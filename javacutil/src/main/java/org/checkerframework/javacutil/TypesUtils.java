@@ -34,6 +34,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
@@ -1719,6 +1720,26 @@ public final class TypesUtils {
     Type site = (Type) upperBoundForMemberLookup(receiverType);
     site = types.capture(site);
     return types.memberType(site, (Symbol) methodElement).getReturnType();
+  }
+
+  /**
+   * Returns the type of the given field as a member of the given receiver type. For example, if
+   * {@code class Box<T>} declares the field {@code T value}, and {@code receiverType} is {@code
+   * Box<String>}, then the result is {@code String}.
+   *
+   * @param fieldElement the field, which is a member of {@code receiverType}
+   * @param receiverType the type of a receiver expression
+   * @param env the processing environment
+   * @return the type of {@code fieldElement} as a member of {@code receiverType}, which might
+   *     contain captured type variables
+   */
+  public static TypeMirror substituteFieldType(
+      VariableElement fieldElement, TypeMirror receiverType, ProcessingEnvironment env) {
+    com.sun.tools.javac.code.Types types =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    // Capture the upper bound, as `substituteMethodReturnType` does.
+    Type site = types.capture((Type) upperBoundForMemberLookup(receiverType));
+    return types.memberType(site, (Symbol) fieldElement);
   }
 
   /**
