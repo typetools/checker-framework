@@ -154,6 +154,33 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyFirstOfFirst(new Cell[][] {this.left = new Cell[1]}, this.left[0] = this.right[0]);
   }
 
+  int[] counts;
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstCount(int[][] a, Object unused) {
+    a[0][0] = 1;
+  }
+
+  // An `int[]` cannot hold `n`.
+  @SideEffectsOnly("this")
+  void argumentStoresIntoOtherPublishedArray(Cell n) {
+    modifyFirstCount(new int[][] {this.counts = new int[1]}, this.left[0] = n);
+  }
+
+  int[][] countRows;
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstRow(int[][][] a, Object unused) {
+    a[0][0][0] = 1;
+  }
+
+  // An `int[][]` can hold `n`.
+  @SideEffectsOnly("this")
+  void argumentStoresRowIntoPublishedArray(int[] n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstRow(new int[][][] {this.countRows = new int[1][]}, this.countRows[0] = n);
+  }
+
   // Each branch reads a cell that the annotation permits to be modified.
   @SideEffectsOnly("this")
   void conditionalArrayInFreshArray(boolean flag) {
