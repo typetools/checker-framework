@@ -471,8 +471,8 @@ public class VariableBounds {
   /**
    * Adds constraints from complementary bounds.
    *
-   * <p>A qualifier is copied to another variable through a bound that is a use of that variable
-   * only in the hierarchies in which the use has no primary annotation, because a primary
+   * <p>The qualifier bounds are copied to each variable that a bound of this variable is a use of,
+   * but only in the hierarchies in which that use has no primary annotation, because a primary
    * annotation determines the qualifier of the use in its hierarchy; see {@link
    * UseOfVariable#addQualifierBound}.
    *
@@ -500,8 +500,10 @@ public class VariableBounds {
   }
 
   /**
-   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind {@code
-   * kind} the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on the use.
+   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind
+   * {@code kind} the elements of {@code qualifiers} that are in hierarchies in which the use has no
+   * primary annotation. A primary annotation determines the qualifier of the use in its own
+   * hierarchy, so a qualifier in that hierarchy says nothing about the variable.
    *
    * @param bound a bound of this variable
    * @param kind the kind of qualifier bound to add to the variable that {@code bound} is a use of

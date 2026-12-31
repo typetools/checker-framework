@@ -204,21 +204,21 @@ public class UseOfVariable extends AbstractType {
    * @param annotations the qualifiers to add
    */
   public void addQualifierBound(BoundKind kind, Set<? extends AbstractQualifier> annotations) {
-    Set<? extends AbstractQualifier> unannotatedHierarchies =
-        inUnannotatedHierarchies(annotations);
+    Set<? extends AbstractQualifier> unannotatedHierarchies = inUnannotatedHierarchies(annotations);
     if (!unannotatedHierarchies.isEmpty()) {
       variable.getBounds().addQualifierBound(kind, unannotatedHierarchies);
     }
   }
 
   /**
-   * Returns the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on this
-   * use. Only those qualifiers say anything about the qualifier of the variable that this is a use
-   * of; see {@link #addQualifierBound}.
+   * Returns the elements of {@code qualifiers} that are in a qualifier hierarchy in which this use
+   * does not have a primary annotation. Only in those hierarchies is the qualifier of this use that
+   * of the variable, so only those qualifiers relate to the variable through this use; see {@link
+   * #addQualifierBound}.
    *
    * @param qualifiers a set of qualifiers
-   * @return the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on this
-   *     use; possibly {@code qualifiers} itself
+   * @return the elements of {@code qualifiers} in hierarchies where this use has no primary
+   *     annotation; possibly {@code qualifiers} itself
    */
   public Set<? extends AbstractQualifier> inUnannotatedHierarchies(
       Set<? extends AbstractQualifier> qualifiers) {
