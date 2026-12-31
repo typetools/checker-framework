@@ -3,7 +3,8 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // Inference reduces a constraint such as H <: IHolder2<@NonNull B, B>, where the upper bound of H
-// is an intersection type, by viewing H as an IHolder2 through one bound of the intersection.  These
+// is an intersection type, by viewing H as an IHolder2 through one bound of the intersection.
+// These
 // tests are about choosing that bound by qualifiers that are nested in the type arguments.
 public class IntersectionViewNestedQualifiers {
   interface Box<T extends @Nullable Object> {}
