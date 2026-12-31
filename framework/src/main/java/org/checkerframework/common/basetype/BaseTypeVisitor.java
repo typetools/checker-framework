@@ -3715,7 +3715,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<ExecutableElement> methods = methodsThatRun(tree, functionalMethod);
     // The path to the lambda's body.  It is computed only if some method has a `@SideEffectsOnly`
     // annotation, because `getPath` can be expensive and most lambdas need no such check.
-    @Nullable TreePath body = null;
+    TreePath body = null;
     // The annotations that have been checked, as `getSideEffectsOnlyExpressionMap` returns them.
     // A method that overrides another one in `methods` can inherit the same annotation.
     Set<Map<ExecutableElement, List<String>>> checked = new HashSet<>();
