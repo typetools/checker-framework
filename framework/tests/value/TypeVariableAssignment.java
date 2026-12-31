@@ -3,8 +3,7 @@ import org.checkerframework.common.value.qual.IntVal;
 import org.checkerframework.common.value.qual.StringVal;
 
 // Tests that the checker checks an assignment, an argument, and a returned value whose type is a
-// type
-// variable that has no annotation of its own.
+// type variable that has no annotation of its own.
 public class TypeVariableAssignment {
 
   interface Box<T extends @IntRange(from = 0, to = 100) Integer> {
@@ -73,6 +72,28 @@ public class TypeVariableAssignment {
     ++t;
     t++;
     return t++;
+  }
+
+  // `+=` on strings is the only compound assignment that Java permits on a type variable.
+  @SuppressWarnings("unchecked") // `t += "b"` implicitly casts the result to T
+  <T extends String> void compoundAssignment(@StringVal("a") T a) {
+    // The checker treats `a` as possibly null, so `a + "b"` might be "nullb".
+    @StringVal({"a", "ab", "nullb"}) T t = a;
+    @StringVal({"ab", "nullb"}) String result = t += "b";
+    t = a;
+    t += "b";
+    @StringVal({"ab", "nullb"}) String refined = t;
+    t = a;
+    // :: error: [assignment]
+    @StringVal("a") String wrong = t += "b";
+    // :: error: [compound.assignment]
+    t += "c";
+  }
+
+  @SuppressWarnings("unchecked") // `t += "b"` implicitly casts the result to T
+  <T extends String> T compoundAssignmentUnannotated(T t) {
+    t += "b";
+    return t += "b";
   }
 
   <T extends Integer> void nestedAssignment(@IntVal(1) T one) {

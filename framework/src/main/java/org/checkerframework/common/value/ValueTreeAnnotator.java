@@ -2,6 +2,7 @@ package org.checkerframework.common.value;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -634,6 +635,12 @@ class ValueTreeAnnotator extends TreeAnnotator {
   }
 
   @Override
+  public Void visitCompoundAssignment(CompoundAssignmentTree tree, AnnotatedTypeMirror type) {
+    addTopToTypeVariable(tree.getVariable(), type);
+    return null;
+  }
+
+  @Override
   public Void visitUnary(UnaryTree tree, AnnotatedTypeMirror type) {
     switch (tree.getKind()) {
       case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
@@ -654,7 +661,8 @@ class ValueTreeAnnotator extends TreeAnnotator {
    * method leaves {@code type} as {@code T}, so that the expression can be assigned to a variable
    * of type {@code T}.
    *
-   * @param variable the variable that an assignment, increment, or decrement expression modifies
+   * @param variable the variable that an assignment, compound assignment, increment, or decrement
+   *     expression modifies
    * @param type the type of the expression; side-effected by this method
    */
   private void addTopToTypeVariable(ExpressionTree variable, AnnotatedTypeMirror type) {
