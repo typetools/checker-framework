@@ -282,33 +282,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       values.put(entry.getKey(), localValues);
     }
     // The values that are stored in each field, formal parameter, and array.
-    Map<VariableElement, List<JavaExpression>> storedValues = new HashMap<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
-        localAssignments.storedValues.entrySet()) {
-      List<JavaExpression> variableValues = new ArrayList<>(entry.getValue().size());
-      for (ExpressionTree value : entry.getValue()) {
-        addPossibleValues(value, variableValues, thisType);
-      }
-      storedValues.put(entry.getKey(), variableValues);
-    }
+    Map<VariableElement, List<JavaExpression>> storedValues =
+        possibleValues(localAssignments.storedValues, thisType);
+    // The subset of `storedValues` that are stored in arrays.
+    Map<VariableElement, List<JavaExpression>> storedElementValues =
+        possibleValues(localAssignments.storedElementValues, thisType);
     // A least fixed point: the variables that might hold the object under construction.
     Set<VariableElement> mightHold = new HashSet<>(1);
     // The subset of `mightHold` through which the constructor might store the object into an array.
     // Such a store affects every array that the variable might refer to.  By contrast, a variable
     // that might hold the object only because of a value that is assigned to it, as `c` does after
     // `Inner[] c = flag ? a : b;` where only `b` holds the object, implies nothing about `a`.
+    // That is so whether `c` is a local variable, a field, or a formal parameter.
     Set<VariableElement> storedThrough = new HashSet<>(1);
     boolean changed = true;
     while (changed) {
       changed = false;
-      for (Map.Entry<VariableElement, List<JavaExpression>> entry : values.entrySet()) {
-        if (!mightHold.contains(entry.getKey())
-            && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
-          mightHold.add(entry.getKey());
-          changed = true;
+      for (Map<VariableElement, List<JavaExpression>> assignments : List.of(values, storedValues)) {
+        for (Map.Entry<VariableElement, List<JavaExpression>> entry : assignments.entrySet()) {
+          if (!mightHold.contains(entry.getKey())
+              && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
+            mightHold.add(entry.getKey());
+            changed = true;
+          }
         }
       }
-      for (Map.Entry<VariableElement, List<JavaExpression>> entry : storedValues.entrySet()) {
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry :
+          storedElementValues.entrySet()) {
         if (!storedThrough.contains(entry.getKey())
             && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
           storedThrough.add(entry.getKey());
@@ -321,7 +321,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             // The object might have been stored into any array that is assigned to the variable, so
             // every other variable that refers to the array might hold the object too.
             for (JavaExpression value : entry.getValue()) {
-              changed |= addArrayVariables(value, storedThrough);
+              changed |= addArrayVariables(value, storedThrough, types);
             }
           }
         }
@@ -359,17 +359,62 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns the expressions that the values assigned to each variable might evaluate to; see {@link
+   * #addPossibleValues}.
+   *
+   * @param assignedTrees maps each variable to the values that are assigned to it
+   * @param thisType the type of {@code this} in the code that contains the values
+   * @return a map from each variable to the expressions that its values might evaluate to
+   */
+  private static Map<VariableElement, List<JavaExpression>> possibleValues(
+      Map<VariableElement, List<ExpressionTree>> assignedTrees, TypeMirror thisType) {
+    Map<VariableElement, List<JavaExpression>> result = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry : assignedTrees.entrySet()) {
+      List<JavaExpression> variableValues = new ArrayList<>(entry.getValue().size());
+      for (ExpressionTree value : entry.getValue()) {
+        addPossibleValues(value, variableValues, thisType);
+      }
+      result.put(entry.getKey(), variableValues);
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if a variable of the given type might hold an array. That is so for an array type;
+   * for {@code Object}, {@code Cloneable}, and {@code Serializable}, which are the supertypes of
+   * every array type (JLS 4.10.3); and for a type variable, wildcard, or intersection type whose
+   * erasure is one of those.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if a variable of type {@code type} might hold an array
+   */
+  private static boolean mightHoldArray(TypeMirror type, Types types) {
+    return switch (type.getKind()) {
+      case ARRAY -> true;
+      case DECLARED, TYPEVAR, WILDCARD, INTERSECTION ->
+          // The component type is irrelevant.
+          types.isSubtype(
+              types.getArrayType(types.getPrimitiveType(TypeKind.INT)), types.erasure(type));
+      default -> false;
+    };
+  }
+
+  /**
    * Adds to {@code variables} each local variable, formal parameter, and field through which the
-   * given expression obtains an array, if the expression's value is an array. For example, adds
-   * {@code a} for {@code a}, for {@code a[0]} if {@code a} is an array of arrays, and for {@code
-   * new Inner[][] {a}}; and adds {@code f} for {@code x.f}. Adds nothing for a method call.
+   * given expression obtains an array, if the expression's value {@linkplain #mightHoldArray might
+   * be} an array. For example, adds {@code a} for {@code a}, for {@code a[0]} if {@code a} is an
+   * array of arrays, and for {@code new Inner[][] {a}}; and adds {@code f} for {@code x.f}. Adds
+   * nothing for a method call.
    *
    * @param expr an expression
    * @param variables the set to add to
+   * @param types the type utilities
    * @return true if {@code variables} changed
    */
-  private static boolean addArrayVariables(JavaExpression expr, Set<VariableElement> variables) {
-    if (expr.getType().getKind() != TypeKind.ARRAY) {
+  private static boolean addArrayVariables(
+      JavaExpression expr, Set<VariableElement> variables, Types types) {
+    if (!mightHoldArray(expr.getType(), types)) {
       return false;
     }
     if (expr instanceof LocalVariable localVariable) {
@@ -379,7 +424,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return variables.add(fieldAccess.getField());
     }
     if (expr instanceof ArrayAccess arrayAccess) {
-      return addArrayVariables(arrayAccess.getArray(), variables);
+      return addArrayVariables(arrayAccess.getArray(), variables, types);
     }
     List<JavaExpression> parts;
     if (expr instanceof ArrayCreation arrayCreation) {
@@ -391,7 +436,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     boolean changed = false;
     for (JavaExpression part : parts) {
-      changed |= addArrayVariables(part, variables);
+      changed |= addArrayVariables(part, variables, types);
     }
     return changed;
   }
@@ -4755,6 +4800,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     final Map<VariableElement, List<ExpressionTree>> storedValues = new HashMap<>(2);
 
+    /**
+     * The subset of {@link #storedValues} that are assigned to the elements (or nested elements) of
+     * an array, as in {@code a[0] = v} and {@code x.f[0][1] = v}. This omits a value that is
+     * assigned to the variable itself, as in {@code x.f = v}. Such an assignment changes which
+     * array the variable holds, but does not change the contents of any array.
+     */
+    final Map<VariableElement, List<ExpressionTree>> storedElementValues = new HashMap<>(2);
+
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}
 
@@ -4868,8 +4921,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Records one assignment in {@link #storedValues}. Does nothing if the target is a local
-     * variable, is of primitive type, or is an element of an array that is not held by a variable.
+     * Records one assignment in {@link #storedValues}, and in {@link #storedElementValues} if the
+     * target is an array element. Does nothing if the target is a local variable, is of primitive
+     * type, or is an element of an array that is not held by a variable.
      *
      * @param target the left-hand side of an assignment
      * @param value the assigned value
@@ -4888,6 +4942,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           && TreeUtils.elementFromTree(stored) instanceof VariableElement variable
           && (isElement || localVariable(variable) == null)) {
         storedValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
+        if (isElement) {
+          storedElementValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
+        }
       }
     }
 
