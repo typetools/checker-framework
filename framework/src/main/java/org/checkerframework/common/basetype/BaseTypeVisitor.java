@@ -5797,9 +5797,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>The type arguments of an enclosing type, as {@code T} in {@code Outer<T>.Inner}, determine
    * type variables as those of {@code type} itself do, because {@link
    * #areNestedEnclosingTypeArgumentsCompatible} compares them. It does not compare those within a
-   * type argument of {@code java.lang.Class}, so a {@code Class} type that mentions a type variable
-   * in an enclosing type conservatively determines no type variable. (The callers examine the
-   * enclosing types of the supertype itself separately; see {@link #comparedEnclosingTypes}.)
+   * type argument of {@code java.lang.Class}, so such an enclosing type determines no type
+   * variable. For example, {@code Class<Outer<T>.Inner>} does not determine {@code T}, but {@code
+   * Class<Map<T, Outer<T>.Inner>>} does, because structural equality compares the first type
+   * argument of {@code Map}. (The callers examine the enclosing types of the supertype itself
+   * separately; see {@link #comparedEnclosingTypes}.)
    *
    * @param type an annotated type, which is a part of a result of {@link
    *     #annotatedGenericCastTypeAsSuper}
@@ -5813,6 +5815,29 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private void collectDeterminedTypeVariables(
       AnnotatedTypeMirror type,
       boolean determined,
+      Map<Element, AnnotatedTypeVariable> typeParameters,
+      Set<Element> result) {
+    collectDeterminedTypeVariables(type, determined, true, typeParameters, result);
+  }
+
+  /**
+   * Implements {@link #collectDeterminedTypeVariables(AnnotatedTypeMirror, boolean, Map, Set)}.
+   *
+   * @param type an annotated type, which is a part of a result of {@link
+   *     #annotatedGenericCastTypeAsSuper}
+   * @param determined true if {@code type} is at a position that is determined, which {@link
+   *     TypeHierarchy#isSubtype} compares by structural equality
+   * @param searchEnclosingType true if {@code type} is not within a type argument of {@code
+   *     java.lang.Class}, so that the cast check compares the type arguments of its enclosing type
+   * @param typeParameters the declarations of the type parameters of the class of the cast; see
+   *     {@link #castTypeParameterDeclarations}
+   * @param result the set to which to add the elements of the type variables that {@code type}
+   *     determines
+   */
+  private void collectDeterminedTypeVariables(
+      AnnotatedTypeMirror type,
+      boolean determined,
+      boolean searchEnclosingType,
       Map<Element, AnnotatedTypeVariable> typeParameters,
       Set<Element> result) {
     switch (type.getKind()) {
@@ -5833,63 +5858,40 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           collectDeterminedTypeVariables(
               ((AnnotatedArrayType) type).getComponentType(),
               determined || typeHierarchy.hasInvariantArrayComponents(),
+              searchEnclosingType,
               typeParameters,
               result);
       case DECLARED -> {
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         List<AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
+        boolean isClass = TypesUtils.isClass(declaredType.getUnderlyingType());
         // Subtyping ignores the type arguments of java.lang.Class, so they determine no type
         // variable.  Structural equality, which TypeHierarchy#isSubtype uses at a determined
         // position, compares them.
-        if (declaredType.isUnderlyingTypeRaw()
-            || (TypesUtils.isClass(declaredType.getUnderlyingType())
-                && (!determined
-                    || hasTypeVariableInEnclosingType(declaredType.getUnderlyingType())))) {
+        if (declaredType.isUnderlyingTypeRaw() || (isClass && !determined)) {
           return;
         }
         List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(declaredType);
         for (int i = 0; i < typeArgs.size(); i++) {
           // A wildcard does not determine the type variables within its bounds; the default case
-          // below ignores it.
+          // below ignores it.  areNestedEnclosingTypeArgumentsCompatible does not examine the type
+          // arguments of Class.
           collectDeterminedTypeVariables(
-              typeArgs.get(i), determined || !covariantIndexes.contains(i), typeParameters, result);
+              typeArgs.get(i),
+              determined || !covariantIndexes.contains(i),
+              searchEnclosingType && !isClass,
+              typeParameters,
+              result);
         }
         AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
-        if (enclosingType != null) {
-          collectDeterminedTypeVariables(enclosingType, determined, typeParameters, result);
+        if (searchEnclosingType && enclosingType != null) {
+          collectDeterminedTypeVariables(enclosingType, determined, true, typeParameters, result);
         }
       }
       default -> {
         // Another type, such as a wildcard, determines no type variable.
       }
     }
-  }
-
-  /**
-   * Returns true if the enclosing type of {@code type}, or of a type within {@code type} but not
-   * within a wildcard, mentions a type variable. For example, returns true for {@code
-   * Class<Outer<T>.Inner>}, but not for {@code Class<T>}.
-   *
-   * @param type a Java type
-   * @return true if an enclosing type within {@code type} mentions a type variable
-   */
-  private static boolean hasTypeVariableInEnclosingType(TypeMirror type) {
-    return switch (type.getKind()) {
-      case ARRAY -> hasTypeVariableInEnclosingType(((ArrayType) type).getComponentType());
-      case DECLARED -> {
-        DeclaredType declaredType = (DeclaredType) type;
-        if (containsTypeVariable(declaredType.getEnclosingType())) {
-          yield true;
-        }
-        for (TypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (hasTypeVariableInEnclosingType(typeArg)) {
-            yield true;
-          }
-        }
-        yield false;
-      }
-      default -> false;
-    };
   }
 
   /**
