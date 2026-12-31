@@ -289,6 +289,39 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
+   * Returns a value like this one, except that it uses the annotation of {@code preferred} in each
+   * hierarchy where the only common subtype of the two values' annotations is the bottom qualifier.
+   * More precisely, in each such hierarchy the result has the annotation that {@link
+   * QualifierHierarchy#combineFacts} returns when the annotation of {@code preferred} is the
+   * preferred one. Does not side-effect this value.
+   *
+   * @param preferred a value whose annotations take precedence
+   * @return a value like this one, but with the annotations of {@code preferred} where the two
+   *     values have only the bottom qualifier in common
+   */
+  @SuppressWarnings("unchecked") // `this` has type V
+  /*package-private*/ V preferringWhereIncompatible(V preferred) {
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet resultAnnotations = null;
+    for (AnnotationMirror anno : annotations) {
+      AnnotationMirror preferredAnno =
+          qualHierarchy.findAnnotationInSameHierarchy(preferred.getAnnotations(), anno);
+      if (preferredAnno != null && qualHierarchy.onlyCommonSubtypeIsBottom(preferredAnno, anno)) {
+        if (resultAnnotations == null) {
+          resultAnnotations = new AnnotationMirrorSet(annotations);
+        }
+        resultAnnotations.remove(anno);
+        resultAnnotations.add(qualHierarchy.combineFacts(preferredAnno, anno));
+      }
+    }
+    if (resultAnnotations == null) {
+      return (V) this;
+    }
+    V result = analysis.createAbstractValue(resultAnnotations, underlyingType);
+    return result == null ? (V) this : result;
+  }
+
+  /**
    * Returns true if this value might state a fact that names {@code variable}, which is a local
    * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
    * fact describes its old value, so the analysis discards this value (see {@link

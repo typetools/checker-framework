@@ -44,9 +44,6 @@ public class PolyRegexPostcondition {
 
   void declaredPolyConditional(@PolyRegex String s) {
     if (RegexUtil.isRegex(s)) {
-      // TODO: This is a false positive.  The store holds @Regex, but a use of `s` has its declared
-      // type because the two are incomparable.
-      // :: error: [argument]
       requiresRegex(s);
       // :: error: [argument]
       requiresRegex5(s);
@@ -55,6 +52,8 @@ public class PolyRegexPostcondition {
 
   @PolyRegex String declaredPolyReturn(@PolyRegex String s) {
     if (RegexUtil.isRegex(s)) {
+      // No qualifier other than @RegexBottom expresses both @PolyRegex and @Regex.
+      // :: error: [return]
       return s;
     }
     return s;

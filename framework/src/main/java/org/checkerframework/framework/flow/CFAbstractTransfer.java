@@ -1235,7 +1235,7 @@ public abstract class CFAbstractTransfer<
     // TODO: handle cases, where this is not allowed (e.g. constructors in non-null type
     // systems)
     V factoryValue = getValueFromFactory(n.getTree(), n);
-    V value = moreSpecificValue(factoryValue, storeValue);
+    V value = refineByStoreValue(factoryValue, storeValue);
     return new RegularTransferResult<>(finishValue(value, store), store);
   }
 
@@ -1245,7 +1245,7 @@ public abstract class CFAbstractTransfer<
     V storeValue = store.getValue(n);
     // look up value in factory, and take the more specific one
     V factoryValue = getValueFromFactory(n.getTree(), n);
-    V value = moreSpecificValue(factoryValue, storeValue);
+    V value = refineByStoreValue(factoryValue, storeValue);
     return new RegularTransferResult<>(finishValue(value, store), store);
   }
 
@@ -1255,7 +1255,7 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     V valueFromStore = store.getValue(n);
     V valueFromFactory = getValueFromFactory(n.getTree(), n);
-    V value = moreSpecificValue(valueFromFactory, valueFromStore);
+    V value = refineByStoreValue(valueFromFactory, valueFromStore);
     return new RegularTransferResult<>(finishValue(value, store), store);
   }
 
@@ -1274,6 +1274,10 @@ public abstract class CFAbstractTransfer<
     if (valueFromFactory == null) {
       value = valueFromStore;
     } else {
+      // Unlike for other expressions, do not prefer the store's value if the two are incomparable.
+      // The type factory computes the type of `this` from the current program point.  For example,
+      // `this` is @Initialized after a constructor of a final class has set every field, though the
+      // store still holds @UnderInitialization.
       value = moreSpecificValue(valueFromFactory, valueFromStore);
     }
 
@@ -1828,9 +1832,50 @@ public abstract class CFAbstractTransfer<
       }
     }
 
+    if (targetValue != null) {
+      targetValue = preferDeclaredType(targetValue, lhs);
+    }
+
     // update information in the store
     store.updateForAssignment(lhs, targetValue);
     return assignmentValue;
+  }
+
+  /**
+   * Returns the value to store for the target of an assignment. The result is {@code value}, except
+   * that it uses the declared type of the target in each hierarchy where the only common subtype of
+   * the two is the bottom qualifier.
+   *
+   * <p>In such a hierarchy, the assignment does not type-check. If the programmer suppressed the
+   * warning, then the programmer asserts that the declared type is correct, as in
+   * {@code @SuppressWarnings("regex") @PolyRegex String s = r;}. The store must not contradict the
+   * declared type, because {@link #refineByStoreValue} prefers the store's value.
+   *
+   * @param value the value that is assigned
+   * @param lhs the target of the assignment
+   * @return the value to store for the target of the assignment
+   */
+  private V preferDeclaredType(V value, Node lhs) {
+    V declaredValue = getDeclaredValue(lhs);
+    return declaredValue == null ? value : value.preferringWhereIncompatible(declaredValue);
+  }
+
+  /**
+   * Returns the abstract value that corresponds to the declared type of the target of an
+   * assignment, or null if the target has no declared type, as in {@code var x = e;}.
+   *
+   * @param lhs the target of an assignment
+   * @return the abstract value that corresponds to the declared type of {@code lhs}, or null if
+   *     {@code lhs} has no declared type
+   */
+  protected final @Nullable V getDeclaredValue(Node lhs) {
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree == null
+        || (lhsTree instanceof VariableTree variableTree
+            && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree))) {
+      return null;
+    }
+    return analysis.createAbstractValue(analysis.getTypeFactory().getAnnotatedTypeLhs(lhsTree));
   }
 
   /**
@@ -2127,7 +2172,7 @@ public abstract class CFAbstractTransfer<
     }
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
-    V resValue = moreSpecificValue(factoryValue, storeValue);
+    V resValue = refineByStoreValue(factoryValue, storeValue);
     // For a boxing or unboxing conversion, do not store the adapted value that is computed below:
     // a later conversion of the same value would read it from the store and adapt it again, and a
     // later explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
@@ -2551,6 +2596,27 @@ public abstract class CFAbstractTransfer<
       }
     }
     return lubResult;
+  }
+
+  /**
+   * Returns the value of a use of an expression, given its value according to the type factory
+   * (such as its declared type) and its value in the store.
+   *
+   * <p>The result is that of {@link #moreSpecificValue}, except that it uses the store's value in
+   * each hierarchy where the only common subtype of the two is the bottom qualifier. For example, a
+   * postcondition can establish {@code @Regex} for a formal parameter whose declared type is
+   * {@code @PolyRegex}. Both facts are true, but no qualifier other than bottom expresses both. The
+   * store's fact is the more useful one, because a test or a postcondition established it.
+   *
+   * @param factoryValue the value of the expression according to the type factory, or null
+   * @param storeValue the value of the expression in the store, or null
+   * @return the value of the expression; null if both parameters are null
+   */
+  private @PolyNull V refineByStoreValue(@PolyNull V factoryValue, @PolyNull V storeValue) {
+    V result = moreSpecificValue(factoryValue, storeValue);
+    return result == null || storeValue == null
+        ? result
+        : result.preferringWhereIncompatible(storeValue);
   }
 
   /**

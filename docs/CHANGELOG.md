@@ -34,6 +34,12 @@ two qualifiers whose greatest lower bound is the bottom qualifier.  By default,
 `insertValue()` then keeps the old qualifier, and `insertOrRefine()`, which
 processes postconditions, uses the new one.
 
+A use of an expression other than `this` has its refined type, rather than its
+declared type, if the only common subtype of the two is the bottom qualifier.
+For example, a `@PolyRegex` formal parameter has type `@Regex` where
+`RegexUtil.isRegex()` has returned true.  After an assignment whose right-hand
+side has such a type, the assigned variable still has its declared type.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are

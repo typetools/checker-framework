@@ -775,28 +775,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if {@code value} has an annotation in the hierarchy of {@code anno}, neither of
-   * the two annotations is the bottom qualifier, and their greatest lower bound is the bottom
-   * qualifier.
+   * Returns true if {@code value} has an annotation in the hierarchy of {@code anno}, and the only
+   * common subtype of the two annotations is the bottom qualifier.
    *
    * @param value an abstract value
    * @param anno an annotation
-   * @return true if the bottom qualifier is the only common subtype of {@code anno} and the
-   *     annotation of {@code value} in the same hierarchy, and neither is the bottom qualifier
+   * @return true if the only common subtype of {@code anno} and the annotation of {@code value} in
+   *     the same hierarchy is the bottom qualifier, and neither of them is a subtype of the other
    */
   private boolean onlyCommonSubtypeIsBottom(V value, AnnotationMirror anno) {
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     AnnotationMirror valueAnno =
         qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
-    if (valueAnno == null) {
-      return false;
-    }
-    AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(anno);
-    AnnotationMirror glb = qualHierarchy.greatestLowerBoundQualifiersOnly(valueAnno, anno);
-    return glb != null
-        && AnnotationUtils.areSame(glb, bottom)
-        && !AnnotationUtils.areSame(valueAnno, bottom)
-        && !AnnotationUtils.areSame(anno, bottom);
+    return valueAnno != null && qualHierarchy.onlyCommonSubtypeIsBottom(valueAnno, anno);
   }
 
   /** Returns true if {@code expr} can be stored in this store. */
