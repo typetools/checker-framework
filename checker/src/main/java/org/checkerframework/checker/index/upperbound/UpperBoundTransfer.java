@@ -450,6 +450,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         || !(assignmentPath.getLeaf() instanceof AssignmentTree assignmentTree)) {
       return null;
     }
+    // A Java expression prints a reference to an enclosing instance, such as `Outer.this.f`, as
+    // "this.f", which the SameLen Checker would interpret as a field of the current object.
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (!dependentTypesHelper.refersOnlyToCurrentObject(assignmentTree.getVariable())
+        || !dependentTypesHelper.refersOnlyToCurrentObject(assignmentTree.getExpression())) {
+      return null;
+    }
     JavaExpression value = JavaExpression.fromNode(rhs);
     if (!SameLenAnnotatedTypeFactory.mayAppearInSameLen(value)
         || !value.isDeterministic(atypeFactory)) {
@@ -458,7 +465,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     String valueString = value.toString();
     // If the assigned value names the target, as `a.f` does in `a = a.f`, then after the assignment
     // its text denotes something else.
-    if (atypeFactory.getDependentTypesHelper().mightName(valueString, variable, lhsPath)) {
+    if (dependentTypesHelper.mightName(valueString, variable, lhsPath)) {
       return null;
     }
     String targetString = target.toString();

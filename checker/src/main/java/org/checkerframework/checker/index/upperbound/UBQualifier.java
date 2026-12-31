@@ -1343,22 +1343,26 @@ public abstract class UBQualifier {
      * @param other a qualifier
      * @param haveSameLength returns true if its two arguments, a sequence in {@code other} and a
      *     sequence in this qualifier, have the same length
+     * @param areEqualLengths returns true if its two arguments, terms of offsets, are accesses of
+     *     the lengths of sequences that have the same length
      * @return true if this qualifier implies {@code other}, up to sequences that have the same
      *     length
      */
     public boolean impliesUpToSameLen(
-        LessThanLengthOf other, BiPredicate<String, String> haveSameLength) {
+        LessThanLengthOf other,
+        BiPredicate<String, String> haveSameLength,
+        BiPredicate<String, String> areEqualLengths) {
       for (Map.Entry<String, Set<OffsetEquation>> otherEntry : other.map.entrySet()) {
         String otherSequence = otherEntry.getKey();
         for (OffsetEquation otherOffset : otherEntry.getValue()) {
           Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
           if (sameSequenceOffsets != null
-              && hasOffsetAtLeast(sameSequenceOffsets, otherOffset, haveSameLength)) {
+              && hasOffsetAtLeast(sameSequenceOffsets, otherOffset, areEqualLengths)) {
             continue;
           }
           boolean found = false;
           for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
-            if (hasOffsetAtLeast(entry.getValue(), otherOffset, haveSameLength)
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset, areEqualLengths)
                 && haveSameLength.test(otherSequence, entry.getKey())) {
               found = true;
               break;
@@ -1378,16 +1382,16 @@ public abstract class UBQualifier {
      *
      * @param offsets a set of offsets
      * @param offset an offset
-     * @param haveSameLength returns true if its two arguments are sequences that have the same
-     *     length
+     * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+     *     sequences that have the same length
      * @return true if one of {@code offsets} is greater than or equal to {@code offset}
      */
     private static boolean hasOffsetAtLeast(
         Set<OffsetEquation> offsets,
         OffsetEquation offset,
-        BiPredicate<String, String> haveSameLength) {
+        BiPredicate<String, String> areEqualLengths) {
       for (OffsetEquation candidate : offsets) {
-        if (offset.lessThanOrEqualUpToSameLen(candidate, haveSameLength)) {
+        if (offset.lessThanOrEqualUpToSameLen(candidate, areEqualLengths)) {
           return true;
         }
       }

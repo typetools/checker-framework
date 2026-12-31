@@ -1,6 +1,7 @@
 package org.checkerframework.checker.index.substringindex;
 
 import com.sun.source.tree.ExpressionTree;
+import java.util.function.BiPredicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.index.IndexChecker;
@@ -64,8 +65,12 @@ public class SubstringIndexVisitor extends BaseTypeVisitor<SubstringIndexAnnotat
     }
     SameLenAnnotatedTypeFactory sameLenFactory =
         atypeFactory.getTypeFactoryOfSubchecker(SameLenChecker.class);
+    BiPredicate<String, String> haveSameLength =
+        sameLenFactory.sameLengthTest(reassignmentTree, getCurrentPath());
     if (!currentLtl.impliesUpToSameLen(
-        requiredLtl, sameLenFactory.sameLengthTest(reassignmentTree, getCurrentPath()))) {
+        requiredLtl,
+        haveSameLength,
+        sameLenFactory.equalLengthAccessTest(haveSameLength, getCurrentPath()))) {
       return false;
     }
     // The primary annotation is valid.  Check the rest of the type without relaxation.

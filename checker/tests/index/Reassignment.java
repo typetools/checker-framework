@@ -12,6 +12,7 @@ import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LTOMLengthOf;
+import org.checkerframework.checker.index.qual.LengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -1844,6 +1845,61 @@ public class Reassignment {
     n = a.length;
   }
 
+  // `b.length + a.length` is equal to `a.length + rows[1].length`, but the terms can be paired only
+  // by pairing `b` with `a` and `a` with `rows[1]`, not by pairing `a` with itself.
+  void sameLenOffsetPairingCommonTerm(
+      int n,
+      int[][] rows,
+      int @SameLen({"#2[0]", "#2[1]"}) [] a,
+      int @SameLen("#2[0]") [] b,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#5", "#5"},
+              offset = {"#1 + #3.length", "#3.length + #2[1].length"})
+          int i) {
+    n = b.length;
+  }
+
+  static class SizedCollection {
+    // This field is unrelated to the size of the collection.
+    int length;
+
+    int size;
+
+    @SuppressWarnings("index") // this method defines the length
+    @org.checkerframework.dataflow.qual.Pure
+    @LengthOf("this") int size() {
+      return size;
+    }
+  }
+
+  // `a` and `b` have the same size, but their fields `length` might differ.
+  void notSameLenLengthField(
+      int n,
+      SizedCollection a,
+      @SameLen("#2") SizedCollection b,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#4", "#4"},
+              offset = {"#1", "#2.length"})
+          int i) {
+    // :: error: [reassignment.invalidates.type]
+    n = b.length;
+  }
+
+  // `a.size()` and `b.size()` are lengths of sequences that have the same length.
+  void sameLenSizeInOffset(
+      int n,
+      SizedCollection a,
+      @SameLen("#2") SizedCollection b,
+      int[] seq,
+      @LTLengthOf(
+              value = {"#4", "#4"},
+              offset = {"#1", "#2.size()"})
+          int i) {
+    n = b.size();
+  }
+
   // `b` has the same length as `c`, but the offset `x + y + y` for `c` does not imply the offset
   // `x + x + y` for `b`.
   void notSameLenRepeatedTermInOffset(
@@ -1935,6 +1991,92 @@ public class Reassignment {
         a = this.items;
       }
     }
+
+    // Like `inheritedFieldAssigned`, but the value is a copy of `items`.
+    void inheritedFieldCopied(int[] a, @LTLengthOf("#1") int i) {
+      int[] t = this.items;
+      if (a == this.k) {
+        // :: error: [reassignment.invalidates.type]
+        a = t;
+      }
+    }
+
+    // The same, where the copied value is a conditional expression.
+    void inheritedFieldCopiedConditionally(int[] a, @LTLengthOf("#1") int i, boolean flag) {
+      int[] t = flag ? this.items : (items);
+      if (a == this.k) {
+        // :: error: [reassignment.invalidates.type]
+        a = t;
+      }
+    }
+
+    // `a` has the length of `SameLenFields.ref`, but `k` has the length of
+    // `SameLenHidingFields.ref`.
+    void inheritedFieldCompared(int[] a, @LTLengthOf("#1") int i) {
+      if (a == this.items) {
+        // :: error: [reassignment.invalidates.type]
+        a = this.k;
+      }
+    }
+
+    // The new array has the length of `SameLenFields.ref`.
+    void inheritedFieldLengthInArrayCreation(int[] a, @LTLengthOf("#1") int i) {
+      if (a == this.k) {
+        // :: error: [reassignment.invalidates.type]
+        a = new int[this.items.length];
+      }
+    }
+
+    // The same, where the new array is copied.
+    void inheritedFieldLengthInArrayCreationCopied(int[] a, @LTLengthOf("#1") int i) {
+      int[] t = new int[this.items.length];
+      if (a == this.k) {
+        // :: error: [reassignment.invalidates.type]
+        a = t;
+      }
+    }
+
+    // `t` and `a` both have the length of `SameLenHidingFields.ref`.
+    void ownFieldCopied(int[] a, @LTLengthOf("#1") int i) {
+      int[] t = this.k;
+      if (a.length == this.ref.length) {
+        a = t;
+      }
+    }
+  }
+
+  static class SameLenSuperField extends SameLenFields {
+    int @SameLen("super.ref") [] own;
+
+    SameLenSuperField(int[] a) {
+      super(a, -1);
+    }
+
+    // `this.own` and `b` both have the length of `super.ref`.
+    void superFieldOfThis(
+        int[] a, @LTLengthOf({"this.own", "#1"}) int i, int @SameLen("super.ref") [] b) {
+      a = b;
+    }
+
+    // `other.own` has the length of the field `ref` of `other`, but `b` has the length of the field
+    // `ref` of `this`.
+    void superFieldOfOther(
+        SameLenSuperField other,
+        int[] a,
+        @LTLengthOf({"#1.own", "#2"}) int i,
+        int @SameLen("super.ref") [] b) {
+      // :: error: [reassignment.invalidates.type]
+      a = b;
+    }
+
+    // The same, where the value is a copy of `other.own`.
+    void superFieldOfOtherCopied(SameLenSuperField other, int[] a, @LTLengthOf("#2") int i) {
+      int[] t = other.own;
+      if (a == this.own) {
+        // :: error: [reassignment.invalidates.type]
+        a = t;
+      }
+    }
   }
 
   class SameLenInner {
@@ -1951,6 +2093,42 @@ public class Reassignment {
         @LTLengthOf({"#1.items", "#2"}) int i) {
       // :: error: [reassignment.invalidates.type]
       a = b;
+    }
+
+    // The same, where the value is a copy of `other.items`.
+    void enclosingInstanceInDeclaredTypeCopied(
+        SameLenInner other, int[] a, @LTLengthOf("#2") int i) {
+      int[] t = other.items;
+      if (a == other.f) {
+        // :: error: [reassignment.invalidates.type]
+        a = t;
+      }
+    }
+
+    // `Reassignment.this.f`, rather than `this.f`, has the old length of the assigned variable.
+    void enclosingFieldTarget(int[] b, int i) {
+      if (this.f.length == b.length && i >= 0 && i < Reassignment.this.f.length) {
+        Reassignment.this.f = b;
+        // :: error: [array.access.unsafe.high.range]
+        b[i] = 0;
+      }
+    }
+
+    // `this.f`, rather than `Reassignment.this.f`, has the same length as `b`.
+    void enclosingFieldValue(int[] b, int i) {
+      if (this.f.length == b.length && i >= 0 && i < b.length) {
+        b = Reassignment.this.f;
+        // :: error: [array.access.unsafe.high.range]
+        b[i] = 0;
+      }
+    }
+
+    // `this.f` has the same length as `b`.
+    void currentFieldTarget(int[] b, int i) {
+      if (this.f.length == b.length && i >= 0 && i < this.f.length) {
+        this.f = b;
+        this.f[i] = 0;
+      }
     }
   }
 

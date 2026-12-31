@@ -434,7 +434,10 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
       knownQual = currentQual.glb(declaredQual);
     }
     if (!(knownQual instanceof LessThanLengthOf knownLtl
-        && knownLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
+        && knownLtl.impliesUpToSameLen(
+            requiredLtl,
+            haveSameLength,
+            sameLenFactory.equalLengthAccessTest(haveSameLength, getCurrentPath())))) {
       return false;
     }
     // The primary annotation is valid.  Check the rest of the type without relaxation.

@@ -1,9 +1,15 @@
 package org.checkerframework.checker.index.samelen;
 
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
@@ -25,6 +31,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.IndexMethodIdentifier;
@@ -44,6 +51,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
@@ -51,6 +59,7 @@ import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -344,7 +353,9 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             IndexUtil.getLengthSequenceTree(dimensionTree, imf, processingEnv);
         if (sequenceTree != null) {
           AnnotationMirror sequenceAnno =
-              getAnnotatedType(sequenceTree).getPrimaryAnnotationInHierarchy(UNKNOWN);
+              withoutChangedMeanings(
+                  getAnnotatedType(sequenceTree).getPrimaryAnnotationInHierarchy(UNKNOWN),
+                  sequenceTree);
 
           JavaExpression sequenceExpr = JavaExpression.fromTree(sequenceTree);
           if (mayAppearInSameLen(sequenceExpr)) {
@@ -456,9 +467,12 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       if (rhs != null && sequence.equals(rhsString)) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
-          sameLens = new ArrayList<>(sameLens);
-          sameLens.addAll(
-              AnnotationUtils.getElementValueArray(rhsAnno, sameLenValueElement, String.class));
+          rhsAnno = withoutChangedMeanings(rhsAnno, rhs);
+          if (areSameByClass(rhsAnno, SameLen.class)) {
+            sameLens = new ArrayList<>(sameLens);
+            sameLens.addAll(
+                AnnotationUtils.getElementValueArray(rhsAnno, sameLenValueElement, String.class));
+          }
         }
       }
       for (String sameLen : sameLens) {
@@ -478,10 +492,10 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * declaration: if the declared type of the field {@code items} is {@code @SameLen("ref")}, then
    * for {@code other.items}, the annotation means {@code other.ref}, not {@code this.ref}. So this
    * method viewpoint-adapts the declared annotation to the receiver of the field access. It omits
-   * an expression that cannot be adapted, that might refer to a hidden field of an enclosing
-   * instance (see {@link #mightNameEnclosingInstance}), or whose text denotes something else at
-   * {@code tree}. An example of the last is "this.ref", if the class that contains {@code tree}
-   * declares a field {@code ref} that hides the inherited field that the annotation names.
+   * an expression that cannot be adapted or whose text denotes something else at {@code tree} (see
+   * {@link #keepsMeaning}). An example of the latter is "this.ref", if the class that contains
+   * {@code tree} declares a field {@code ref} that hides the inherited field that the annotation
+   * names.
    *
    * @param sequenceExpression a Java expression for a sequence
    * @param tree the tree before which to look up the facts
@@ -515,14 +529,8 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         try {
           JavaExpression declaredExpr =
               StringToJavaExpression.atFieldDecl(declaredString, fa.getField(), checker);
-          if (mightNameEnclosingInstance(declaredExpr, fa.getField())) {
-            continue;
-          }
-          JavaExpression adaptedExpr = declaredExpr.atFieldAccess(fa.getReceiver());
-          String adaptedString = adaptedExpr.toString();
-          // Because of field hiding, the text might denote a different field at `currentPath`.
-          if (parseJavaExpressionString(adaptedString, currentPath).syntacticEquals(adaptedExpr)) {
-            adapted.add(adaptedString);
+          if (keepsMeaning(declaredExpr, fa, currentPath)) {
+            adapted.add(declaredExpr.atFieldAccess(fa.getReceiver()).toString());
           }
         } catch (JavaExpressionParseException e) {
           // Omit an expression that cannot be adapted; that only loses precision.
@@ -535,12 +543,135 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
+   * Returns true if the text of {@code declaredExpr}, viewpoint-adapted to the receiver of {@code
+   * fieldAccess}, denotes at {@code currentPath} the object that the declared annotation of the
+   * field names. That is not so if:
+   *
+   * <ul>
+   *   <li>the expression might refer to an enclosing instance (see {@link
+   *       #mightNameEnclosingInstance}).
+   *   <li>the expression contains {@code super} and the field access is to another object:
+   *       viewpoint adaptation replaces {@code this}, but not {@code super}, by the receiver.
+   *   <li>the class that contains {@code currentPath} declares a field that hides the field that
+   *       the expression names, or the text cannot be parsed there.
+   * </ul>
+   *
+   * @param declaredExpr an expression in the declared annotation of the field that {@code
+   *     fieldAccess} accesses, parsed at the declaration of the field
+   * @param fieldAccess a field access
+   * @param currentPath the location at which the adapted expression is used
+   * @return true if the text of the adapted expression has the same meaning at {@code currentPath}
+   */
+  private boolean keepsMeaning(
+      JavaExpression declaredExpr, FieldAccess fieldAccess, TreePath currentPath) {
+    if (mightNameEnclosingInstance(declaredExpr, fieldAccess.getField())) {
+      return false;
+    }
+    JavaExpression receiver = fieldAccess.getReceiver();
+    if (declaredExpr.containsOfClass(SuperReference.class)
+        && !(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+      return false;
+    }
+    JavaExpression adaptedExpr = declaredExpr.atFieldAccess(receiver);
+    try {
+      return parseJavaExpressionString(adaptedExpr.toString(), currentPath)
+          .syntacticEquals(adaptedExpr);
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns {@code anno}, the SameLen annotation of {@code tree}, without the expressions that come
+   * from the declared annotation of a field and whose text denotes something else at {@code tree}
+   * (see {@link #keepsMeaning}). For example, suppose that a superclass declares the fields {@code
+   * ref} and {@code @SameLen("this.ref") items}, and a subclass declares its own field {@code ref}.
+   * In the subclass, the type of {@code this.items} is {@code @SameLen("this.ref")}, but there,
+   * "this.ref" denotes the subclass's field, which might have a different length.
+   *
+   * <p>An annotation in the store must be free of such expressions, because it does not indicate
+   * where each expression came from.
+   *
+   * @param anno the annotation of {@code tree} from the SameLen hierarchy
+   * @param tree an expression, or null if it is not known
+   * @return {@code anno} without the expressions whose text denotes something else at {@code tree}
+   */
+  AnnotationMirror withoutChangedMeanings(AnnotationMirror anno, @Nullable Tree tree) {
+    if (tree == null || !areSameByClass(anno, SameLen.class)) {
+      return anno;
+    }
+    TreePath path = getPath(tree);
+    if (path == null) {
+      return anno;
+    }
+    Set<String> changed = new LinkedHashSet<>();
+    collectChangedMeanings(tree, 0, path, changed);
+    if (changed.isEmpty()) {
+      return anno;
+    }
+    List<String> kept = new ArrayList<>();
+    for (String expr :
+        AnnotationUtils.getElementValueArray(anno, sameLenValueElement, String.class)) {
+      if (!changed.contains(expr)) {
+        kept.add(expr);
+      }
+    }
+    return kept.isEmpty() ? UNKNOWN : createSameLen(kept);
+  }
+
+  /**
+   * Adds to {@code changed} each expression that the type of {@code tree} might get from the
+   * declared annotation of a field, and whose text denotes something else at {@code path}. See
+   * {@link #withoutChangedMeanings}.
+   *
+   * @param tree an expression
+   * @param depth the number of array accesses that are applied to {@code tree}
+   * @param path the location at which the type of {@code tree} is used
+   * @param changed the set to add to
+   */
+  private void collectChangedMeanings(Tree tree, int depth, TreePath path, Set<String> changed) {
+    if (tree instanceof ParenthesizedTree parenthesized) {
+      collectChangedMeanings(parenthesized.getExpression(), depth, path, changed);
+    } else if (tree instanceof TypeCastTree cast) {
+      collectChangedMeanings(cast.getExpression(), depth, path, changed);
+    } else if (tree instanceof AssignmentTree assignment) {
+      collectChangedMeanings(assignment.getExpression(), depth, path, changed);
+    } else if (tree instanceof ConditionalExpressionTree conditional) {
+      collectChangedMeanings(conditional.getTrueExpression(), depth, path, changed);
+      collectChangedMeanings(conditional.getFalseExpression(), depth, path, changed);
+    } else if (tree instanceof ArrayAccessTree arrayAccess) {
+      collectChangedMeanings(arrayAccess.getExpression(), depth + 1, path, changed);
+    } else if ((tree instanceof MemberSelectTree || tree instanceof IdentifierTree)
+        && JavaExpression.fromTree((ExpressionTree) tree) instanceof FieldAccess fieldAccess) {
+      AnnotatedTypeMirror type = getAnnotatedType(fieldAccess.getField());
+      for (int i = 0; i < depth; i++) {
+        if (!(type instanceof AnnotatedArrayType arrayType)) {
+          return;
+        }
+        type = arrayType.getComponentType();
+      }
+      for (String declaredString : sameLenValues(type.getPrimaryAnnotations())) {
+        try {
+          JavaExpression declaredExpr =
+              StringToJavaExpression.atFieldDecl(declaredString, fieldAccess.getField(), checker);
+          if (!keepsMeaning(declaredExpr, fieldAccess, path)) {
+            changed.add(declaredExpr.atFieldAccess(fieldAccess.getReceiver()).toString());
+          }
+        } catch (JavaExpressionParseException e) {
+          // The type of `tree` contains an error string rather than an expression.
+        }
+      }
+    }
+  }
+
+  /**
    * Returns true if {@code expr}, which was parsed from the standardized declared annotation of
    * {@code field}, might have been written as a reference to a different object than the one that
    * it denotes. A standardized annotation prints both {@code this} and {@code Outer.this} as
    * "this". So if a class {@code Inner} and its enclosing class {@code Outer} both have a field
    * {@code ref}, then "this.ref" in the annotation of a field of {@code Inner} might have been
-   * written as {@code Outer.this.ref}.
+   * written as {@code Outer.this.ref}. This method returns false if the source code of the
+   * declaration is available and does not name an enclosing instance.
    *
    * @param expr an expression in the declared annotation of {@code field}, parsed at the
    *     declaration of {@code field}
@@ -559,6 +690,10 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
               : ElementUtils.strictEnclosingTypeElement(enclosing);
     }
     if (classes.size() <= 1) {
+      return false;
+    }
+    if (declarationFromElement(field) instanceof VariableTree declTree
+        && !getDependentTypesHelper().declarationMightNameEnclosingInstance(declTree)) {
       return false;
     }
     /* Sets {@code found} if the scanned expression contains an ambiguous reference. */
@@ -689,6 +824,59 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return (sequence1, sequence2) ->
         sequence1.equals(sequence2)
             || !Collections.disjoint(closure.apply(sequence1), closure.apply(sequence2));
+  }
+
+  /**
+   * Returns a test of whether two expressions are the lengths of sequences that have the same
+   * length. The test is false if either expression is not a length access, such as {@code a.length}
+   * for an array {@code a}, {@code s.length()} for a string {@code s}, or a call of a method whose
+   * return type is annotated as {@code @LengthOf("this")}. In particular, a field named {@code
+   * length} is not a length access.
+   *
+   * @param haveSameLength a test of whether two sequences have the same length, such as the result
+   *     of {@link #sameLengthTest}
+   * @param currentPath the location at which to parse the expressions
+   * @return a test of whether two expressions are the lengths of sequences that have the same
+   *     length
+   */
+  public BiPredicate<String, String> equalLengthAccessTest(
+      BiPredicate<String, String> haveSameLength, TreePath currentPath) {
+    return (expression1, expression2) -> {
+      String sequence1 = lengthAccessSequence(expression1, currentPath);
+      if (sequence1 == null) {
+        return false;
+      }
+      String sequence2 = lengthAccessSequence(expression2, currentPath);
+      return sequence2 != null && haveSameLength.test(sequence1, sequence2);
+    };
+  }
+
+  /**
+   * Returns the sequence whose length {@code expression} accesses. For example, returns "a" for
+   * "a.length" if {@code a} is an array, and for "a.length()" if {@code a} is a string.
+   *
+   * @param expression a Java expression
+   * @param currentPath the location at which to parse {@code expression}
+   * @return the sequence whose length {@code expression} accesses, or null if {@code expression} is
+   *     not a length access
+   */
+  private @Nullable String lengthAccessSequence(String expression, TreePath currentPath) {
+    JavaExpression expr;
+    try {
+      expr = parseJavaExpressionString(expression, currentPath);
+    } catch (JavaExpressionParseException e) {
+      return null;
+    }
+    if (expr instanceof FieldAccess fieldAccess) {
+      JavaExpression receiver = fieldAccess.getReceiver();
+      // The only field of an array is its length.
+      return receiver.getType().getKind() == TypeKind.ARRAY ? receiver.toString() : null;
+    } else if (expr instanceof MethodCall methodCall
+        && imf.isLengthOfMethodInvocation(methodCall.getElement())) {
+      return methodCall.getReceiver().toString();
+    } else {
+      return null;
+    }
   }
 
   //

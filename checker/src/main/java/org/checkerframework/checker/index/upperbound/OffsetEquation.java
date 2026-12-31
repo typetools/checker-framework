@@ -242,11 +242,12 @@ public class OffsetEquation {
    * a.length()}, are treated as equal; other terms must match exactly.
    *
    * @param other equation
-   * @param haveSameLength returns true if its two arguments are sequences that have the same length
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
    * @return true if this equation is known to be less than or equal to the other equation
    */
   /*package-private*/ boolean lessThanOrEqualUpToSameLen(
-      OffsetEquation other, BiPredicate<String, String> haveSameLength) {
+      OffsetEquation other, BiPredicate<String, String> areEqualLengths) {
     // An equation that has an error is comparable only to an equal equation.
     if (hasError() || other.hasError()) {
       return this.equals(other);
@@ -255,10 +256,15 @@ public class OffsetEquation {
     if (intValue > other.intValue) {
       return false;
     }
-    // The terms of `difference` are those of other - this.  This is less than or equal to other if
-    // the terms cancel, when equal lengths cancel.
-    OffsetEquation difference = other.copyAdd('-', this);
-    return termsMatch(difference.addedTerms, difference.subtractedTerms, haveSameLength);
+    // Move each subtracted term to the other side of the inequality, so that every term is added.
+    // This is less than or equal to other if the terms of the two sides match.  Do not first cancel
+    // the terms that both sides contain:  the relation `areEqualLengths` is not transitive, so the
+    // only complete pairing might pair such a term with a different term.
+    List<String> thisSide = new ArrayList<>(addedTerms);
+    thisSide.addAll(other.subtractedTerms);
+    List<String> otherSide = new ArrayList<>(other.addedTerms);
+    otherSide.addAll(subtractedTerms);
+    return termsMatch(thisSide, otherSide, areEqualLengths);
   }
 
   /**
@@ -269,12 +275,12 @@ public class OffsetEquation {
    *
    * @param terms1 a list of terms
    * @param terms2 a list of terms
-   * @param haveSameLength returns true if its two arguments, a sequence in {@code terms1} and a
-   *     sequence in {@code terms2}, have the same length
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
    * @return true if the terms in the two lists can be paired such that each pair is equal
    */
   private static boolean termsMatch(
-      List<String> terms1, List<String> terms2, BiPredicate<String, String> haveSameLength) {
+      List<String> terms1, List<String> terms2, BiPredicate<String, String> areEqualLengths) {
     if (terms1.size() != terms2.size()) {
       return false;
     }
@@ -283,7 +289,7 @@ public class OffsetEquation {
     Arrays.fill(partners, -1);
     for (int i = 0; i < terms1.size(); i++) {
       boolean[] visited = new boolean[terms2.size()];
-      if (!findPartner(i, terms1, terms2, haveSameLength, partners, visited)) {
+      if (!findPartner(i, terms1, terms2, areEqualLengths, partners, visited)) {
         return false;
       }
     }
@@ -298,8 +304,8 @@ public class OffsetEquation {
    * @param index1 the index in {@code terms1} of a term that needs a partner
    * @param terms1 a list of terms
    * @param terms2 a list of terms
-   * @param haveSameLength returns true if its two arguments, a sequence in {@code terms1} and a
-   *     sequence in {@code terms2}, have the same length
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
    * @param partners for each term in {@code terms2}, the index in {@code terms1} of its partner, or
    *     -1 if it has none; is side-effected by this method
    * @param visited for each term in {@code terms2}, true if this search has already tried it; is
@@ -310,16 +316,16 @@ public class OffsetEquation {
       int index1,
       List<String> terms1,
       List<String> terms2,
-      BiPredicate<String, String> haveSameLength,
+      BiPredicate<String, String> areEqualLengths,
       int[] partners,
       boolean[] visited) {
     for (int i = 0; i < terms2.size(); i++) {
-      if (visited[i] || !termsAreEqual(terms1.get(index1), terms2.get(i), haveSameLength)) {
+      if (visited[i] || !termsAreEqual(terms1.get(index1), terms2.get(i), areEqualLengths)) {
         continue;
       }
       visited[i] = true;
       if (partners[i] == -1
-          || findPartner(partners[i], terms1, terms2, haveSameLength, partners, visited)) {
+          || findPartner(partners[i], terms1, terms2, areEqualLengths, partners, visited)) {
         partners[i] = index1;
         return true;
       }
@@ -334,40 +340,13 @@ public class OffsetEquation {
    *
    * @param term1 a term
    * @param term2 a term
-   * @param haveSameLength returns true if its two arguments, a sequence in {@code term1} and a
-   *     sequence in {@code term2}, have the same length
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
    * @return true if the two terms are known to have the same value
    */
   private static boolean termsAreEqual(
-      String term1, String term2, BiPredicate<String, String> haveSameLength) {
-    if (term1.equals(term2)) {
-      return true;
-    }
-    String receiver1 = lengthReceiver(term1);
-    String receiver2 = lengthReceiver(term2);
-    return receiver1 != null
-        && receiver2 != null
-        // If the terms differ but their receivers do not, then the terms are a field `length` and a
-        // method `length()` of the same object, which is not a sequence.
-        && !receiver1.equals(receiver2)
-        && haveSameLength.test(receiver1, receiver2);
-  }
-
-  /**
-   * Returns the receiver of a length access. For example, returns "a" for both "a.length" and
-   * "a.length()".
-   *
-   * @param term a term
-   * @return the receiver of the length access {@code term}, or null if {@code term} is not a length
-   *     access
-   */
-  private static @Nullable String lengthReceiver(String term) {
-    for (String suffix : new String[] {".length", ".length()"}) {
-      if (term.endsWith(suffix)) {
-        return term.substring(0, term.length() - suffix.length());
-      }
-    }
-    return null;
+      String term1, String term2, BiPredicate<String, String> areEqualLengths) {
+    return term1.equals(term2) || areEqualLengths.test(term1, term2);
   }
 
   /**
