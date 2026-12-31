@@ -5544,6 +5544,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedTypeMirror functionalInterfaceType = getFunctionalInterfaceType(tree);
     // Functional method
     ExecutableElement fnElement = TreeUtils.findFunction(tree, processingEnv);
+    if (functionalInterfaceType.getKind() == TypeKind.INTERSECTION) {
+      // The target is an inferred intersection type, as for an argument whose parameter type is
+      // `T` where `<T extends A & B>`.  As for an intersection cast, use the bound that declares or
+      // inherits the functional method.  Select it before computing the ground target type, so that
+      // the function type does not mention captured type variables.
+      TypeMirror erasedFnOwner = types.erasure(fnElement.getEnclosingElement().asType());
+      for (AnnotatedTypeMirror bound :
+          ((AnnotatedIntersectionType) functionalInterfaceType).getBounds()) {
+        if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedFnOwner)) {
+          functionalInterfaceType = bound;
+          break;
+        }
+      }
+    }
     if (functionalInterfaceType.getKind() == TypeKind.DECLARED) {
       AnnotatedDeclaredType functionalDeclaredType =
           (AnnotatedDeclaredType) functionalInterfaceType;
