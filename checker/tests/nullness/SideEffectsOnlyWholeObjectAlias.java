@@ -353,6 +353,52 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  @Pure
+  static @Nullable Getter firstGetter(@Nullable Getter... getters) {
+    return getters[0];
+  }
+
+  // The checker examines each argument only once.  If it examined each argument twice, then its
+  // running time would be exponential in the nesting depth, and this test would be very slow.
+  void nestedVarargsCalls(@Nullable Getter a, Other o) {
+    if (firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
+            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
+            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
+            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
+            a))))))))))))))))))))
+        != null) {
+      clearOther(o);
+    }
+  }
+
+  // `a` might be `b`, and the inner call reads `a` through two fresh arrays.
+  void nestedVarargsCallsOnAlias(Getter a, Getter b) {
+    if (firstGetter(firstGetter(a)) != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      firstGetter(firstGetter(a)).toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object firstOfArray(@Nullable Object[] values) {
+    return values.length == 0 ? null : values[0];
+  }
+
+  @Pure
+  static int length(Getter g) {
+    return g.item == null ? 0 : 1;
+  }
+
+  // `a` might be `b`, so the call might change the dimension of the fresh array.
+  void changedDimensionOfFreshArray(Getter a, Getter b) {
+    if (firstOfArray(new @Nullable Object[length(a)]) != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      firstOfArray(new @Nullable Object[length(a)]).toString();
+    }
+  }
+
   // `a` might be `b`, so the call might change an initializer of the fresh array.
   void changedInitializerOfFreshArray(Getter a, Getter b) {
     if ((new @Nullable Object[] {a.item})[0] != null) {

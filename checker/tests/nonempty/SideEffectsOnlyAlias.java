@@ -99,4 +99,93 @@ class SideEffectsOnlyAlias {
       }
     }
   }
+
+  static class OuterList extends ArrayList<String> {
+    class Parent {
+      // The enclosing instance is reached through `this`, so the annotation permits modifying it.
+      @SideEffectsOnly("this")
+      @DoesNotUnrefineReceiver("nonempty")
+      void keep() {
+        OuterList.this.clear();
+      }
+    }
+
+    // A call that does not unrefine its receiver might nonetheless modify the enclosing instance of
+    // the receiver.
+    class Child extends Parent {
+      void thisReceiver() {
+        List<String> alias = OuterList.this;
+        if (!alias.isEmpty()) {
+          this.keep();
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+      }
+
+      void implicitReceiver() {
+        List<String> alias = OuterList.this;
+        if (!alias.isEmpty()) {
+          keep();
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+      }
+
+      void superReceiver() {
+        List<String> alias = OuterList.this;
+        if (!alias.isEmpty()) {
+          super.keep();
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+      }
+    }
+  }
+
+  // The class `Inner` is both nested in and a subclass of `SelfNestedList`.
+  static class SelfNestedList extends ArrayList<String> {
+    @SideEffectsOnly("this")
+    @DoesNotUnrefineReceiver("nonempty")
+    void keep() {}
+
+    @SideEffectsOnly("#1")
+    @DoesNotUnrefineReceiver("nonempty")
+    void clearArgument(List<String> list) {
+      list.clear();
+    }
+
+    void thisArgument() {
+      List<String> alias = this;
+      if (!alias.isEmpty()) {
+        this.clearArgument(this);
+        requireNonEmpty(alias);
+      }
+    }
+
+    class Inner extends SelfNestedList {
+      void superReceiver() {
+        List<String> alias = SelfNestedList.this;
+        if (!alias.isEmpty()) {
+          super.keep();
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+      }
+
+      // The argument is not the receiver.
+      void enclosingInstanceArgument() {
+        List<String> alias = SelfNestedList.this;
+        if (!alias.isEmpty()) {
+          this.clearArgument(SelfNestedList.this);
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+        if (!alias.isEmpty()) {
+          super.clearArgument(SelfNestedList.this);
+          // :: error: [argument]
+          requireNonEmpty(alias);
+        }
+      }
+    }
+  }
 }
