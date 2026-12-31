@@ -656,6 +656,9 @@ public class OffsetEquation {
   /**
    * Creates an offset equation from the Node.
    *
+   * <p>If node is nondeterministic, then the returned equation has an error. An equation cancels
+   * equal terms, but two evaluations of a nondeterministic expression might yield different values.
+   *
    * <p>If node is an addition or subtraction node, then this method is called recursively on the
    * left and right-hand nodes and the two equations are added/subtracted to each other depending on
    * the value of op.
@@ -672,6 +675,11 @@ public class OffsetEquation {
   public static OffsetEquation createOffsetFromNode(
       Node node, AnnotationProvider factory, char op) {
     assert op == '+' || op == '-';
+    if (!JavaExpression.fromNode(node).isDeterministic(factory)) {
+      OffsetEquation errorEquation = new OffsetEquation();
+      errorEquation.error = node.toString();
+      return errorEquation;
+    }
     OffsetEquation eq = new OffsetEquation();
     createOffsetFromNode(node, factory, eq, op);
     return eq;
