@@ -1,5 +1,7 @@
 package cfgconstruction;
 
+import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import org.checkerframework.dataflow.analysis.UnusedAbstractValue;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.block.RegularBlock;
 import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
@@ -29,9 +32,13 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.livevariable.LiveVarStore;
 import org.checkerframework.dataflow.livevariable.LiveVarTransfer;
 
@@ -64,6 +71,10 @@ public class CFGConstruction {
     if (cfg.getDeclaredClasses().size() != 1) {
       throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
     }
+
+    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, "boxAndUnbox", clazz, null);
+    cfg.checkInvariants();
+    checkTreelessConversions(cfg);
 
     // Each exception type gets its own exceptional finally-block copy, because each goes to a
     // different catch block.
@@ -136,7 +147,7 @@ public class CFGConstruction {
             "closeInheritedFromTwoInterfaces",
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
-            "closeOfTwoTypeVariables",
+            "closeOfTypeVariablesWithDisjointBounds",
             "closeThrowingUncheckedException",
             "closeThrowingUncheckedTypeVariableWithIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
@@ -183,17 +194,32 @@ public class CFGConstruction {
     }
     // Each key is a method name, and each value is the expected label of the checked exceptional
     // edges of close() in that method.  In closeOfSameTypeVariable, both inherited declarations of
-    // close() throw the type variable E, whose bound is IOException.
+    // close() throw the type variable E, whose bound is IOException.  In
+    // closeOfTypeVariableAndRawGeneric, javac erases `throws E` to `throws Exception` before
+    // intersecting it with `throws IOException`.
     Map<String, String> expectedCheckedLabels =
         Map.of(
             "closeOfParameterizedTypeThrowingIOException", "java.io.IOException",
             "closeOfSameTypeVariable", "E",
-            "closeOfOverridingDeclaration", "java.io.IOException");
+            "closeOfOverridingDeclaration", "java.io.IOException",
+            "closeOfTypeVariableAndRawGeneric", "java.io.IOException");
     for (Map.Entry<String, String> entry : expectedCheckedLabels.entrySet()) {
       String methodName = entry.getKey();
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
+    }
+    // Two unrelated type variables, or a type variable and a class, might denote the same exception
+    // class at run time, so close() throws the more specific of their erasures.
+    for (String methodName :
+        List.of(
+            "closeOfTwoTypeVariables",
+            "closeOfTwoCapturedTypeVariables",
+            "closeOfClassAndTypeVariable")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsCheckedExceptionTo(
+          cfg, "java.io.IOException", "java.lang.Exception", methodName);
     }
     // The type variable T, whose bound is the intersection type `Exception & Marker`, is checked.
     String checkedIntersectionMethodName = "closeThrowingCheckedTypeVariableWithIntersectionBound";
@@ -254,6 +280,70 @@ public class CFGConstruction {
             inputFile, "selfSuppressionRawPrimary", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
+    // The same distinctions apply if the type argument of Tag is a wildcard, `? extends Number`.
+    // close() cannot throw the primary exception if it throws only a StringTaggedException (in
+    // selfSuppressionWildcardPrimary), but it can if it throws an IntegerTaggedException (in
+    // selfSuppressionWildcardPrimaryMatching) or a RawTaggedException (in
+    // selfSuppressionRawWildcardPrimary).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardPrimary", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwNumberTagged", "java.lang.RuntimeException", true);
+    for (String methodName :
+        List.of("selfSuppressionWildcardPrimaryMatching", "selfSuppressionRawWildcardPrimary")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
+    }
+    // Likewise if the exception that close() throws is not final:  no subclass of a class that
+    // implements Tag<String> is a Tag<? extends Number> or a Tag<? super Integer>.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwNumberTagged", "java.lang.RuntimeException", true);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSuperWildcardPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSuperIntegerTagged", "E", false);
+    for (String methodName :
+        List.of(
+            "selfSuppressionWildcardPrimaryNonFinalMatching",
+            "selfSuppressionRawWildcardPrimaryNonFinal")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
+    }
+    // The primary exception is the result of an unchecked cast to `IOException & Tag<String>`.  The
+    // cast does not check the type argument of Tag, so close() can throw the primary exception if
+    // it throws an exception that implements Tag<Integer>, or any IOException.
+    for (String methodName :
+        List.of(
+            "selfSuppressionCastPrimary",
+            "selfSuppressionCastPrimaryNonFinal",
+            "selfSuppressionCastPrimaryIOException")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedForThrowStatement(cfg, methodName, true);
+    }
+    // The cast does check that the primary exception is a Tag, which an UntaggedException is not.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionCastPrimaryUntagged", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedForThrowStatement(cfg, "selfSuppressionCastPrimaryUntagged", false);
     // close() can throw a SealedCloseException, which is not final, but whose only permitted
     // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
     // close() cannot throw the primary exception of type `E extends IOException & Tagged`.
@@ -264,6 +354,65 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwTagged", "java.lang.RuntimeException", true);
+    // Likewise if several paths lead through the sealed hierarchy to each final class (in
+    // selfSuppressionSealedDiamond).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedDiamond", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSealedRoot", "E", false);
+    // One of those final classes is a subclass of the exception that close() can throw (in
+    // selfSuppressionSealedDiamondMatching).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedDiamondMatching", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSealedRoot", "E", true);
+    // close() cannot throw the primary exception if no single class satisfies all the bounds of E
+    // and is an exception that close() can throw, even if some permitted subclass of a sealed type
+    // satisfies each bound.  The sealed type is in the throws clause (in
+    // selfSuppressionSealedSplit) or is a bound of E (in selfSuppressionSealedSplitBound).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedSplit", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwLeftRight", "java.lang.RuntimeException", true);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedSplitBound", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSplitLeft", "E", false);
+    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but close() throws a
+    // non-generic class that implements Tag<String> (in selfSuppressionSealedGenericNonFinal).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGenericNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwGenericRoot", "E", false);
+    // It can if close() throws any IOException and a bound of E is Tag<String> (in
+    // selfSuppressionSealedGeneric):  a class that implements the raw type of the permitted
+    // subclass is assignable to Tag<String> by an unchecked conversion.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGeneric", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwGenericRootStringTagged", "E", true);
+    // It can if the bound of E is Tag<Integer> (in selfSuppressionSealedGenericMatching).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGenericMatching", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwGenericRootIntegerTagged", "E", true);
+    // It can if one permitted subclass satisfies all the bounds (in selfSuppressionSealedJoint).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedJoint", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", true);
     // The throws clause of close() is `E extends IOException & Tagged` (in
     // selfSuppressionIntersectionBound), but an override that javac accepts with an unchecked
     // warning might throw any IOException, such as the UntaggedException that the try block throws.
@@ -273,14 +422,14 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwUntagged", "Test.UntaggedException", true);
-    // Unlike in selfSuppressionIntersectionBound, the class that declares close() is final (in
-    // selfSuppressionFinalResource), so close() can throw only the substituted throws clause.
+    // Likewise if the class that declares close() is final (in selfSuppressionFinalResource):  the
+    // body of close() might call a method that has such an override.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionFinalResource", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
-        cfg, "throwUntagged", "Test.UntaggedException", false);
+        cfg, "throwUntagged", "Test.UntaggedException", true);
     // The resource has an intersection type whose bounds declare close() with different throws
     // clauses.  The close() method that runs overrides both, so it might throw the primary
     // FileNotFoundException only if both throws clauses permit it.
@@ -356,11 +505,11 @@ public class CFGConstruction {
             "enhancedForUnboxingRawIteratorIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      if (!hasMethodAccess(cfg, "intValue")) {
+      if (!hasUnboxedNextAssignment(cfg, "x")) {
         throw new Error(
             "Expected the enhanced for loop in "
                 + methodName
-                + " to unbox each element by calling intValue()");
+                + " to assign to x the result of calling intValue() on the result of next()");
       }
     }
     // In enhancedForUnboxingWildcard and enhancedForUnboxingTypeVariableWildcard, the loop variable
@@ -436,6 +585,31 @@ public class CFGConstruction {
                 + nextTypes);
       }
     }
+
+    // An infinite loop that evaluates no expression is a single empty block whose successor is
+    // itself, no matter how many empty blocks the loop's statements create.
+    for (String methodName :
+        List.of(
+            "emptyInfiniteLoop",
+            "continueInfiniteLoop",
+            "nestedContinueInfiniteLoop",
+            "continueInfiniteLoopAfterIf")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<Block> emptyBlocks = emptyRegularBlocks(cfg);
+      if (emptyBlocks.size() != 1) {
+        throw new Error(
+            "Expected 1 empty block in " + methodName + ", found " + emptyBlocks.size());
+      }
+      Block loop = emptyBlocks.get(0);
+      if (!loop.getSuccessors().equals(Set.of(loop))) {
+        throw new Error(
+            "Expected the empty block in "
+                + methodName
+                + " to be its own successor, found "
+                + loop.getSuccessors());
+      }
+    }
   }
 
   /**
@@ -501,9 +675,66 @@ public class CFGConstruction {
   }
 
   /**
+   * Returns the regular blocks of {@code cfg} that contain no node.
+   *
+   * @param cfg a control flow graph
+   * @return the regular blocks of {@code cfg} that contain no node
+   */
+  private static List<Block> emptyRegularBlocks(ControlFlowGraph cfg) {
+    List<Block> result = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof RegularBlock && block.getNodes().isEmpty()) {
+        result.add(block);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a call to
+   * {@code intValue()} whose receiver is the result of a call to {@code next()}, or of a widening
+   * conversion of such a call.
+   *
+   * @param cfg a control flow graph
+   * @param varName the name of the assigned variable
+   * @return true if {@code cfg} contains the described assignment
+   */
+  private static boolean hasUnboxedNextAssignment(ControlFlowGraph cfg, String varName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof AssignmentNode assignment
+          && assignment.getTarget() instanceof LocalVariableNode target
+          && target.getName().equals(varName)) {
+        Node expression = assignment.getExpression();
+        if (expression instanceof WideningConversionNode widening) {
+          expression = widening.getOperand();
+        }
+        if (isIntValueOfNext(expression)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code node} is a call to {@code intValue()} that returns an int and whose
+   * receiver is the result of a call to {@code next()}.
+   *
+   * @param node a node
+   * @return true if {@code node} is a call to {@code intValue()} on the result of {@code next()}
+   */
+  private static boolean isIntValueOfNext(Node node) {
+    return node instanceof MethodInvocationNode invocation
+        && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
+        && invocation.getType().getKind() == TypeKind.INT
+        && invocation.getTarget().getReceiver() instanceof MethodInvocationNode receiver
+        && receiver.getTarget().getMethod().getSimpleName().contentEquals("next");
+  }
+
+  /**
    * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
-   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code receiverType}.
+   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver is
+   * the result of a call to {@code next()} and has the type {@code receiverType}.
    *
    * @param cfg a control flow graph
    * @param varName the name of the assigned variable
@@ -520,10 +751,13 @@ public class CFGConstruction {
           && target.getName().equals(varName)
           && assignment.getExpression() instanceof WideningConversionNode widening
           && widening.getType().getKind() == widenedKind
-          && widening.getOperand() instanceof MethodInvocationNode invocation
-          && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
-          && invocation.getType().getKind() == TypeKind.INT
-          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
+          && isIntValueOfNext(widening.getOperand())
+          && ((MethodInvocationNode) widening.getOperand())
+              .getTarget()
+              .getReceiver()
+              .getType()
+              .toString()
+              .equals(receiverType)) {
         return true;
       }
     }
@@ -548,6 +782,50 @@ public class CFGConstruction {
       }
     }
     return result;
+  }
+
+  /**
+   * Throws an Error unless {@code cfg} contains one boxing conversion and one unboxing conversion,
+   * and each of them has the same {@link JavaExpression} as a node that is like it but has no tree,
+   * as a custom CFG might contain.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkTreelessConversions(ControlFlowGraph cfg) {
+    int numBoxing = 0;
+    int numUnboxing = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      for (Node node : block.getNodes()) {
+        if (!(node instanceof MethodInvocationNode call)
+            || !(call.isBoxing() || call.isUnboxing())) {
+          continue;
+        }
+        if (call.isBoxing()) {
+          numBoxing++;
+        } else {
+          numUnboxing++;
+        }
+        MethodInvocationNode treeless =
+            new MethodInvocationNode(
+                null,
+                call.getTarget(),
+                call.getArguments(),
+                call.getTreePath(),
+                call.isBoxing() ? BoxingConversion.BOXING : BoxingConversion.UNBOXING);
+        JavaExpression expected = JavaExpression.fromNode(call);
+        JavaExpression actual = JavaExpression.fromNode(treeless);
+        if (!(expected instanceof MethodCall) || !expected.equals(actual)) {
+          throw new Error("Expected the method call " + expected + ", found " + actual);
+        }
+      }
+    }
+    if (numBoxing != 1 || numUnboxing != 1) {
+      throw new Error(
+          "Expected 1 boxing and 1 unboxing conversion, found "
+              + numBoxing
+              + " and "
+              + numUnboxing);
+    }
   }
 
   /**
@@ -796,10 +1074,13 @@ public class CFGConstruction {
 
   /**
    * Throws an Error unless the {@link AddSuppressedMarkerNode}s that the primary exception reaches
-   * all have, or all lack, an {@code IllegalArgumentException} edge. The primary exception is the
-   * one that the call of the method named {@code methodName} throws along its exceptional edges
-   * labeled {@code primaryLabel}, which lead to a copy of the synthetic finally block of a
-   * try-with-resources statement.
+   * all have, or all lack, an {@code IllegalArgumentException} edge, and the normal successor of
+   * each of them leads to the rethrow of the primary exception. The primary exception is the one
+   * that the call of the method named {@code methodName} throws along its exceptional edges labeled
+   * {@code primaryLabel}, which lead to a copy of the synthetic finally block of a
+   * try-with-resources statement. If the method being analyzed has a catch block for {@code
+   * IllegalArgumentException}, then each {@code IllegalArgumentException} edge must lead only to
+   * that catch block; otherwise, only to the exceptional exit.
    *
    * @param cfg a control flow graph that contains exactly one call of the method
    * @param methodName the simple name of the method whose call throws the primary exception
@@ -819,6 +1100,54 @@ public class CFGConstruction {
     if (start.isEmpty()) {
       throw new Error("Expected an edge labeled " + primaryLabel + " from " + methodName + "()");
     }
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, start, primaryLabel, expectEdge);
+  }
+
+  /**
+   * Like {@link #checkAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph, String, String,
+   * boolean)}, but the primary exception is the one that a {@code throw} statement throws.
+   *
+   * @param cfg a control flow graph that contains exactly one {@code throw} statement
+   * @param methodName the simple name of the method that {@code cfg} represents
+   * @param expectEdge true if every {@code AddSuppressedMarkerNode} that the primary exception
+   *     reaches must have an {@code IllegalArgumentException} edge, false if none may
+   */
+  private static void checkAddSuppressedForThrowStatement(
+      ControlFlowGraph cfg, String methodName, boolean expectEdge) {
+    List<ExceptionBlock> throwBlocks = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof ThrowNode) {
+        throwBlocks.add(exceptionBlock);
+      }
+    }
+    if (throwBlocks.size() != 1) {
+      throw new Error(
+          "Expected 1 throw statement in " + methodName + ", found " + throwBlocks.size());
+    }
+    Map<TypeMirror, Set<Block>> successors = throwBlocks.get(0).getExceptionalSuccessors();
+    if (successors.size() != 1) {
+      throw new Error(
+          "Expected 1 exceptional edge label in " + methodName + ", found " + successors.keySet());
+    }
+    Map.Entry<TypeMirror, Set<Block>> successor = successors.entrySet().iterator().next();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, successor.getValue(), successor.getKey().toString(), expectEdge);
+  }
+
+  /**
+   * Implements {@link #checkAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph, String,
+   * String, boolean)}, given the successors of the edges along which the primary exception
+   * propagates.
+   *
+   * @param cfg a control flow graph
+   * @param start the blocks to which the primary exception propagates
+   * @param primaryLabel the type of the primary exception
+   * @param expectEdge true if every {@code AddSuppressedMarkerNode} that the primary exception
+   *     reaches must have an {@code IllegalArgumentException} edge, false if none may
+   */
+  private static void checkAddSuppressedThrowsIllegalArgumentException(
+      ControlFlowGraph cfg, Set<Block> start, String primaryLabel, boolean expectEdge) {
     // Find the addSuppressed() calls of the copy, without searching beyond them.
     Set<Block> visited = new HashSet<>();
     Deque<Block> worklist = new ArrayDeque<>(start);
@@ -833,21 +1162,32 @@ public class CFGConstruction {
         addSuppressedBlocks.add(exceptionBlock);
         continue;
       }
+      // For an ExceptionBlock, this includes the exceptional successors.
       worklist.addAll(block.getSuccessors());
-      if (block instanceof ExceptionBlock exceptionBlock) {
-        for (Set<Block> successors : exceptionBlock.getExceptionalSuccessors().values()) {
-          worklist.addAll(successors);
-        }
-      }
     }
     if (addSuppressedBlocks.isEmpty()) {
       throw new Error("Expected " + primaryLabel + " to reach an addSuppressed() call");
     }
+    Block illegalArgumentHandler = cfg.getExceptionalExitBlock();
+    for (Block block : cfg.getAllBlocks()) {
+      if ("java.lang.IllegalArgumentException".equals(catchTypeName(block))) {
+        illegalArgumentHandler = block;
+      }
+    }
     for (ExceptionBlock block : addSuppressedBlocks) {
+      checkReachesRethrow(block, primaryLabel);
       boolean hasEdge = false;
-      for (TypeMirror thrownType : block.getExceptionalSuccessors().keySet()) {
-        if (thrownType.toString().equals("java.lang.IllegalArgumentException")) {
+      for (Map.Entry<TypeMirror, Set<Block>> entry : block.getExceptionalSuccessors().entrySet()) {
+        if (entry.getKey().toString().equals("java.lang.IllegalArgumentException")) {
           hasEdge = true;
+          if (!entry.getValue().equals(Set.of(illegalArgumentHandler))) {
+            throw new Error(
+                "Expected the IllegalArgumentException edge of the addSuppressed() call to lead"
+                    + " only to "
+                    + illegalArgumentHandler
+                    + ", found "
+                    + entry.getValue());
+          }
         }
       }
       if (hasEdge != expectEdge) {
@@ -859,6 +1199,38 @@ public class CFGConstruction {
                 + " an IllegalArgumentException edge");
       }
     }
+  }
+
+  /**
+   * Throws an Error unless the normal successor of the given {@code addSuppressed()} call leads,
+   * without branching, to the end of the copy of the synthetic finally block, which rethrows the
+   * primary exception.
+   *
+   * @param addSuppressedBlock the block of an {@link AddSuppressedMarkerNode}
+   * @param primaryLabel the type of the primary exception
+   */
+  private static void checkReachesRethrow(ExceptionBlock addSuppressedBlock, String primaryLabel) {
+    Set<Block> visited = new HashSet<>();
+    @Nullable Block block = addSuppressedBlock.getSuccessor();
+    while (block != null && visited.add(block)) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MarkerNode marker
+          && marker.getMessage().startsWith("end of finally block for ")) {
+        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+          if (thrownType.toString().equals(primaryLabel)) {
+            return;
+          }
+        }
+        break;
+      }
+      block =
+          block instanceof SingleSuccessorBlock singleSuccessorBlock
+              ? singleSuccessorBlock.getSuccessor()
+              : null;
+    }
+    throw new Error(
+        "Expected the normal successor of the addSuppressed() call to lead to the rethrow of "
+            + primaryLabel);
   }
 
   /**
@@ -1054,7 +1426,9 @@ public class CFGConstruction {
    * into the block that starts the copy are the labels of the exceptional edges out of the block
    * that ends it. Thus, an exception that enters a copy is rethrown to its own catch block, which
    * {@link #checkRethrowsToDistinctHandlers} checks, rather than to the catch block of another
-   * exception.
+   * exception. Also checks that each copy is a chain of blocks that does not revisit a block, and
+   * that every exception that the call in the try block throws enters one of the copies and goes
+   * nowhere else (see {@link #checkCallEntersOnlyCopies}).
    *
    * @param cfg a control flow graph
    * @param copyEnds the blocks that end the exceptional finally-block copies, as returned by {@link
@@ -1064,6 +1438,9 @@ public class CFGConstruction {
   private static void checkCopiesRethrowWhatEntersThem(
       ControlFlowGraph cfg, List<ExceptionBlock> copyEnds, int labelsPerCopy) {
     Set<Block> copyEndsFound = new HashSet<>();
+    Set<Block> copyStarts = new HashSet<>();
+    // The try statement whose finally block assigns `finished`.
+    @Nullable TryTree finishedTry = null;
     for (Block copyStart : cfg.getAllBlocks()) {
       List<Node> nodes = copyStart.getNodes();
       if (nodes.isEmpty()
@@ -1074,9 +1451,19 @@ public class CFGConstruction {
           || !tryTree.getFinallyBlock().toString().contains("finished = true")) {
         continue;
       }
+      copyStarts.add(copyStart);
+      finishedTry = tryTree;
       // The finally block is straight-line code, so the copy is a chain of blocks.
+      Set<Block> visited = new HashSet<>();
       @Nullable Block block = copyStart;
       while (block != null && !copyEnds.contains(block)) {
+        if (!visited.add(block)) {
+          throw new Error(
+              "Expected the copy that starts with "
+                  + copyStart
+                  + " to be a chain of blocks, but it revisits "
+                  + block);
+        }
         block =
             block instanceof SingleSuccessorBlock singleSuccessorBlock
                 ? singleSuccessorBlock.getSuccessor()
@@ -1117,6 +1504,62 @@ public class CFGConstruction {
     }
     if (!copyEndsFound.equals(new HashSet<>(copyEnds))) {
       throw new Error("Expected to find the start of each copy, found " + copyEndsFound.size());
+    }
+    if (finishedTry == null) {
+      throw new Error("Expected a copy of the finally block that assigns finished");
+    }
+    checkCallEntersOnlyCopies(cfg, finishedTry, copyStarts);
+  }
+
+  /**
+   * Checks that every exceptional edge of the call in the try block of {@code tryTree} leads only
+   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every
+   * such copy is entered by such an edge. Thus, no exception that the call throws bypasses the
+   * finally block, as by an edge directly to a catch block.
+   *
+   * @param cfg a control flow graph
+   * @param tryTree a try statement whose try block consists of a single call
+   * @param copyStarts the blocks that start the exceptional copies of the finally block of {@code
+   *     tryTree}
+   */
+  private static void checkCallEntersOnlyCopies(
+      ControlFlowGraph cfg, TryTree tryTree, Set<Block> copyStarts) {
+    Tree call =
+        ((ExpressionStatementTree) tryTree.getBlock().getStatements().get(0)).getExpression();
+    Set<Block> copiesEntered = new HashSet<>();
+    int numCalls = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode invocation
+          && invocation.getTree() == call) {
+        numCalls++;
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          Set<Block> successors = entry.getValue();
+          if (successors.size() != 1 || !copyStarts.contains(successors.iterator().next())) {
+            throw new Error(
+                "Expected the "
+                    + entry.getKey()
+                    + " edge of "
+                    + call
+                    + " to lead only to a copy of the finally block, found "
+                    + successors);
+          }
+          copiesEntered.addAll(successors);
+        }
+      }
+    }
+    if (numCalls != 1) {
+      throw new Error("Expected 1 node for " + call + ", found " + numCalls);
+    }
+    if (!copiesEntered.equals(copyStarts)) {
+      throw new Error(
+          "Expected "
+              + call
+              + " to enter each of the "
+              + copyStarts.size()
+              + " copies of the finally block, found "
+              + copiesEntered.size());
     }
   }
 

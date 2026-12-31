@@ -25,6 +25,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -325,6 +326,46 @@ public abstract class JavaExpression {
           @Override
           protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
             return new ThisReference(superExpr.getType());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns the given expression with the receiver of every access to a static field replaced by
+   * the class that declares the field.
+   *
+   * <p>A static field can be written in several ways, such as {@code global}, {@code Node.global},
+   * and {@code p.global}, all of which denote the same location. In the results for these
+   * expressions, the field accesses are {@linkplain #syntacticEquals syntactically equal}, and the
+   * result for {@code p.global} does not contain {@code p}.
+   *
+   * @param expr an expression
+   * @param types the type utilities
+   * @return the expression, with every static field access written in terms of its declaring class
+   */
+  @SideEffectFree
+  public static JavaExpression qualifyStaticFieldsByDeclaringClass(
+      JavaExpression expr, Types types) {
+    if (!expr.containsOfClass(FieldAccess.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
+            if (!fieldAccessExpr.isStatic()) {
+              return super.visitFieldAccess(fieldAccessExpr, unused);
+            }
+            VariableElement field = fieldAccessExpr.getField();
+            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
+            if (declaringClass == null) {
+              return fieldAccessExpr;
+            }
+            return new FieldAccess(
+                new ClassName(types.erasure(declaringClass.asType())),
+                fieldAccessExpr.getType(),
+                field);
           }
         };
     return converter.convert(expr);
@@ -648,12 +689,9 @@ public abstract class JavaExpression {
           CollectionsP.mapList(JavaExpression::fromNode, an.getInitializers());
       result = new ArrayCreation(an.getType(), dimensions, initializers);
     } else if (receiverNode instanceof MethodInvocationNode mn) {
-      MethodInvocationTree t = mn.getTree();
-      if (t == null) {
-        throw new BugInCF("Unexpected null tree for node: " + mn);
-      }
-      assert TreeUtils.isUseOfElement(t) : "@AssumeAssertion(nullness): tree kind";
-      ExecutableElement invokedMethod = TreeUtils.elementFromUse(t);
+      // Use the target rather than `mn.getTree()`, which is null for a call in a custom CFG that
+      // corresponds to no tree.
+      ExecutableElement invokedMethod = mn.getTarget().getMethod();
 
       // Note that the method might be nondeterministic.
       List<JavaExpression> parameters =
