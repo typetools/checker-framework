@@ -1188,7 +1188,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(zs) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
@@ -1213,7 +1214,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(innermost) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
