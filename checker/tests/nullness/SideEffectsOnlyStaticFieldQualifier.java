@@ -16,14 +16,20 @@ public class SideEffectsOnlyStaticFieldQualifier {
     }
   }
 
+  // No object is both a String[] and an Integer[], so `arr` and `otherArr` are different arrays.
+  // If
+  // they might be the same array, then a call that side-effects `arr[0]` might change
+  // `otherArr[0]`.
   static class Base {
-    static @Nullable Object[] arr = new @Nullable Object[1];
-    static @Nullable Object[] otherArr = new @Nullable Object[1];
+    static @Nullable String[] arr = new @Nullable String[1];
+    static @Nullable Integer[] otherArr = new @Nullable Integer[1];
     static Box box = new Box();
   }
 
   static class A extends Base {
-    static @Nullable Object f;
+    // A String, which cannot be an array.  If `f` were an Object, then a call that side-effects `f`
+    // might modify the object that it holds, which might be `otherArr`.
+    static @Nullable String f;
 
     @Pure
     static @Nullable Object getF(Object unused) {

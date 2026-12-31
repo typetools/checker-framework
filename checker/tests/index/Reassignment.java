@@ -4,6 +4,7 @@
 // established.  A refined type that names the reassigned variable is discarded.
 
 import java.io.File;
+import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -903,6 +904,37 @@ public class Reassignment {
 
   int[] pickSecond(int x, int[] y) {
     return y;
+  }
+
+  int keepSecondInt(int[] x, int y) {
+    return y;
+  }
+
+  // The right operand reassigns `a`, which the type of `i` names, before `j` is assigned.  So the
+  // equality does not give `j` the bound of `i`, which describes the old `a`.
+  void intEqualityReassignsArrayOfBound(int[] a, int[] empty, @IndexFor("#1") int i, int j) {
+    if (i == (j = keepSecondInt(a = empty, 0))) {
+      // :: error: [array.access.unsafe.high]
+      a[j] = 0;
+    }
+  }
+
+  // The right operand reassigns `empty`, which the type of `i` does not name, so the equality gives
+  // `j` the bound of `i`.
+  void intEqualityReassignsOtherArray(int[] a, int[] empty, @IndexFor("#1") int i, int j) {
+    if (i == (j = keepSecondInt(empty = a, 0))) {
+      a[j] = 0;
+    }
+  }
+
+  // The right operand reassigns `a`, so the equality does not give the new `a` the same length as
+  // `b`.  But the type of the old `a`, which was compared, shows that `b` has the same length as
+  // `c`.
+  void equalityReassignsOperandWithSameLen(int[] c, int[] b, int[] replacement) {
+    int[] a = new int[c.length];
+    if (a.length == (b = pickSecond(0, a = replacement)).length) {
+      int @SameLen("c") [] x = b;
+    }
   }
 
   // An operand of an equality test reassigns `n`, which the array creation `new int[n]` names.  But
