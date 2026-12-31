@@ -6571,7 +6571,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     MemberName resolved;
     try {
       resolved = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers);
-    } catch (UndeterminedNameException e) {
+    } catch (UndeterminedNameException | ClassFormatError e) {
+      // A ClassFormatError means that a class that the name might denote exists but cannot be read.
       return UndeterminedMemberType.INSTANCE;
     }
     if (resolved == null) {
@@ -7289,8 +7290,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     a class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
    * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
-   *     it is malformed or its version is too new for this JVM. Such a class exists but its
-   *     contents are unknown, so a caller must not treat it as absent.
+   *     it is malformed or its version is too new for this JVM, or if the class is its own
+   *     superclass or superinterface. Such a class exists but its contents are unknown, so a caller
+   *     must not treat it as absent.
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     try {
@@ -7299,6 +7301,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // A class whose class file cannot be read, such as one that is malformed or compiled for a
       // newer JDK, is not absent; see the method documentation.
       throw e;
+    } catch (ClassCircularityError e) {
+      // The class is its own superclass or superinterface, so it is not absent, but it cannot be
+      // read.  Throw a ClassFormatError, so that callers handle it like any other class whose
+      // class file is invalid.
+      ClassFormatError unreadable = new ClassFormatError(className + " is its own supertype");
+      unreadable.initCause(e);
+      throw unreadable;
     } catch (LinkageError | SecurityException e) {
       // Any other LinkageError, such as a NoClassDefFoundError or an IncompatibleClassChangeError,
       // means that the class cannot be linked.
