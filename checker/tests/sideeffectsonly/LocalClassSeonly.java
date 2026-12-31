@@ -314,6 +314,46 @@ public class LocalClassSeonly {
     i.increment();
   }
 
+  static LocalClassSeonly foreign = new LocalClassSeonly();
+
+  // The constructor chooses the enclosing instance of the `Inner` part.
+  static class InnerOfForeign extends Inner {
+    @SideEffectFree
+    InnerOfForeign() {
+      foreign.super();
+    }
+  }
+
+  // The enclosing instance of the `Inner` part is that of the object itself.
+  class InnerOfSame extends Inner {
+    @SideEffectFree
+    InnerOfSame() {}
+  }
+
+  // `increment` modifies `foreign`, not `this`.
+  @SideEffectsOnly("this")
+  void superclassHasForeignEnclosingInstance() {
+    class Local extends InnerOfForeign {
+      @SideEffectFree
+      Local() {}
+    }
+    Local original = new Local();
+    Local copy = original;
+    // :: error: (purity.unknown.sideeffectsonly)
+    copy.increment();
+  }
+
+  @SideEffectsOnly("this")
+  void superclassHasSameEnclosingInstance() {
+    class Local extends InnerOfSame {
+      @SideEffectFree
+      Local() {}
+    }
+    Local original = new Local();
+    Local copy = original;
+    copy.increment();
+  }
+
   @SideEffectsOnly("#1")
   void createsInnerObject(Cell permitted) {
     class Local {

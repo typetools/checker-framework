@@ -314,7 +314,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
     LocalAssignmentScanner localAssignments =
-        new LocalAssignmentScanner(thisType, checker.getProcessingEnvironment().getTypeUtils());
+        new LocalAssignmentScanner(thisType, checker.getTypeFactory());
     for (Tree tree : checkedCode) {
       localAssignments.scan(tree, null);
     }
@@ -3502,10 +3502,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     CapturedValues captured = capturedValues.get(creation);
-    // If `captured` is non-null, then no constructor of the class qualifies a superclass
-    // constructor invocation, as `owner.super()` does, so the enclosing instance of a superclass
-    // part is that of a class that lexically encloses the class being constructed, and therefore
-    // also an enclosing instance of the object's own class (JLS 8.8.7.1).
+    // If `captured` is non-null, then no constructor of the class or of a superclass chooses an
+    // arbitrary enclosing instance, as `owner.super()` does, so the enclosing instance of a
+    // superclass part is that of a class that lexically encloses the class being constructed, and
+    // therefore also an enclosing instance of the object's own class (JLS 8.8.7.1).
     if (captured == null) {
       for (TypeMirror superclass = createdClass.getSuperclass();
           superclass instanceof DeclaredType declaredSuperclass;
@@ -7113,6 +7113,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /** The type of {@code this} in the code being checked: the class that contains it. */
     private final TypeMirror thisType;
 
+    /** The type factory, used to find the declarations of constructors. */
+    private final AnnotatedTypeFactory atypeFactory;
+
     /** The type utilities. */
     private final Types types;
 
@@ -7121,11 +7124,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *
      * @param thisType the type of {@code this} in the code being checked: the class that contains
      *     it
-     * @param types the type utilities
+     * @param atypeFactory the type factory, used to find the declarations of constructors
      */
-    LocalAssignmentScanner(TypeMirror thisType, Types types) {
+    LocalAssignmentScanner(TypeMirror thisType, AnnotatedTypeFactory atypeFactory) {
       this.thisType = thisType;
-      this.types = types;
+      this.atypeFactory = atypeFactory;
+      this.types = atypeFactory.getProcessingEnv().getTypeUtils();
     }
 
     /**
@@ -7401,8 +7405,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * the class: {@code this} in the code being checked, and its enclosing instances. The object
      * uses one if the class's body mentions it, explicitly or as the implicit receiver of a field,
      * method, or {@code new} expression, or if a superclass has an enclosing instance. The result
-     * is {@link EnclosingInstanceUse#UNKNOWN} if the class contains a qualified superclass
-     * constructor invocation, such as {@code owner.super()}.
+     * is {@link EnclosingInstanceUse#UNKNOWN} if the class, or a superclass, might contain a
+     * qualified superclass constructor invocation, such as {@code owner.super()}, whose qualifier
+     * is not known to be an instance that encloses the class.
      *
      * @param classTree the declaration of a local class, or an anonymous class body
      * @return how an object of the class uses an enclosing instance
@@ -7496,8 +7501,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             case TOP_LEVEL -> {}
           }
-          c = TypesUtils.getTypeElement(c.getSuperclass());
+          TypeElement superclass = TypesUtils.getTypeElement(c.getSuperclass());
+          if (superclass != null
+              && superclass.getNestingKind() == NestingKind.MEMBER
+              && !ElementUtils.isStatic(superclass)
+              && !passesLexicallyEnclosingInstance(c, superclass)) {
+            // The enclosing instance of the superclass part need not be one that encloses the code
+            // being checked.
+            add(EnclosingInstanceUse.UNKNOWN);
+            return;
+          }
+          c = superclass;
         }
+      }
+
+      /**
+       * Returns true if every constructor of the given class is known to give the superclass part
+       * of the new object an enclosing instance that lexically encloses the class. This is false if
+       * a constructor contains a call such as {@code owner.super()}, or if the source code of the
+       * class is not available. The scan does not cover {@code c}, so {@link
+       * #visitMethodInvocation} does not find such a call.
+       *
+       * @param c a class
+       * @param superclass the direct superclass of {@code c}, which is an inner member class
+       * @return true if the enclosing instance of {@code superclass}'s part of an object of class
+       *     {@code c} is known to lexically enclose {@code c}
+       */
+      private boolean passesLexicallyEnclosingInstance(TypeElement c, TypeElement superclass) {
+        TypeElement enclosingClass = unqualifiedSuperEnclosingClass(superclass, c);
+        return enclosingClass != null
+            && atypeFactory.declarationFromElement(c) instanceof ClassTree classTree
+            && everyConstructorPasses(classTree, c, superclass, enclosingClass);
       }
 
       @Override
