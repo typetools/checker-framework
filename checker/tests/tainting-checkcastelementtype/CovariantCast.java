@@ -639,6 +639,19 @@ public class CovariantCast {
     Object c = (BufferChild<@Tainted Buffer>) v;
   }
 
+  // As for qualifierParameter, the type argument of the value is @Tainted Buffer, which the wildcard
+  // contains.
+  void qualifierParameterWildcard(BufferView<@Tainted Buffer> v) {
+    Object c = (BufferChild<? super @Tainted Buffer>) v;
+  }
+
+  // Object has no qualifier parameter, so the value of `v` can be a `ViewB<@Untainted Object>`,
+  // which is not a `ViewB<? super @Tainted Buffer>`.
+  void unsafeQualifierParameterWildcardSupertype(View<@Tainted Object> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ViewB<? super @Tainted Buffer>) v;
+  }
+
   static class PlainBuffer {}
 
   @Covariant(0)
@@ -651,6 +664,12 @@ public class CovariantCast {
   void unsafeNoQualifierParameter(PlainBufferView<@Tainted PlainBuffer> v) {
     // :: warning: [cast.unsafe]
     Object c = (PlainBufferChild<@Tainted PlainBuffer>) v;
+  }
+
+  // As for unsafeNoQualifierParameter.
+  void unsafeNoQualifierParameterWildcard(PlainBufferView<@Tainted PlainBuffer> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (PlainBufferChild<? super @Tainted PlainBuffer>) v;
   }
 
   interface ListChild<T> extends View<List<T>> {

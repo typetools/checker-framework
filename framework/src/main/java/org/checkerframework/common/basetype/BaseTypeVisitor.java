@@ -7020,10 +7020,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         typeParameterLowerBound = declaredLowerBoundAnnotations(typeParameter);
       }
       AnnotatedTypeMirror superBound = wildcard.getSuperBound();
-      // Do not treat a qualifier parameter as invariant.  The Java type of exprArg can be a
-      // supertype of that of superBound that has no qualifier parameter, so a subtype of exprArg
-      // can have any qualifier.
-      return hasNoProperSubtype(superBound, typeParameterLowerBound, new ProperSubtypeSearch(false))
+      // Treat a qualifier parameter as invariant only if superBound and exprArg have the same Java
+      // type.  Otherwise, the Java type of exprArg can be a supertype of that of superBound that
+      // has no qualifier parameter, so a subtype of exprArg can have any qualifier.
+      boolean sameJavaType =
+          types.isSameType(superBound.getUnderlyingType(), exprArg.getUnderlyingType());
+      return hasNoProperSubtype(
+              superBound, typeParameterLowerBound, new ProperSubtypeSearch(sameJavaType))
           && typeHierarchy.isSubtype(superBound, exprArg);
     }
     return partContainsEverySubtype(
