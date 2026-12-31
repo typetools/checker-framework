@@ -143,8 +143,8 @@ public class UnattributedGetterSeonly {
     h.get().value++;
   }
 
-  // The getter returns `UnattributedShadowed.GLOBAL`.
-  @SideEffectsOnly({"UnattributedBound.class", "#1"})
+  // The getter returns `UnattributedShadowed.GLOBAL`, which `#1` does not cover.
+  @SideEffectsOnly({"UnattributedBound.class", "UnattributedShadowed.GLOBAL"})
   static void reassignThenWriteThroughUnshadowedClassGetter(UnattributedShadowing h) {
     UnattributedBound.GLOBAL = SHARED;
     h.getUnshadowed().value++;
