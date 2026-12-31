@@ -20,6 +20,9 @@ public class StoredThisSeonly {
     inner.bumpThroughThis();
   }
 
+  @SideEffectsOnly("#1")
+  static void edit(Object o) {}
+
   static class Node {
 
     int val;
@@ -192,6 +195,32 @@ public class StoredThisSeonly {
       Inner receiver = inners[0];
       // :: error: (purity.unknown.sideeffectsonly)
       receiver.bumpOuter();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll((Inner[]) o);
+    }
+
+    // The array holds the object, but `p`, which is another element of the array, does not.
+    @SideEffectsOnly("#1")
+    Inner(Object p, int i) {
+      Object[] a = new Object[2];
+      a[0] = this;
+      a[1] = p;
+      edit(p);
+      Object[] initialized = new Object[] {null, p};
+      initialized[0] = this;
+      edit(p);
+    }
+
+    // The object is stored in an array that is an element of another array, and that a variable
+    // whose type is not an array type also holds.
+    @SideEffectsOnly("this")
+    Inner(Object unused, long l) {
+      Object row = new Inner[1];
+      rows = new Inner[1][];
+      rows[0] = (Inner[]) row;
+      rows[0][0] = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      edit(row);
     }
 
     // The `this` of a local class is not the object under construction.

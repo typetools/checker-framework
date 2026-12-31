@@ -398,6 +398,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // The subset of `storedValues` that are stored in arrays.
     Map<VariableElement, List<JavaExpression>> storedElementValues =
         possibleValues(localAssignments.storedElementValues, thisType);
+    // The subset of `storedElementValues` that are stored in arrays that are elements of arrays.
+    Map<VariableElement, List<JavaExpression>> storedNestedElementValues =
+        possibleValues(localAssignments.storedNestedElementValues, thisType);
+    // The rest of `storedValues`: the values that are assigned to the variable itself.
+    Map<VariableElement, List<ExpressionTree>> directlyStoredTrees = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+        localAssignments.storedValues.entrySet()) {
+      List<ExpressionTree> trees = new ArrayList<>(entry.getValue());
+      List<ExpressionTree> elementTrees = localAssignments.storedElementValues.get(entry.getKey());
+      if (elementTrees != null) {
+        // Two occurrences of the same expression in the source code are different trees.
+        trees.removeAll(elementTrees);
+      }
+      directlyStoredTrees.put(entry.getKey(), trees);
+    }
+    Map<VariableElement, List<JavaExpression>> directlyStoredValues =
+        possibleValues(directlyStoredTrees, thisType);
     // A least fixed point: the variables that might hold the object under construction.
     Set<VariableElement> mightHold = new HashSet<>(1);
     // The subset of `mightHold` through which the constructor might store the object into an array.
@@ -406,6 +423,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // `Inner[] c = flag ? a : b;` where only `b` holds the object, implies nothing about `a`.
     // That is so whether `c` is a local variable, a field, or a formal parameter.
     Set<VariableElement> storedThrough = new HashSet<>(1);
+    // The subset of `storedThrough` through which the constructor might store the object into an
+    // array that is an element of another array, as in `rows[0][0] = this`.  Only such a store
+    // affects an array that is itself an element.  By contrast, `a[0] = this` implies nothing about
+    // `p` after `a[1] = p`, even if the type of `p` is Object.
+    Set<VariableElement> storedInNestedArray = new HashSet<>(1);
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -426,14 +448,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           changed = true;
         }
       }
-      for (Map<VariableElement, List<JavaExpression>> assignments : List.of(values, storedValues)) {
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry :
+          storedNestedElementValues.entrySet()) {
+        if (!storedInNestedArray.contains(entry.getKey())
+            && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
+          storedInNestedArray.add(entry.getKey());
+          changed = true;
+        }
+      }
+      for (Map<VariableElement, List<JavaExpression>> assignments :
+          List.of(values, directlyStoredValues)) {
         for (Map.Entry<VariableElement, List<JavaExpression>> entry : assignments.entrySet()) {
           if (storedThrough.contains(entry.getKey())) {
             // The object might have been stored into any array that is assigned to the variable, so
             // every other variable that refers to the array might hold the object too.
+            boolean inNestedArray = storedInNestedArray.contains(entry.getKey());
             for (JavaExpression value : entry.getValue()) {
-              changed |= addArrayVariables(value, storedThrough, types);
+              changed |=
+                  addArrayVariables(
+                      value, inNestedArray, storedThrough, storedInNestedArray, types);
             }
+          }
+        }
+      }
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry :
+          storedElementValues.entrySet()) {
+        if (storedInNestedArray.contains(entry.getKey())) {
+          // The object might have been stored into any array that is an element of the variable's
+          // array.  The analysis does not distinguish the elements, nor how deeply the arrays are
+          // nested.
+          for (JavaExpression value : entry.getValue()) {
+            changed |= addArrayVariables(value, true, storedThrough, storedInNestedArray, types);
           }
         }
       }
@@ -512,33 +557,60 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Adds to {@code variables} each local variable, formal parameter, and field through which the
-   * given expression obtains an array, if the expression's value {@linkplain #mightHoldArray might
-   * be} an array. For example, adds {@code a} for {@code a}, for {@code a[0]} if {@code a} is an
-   * array of arrays, and for {@code new Inner[][] {a}}; and adds {@code f} for {@code x.f}. Adds
-   * nothing for a method call.
+   * Given an expression whose value might be an array into which the constructor stores the object
+   * under construction, adds to {@code storedThrough} each local variable, formal parameter, and
+   * field through which the expression obtains that array. Does nothing if the expression's value
+   * {@linkplain #mightHoldArray cannot be} an array. For example, adds {@code a} for {@code a} and
+   * for {@code a[0]}, and adds {@code f} for {@code x.f}. If {@code inNestedArray} is true, also
+   * adds {@code a} for {@code new Inner[][] {a}}. Adds nothing for a method call.
+   *
+   * <p>Also adds a variable to {@code storedInNestedArray} if the object might be stored into an
+   * array that is an element of the variable's array, as for {@code a[0]}.
    *
    * @param expr an expression
-   * @param variables the set to add to
+   * @param inNestedArray true if the object might be stored into an array that is an element of the
+   *     value of {@code expr}; false if it is stored only into the value of {@code expr} itself
+   * @param storedThrough the variables through which the constructor might store the object into an
+   *     array; is side-effected by this method
+   * @param storedInNestedArray the subset of {@code storedThrough} through which the constructor
+   *     might store the object into an array that is an element of another array; is side-effected
+   *     by this method
    * @param types the type utilities
-   * @return true if {@code variables} changed
+   * @return true if {@code storedThrough} or {@code storedInNestedArray} changed
    */
   private static boolean addArrayVariables(
-      JavaExpression expr, Set<VariableElement> variables, Types types) {
+      JavaExpression expr,
+      boolean inNestedArray,
+      Set<VariableElement> storedThrough,
+      Set<VariableElement> storedInNestedArray,
+      Types types) {
     if (!mightHoldArray(expr.getType(), types)) {
       return false;
     }
+    VariableElement variable = null;
     if (expr instanceof LocalVariable localVariable) {
-      return variables.add(localVariable.getElement());
+      variable = localVariable.getElement();
+    } else if (expr instanceof FieldAccess fieldAccess) {
+      variable = fieldAccess.getField();
     }
-    if (expr instanceof FieldAccess fieldAccess) {
-      return variables.add(fieldAccess.getField());
+    if (variable != null) {
+      boolean variableChanged = storedThrough.add(variable);
+      if (inNestedArray) {
+        variableChanged |= storedInNestedArray.add(variable);
+      }
+      return variableChanged;
     }
     if (expr instanceof ArrayAccess arrayAccess) {
-      return addArrayVariables(arrayAccess.getArray(), variables, types);
+      // The value of `expr` is an element of the array.
+      return addArrayVariables(
+          arrayAccess.getArray(), true, storedThrough, storedInNestedArray, types);
     }
     List<JavaExpression> parts;
     if (expr instanceof ArrayCreation arrayCreation) {
+      if (!inNestedArray) {
+        // The object is stored into the new array, not into an array that is an element of it.
+        return false;
+      }
       parts = arrayCreation.getInitializers();
     } else if (expr instanceof UnknownAlternatives unknown) {
       parts = unknown.possibleValues;
@@ -547,7 +619,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     boolean changed = false;
     for (JavaExpression part : parts) {
-      changed |= addArrayVariables(part, variables, types);
+      changed |= addArrayVariables(part, inNestedArray, storedThrough, storedInNestedArray, types);
     }
     return changed;
   }
@@ -6395,6 +6467,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of a fresh object does not: the object's constructor might have stored a pre-existing object
    * there.
    *
+   * <p>An assignment expression that assigns to a local variable in {@code nonFreshContentsLocals},
+   * as in {@code {row = new Node[1]}} where the code also contains {@code row[0] = n}, does not
+   * satisfy this predicate unless modification of the local variable is permitted: the local
+   * variable holds the same object as the value does. Likewise for an assignment to an element or
+   * field that is reached from such a local variable.
+   *
    * @param value an expression tree that is stored into the contents of an object
    * @param freshLocals the local variables that always hold an object that the code being checked
    *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
@@ -6434,6 +6512,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (stripped instanceof ConditionalExpressionTree conditional) {
       parts = List.of(conditional.getTrueExpression(), conditional.getFalseExpression());
     } else if (stripped instanceof AssignmentTree assignment) {
+      // The local variable that is assigned holds the value too, or an object that the local
+      // variable holds does.  So a store elsewhere, as in `row[0] = n` where the value is
+      // `row = new Node[1]`, might change the contents of the value.
+      VariableElement root = LocalAssignmentScanner.rootLocal(assignment.getVariable());
+      if (root != null
+          && nonFreshContentsLocals.contains(root)
+          && !holdsNoObjects(root)
+          && !permitsModificationAsContent(
+              new LocalVariable(root),
+              seOnlyExpressions,
+              sideEffectsOnlyLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives,
+              constructionAliases)) {
+        return false;
+      }
       parts = List.of(assignment.getExpression());
     } else if (stripped instanceof SwitchExpressionTree switchExpression) {
       parts = switchResults(switchExpression);
@@ -6716,6 +6812,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * them; see {@link #recordStoresInBody}.
      */
     final Map<VariableElement, List<ExpressionTree>> storedValues = new HashMap<>(2);
+
+    /**
+     * The subset of {@link #storedElementValues} that are assigned to nested elements, as in {@code
+     * a[0][1] = v}. Such an assignment changes the contents of an array that is an element of the
+     * variable's array, and that another variable might hold.
+     */
+    final Map<VariableElement, List<ExpressionTree>> storedNestedElementValues = new HashMap<>(2);
 
     /**
      * The subset of {@link #storedValues} that are assigned to the elements (or nested elements) of
@@ -8153,8 +8256,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       ExpressionTree stored = TreeUtils.withoutParensOrReferenceCasts(target);
       boolean isElement = false;
+      boolean isNestedElement = false;
       while (stored instanceof ArrayAccessTree arrayAccess) {
         stored = TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression());
+        isNestedElement = isElement;
         isElement = true;
       }
       if ((stored instanceof IdentifierTree || stored instanceof MemberSelectTree)
@@ -8166,6 +8271,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         storedValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
         if (isElement) {
           storedElementValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
+        }
+        if (isNestedElement) {
+          // The target is an element of an array that is itself an array element.
+          storedNestedElementValues.computeIfAbsent(variable, k -> new ArrayList<>(1)).add(value);
         }
       }
     }
