@@ -332,9 +332,11 @@ public abstract class AbstractType {
    * The fixed qualifiers within a type argument that contains an inference variable, such as the
    * {@code @Nullable String} of {@code Pair<B, @Nullable String>}, are kept, so they can
    * distinguish the bounds. The type hierarchy ignores enclosing types, so agreement also requires
-   * that corresponding enclosing types be equal: for example, only a view whose type argument has
+   * that corresponding enclosing types be related as the types that they enclose are; see {@link
+   * IgnoredAnnotations#enclosingTypesAreSubtypes}. For example, only a view whose type argument has
    * the enclosing type {@code Outer<@NonNull String>} agrees with the type argument {@code
-   * Outer<@NonNull String>.Inner<B>}.
+   * Outer<@NonNull String>.Inner<B>}, but such a view also agrees with the type argument {@code ?
+   * extends Outer<? extends @Nullable Object>.Inner<B>}.
    *
    * <p>For example, if this type is {@code H extends NonNullIHolder2<U> & NullableIHolder2<U>},
    * where {@code NonNullIHolder2<U>} extends {@code IHolder2<@NonNull U, @NonNull String>} and
@@ -407,7 +409,7 @@ public abstract class AbstractType {
       }
       properSuperATM.setTypeArguments(args);
       if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)
-          && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
+          && IgnoredAnnotations.enclosingTypesAreSubtypes(
               view.getAnnotatedType(), properSuperATM, context)) {
         return view;
       }
@@ -560,10 +562,10 @@ public abstract class AbstractType {
   /**
    * Implements {@link #replaceInferencePositionsInWildcard} for the bound of a wildcard, or for a
    * component type of such a bound. First views the subtype as the class of the supertype, so that
-   * their type arguments correspond. For example, if {@code superBound} is {@code
-   * Pair<B, @Nullable String>[]} for an inference variable B, and {@code viewBound} is {@code
-   * SubPair<@NonNull U, @NonNull String>[]}, where {@code SubPair<X, Y>} extends {@code Pair<X,
-   * Y>}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}.
+   * their type arguments correspond. For example, if {@code superBound} is {@code Pair<B, @Nullable
+   * String>[]} for an inference variable B, and {@code viewBound} is {@code SubPair<@NonNull
+   * U, @NonNull String>[]}, where {@code SubPair<X, Y>} extends {@code Pair<X, Y>}, then the result
+   * is {@code Pair<@NonNull U, @Nullable String>[]}.
    *
    * @param superBound the bound of a wildcard type argument of a parameterized type, or a component
    *     type of that bound
@@ -691,7 +693,7 @@ public abstract class AbstractType {
    * the same annotations, including those nested in their enclosing types. Unlike {@link #equals},
    * this does not require the underlying Java types to be the same object, so it can compare views
    * through different bounds, such as two occurrences of {@code Pair<U, String>}. This does not use
-   * the type hierarchy, which ignores enclosing types: it does not distinguish {@code
+   * the type hierarchy alone, because it ignores enclosing types: it does not distinguish {@code
    * Outer<@Nullable U>.Inner} from {@code Outer<@NonNull U>.Inner}, but those give different bounds
    * to B when compared with {@code Outer<B>.Inner}. Returns false for two wildcards that are not
    * equal according to {@link #equals}, because no wildcard is the same type as another.
@@ -706,15 +708,16 @@ public abstract class AbstractType {
    *     annotations of enclosing types
    */
   private boolean isSameAnnotatedType(AbstractType type1, AbstractType type2) {
-    if (type1.equals(type2)) {
-      return true;
+    if (!(type1 instanceof ProperType) || !(type2 instanceof ProperType)) {
+      return false;
     }
-    return type1 instanceof ProperType proper1
-        && type2 instanceof ProperType proper2
-        && proper1.getTypeKind() != TypeKind.WILDCARD
-        && proper2.getTypeKind() != TypeKind.WILDCARD
-        && new SameTypeAtmComparer(typeFactory.getProcessingEnv(), true)
-            .visit(proper1.getAnnotatedType(), proper2.getAnnotatedType(), null);
+    if ((type1.getTypeKind() == TypeKind.WILDCARD || type2.getTypeKind() == TypeKind.WILDCARD)
+        && !type1.equals(type2)) {
+      return false;
+    }
+    // This comparison, unlike #equals, does not require the Java types to be the same object.
+    return new SameTypeAtmComparer(typeFactory.getProcessingEnv(), true)
+        .visit(type1.getAnnotatedType(), type2.getAnnotatedType(), null);
   }
 
   /**
