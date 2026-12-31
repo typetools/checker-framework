@@ -16,8 +16,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
@@ -100,8 +102,12 @@ public final class CheckedExceptionsUtil {
      * parameter that the lambda being scanned captures from an enclosing {@code catch} clause. This
      * is consistent with javac, whose inference analyzes each lambda body separately and therefore
      * uses the declared type of a captured exception parameter.
+     *
+     * <p>Each value is a set rather than a list because each {@code throw e;} statement propagates
+     * the whole value to the enclosing {@code try} statement. If duplicates were retained, their
+     * number could be exponential in the nesting depth of {@code try} statements.
      */
-    private final Map<Element, List<ThrownCheckedException>> rethrownExceptions = new HashMap<>();
+    private final Map<Element, Set<ThrownCheckedException>> rethrownExceptions = new HashMap<>();
 
     /**
      * Creates the visitor.
@@ -179,7 +185,7 @@ public final class CheckedExceptionsUtil {
         TypeMirror caughtType = TreeUtils.typeOf(parameter);
         VariableElement parameterElement = TreeUtils.elementFromDeclaration(parameter);
         if (parameterElement != null && ElementUtils.isEffectivelyFinal(parameterElement)) {
-          List<ThrownCheckedException> rethrown = new ArrayList<>();
+          Set<ThrownCheckedException> rethrown = new LinkedHashSet<>();
           addCaughtExceptions(caughtType, results, rethrown);
           rethrownExceptions.put(parameterElement, rethrown);
         }
@@ -200,12 +206,12 @@ public final class CheckedExceptionsUtil {
      *
      * @param caughtType the declared type of the exception parameter of a catch clause
      * @param thrownExceptions the exceptions that reach the catch clause
-     * @param result the list to add to; side-effected by this method
+     * @param result the set to add to; side-effected by this method
      */
     private void addCaughtExceptions(
         TypeMirror caughtType,
         List<ThrownCheckedException> thrownExceptions,
-        List<ThrownCheckedException> result) {
+        Set<ThrownCheckedException> result) {
       if (caughtType.getKind() == TypeKind.UNION) {
         for (TypeMirror altern : ((UnionType) caughtType).getAlternatives()) {
           addCaughtExceptions(altern, thrownExceptions, result);
@@ -443,7 +449,7 @@ public final class CheckedExceptionsUtil {
         result = new ArrayList<>();
       }
       if (TreeUtils.withoutParens(node.getExpression()) instanceof IdentifierTree identifier) {
-        List<ThrownCheckedException> rethrown =
+        Set<ThrownCheckedException> rethrown =
             rethrownExceptions.get(TreeUtils.elementFromUse(identifier));
         if (rethrown != null) {
           result.addAll(rethrown);
