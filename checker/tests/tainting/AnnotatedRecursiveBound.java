@@ -68,6 +68,21 @@ public class AnnotatedRecursiveBound {
     }
   }
 
+  static class MutuallyRecursiveAnnotatedBound<T extends Box<@Untainted S>, S extends @Tainted T> {
+    void m(S s, T t) {
+      // :: error: (assignment)
+      @Untainted Object a = s;
+      // :: error: (assignment)
+      @Untainted Object b = t;
+      @Untainted Object c = t.get();
+      @Untainted Object d = t.get().get();
+      @Untainted Object e = t.get().get().get();
+      @Untainted Object f = s.get();
+      @Untainted Object g = s.get().get();
+      @Untainted Object h = s.get().get().get();
+    }
+  }
+
   // The type of `this.s` comes from the class's element, and the type of `s` comes from a tree.
   static class Field<S extends Box<@Untainted S>> {
     S s;

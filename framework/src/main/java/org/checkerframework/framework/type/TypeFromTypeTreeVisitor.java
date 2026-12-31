@@ -63,11 +63,15 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       new HashMap<>();
 
   /**
-   * For the type of each type parameter whose bounds are being visited (that is, each value of
-   * {@link #visitedTypeParameter}), the uses of the type parameter that are annotated within the
+   * Maps the type of each type parameter whose bounds are being visited (that is, each value of
+   * {@link #visitedTypeParameter}) to the uses of the type parameter that are annotated within the
    * bounds that have been visited so far. For example, while the bound of {@code S extends
    * Box<@Untainted S>} is being visited, this maps the type of {@code S} to a list that contains
    * the type of {@code @Untainted S}.
+   *
+   * <p>Each annotated use is also a key, which maps to the list that contains it. Thus, a copy of an
+   * annotated use is added to the same list. For example, in {@code T extends Box<@Untainted S>, S
+   * extends @Tainted T}, the upper bound of {@code @Untainted S} is a copy of {@code @Tainted T}.
    *
    * <p>An annotated use is a different object than the type of the type parameter, because the
    * annotation applies only to that use. {@link #visitTypeParameter} sets the bounds of each use
@@ -152,8 +156,10 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeVariable use = typeVar.shallowCopy();
     List<AnnotatedTypeVariable> annotatedUses = annotatedRecursiveUses.get(typeVar);
     if (annotatedUses != null) {
-      // The bounds of `typeVar` are being visited.  `visitTypeParameter` will set those of `use`.
+      // The bounds of the type parameter that `typeVar` is a use of are being visited.
+      // `visitTypeParameter` will set the bounds of `use`.
       annotatedUses.add(use);
+      annotatedRecursiveUses.put(use, annotatedUses);
       return use;
     }
     AnnotatedTypeMirror upperBound = typeVar.getUpperBound();
@@ -290,6 +296,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       use.setLowerBound(copyBound(result.getLowerBound(), result));
     }
     annotatedRecursiveUses.remove(result);
+    for (AnnotatedTypeVariable use : annotatedUses) {
+      annotatedRecursiveUses.remove(use);
+    }
 
     return result;
   }
@@ -310,12 +319,10 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy =
         new IdentityHashMap<>();
     originalToCopy.put(typeVar, typeVar);
-    annotatedRecursiveUses.forEach((visitedTypeVar, annotatedUses) -> {
+    // The keys are the visited type parameters and their annotated uses.
+    for (AnnotatedTypeMirror visitedTypeVar : annotatedRecursiveUses.keySet()) {
       originalToCopy.put(visitedTypeVar, visitedTypeVar);
-      for (AnnotatedTypeVariable use : annotatedUses) {
-        originalToCopy.put(use, use);
-      }
-    });
+    }
     return new AnnotatedTypeCopier().visit(bound, originalToCopy);
   }
 
