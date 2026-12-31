@@ -3,6 +3,7 @@ package org.checkerframework.framework.util.typeinference8.types;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -38,6 +39,12 @@ public class UseOfVariable extends AbstractType {
   /** The top annotations for each hierarchy that has a primary annotation on this use. */
   private final AnnotationMirrorSet tops;
 
+  /**
+   * The names of the top annotations of the hierarchies that have a primary annotation on this use,
+   * in the form of {@link AbstractQualifier#hierarchyName}.
+   */
+  private final Set<String> annotatedHierarchyNames;
+
   /** The annotated type variable for this use. */
   private final AnnotatedTypeVariable type;
 
@@ -67,10 +74,13 @@ public class UseOfVariable extends AbstractType {
     this.hasPrimaryAnno = !type.getPrimaryAnnotations().isEmpty();
     this.bots = new AnnotationMirrorSet();
     this.tops = new AnnotationMirrorSet();
+    this.annotatedHierarchyNames = new HashSet<>();
     if (hasPrimaryAnno) {
       for (AnnotationMirror anno : type.getPrimaryAnnotations()) {
         bots.add(qh.getBottomAnnotation(anno));
-        tops.add(qh.getTopAnnotation(anno));
+        AnnotationMirror top = qh.getTopAnnotation(anno);
+        tops.add(top);
+        annotatedHierarchyNames.add(AnnotationUtils.annotationName(top));
       }
     }
   }
@@ -185,46 +195,43 @@ public class UseOfVariable extends AbstractType {
   }
 
   /**
-   * Adds a qualifier bound for the variable that this is a use of, if this use does not have a
-   * primary annotation.
+   * Adds a qualifier bound for the variable that this is a use of, in each qualifier hierarchy in
+   * which this use does not have a primary annotation. A primary annotation determines the
+   * qualifier of this use in its own hierarchy only; in every other hierarchy, the qualifier of
+   * this use is that of the variable.
    *
    * @param kind the kind of bound
    * @param annotations the qualifiers to add
    */
   public void addQualifierBound(BoundKind kind, Set<? extends AbstractQualifier> annotations) {
-    if (!hasPrimaryAnno) {
-      variable.getBounds().addQualifierBound(kind, annotations);
+    Set<? extends AbstractQualifier> unannotatedHierarchies = inUnannotatedHierarchies(annotations);
+    if (!unannotatedHierarchies.isEmpty()) {
+      variable.getBounds().addQualifierBound(kind, unannotatedHierarchies);
     }
   }
 
   /**
-   * Adds a qualifier bound for the variable that this is a use of, consisting of the qualifiers in
-   * {@code annotations} whose hierarchy has no primary annotation on this use. Unlike {@link
-   * #addQualifierBound}, which adds nothing if this use has a primary annotation in any hierarchy,
-   * this method adds the qualifiers of every hierarchy in which this use is not annotated.
+   * Returns the elements of {@code qualifiers} that are in a qualifier hierarchy in which this use
+   * does not have a primary annotation. Only in those hierarchies is the qualifier of this use that
+   * of the variable, so only those qualifiers relate to the variable through this use; see {@link
+   * #addQualifierBound}.
    *
-   * @param kind the kind of bound
-   * @param annotations the qualifiers to add
+   * @param qualifiers a set of qualifiers
+   * @return the elements of {@code qualifiers} in hierarchies where this use has no primary
+   *     annotation; possibly {@code qualifiers} itself
    */
-  public void addQualifierBoundInUnannotatedHierarchies(
-      BoundKind kind, Set<? extends AbstractQualifier> annotations) {
+  public Set<? extends AbstractQualifier> inUnannotatedHierarchies(
+      Set<? extends AbstractQualifier> qualifiers) {
     if (!hasPrimaryAnno) {
-      variable.getBounds().addQualifierBound(kind, annotations);
-      return;
+      return qualifiers;
     }
-    Set<String> annotatedHierarchies = new HashSet<>();
-    for (AnnotationMirror top : tops) {
-      annotatedHierarchies.add(AnnotationUtils.annotationName(top));
-    }
-    Set<AbstractQualifier> unannotated = new HashSet<>();
-    for (AbstractQualifier qual : annotations) {
-      if (!annotatedHierarchies.contains(qual.hierarchyName)) {
-        unannotated.add(qual);
+    Set<AbstractQualifier> result = new LinkedHashSet<>();
+    for (AbstractQualifier qualifier : qualifiers) {
+      if (!annotatedHierarchyNames.contains(qualifier.hierarchyName)) {
+        result.add(qualifier);
       }
     }
-    if (!unannotated.isEmpty()) {
-      variable.getBounds().addQualifierBound(kind, unannotated);
-    }
+    return result;
   }
 
   /**
