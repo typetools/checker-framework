@@ -8,8 +8,6 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.VariableElement;
-import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -97,25 +95,6 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
         }
       }
     }
-  }
-
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
-   * the 'invariant' annotation.
-   */
-  @Override
-  public void updateForMethodCall(MethodInvocationNode n, @Nullable V val) {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
-    }
-
-    super.updateForMethodCall(n, val);
-
-    // Add invariant annotation again.
-    fieldValues.putAll(invariantFields);
   }
 
   /**
@@ -239,67 +218,12 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
       }
     }
 
-    Map<FieldAccess, V> removedFieldValues = new HashMap<>(invariantFields.size());
-    Map<FieldAccess, V> removedOtherFieldValues = new HashMap<>(other.invariantFields.size());
-    try {
-      // Remove invariant annotated fields to avoid performance issue reported in #1438.
-      for (FieldAccess invariantField : invariantFields.keySet()) {
-        V v = fieldValues.remove(invariantField);
-        if (v != null) {
-          removedFieldValues.put(invariantField, v);
-        }
-      }
-      for (FieldAccess invariantField : other.invariantFields.keySet()) {
-        V v = other.fieldValues.remove(invariantField);
-        if (v != null) {
-          removedOtherFieldValues.put(invariantField, v);
-        }
-      }
-
-      return super.supersetOf(other);
-    } finally {
-      // Restore removed values.
-      fieldValues.putAll(removedFieldValues);
-      other.fieldValues.putAll(removedOtherFieldValues);
-    }
-  }
-
-  @Override
-  protected int fieldValuesKeysHashCode() {
-    // `supersetOf` ignores the entries of `fieldValues` whose key is an invariant field, so two
-    // equal stores may disagree about which invariant fields have an entry in `fieldValues`.
-    int result = 0;
-    for (FieldAccess fieldAccess : fieldValues.keySet()) {
-      if (!invariantFields.containsKey(fieldAccess)) {
-        result += fieldAccess.hashCode();
-      }
-    }
-    return result;
+    return super.supersetOf(other);
   }
 
   @Override
   public S leastUpperBound(S other) {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    Map<FieldAccess, V> removedFieldValues = new HashMap<>(invariantFields.size());
-    Map<FieldAccess, V> removedOtherFieldValues = new HashMap<>(other.invariantFields.size());
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      V v = fieldValues.remove(invariantField);
-      if (v != null) {
-        removedFieldValues.put(invariantField, v);
-      }
-    }
-    for (FieldAccess invariantField : other.invariantFields.keySet()) {
-      V v = other.fieldValues.remove(invariantField);
-      if (v != null) {
-        removedOtherFieldValues.put(invariantField, v);
-      }
-    }
-
     S result = super.leastUpperBound(other);
-
-    // Restore removed values.
-    fieldValues.putAll(removedFieldValues);
-    other.fieldValues.putAll(removedOtherFieldValues);
 
     // Set intersection for initializedFields.
     result.initializedFields.addAll(other.initializedFields);
@@ -314,8 +238,6 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
         result.invariantFields.put(key, e.getValue());
       }
     }
-    // Add invariant annotation.
-    result.fieldValues.putAll(result.invariantFields);
 
     return result;
   }
