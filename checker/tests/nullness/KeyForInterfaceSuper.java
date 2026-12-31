@@ -86,4 +86,38 @@ public class KeyForInterfaceSuper {
       PickInterface.super.pick("s").get(C.keyOf(PickInterface.super.pick("s"))).toString();
     }
   }
+
+  interface ObjectPickInterface {
+    Map<String, Object> OBJECT_PICK_MAP = new HashMap<>();
+
+    @Pure
+    default Map<String, Object> pick(Object selector) {
+      return OBJECT_PICK_MAP;
+    }
+  }
+
+  static class ObjectPickParent implements ObjectPickInterface {
+    Map<String, Object> parentMap = new HashMap<>();
+
+    @Pure
+    public Map<String, Object> pick(String selector) {
+      return parentMap;
+    }
+
+    void requireInterfaceKey(@KeyFor("ObjectPickInterface.super.pick(\"s\")") String k) {}
+
+    void requireParentKey(@KeyFor("this.pick(\"s\")") String k) {}
+  }
+
+  // At a call in this class, `ObjectPickInterface.super.pick("s")` in a contract of
+  // `ObjectPickParent` denotes a call of `ObjectPickInterface.pick(Object)`, even though the
+  // superclass of this class implements `ObjectPickInterface` and declares a more specific method
+  // `pick(String)`.
+  static class ObjectPickChild extends ObjectPickParent {
+    void passInterfaceKey(@KeyFor("ObjectPickInterface.super.pick(\"s\")") String k) {
+      requireInterfaceKey(k);
+      // :: error: [argument]
+      requireParentKey(k);
+    }
+  }
 }

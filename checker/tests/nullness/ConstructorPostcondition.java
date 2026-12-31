@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.*;
+import org.checkerframework.dataflow.qual.Pure;
 
 public class ConstructorPostcondition {
 
@@ -30,6 +31,11 @@ public class ConstructorPostcondition {
   static class Outer extends Base {
     @Nullable Object outerField;
 
+    @Pure
+    @Nullable Object outerGetter() {
+      return outerField;
+    }
+
     class Inner extends Base {
       @EnsuresNonNull("super.f")
       Inner() {
@@ -45,11 +51,23 @@ public class ConstructorPostcondition {
       Inner(String s) {
         outerField = "";
       }
+
+      @EnsuresNonNull("outerGetter()")
+      Inner(String s, int i) {
+        if (outerGetter() == null) {
+          throw new Error();
+        }
+      }
     }
 
     void callsEnsuresOuterField() {
       new Inner("");
       outerField.toString();
+    }
+
+    void callsEnsuresOuterGetter() {
+      new Inner("", 0);
+      outerGetter().toString();
     }
   }
 
@@ -73,6 +91,11 @@ public class ConstructorPostcondition {
     void ensuresOuterField(Outer outer) {
       outer.new Inner("");
       outer.outerField.toString();
+    }
+
+    void ensuresOuterGetter(Outer outer) {
+      outer.new Inner("", 0);
+      outer.outerGetter().toString();
     }
   }
 }

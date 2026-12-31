@@ -86,6 +86,29 @@ class KeyForMisnamedMapHiding extends KeyForMisnamedMapBase {
       KeyForMisnamedMapHiding.this.needKeyForMap(key);
     }
   }
+
+  // The enclosing class is a subtype of this class's superclass, but this class has no enclosing
+  // instance.
+  static class StaticNested extends KeyForMisnamedMapBase {
+    Map<String, Object> map = new HashMap<>();
+
+    void keyForSuperMap(@KeyFor("super.map") String key) {
+      super.needKeyForMap(key);
+      needKeyForMap(key);
+    }
+
+    void keyForThisMap(@KeyFor("this.map") String key) {
+      // :: error: (argument)
+      super.needKeyForMap(key);
+      // :: error: (argument)
+      needKeyForMap(key);
+    }
+
+    Object superEnsuresSuperMap(String key) {
+      super.ensureKeyForMap(key);
+      return super.map.get(key);
+    }
+  }
 }
 
 // This class does not hide `map`.
@@ -161,7 +184,14 @@ class KeyForMisnamedMapOverloadBase {
     return baseMap;
   }
 
+  @Pure
+  Object selector() {
+    return "";
+  }
+
   void needThisPick(String selector, @KeyFor("this.pick(#1)") String key) {}
+
+  void needThisPickNested(@KeyFor("this.pick(this.selector())") String key) {}
 
   void needThisOverridden(String selector, @KeyFor("this.overridden(#1)") String key) {}
 }
@@ -202,6 +232,27 @@ class KeyForMisnamedMapOverload extends KeyForMisnamedMapOverloadBase {
     this.needSuperPick(selector, key);
   }
 
+  // Because of this covariant return type, `pick(selector())` is a call of `pick(String)` in this
+  // class, but a call of `pick(Object)` in the superclass.
+  @Override
+  @Pure
+  String selector() {
+    return "";
+  }
+
+  void keyForNestedOverload(@KeyFor("this.pick(this.selector())") String key) {
+    // :: error: (argument)
+    super.needThisPickNested(key);
+    // :: error: (argument)
+    this.needThisPickNested(key);
+  }
+
+  void keyForNestedOverloadOnOther(
+      KeyForMisnamedMapOverload other, @KeyFor("#1.pick(#1.selector())") String key) {
+    // :: error: (argument)
+    other.needThisPickNested(key);
+  }
+
   // A call on the superclass's `this` dispatches to the overriding method.
   void keyForOverridingMethod(String selector, @KeyFor("this.overridden(#1)") String key) {
     super.needThisOverridden(selector, key);
@@ -227,5 +278,132 @@ class KeyForMisnamedMapNoOverload extends KeyForMisnamedMapOverloadBase {
       KeyForMisnamedMapNoOverload other, String selector, @KeyFor("#1.pick(#2)") String key) {
     other.needSuperPick(selector, key);
     other.needThisPick(selector, key);
+  }
+
+  void keyForNestedPick(@KeyFor("this.pick(this.selector())") String key) {
+    super.needThisPickNested(key);
+    this.needThisPickNested(key);
+  }
+}
+
+class KeyForMisnamedMapHolder {
+  Map<String, Object> map = new HashMap<>();
+}
+
+// This class's field `map` hides the superclass's.
+class KeyForMisnamedMapHidingHolder extends KeyForMisnamedMapHolder {
+  Map<String, Object> map = new HashMap<>();
+}
+
+class KeyForMisnamedMapNonHidingHolder extends KeyForMisnamedMapHolder {}
+
+class KeyForMisnamedMapHolderBase {
+  KeyForMisnamedMapHolder[] holders = {new KeyForMisnamedMapHolder()};
+
+  @Pure
+  KeyForMisnamedMapHolder holder() {
+    return holders[0];
+  }
+
+  @Pure
+  KeyForMisnamedMapHolder[] holderArray() {
+    return holders;
+  }
+
+  void needHolderMap(@KeyFor("this.holder().map") String key) {}
+
+  void needHolderArrayMap(@KeyFor("this.holderArray()[0].map") String key) {}
+}
+
+// The covariant return types change which field `holder().map` denotes.
+class KeyForMisnamedMapCovariantHiding extends KeyForMisnamedMapHolderBase {
+  KeyForMisnamedMapHidingHolder[] hidingHolders = {new KeyForMisnamedMapHidingHolder()};
+
+  @Override
+  @Pure
+  KeyForMisnamedMapHidingHolder holder() {
+    return hidingHolders[0];
+  }
+
+  @Override
+  @Pure
+  KeyForMisnamedMapHidingHolder[] holderArray() {
+    return hidingHolders;
+  }
+
+  void keyForHidingField(@KeyFor("this.holder().map") String key) {
+    // :: error: (argument)
+    super.needHolderMap(key);
+    // :: error: (argument)
+    this.needHolderMap(key);
+    // :: error: (argument)
+    needHolderMap(key);
+  }
+
+  void keyForHidingFieldOnOther(
+      KeyForMisnamedMapCovariantHiding other, @KeyFor("#1.holder().map") String key) {
+    // :: error: (argument)
+    other.needHolderMap(key);
+  }
+
+  void keyForHidingFieldOfElement(@KeyFor("this.holderArray()[0].map") String key) {
+    // :: error: (argument)
+    super.needHolderArrayMap(key);
+  }
+}
+
+// The covariant return type does not change which field `holder().map` denotes.
+class KeyForMisnamedMapCovariantNotHiding extends KeyForMisnamedMapHolderBase {
+  KeyForMisnamedMapNonHidingHolder nonHidingHolder = new KeyForMisnamedMapNonHidingHolder();
+
+  @Override
+  @Pure
+  KeyForMisnamedMapNonHidingHolder holder() {
+    return nonHidingHolder;
+  }
+
+  void keyForSameField(@KeyFor("this.holder().map") String key) {
+    super.needHolderMap(key);
+    this.needHolderMap(key);
+  }
+
+  void keyForSameFieldOnOther(
+      KeyForMisnamedMapCovariantNotHiding other, @KeyFor("#1.holder().map") String key) {
+    other.needHolderMap(key);
+  }
+}
+
+// In a contract of a constructor of an inner class, a call of an enclosing class's method does not
+// refer to the new object.
+class KeyForMisnamedMapEnclosingMethod {
+  Map<String, Object> map = new HashMap<>();
+
+  @Pure
+  Map<String, Object> outerMap() {
+    return map;
+  }
+
+  class Inner {
+    Inner(@KeyFor("outerMap()") String key) {}
+
+    Inner(int i, @KeyFor("innerMap()") String key) {}
+
+    @Pure
+    Map<String, Object> innerMap() {
+      return map;
+    }
+  }
+
+  void keyForOuterMap(@KeyFor("this.outerMap()") String key) {
+    new Inner(key);
+    // :: error: (argument)
+    new Inner(0, key);
+  }
+
+  void keyForOuterMapOfOther(
+      KeyForMisnamedMapEnclosingMethod other, @KeyFor("#1.outerMap()") String key) {
+    other.new Inner(key);
+    // :: error: (argument)
+    new Inner(key);
   }
 }
