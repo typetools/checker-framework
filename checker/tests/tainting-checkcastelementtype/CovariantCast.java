@@ -1,9 +1,11 @@
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.framework.qual.Covariant;
+import org.checkerframework.framework.qual.HasQualifierParameter;
 
 // Casts whose class has a type argument that is declared @Covariant.
 public class CovariantCast {
@@ -125,6 +127,35 @@ public class CovariantCast {
   void unsafeInvariantClassMismatch(View2<@Tainted String, Class<@Untainted String>> v) {
     // :: warning: [cast.unsafe]
     WithInvariantClass<@Tainted String> w = (WithInvariantClass<@Tainted String>) v;
+  }
+
+  interface WithClassOfMap<T> extends View2<T, Class<Map<T, InvOuter<T>.Parent>>> {
+    void set(T value);
+  }
+
+  // Structural equality compares the first type argument of Map, which determines T, even though
+  // the cast check does not compare the type argument of InvOuter within a type argument of Class.
+  void classWithEnclosingTypeDetermines(
+      View2<@Tainted String, Class<Map<@Tainted String, InvOuter<@Tainted String>.Parent>>> v) {
+    WithClassOfMap<@Tainted String> w = (WithClassOfMap<@Tainted String>) v;
+  }
+
+  void unsafeClassWithEnclosingTypeMismatch(
+      View2<@Tainted String, Class<Map<@Untainted String, InvOuter<@Untainted String>.Parent>>> v) {
+    // :: warning: [cast.unsafe]
+    WithClassOfMap<@Tainted String> w = (WithClassOfMap<@Tainted String>) v;
+  }
+
+  interface WithClassOfEnclosing<T> extends View2<T, Class<InvOuter<T>.Parent>> {
+    void set(T value);
+  }
+
+  // The only invariant occurrence of T is in an enclosing type within a type argument of Class,
+  // which the cast check does not compare, so nothing determines T.
+  void unsafeClassWithOnlyEnclosingType(
+      View2<@Tainted String, Class<InvOuter<@Untainted String>.Parent>> v) {
+    // :: warning: [cast.unsafe]
+    WithClassOfEnclosing<@Tainted String> w = (WithClassOfEnclosing<@Tainted String>) v;
   }
 
   @Covariant(0)
@@ -530,6 +561,23 @@ public class CovariantCast {
     ReadOnly<@Tainted S> r = (ReadOnly<@Tainted S>) v;
   }
 
+  @Covariant(0)
+  static class ReadOnlyOuter<X> {
+    class Child implements View<CovList<? super X>> {}
+  }
+
+  // As for covariantTargetNestedLowerBound, but the covariant type parameter is that of an
+  // enclosing class.
+  void covariantEnclosingTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    Object c = (ReadOnlyOuter<@Tainted String>.Child) v;
+  }
+
+  // The value of `v` can be a `ReadOnlyOuter<@Tainted String>.Child`.
+  void unsafeCovariantEnclosingTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ReadOnlyOuter<@Untainted String>.Child) v;
+  }
+
   // S can be `Box<@Untainted String>`, and the value of `v` can be a
   // `ReadOnly<@Tainted Box<@Tainted String>>`.
   <S> void unsafeCovariantTargetTypeVariable(View<CovList<? super @Tainted S>> v) {
@@ -564,5 +612,79 @@ public class CovariantCast {
   void unsafeClassInWildcardLowerBound(Shared<List<? super Class<@Tainted String>>> s) {
     // :: warning: [cast.unsafe]
     ClassLowerBoundChild<@Tainted String> c = (ClassLowerBoundChild<@Tainted String>) s;
+  }
+
+  interface ArrayChild<E> extends View<E[]> {
+    void set(E value);
+  }
+
+  // Array components are covariant, so the value of `v` can be an `ArrayChild<@Untainted String>`.
+  // With -AinvariantArrays, the cast is safe; see InvariantArrayCast.java.
+  void unsafeArrayComponent(View<@Tainted String[]> v) {
+    // :: warning: [cast.unsafe]
+    ArrayChild<@Tainted String> c = (ArrayChild<@Tainted String>) v;
+  }
+
+  @HasQualifierParameter(Tainted.class)
+  static class Buffer {}
+
+  @Covariant(0)
+  interface BufferView<E extends Buffer> {}
+
+  interface BufferChild<E extends Buffer> extends BufferView<E> {}
+
+  // Buffer has a qualifier parameter, so @Untainted Buffer is not a subtype of @Tainted Buffer, and
+  // the type argument of the value cannot vary.
+  void qualifierParameter(BufferView<@Tainted Buffer> v) {
+    Object c = (BufferChild<@Tainted Buffer>) v;
+  }
+
+  // As for qualifierParameter, the type argument of the value is @Tainted Buffer, which the wildcard
+  // contains.
+  void qualifierParameterWildcard(BufferView<@Tainted Buffer> v) {
+    Object c = (BufferChild<? super @Tainted Buffer>) v;
+  }
+
+  // Object has no qualifier parameter, so the value of `v` can be a `ViewB<@Untainted Object>`,
+  // which is not a `ViewB<? super @Tainted Buffer>`.
+  void unsafeQualifierParameterWildcardSupertype(View<@Tainted Object> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ViewB<? super @Tainted Buffer>) v;
+  }
+
+  static class PlainBuffer {}
+
+  @Covariant(0)
+  interface PlainBufferView<E extends PlainBuffer> {}
+
+  interface PlainBufferChild<E extends PlainBuffer> extends PlainBufferView<E> {}
+
+  // PlainBuffer has no qualifier parameter, so the value of `v` can be a
+  // `PlainBufferChild<@Untainted PlainBuffer>`.
+  void unsafeNoQualifierParameter(PlainBufferView<@Tainted PlainBuffer> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (PlainBufferChild<@Tainted PlainBuffer>) v;
+  }
+
+  // As for unsafeNoQualifierParameter.
+  void unsafeNoQualifierParameterWildcard(PlainBufferView<@Tainted PlainBuffer> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (PlainBufferChild<? super @Tainted PlainBuffer>) v;
+  }
+
+  interface ListChild<T> extends View<List<T>> {
+    void set(T value);
+  }
+
+  // The upper bound of X is not captured, so the type argument of View is a wildcard.  The
+  // invariant type argument of List determines T.
+  <X extends View<? extends List<@Untainted String>>> void wildcardInTypeVariableBound(X x) {
+    ListChild<@Untainted String> c = (ListChild<@Untainted String>) x;
+  }
+
+  // The value of `x` is a `ListChild<@Untainted String>`.
+  <X extends View<? extends List<@Untainted String>>> void unsafeWildcardInTypeVariableBound(X x) {
+    // :: warning: [cast.unsafe]
+    ListChild<@Tainted String> c = (ListChild<@Tainted String>) x;
   }
 }

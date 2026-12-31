@@ -896,8 +896,14 @@ public class Issue3028 {
 
   interface EnclosingOnly<T> extends View2<T, Outer<T>.Inner> {}
 
-  // The subtype check does not compare the type argument of an enclosing type, so Outer<T>.Inner
-  // does not determine T.  The value of `v` can be an `EnclosingOnly<@Nullable String>`.
+  // The cast check compares the type argument of the enclosing type Outer<T> within the invariant
+  // second type argument of View2, so it determines T.
+  void covariantDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    EnclosingOnly<@Nullable String> e = (EnclosingOnly<@Nullable String>) v;
+  }
+
+  // The value of `v` is an `EnclosingOnly<@Nullable String>`.
   void unsafeCovariantDowncastDeterminedOnlyByEnclosingType(
       View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
     // :: warning: [cast.unsafe]
@@ -1416,6 +1422,20 @@ public class Issue3028 {
     Object a2 = (String[][]) oo;
     // :: warning: [cast.unsafe]
     Object a3 = (String[][]) nullableOo;
+  }
+
+  interface Source<T> {
+    @NonNull T[] get();
+  }
+
+  // The component type of `source.get()` is a captured type variable whose upper bound is an array.
+  void unsafeCapturedArrayBoundDowncast(Source<? extends @Nullable Number[]> source) {
+    // :: warning: [cast.unsafe]
+    Integer[][] values = (Integer[][]) source.get();
+  }
+
+  void safeCapturedArrayBoundDowncast(Source<? extends @NonNull Number[]> source) {
+    Integer[][] values = (Integer[][]) source.get();
   }
 
   @SuppressWarnings("rawtypes")
