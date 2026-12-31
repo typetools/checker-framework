@@ -104,6 +104,23 @@ public class ReassignedFieldSeonly {
     nodes[0].value++;
   }
 
+  // At a call `redirectVarargsElement(q, n)`, `#2[0]` is `n`, but the write would modify `q`.
+  @SideEffectsOnly("#2[0]")
+  static void redirectVarargsElement(Node q, Node... nodes) {
+    nodes[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  static class VarargsElementRedirector {
+    @SideEffectsOnly("#2[0]")
+    VarargsElementRedirector(Node q, Node... nodes) {
+      nodes[0] = q;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      nodes[0].value++;
+    }
+  }
+
   // The value of an operation on literals is known, just as that of a literal is.
   @SideEffectsOnly("#1")
   static void assignConstantOperationElementThenWriteThroughOtherElement(Node[] a, Node q) {
