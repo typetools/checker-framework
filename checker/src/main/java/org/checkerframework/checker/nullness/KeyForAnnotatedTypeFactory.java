@@ -526,12 +526,17 @@ public class KeyForAnnotatedTypeFactory
       if (!TypesUtils.isErasedSubtype(currentClass.asType(), thisType, factory.types)) {
         return false;
       }
-      TypeElement outer = ElementUtils.enclosingTypeElement(currentClass.getEnclosingElement());
-      while (outer != null) {
+      TypeElement inner = currentClass;
+      // A static class has no enclosing instance.
+      while (!ElementUtils.isStatic(inner)) {
+        TypeElement outer = ElementUtils.strictEnclosingTypeElement(inner);
+        if (outer == null) {
+          return true;
+        }
         if (TypesUtils.isErasedSubtype(outer.asType(), thisType, factory.types)) {
           return false;
         }
-        outer = ElementUtils.enclosingTypeElement(outer.getEnclosingElement());
+        inner = outer;
       }
       return true;
     }
