@@ -6,11 +6,16 @@ import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -264,6 +269,26 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
+   * Returns a value that is like this one, but that also records the facts that {@code annotations}
+   * express. Each element of {@code annotations} is in a hierarchy in which this value has no
+   * annotation. Does not side-effect this value.
+   *
+   * <p>This implementation returns a value whose annotations are this value's and {@code
+   * annotations}. A subclass that adds state should override this method to retain that state. A
+   * subclass that records such facts in that state instead can return a value that records them
+   * there, or this value if it already records them.
+   *
+   * @param annotations annotations in hierarchies in which this value has no annotation
+   * @return a value like this one that also records the facts that {@code annotations} express, or
+   *     null if no such value can be created
+   */
+  protected @Nullable V withAnnotationsInMissingHierarchies(AnnotationMirrorSet annotations) {
+    AnnotationMirrorSet resultAnnotations = new AnnotationMirrorSet(this.annotations);
+    resultAnnotations.addAll(annotations);
+    return analysis.createAbstractValue(resultAnnotations, underlyingType);
+  }
+
+  /**
    * Returns true if this value might state a fact that names {@code variable}, which is a local
    * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
    * fact describes its old value, so the analysis discards this value (see {@link
@@ -291,10 +316,15 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * <p>A subclass that adds state must override this method and {@link #hashCode} to account for
    * that state. The dataflow analysis uses {@code equals} to determine whether it has reached a
    * fixed point, so ignoring some state could stop the analysis before that state has stabilized.
+   * Furthermore, the least upper bound of two equal values may be the receiver, so ignoring some
+   * state would discard that state of the argument.
    */
   @SuppressWarnings({"interning:not.interned", "TypeEquals"}) // efficiency pre-test
   @Override
   public boolean equals(@Nullable Object obj) {
+    if (this == obj) {
+      return true;
+    }
     if (!(obj instanceof CFAbstractValue<?> other) || this.getClass() != other.getClass()) {
       return false;
     }
@@ -367,21 +397,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
-    Types types = analysis.getTypes();
-    TypeMirror mostSpecifTypeMirror;
-    if (types.isAssignable(this.getUnderlyingType(), other.getUnderlyingType())) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (types.isAssignable(other.getUnderlyingType(), this.getUnderlyingType())) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        this.getUnderlyingType(), other.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        other.getUnderlyingType(), this.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    }
+    TypeMirror mostSpecifTypeMirror = mostSpecificUnderlyingType(other);
 
     MostSpecificVisitor ms = new MostSpecificVisitor(backup);
     AnnotationMirrorSet mostSpecific =
@@ -397,6 +413,106 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     return analysis.createAbstractValue(mostSpecific, mostSpecifTypeMirror);
   }
 
+  /**
+   * Returns the more specific of the underlying types of {@code this} and {@code other}, or the
+   * underlying type of {@code this} if neither is more specific.
+   *
+   * @param other another value
+   * @return the more specific of the underlying types of {@code this} and {@code other}
+   */
+  private TypeMirror mostSpecificUnderlyingType(V other) {
+    Types types = analysis.getTypes();
+    TypeMirror thisType = this.getUnderlyingType();
+    TypeMirror otherType = other.getUnderlyingType();
+    if (types.isAssignable(thisType, otherType)) {
+      return thisType;
+    } else if (types.isAssignable(otherType, thisType)) {
+      return otherType;
+    } else if (TypesUtils.isErasedSubtype(thisType, otherType, types)) {
+      return thisType;
+    } else if (TypesUtils.isErasedSubtype(otherType, thisType, types)) {
+      return otherType;
+    } else {
+      return thisType;
+    }
+  }
+
+  /**
+   * Returns the more specific of the underlying types of {@code this} and {@code other}. If neither
+   * is more specific than the other, or if each is, then returns the one whose string
+   * representation is lexicographically smaller, or, for distinct type variables or classes with
+   * the same name, the one whose declaration's string representation is smaller (see {@link
+   * #declarationString}). The result does not depend on the order of the two values, which makes
+   * {@link #greatestLowerBound} commutative.
+   *
+   * @param other another value
+   * @return the more specific of the underlying types of {@code this} and {@code other}, or the one
+   *     whose string representation is smaller if neither is more specific
+   */
+  private TypeMirror moreSpecificUnderlyingTypeCommutative(V other) {
+    Types types = analysis.getTypes();
+    TypeMirror thisType = this.getUnderlyingType();
+    TypeMirror otherType = other.getUnderlyingType();
+    boolean thisIsMoreSpecific =
+        types.isAssignable(thisType, otherType)
+            || TypesUtils.isErasedSubtype(thisType, otherType, types);
+    boolean otherIsMoreSpecific =
+        types.isAssignable(otherType, thisType)
+            || TypesUtils.isErasedSubtype(otherType, thisType, types);
+    if (thisIsMoreSpecific && !otherIsMoreSpecific) {
+      return thisType;
+    } else if (otherIsMoreSpecific && !thisIsMoreSpecific) {
+      return otherType;
+    } else {
+      int cmp = thisType.toString().compareTo(otherType.toString());
+      if (cmp == 0) {
+        // Distinct type variables can have the same name, such as `T` declared by two classes.
+        cmp = declarationString(thisType).compareTo(declarationString(otherType));
+      }
+      return cmp <= 0 ? thisType : otherType;
+    }
+  }
+
+  /**
+   * Returns a string that distinguishes {@code type} from other types with the same string
+   * representation. For a type variable, the string includes the elements that enclose the type
+   * variable's declaration, such as its declaring class or method and the enclosing classes and
+   * package. For a class or interface type, it includes the binary name of the class. For any other
+   * type, it is the string representation of {@code type}.
+   *
+   * <p>A class is represented by its binary name, such as {@code C$1L}, because two local classes
+   * in the same method can have the same simple name.
+   *
+   * @param type a type
+   * @return a string that distinguishes the declaration of {@code type}, if it is a type variable
+   *     or a class or interface type
+   */
+  private String declarationString(TypeMirror type) {
+    Elements elements = analysis.getEnv().getElementUtils();
+    if (type instanceof DeclaredType declaredType
+        && declaredType.asElement() instanceof TypeElement typeElement) {
+      return type + " " + elements.getBinaryName(typeElement);
+    }
+    if (type.getKind() != TypeKind.TYPEVAR) {
+      return type.toString();
+    }
+    StringBuilder result = new StringBuilder(type.toString());
+    for (Element enclosing = ((TypeVariable) type).asElement().getEnclosingElement();
+        enclosing != null;
+        enclosing = enclosing.getEnclosingElement()) {
+      result.append(" in ");
+      if (enclosing instanceof TypeElement typeElement) {
+        result.append(elements.getBinaryName(typeElement));
+      } else {
+        result.append(enclosing);
+      }
+      if (enclosing.getKind() == ElementKind.PACKAGE || enclosing.getKind() == ElementKind.MODULE) {
+        break;
+      }
+    }
+    return result.toString();
+  }
+
   /** Computes the most specific annotations. */
   private class MostSpecificVisitor extends AnnotationSetCombiner {
     /** True if this visitor was unable to find a most specific annotation. */
@@ -410,7 +526,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
      *
      * @param backup value to use if no most specific value is found
      */
-    public MostSpecificVisitor(V backup) {
+    public MostSpecificVisitor(@Nullable V backup) {
       if (backup != null) {
         this.backupAMSet = backup.getAnnotations();
         // this.backupTypeMirror = backup.getUnderlyingType();
@@ -581,7 +697,8 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * <ul>
    *   <li>Does not change {@code this}.
    *   <li>Does not change {@code previous}.
-   *   <li>Returns a fresh object which is not aliased yet.
+   *   <li>Returns {@code this} if {@code previous} is null; otherwise returns a fresh object which
+   *       is not aliased yet.
    *   <li>Returns an object of the same (dynamic) type as {@code this}, even if the signature is
    *       more permissive.
    *   <li>Is commutative.
@@ -610,11 +727,40 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
+    // The least upper bound of a value and itself is that value.  This improves efficiency when
+    // merging the stores at a control-flow join point.  The shortcut does not apply to widening,
+    // because QualifierHierarchy.widenedUpperBound is permitted to return a strict supertype of the
+    // least upper bound.  The shortcut does not apply to a wildcard, not even when `this == other`:
+    // TypesUtils.leastUpperBound replaces a wildcard by its upper bound, so the upper bound of a
+    // wildcard value and itself has a different underlying type.
+    if (!shouldWiden
+        && underlyingType.getKind() != TypeKind.WILDCARD
+        && isLeastUpperBoundWithItself()
+        && this.equals(other)) {
+      @SuppressWarnings("unchecked")
+      V v = (V) this;
+      return v;
+    }
     ProcessingEnvironment processingEnv = atypeFactory.getProcessingEnv();
     TypeMirror lubTypeMirror =
         TypesUtils.leastUpperBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
     return upperBound(other, lubTypeMirror, shouldWiden);
+  }
+
+  /**
+   * Returns true if the least upper bound of this value and a value equal to it (according to
+   * {@link #equals}) is this value. If this returns true, then {@link #leastUpperBound} may return
+   * {@code this} without calling {@link #upperBound(CFAbstractValue, TypeMirror, boolean)}.
+   *
+   * <p>A subclass whose {@link #upperBound(CFAbstractValue, TypeMirror, boolean)} can return a
+   * value that differs from equal operands (for example, by refining the annotations) must override
+   * this method to return false in that case.
+   *
+   * @return true if the least upper bound of this value and an equal value is this value
+   */
+  protected boolean isLeastUpperBoundWithItself() {
+    return true;
   }
 
   /**
@@ -746,6 +892,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     TypeMirror glbTypeMirror =
         TypesUtils.greatestLowerBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
+    if (glbTypeMirror.getKind() == TypeKind.ERROR || glbTypeMirror.getKind() == TypeKind.NONE) {
+      // The two underlying types have no greatest lower bound, as for two unrelated classes.
+      glbTypeMirror = moreSpecificUnderlyingTypeCommutative(other);
+    }
 
     ValueGlb valueGlb = new ValueGlb();
     AnnotationMirrorSet glb =

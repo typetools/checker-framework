@@ -1,6 +1,7 @@
 package org.checkerframework.common.accumulation;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -106,6 +107,31 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     return accumulatedValues;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If this value has a set of accumulated values, then code that reads it uses the set instead
+   * of an annotation, so this implementation adds the values of an accumulator annotation in {@code
+   * annotations} to the set rather than adding the annotation. It does not add a predicate
+   * annotation to a value that has a set.
+   */
+  @Override
+  protected @Nullable AccumulationValue withAnnotationsInMissingHierarchies(
+      AnnotationMirrorSet annotations) {
+    if (accumulatedValues == null) {
+      return super.withAnnotationsInMissingHierarchies(annotations);
+    }
+    AccumulationAnnotatedTypeFactory typeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    Set<String> annotationValues = new HashSet<>();
+    for (AnnotationMirror anm : annotations) {
+      if (typeFactory.isAccumulatorAnnotation(anm)) {
+        annotationValues.addAll(typeFactory.getAccumulatedValues(anm));
+      }
+    }
+    return withAccumulatedValues(annotationValues, null);
+  }
+
   @Override
   public boolean equals(@Nullable Object obj) {
     return super.equals(obj)
@@ -116,6 +142,18 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
   @Override
   public int hashCode() {
     return Objects.hash(super.hashCode(), accumulatedValues);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If {@link #accumulatedValues} is non-null, then {@link #upperBound(AccumulationValue,
+   * TypeMirror, boolean)} might refine the annotation to include the accumulated values, even when
+   * the two operands are equal.
+   */
+  @Override
+  protected boolean isLeastUpperBoundWithItself() {
+    return accumulatedValues == null;
   }
 
   @Override
@@ -185,6 +223,16 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
           lub = refinedLub;
         }
       }
+    }
+    // super.upperBound may return an operand, which must not be side-effected.
+    @SuppressWarnings("interning:not.interned") // checking for identity with an operand
+    boolean lubIsOperand = lub == this || lub == other;
+    if (lubIsOperand) {
+      if (Objects.equals(lub.accumulatedValues, lubAccumulatedValues)) {
+        return lub;
+      }
+      return new AccumulationValue(
+          analysis, lub.getAnnotations(), lub.getUnderlyingType(), lubAccumulatedValues);
     }
     lub.accumulatedValues = lubAccumulatedValues;
     return lub;
@@ -289,6 +337,27 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     }
     return new AccumulationValue(
         analysis, getAnnotations(), getUnderlyingType(), resultAccumulatedValues);
+  }
+
+  /**
+   * Returns a value that is like this one, but that also retains the set of accumulated values of
+   * {@code oldValue}, if it has one, together with {@code newlyAccumulated}. Use this when this
+   * value replaces {@code oldValue}, for example when this value's predicate replaces the predicate
+   * of {@code oldValue} after an accumulation. The set can contain values, such as {@code "a ||
+   * b"}, that a predicate cannot express, and accumulation is monotonic, so they remain
+   * accumulated. Does not side-effect this value or {@code oldValue}.
+   *
+   * @param oldValue the value that this value replaces, or null
+   * @param newlyAccumulated values accumulated since {@code oldValue}
+   * @return a value like this one that retains the set of {@code oldValue}; it is {@code this} if
+   *     {@code oldValue} has no set
+   */
+  /*package-private*/ AccumulationValue retainingAccumulatedValuesOf(
+      @Nullable AccumulationValue oldValue, Collection<String> newlyAccumulated) {
+    if (oldValue == null || oldValue.accumulatedValues == null) {
+      return this;
+    }
+    return withAccumulatedValues(oldValue.accumulatedValues, new HashSet<>(newlyAccumulated));
   }
 
   @Override
