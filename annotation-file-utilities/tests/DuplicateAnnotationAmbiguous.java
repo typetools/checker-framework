@@ -18,9 +18,15 @@ public class DuplicateAnnotationAmbiguous {
   @Other.Deprecated
   void m5() {}
 
+  // `Literal$Dollar` is a top-level annotation, so it is not the same as `Literal.Dollar`.
+  @Literal$Dollar
+  void m6() {}
+
   @interface Member {}
 }
 
 class Other {
   @interface Deprecated {}
 }
+
+@interface Literal$Dollar {}

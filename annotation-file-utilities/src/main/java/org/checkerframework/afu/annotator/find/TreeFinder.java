@@ -1796,14 +1796,16 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
    * not resolve the annotation, such as when its annotation interface is not on the classpath.
    *
    * @param at an annotation in the source code
-   * @param annotationName the fully-qualified name of an annotation interface; a member annotation
-   *     interface may be separated from its containing class by either "$" or "."
+   * @param annotationName the binary name or canonical name of an annotation interface; that is, a
+   *     member annotation interface may be separated from its containing class by either "$" or "."
    * @return true if {@code at} is a use of the annotation interface named {@code annotationName}
    */
   private static boolean resolvesTo(AnnotationTree at, String annotationName) {
     Symbol sym = TreeInfo.symbol((JCTree) at.getAnnotationType());
+    // Do not convert "$" to ".", because "$" is a legal character in an identifier.
     return sym != null
-        && sym.flatName().toString().replace('$', '.').equals(annotationName.replace('$', '.'));
+        && (sym.flatName().contentEquals(annotationName)
+            || sym.getQualifiedName().contentEquals(annotationName));
   }
 
   /**
