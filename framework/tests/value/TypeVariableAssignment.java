@@ -1,3 +1,5 @@
+import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 import org.checkerframework.common.value.qual.StringVal;
@@ -45,6 +47,47 @@ public class TypeVariableAssignment {
     @IntRange(from = 50, to = 100) Integer i = box.get();
     // :: error: [assignment]
     @IntVal(42) Integer wrong = box.get();
+  }
+
+  // The Constant Value Checker treats `@NonNegative` and `@Positive` as int ranges.
+  static class IndexAnnotationBound<T extends @NonNegative Integer> {
+    T value;
+
+    IndexAnnotationBound(T value) {
+      this.value = value;
+    }
+
+    T get() {
+      return value;
+    }
+
+    void set(T newValue) {
+      this.value = newValue;
+    }
+
+    void copyFrom(IndexAnnotationBound<T> other) {
+      set(other.get());
+    }
+
+    T increment(T t) {
+      ++t;
+      t++;
+      T prefix = ++t;
+      T postfix = (t++);
+      set(--t);
+      return t--;
+    }
+
+    void assignArray(T[] ts) {
+      T[] same = ts;
+    }
+
+    <U extends @Positive Integer> U identity(U u) {
+      @IntRange(from = 1) Integer positive = u;
+      // :: error: [assignment]
+      @IntRange(from = 2) Integer wrong = u;
+      return u;
+    }
   }
 
   // The rest of this file tests the type of an expression that modifies a variable whose type is a

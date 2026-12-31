@@ -30,6 +30,7 @@ import org.checkerframework.common.value.util.Range;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeScanner;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
@@ -69,7 +70,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       @CompilerMessageKey String errorKey,
       Object... extraArgs) {
 
-    replaceSpecialIntRangeAnnotations(varType);
+    replaceSpecialIntRangeAnnotations(varType, false);
     return super.commonAssignmentCheck(varType, valueExp, errorKey, extraArgs);
   }
 
@@ -82,7 +83,18 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       @CompilerMessageKey String errorKey,
       Object... extraArgs) {
 
-    replaceSpecialIntRangeAnnotations(varType);
+    // If `valueType` is primitive, replace annotations in the bounds of `varType`, because the type
+    // hierarchy compares a primitive type to the upper bound of a type variable.
+    //
+    // If `valueType` is a type variable, replace them only if the bound of `valueType` is
+    // `@UnknownVal`, because the type hierarchy requires that two uses of a type variable have the
+    // same bounds.  An example is the type of `++t`, whose bounds lack the annotations in the
+    // declaration of `T`.
+    boolean replaceBounds =
+        valueType.getKind().isPrimitive()
+            || (valueType.getKind() == TypeKind.TYPEVAR
+                && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL));
+    replaceSpecialIntRangeAnnotations(varType, replaceBounds);
 
     if (valueType.getKind() == TypeKind.CHAR
         && valueType.hasPrimaryAnnotation(getTypeFactory().UNKNOWNVAL)) {
@@ -109,8 +121,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       AnnotatedTypeMirror.AnnotatedExecutableType overridden,
       AnnotatedTypeMirror.AnnotatedDeclaredType overriddenType) {
 
-    replaceSpecialIntRangeAnnotations(overrider);
-    replaceSpecialIntRangeAnnotations(overridden);
+    replaceSpecialIntRangeAnnotations(overrider, true);
+    replaceSpecialIntRangeAnnotations(overridden, true);
 
     return super.checkOverride(
         overriderTree, overrider, overridingType, overridden, overriddenType);
@@ -121,9 +133,13 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    * prevent these annotations from being required on the left-hand side of assignments.
    *
    * @param varType an annotated type mirror that might contain IntRangeFromX annotations, which
-   *     will be used on the lhs of an assignment or pseudo-assignment
+   *     will be used on the lhs of an assignment or pseudo-assignment; side-effected by this method
+   * @param replaceBounds true if this method should also replace annotations in the bounds of each
+   *     type variable. If a client passes true, then a type variable {@code T} whose bound has an
+   *     {@code IntRangeFromX} annotation is not a subtype of the resulting use of {@code T}.
    */
-  private void replaceSpecialIntRangeAnnotations(AnnotatedTypeMirror varType) {
+  private void replaceSpecialIntRangeAnnotations(
+      AnnotatedTypeMirror varType, boolean replaceBounds) {
     AnnotatedTypeScanner<Void, Void> replaceSpecialIntRangeAnnotations =
         new AnnotatedTypeScanner<>() {
           @Override
@@ -143,6 +159,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
             }
 
             return null;
+          }
+
+          @Override
+          public Void visitTypeVariable(AnnotatedTypeVariable type, Void p) {
+            return replaceBounds ? super.visitTypeVariable(type, p) : null;
           }
         };
     replaceSpecialIntRangeAnnotations.visit(varType);
@@ -469,7 +490,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    */
   @Override
   public boolean validateType(Tree tree, AnnotatedTypeMirror type) {
-    replaceSpecialIntRangeAnnotations(type);
+    replaceSpecialIntRangeAnnotations(type, false);
     if (!super.validateType(tree, type)) {
       return false;
     }
