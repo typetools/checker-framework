@@ -421,9 +421,9 @@ final class IgnoredAnnotations {
    * hierarchy.
    *
    * <p>If {@code sub} and {@code sup} are declared types, then {@code sub} is first viewed as the
-   * class of {@code sup}. Its enclosing type must be a subtype of that of {@code sup}, and the
-   * enclosing types within each type argument of {@code sup} must permit it to contain the
-   * corresponding type argument of {@code sub}:
+   * class of {@code sup}. Its enclosing type must be a subtype of that of {@code sup}, ignoring the
+   * primary annotations of the enclosing types, and the enclosing types within each type argument
+   * of {@code sup} must permit it to contain the corresponding type argument of {@code sub}:
    *
    * <ul>
    *   <li>{@code ? extends T} requires subtyping, so {@code ? extends Outer<? extends @Nullable
@@ -460,11 +460,15 @@ final class IgnoredAnnotations {
         AnnotatedTypes.asSuper(context.typeFactory, sub, supDeclared);
     AnnotatedDeclaredType subEnclosing = subAsSuper.getEnclosingType();
     AnnotatedDeclaredType supEnclosing = supDeclared.getEnclosingType();
-    if (subEnclosing != null
-        && supEnclosing != null
-        && !(context.typeFactory.getTypeHierarchy().isSubtype(subEnclosing, supEnclosing)
-            && enclosingTypesAreSubtypes(subEnclosing, supEnclosing, context))) {
-      return false;
+    if (subEnclosing != null && supEnclosing != null) {
+      // Ignore the primary annotations of the enclosing types, but not the annotations within their
+      // type arguments.
+      AnnotatedDeclaredType subWithSupPrimaries = subEnclosing.shallowCopy();
+      subWithSupPrimaries.replaceAnnotations(supEnclosing.getPrimaryAnnotations());
+      if (!(context.typeFactory.getTypeHierarchy().isSubtype(subWithSupPrimaries, supEnclosing)
+          && enclosingTypesAreSubtypes(subEnclosing, supEnclosing, context))) {
+        return false;
+      }
     }
     List<AnnotatedTypeMirror> subArgs = subAsSuper.getTypeArguments();
     List<AnnotatedTypeMirror> supArgs = supDeclared.getTypeArguments();
