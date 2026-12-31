@@ -431,6 +431,48 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // A raw type does not guarantee the type arguments that erasure discards.  A class that implements
+  // the raw type `TokenIterable` may return a `GenericTokenIterator<List<Object>>`, so the value of
+  // `this.token()` might be mutable.
+  interface TokenIterable<I extends GenericTokenIterator<String>> extends Iterable<Object> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  <I extends GenericTokenIterator<String>> void enhancedForOverTokenIterable(TokenIterable<I> r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawTokenIterable(TokenIterable r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The type arguments are guaranteed if a supertype that is not raw guarantees them.
+  interface StringTokenSource {
+    @SideEffectFree
+    GenericTokenIterator<String> iterator();
+  }
+
+  @SuppressWarnings("rawtypes")
+  interface RawAndStringTokenIterable extends TokenIterable, StringTokenSource {}
+
+  @SuppressWarnings("rawtypes")
+  interface StringAndRawTokenIterable extends StringTokenSource, TokenIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawAndStringTokenIterable(RawAndStringTokenIterable r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStringAndRawTokenIterable(StringAndRawTokenIterable r) {
+    for (Object o : r) {}
+  }
+
   // `TokenOuter.this` is the enclosing instance, not the receiver.  If the enclosing instance is a
   // `TokenOuter<List<Object>>`, then the type of `TokenOuter.this.token()` is `List<Object>`, which
   // is mutable, even though the type of `this.token()` is `String`.

@@ -645,9 +645,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // chooses the latter for its more specific return type, and a third supertype's `next()`
       // might be annotated `@SideEffectsOnly("this.backing")`.  Therefore, the call has only the
       // side effects that every one of those contracts permits.
-      // Each iterator type is checked separately.  Thus, a contract that comes from a bound that is
-      // not guaranteed can reveal a side effect, but it cannot hide one that the guaranteed type's
-      // contracts reveal.
+      // Each iterator type is checked separately.  Thus, a bound or type argument that is not
+      // guaranteed can reveal a side effect, but it cannot hide one that the guaranteed type
+      // reveals.
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
         boolean foundMethod = false;
         for (TypeMirror iteratorType : iteratorTypes) {
@@ -681,13 +681,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * bound.
    *
    * <p>If a declaration is a member of a raw type, then its return type is erased (JLS 4.8), so
-   * only the leftmost bound of its declared return type is guaranteed. For example, suppose that
-   * {@code iterator()} in {@code interface C<I extends Iterator<String> & Special>} returns {@code
-   * I}. A class that implements the raw type {@code C} may return an {@code Iterator} that is not a
-   * {@code Special}. However, the result is probably a {@code Special}, whose methods can reveal
-   * more side effects than those of {@code Iterator} do. Therefore, for each declaration that loses
-   * bounds to erasure, the returned list contains the intersection of the guaranteed type and those
-   * bounds.
+   * only the erasure of the leftmost bound of its declared return type is guaranteed; neither the
+   * other bounds nor any type arguments are. For example, suppose that {@code iterator()} in {@code
+   * interface C<I extends Iterator<String> & Special>} returns {@code I}. A class that implements
+   * the raw type {@code C} may return an {@code Iterator} that is not a {@code Special}. However,
+   * the result is probably a {@code Special}, whose methods can reveal more side effects than those
+   * of {@code Iterator} do. Likewise, type arguments make the types of nested calls in a contract
+   * more precise, which can reveal more side effects. Therefore, for each declaration whose return
+   * type loses bounds or type arguments to erasure, the returned list contains the intersection of
+   * the guaranteed type and the unerased bounds.
    *
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
    *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
@@ -698,12 +700,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected List<TypeMirror> implicitCallResultTypes(
       List<ExecutableElement> declarations, TypeMirror receiverType) {
     ProcessingEnvironment env = checker.getProcessingEnvironment();
+    Types types = env.getTypeUtils();
     TypeMirror firstType = null;
     // The bounds that the result is guaranteed to have.
     List<DeclaredType> guaranteedBounds = new ArrayList<>(2);
-    boolean addedBound = false;
-    // For each declaration that loses bounds to erasure, those bounds.
-    List<List<DeclaredType>> erasedBounds = new ArrayList<>(1);
+    boolean changedBounds = false;
+    // For each declaration that is a member of a raw type, the bounds of its unerased return type.
+    List<List<DeclaredType>> unerasedBounds = new ArrayList<>(1);
     for (ExecutableElement declaration : declarations) {
       boolean isRaw = TypesUtils.isRawCall(receiverType, declaration, env);
       TypeMirror returnType =
@@ -712,29 +715,28 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               : TypesUtils.substituteMethodReturnType(declaration, receiverType, env);
       List<DeclaredType> returnBounds = new ArrayList<>(2);
       addDeclaredBounds(returnType, returnBounds);
-      if (isRaw && returnBounds.size() > 1) {
-        erasedBounds.add(returnBounds.subList(1, returnBounds.size()));
-        // The erasure of the return type is that of its leftmost bound.  Use the bound rather than
-        // its erasure, because its type arguments make the types of nested calls in a contract more
-        // precise.
-        returnType = returnBounds.get(0);
-        returnBounds = returnBounds.subList(0, 1);
+      if (isRaw && !returnBounds.isEmpty()) {
+        unerasedBounds.add(returnBounds);
+        // The erasure of the return type is that of its leftmost bound.
+        DeclaredType erasedBound = (DeclaredType) types.erasure(returnBounds.get(0));
+        returnType = erasedBound;
+        returnBounds = List.of(erasedBound);
       }
       if (firstType == null) {
         firstType = returnType;
         guaranteedBounds.addAll(returnBounds);
       } else if (addUnimpliedBounds(returnBounds, guaranteedBounds)) {
-        addedBound = true;
+        changedBounds = true;
       }
     }
     if (firstType == null) {
       throw new BugInCF("implicitCallResultTypes: no declarations for receiver " + receiverType);
     }
-    List<TypeMirror> result = new ArrayList<>(1 + erasedBounds.size());
-    result.add(addedBound ? intersectionOf(guaranteedBounds) : firstType);
-    for (List<DeclaredType> erased : erasedBounds) {
+    List<TypeMirror> result = new ArrayList<>(1 + unerasedBounds.size());
+    result.add(changedBounds ? intersectionOf(guaranteedBounds) : firstType);
+    for (List<DeclaredType> unerased : unerasedBounds) {
       List<DeclaredType> possibleBounds = new ArrayList<>(guaranteedBounds);
-      if (addUnimpliedBounds(erased, possibleBounds)) {
+      if (addUnimpliedBounds(unerased, possibleBounds)) {
         result.add(intersectionOf(possibleBounds));
       }
     }
@@ -745,30 +747,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Adds to {@code bounds} each element of {@code newBounds} that is not a supertype of an element
    * of {@code bounds}. Compares erasures, because only the class or interface determines which
    * methods a type has, and because an intersection type may not contain two parameterizations of
-   * one type.
+   * one type. However, if an element of {@code bounds} is the erasure of a parameterized element of
+   * {@code newBounds}, then the latter replaces the former, because its type arguments make the
+   * types of its members more precise.
    *
    * @param newBounds the types to add
    * @param bounds the list to add to; is side-effected by this method
-   * @return true if this method added a type to {@code bounds}
+   * @return true if this method changed {@code bounds}
    */
   private boolean addUnimpliedBounds(List<DeclaredType> newBounds, List<DeclaredType> bounds) {
     Types types = checker.getProcessingEnvironment().getTypeUtils();
-    boolean added = false;
+    boolean changed = false;
     for (DeclaredType newBound : newBounds) {
       TypeMirror newErased = types.erasure(newBound);
       boolean isImplied = false;
-      for (DeclaredType bound : bounds) {
+      for (int i = 0; i < bounds.size(); i++) {
+        DeclaredType bound = bounds.get(i);
         if (types.isSubtype(types.erasure(bound), newErased)) {
           isImplied = true;
+          if (types.isSameType(bound, newErased) && !types.isSameType(newBound, newErased)) {
+            bounds.set(i, newBound);
+            changed = true;
+          }
           break;
         }
       }
       if (!isImplied) {
         bounds.add(newBound);
-        added = true;
+        changed = true;
       }
     }
-    return added;
+    return changed;
   }
 
   /**
@@ -779,10 +788,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * is that of its leftmost bound, so every bound that {@link #implicitCallResultTypes} adds to
    * those of the first declaration is an interface.
    *
-   * @param bounds two or more types, of which only the first may be a class
-   * @return the intersection of the given types
+   * @param bounds one or more types, of which only the first may be a class
+   * @return the intersection of the given types, which is the type itself if there is only one
    */
   private TypeMirror intersectionOf(List<DeclaredType> bounds) {
+    if (bounds.size() == 1) {
+      return bounds.get(0);
+    }
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(
             InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
