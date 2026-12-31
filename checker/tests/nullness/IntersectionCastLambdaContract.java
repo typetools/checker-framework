@@ -138,6 +138,7 @@ public class IntersectionCastLambdaContract {
 
   // The receiver error depends on the checker, so a suppression that names another checker of the
   // same compound checker does not suppress it.
+  // :: warning: [unneeded.suppression]
   @SuppressWarnings("keyfor")
   void methodReferenceReceiverSuppressOtherChecker(@Nullable String nullable) {
     // :: error: [methodref.receiver.bound]

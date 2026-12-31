@@ -29,6 +29,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -1907,8 +1908,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>This method has two other effects. If {@code type} is not the same as the previously
    * recorded type of {@code param} (or there is none), this method clears the type argument
    * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
-   * this factory was constructed, this method discards the cached types of {@code param} and of its
-   * declaration.
+   * this factory was constructed, this method discards the cached types of {@code param}, of its
+   * declaration, and of every expression in the lambda's body.
    *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
@@ -1932,11 +1933,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // the same (see DefaultTypeArgumentInference), or, during inference, a type that does not
       // account for the other function types of the lambda (see TypeFromMemberVisitor).  Both the
       // element's type and the type of its declaration are cached, and fromMember consults the
-      // latter before reading lambdaParamTypes.
+      // latter before reading lambdaParamTypes.  The type of each expression in the lambda's body
+      // is cached, too, and it might have been computed from the parameter's type.
       elementCache.remove(param);
       Tree paramDecl = declarationFromElement(param);
       if (paramDecl != null) {
         fromMemberTreeCache.remove(paramDecl);
+        TreePath paramPath = getPath(paramDecl);
+        if (paramPath != null
+            && paramPath.getParentPath().getLeaf() instanceof LambdaExpressionTree lambda) {
+          new TreeScanner<Void, Void>() {
+            @Override
+            public Void scan(Tree tree, Void p) {
+              fromExpressionTreeCache.remove(tree);
+              return super.scan(tree, p);
+            }
+          }.scan(lambda.getBody(), null);
+        }
       }
     }
   }
