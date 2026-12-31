@@ -21,19 +21,21 @@ tasks.withType(Sign).configureEach {
   }
 }
 
-// Libraries in gradle/libs.versions.toml whose version is a snapshot.
-final versionCatalog = rootProject.extensions.getByType(VersionCatalogsExtension).named("libs")
-final snapshotLibraries = versionCatalog.libraryAliases
-    .collect { versionCatalog.findLibrary(it).get().get() }
-    .findAll { it.versionConstraint.requiredVersion.endsWith("-SNAPSHOT") }
-    .collect { "${it.module}:${it.versionConstraint.requiredVersion}" }
-
-// A release must not depend on snapshots, which clients cannot resolve from Maven Central.
-// This includes publishing to Maven Local, which release_build.py does before it tags the release.
-tasks.withType(AbstractPublishToMaven).configureEach {
-  doFirst {
-    if (!isSnapshot && !snapshotLibraries.isEmpty()) {
-      throw new GradleException("Release depends on snapshots; edit gradle/libs.versions.toml: ${snapshotLibraries}")
+// A release must not depend on a snapshot, because clients that use only Maven Central could not
+// resolve the dependency.  This check includes publishing to Maven Local, which release_build.py
+// does before it tags the release.
+if (!isSnapshot) {
+  final versionCatalog = rootProject.extensions.getByType(VersionCatalogsExtension).named("libs")
+  final snapshotDependencies = versionCatalog.libraryAliases
+      .collect { versionCatalog.findLibrary(it).get().get() }
+      .findAll { it.versionConstraint.requiredVersion.endsWith("-SNAPSHOT") }
+      .collect { "${it.module}:${it.versionConstraint.requiredVersion}" }
+      .join(", ")
+  tasks.withType(AbstractPublishToMaven).configureEach {
+    doFirst {
+      if (!snapshotDependencies.isEmpty()) {
+        throw new GradleException("A release must not depend on snapshots.  In gradle/libs.versions.toml, use released versions of: ${snapshotDependencies}")
+      }
     }
   }
 }
