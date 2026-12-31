@@ -761,7 +761,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * <p>This method takes into account autoboxing.
    *
    * @param methodName the method name
-   * @param receiverType the receiver type
+   * @param receiverType the receiver type; if it is a type variable, this method searches its bound
    * @param pathToCompilationUnit the path to the compilation unit
    * @param arguments the arguments
    * @param resolver the resolver
@@ -778,7 +778,11 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
     List<TypeMirror> argumentTypes = CollectionsP.mapList(JavaExpression::getType, arguments);
 
-    if (receiverType.getKind() == TypeKind.ARRAY) {
+    // The members of a type variable are those of its bound, which might be an intersection type.
+    receiverType = TypesUtils.upperBoundForMemberLookup(receiverType);
+
+    if (receiverType.getKind() == TypeKind.ARRAY
+        || receiverType.getKind() == TypeKind.INTERSECTION) {
       ExecutableElement element =
           resolver.findMethod(methodName, receiverType, pathToCompilationUnit, argumentTypes);
       if (element == null) {
