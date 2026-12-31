@@ -335,11 +335,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-      // Keep a fact that a method call in a later dimension might invalidate, such as
-      // `@LTLengthOf("this.b")` for `i` in `a = new int[i][resetB()]`.  The store contains that
-      // fact for `i`.  If `combined` lacked the fact, then `combined` would be incomparable to the
-      // type in the store, and inserting `combined` would discard the new fact,
-      // `@LTEqLengthOf("a")`.
       UBQualifier previousQualifier =
           withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
       UBQualifier combined = previousQualifier.combineFacts(newInfo);
@@ -3001,9 +2996,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. The store usually
    * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
-   * and it keeps the qualifier that it already has if the two are incomparable. However, if the
-   * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
-   * LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
+   * and it keeps the qualifier that it already has if the two are incomparable.
+   *
+   * <p>However, if the qualifier that the store has is a {@link LessThanLengthOf}, then this method
+   * combines it with {@code qual}. Otherwise, the store would discard {@code qual} if the two are
+   * incomparable, as {@code @LTLengthOf("b")} and {@code @LTEqLengthOf("a")} are.
+   *
+   * <p>Also, if the qualifier that the store has is a literal qualifier and {@code qual} is a
+   * {@link LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
    * UBQualifier#combineFacts} can return, then this method replaces the literal qualifier by {@code
    * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of
    * the literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such
@@ -3024,6 +3024,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {
         store.replaceValue(expr, anno);
         return;
+      }
+      if (oldQual.isLessThanLengthQualifier()) {
+        anno = atypeFactory.convertUBQualifierToAnnotation(oldQual.combineFacts(qual));
       }
     }
     store.insertValue(expr, anno);
