@@ -37,6 +37,17 @@ class SameFieldOfEnclosingObject {
     void closeFieldOf(Foo ignored, Base owner) {
       owner.b();
     }
+
+    @SideEffectFree
+    void use(Foo ignored, int alsoIgnored) {}
+  }
+
+  @EnsuresCalledMethods(
+      value = "#1.f",
+      methods = {"a1", "a2"})
+  static int closeFieldAndReturnZero(Base owner) {
+    owner.b();
+    return 0;
   }
 
   @InheritableMustCall("b")
@@ -132,6 +143,16 @@ class SameFieldOfEnclosingObject {
         // The call is on the original value of `this.f`, so it does not accumulate into `this.f`,
         // and the postcondition about `Outer.this.f` is retained.
         this.f.closeFieldOf(this.f = new Foo(), Outer.this);
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      @CreatesMustCallFor("Outer.this")
+      void closeOuterInArgumentAfterReassigningInner() {
+        this.f.both();
+        // The call to `use` is on the original value of `this.f`, so it does not discard the facts
+        // about `Outer.this.f` that evaluating the second argument establishes.
+        this.f.use(this.f = new Foo(), closeFieldAndReturnZero(Outer.this));
         Outer.this.f = new Foo();
       }
     }

@@ -2510,7 +2510,12 @@ public class MustCallConsistencyAnalyzer {
    */
   private @Nullable AccumulationStore storeAfterReset(
       MethodInvocationNode invocation, JavaExpression field) {
-    return cmAtf.isSideEffectFree(invocation.getTarget().getMethod())
+    ExecutableElement method = invocation.getTarget().getMethod();
+    // Like the store after a side-effect-free method, the store after a @SideEffectsOnly method
+    // retains the earlier facts about the field, if the annotation does not list the field.
+    boolean mightRetainEarlierFacts =
+        cmAtf.isSideEffectFree(method) || cmAtf.getSideEffectsOnlyExpressionMap(method) != null;
+    return mightRetainEarlierFacts
         ? cmAtf.getStoreWithOnlyPostconditionsAbout(invocation, field)
         : cmAtf.getStoreAfter(invocation);
   }
@@ -2599,7 +2604,7 @@ public class MustCallConsistencyAnalyzer {
               : ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
       boolean permitSubclass = isOuterThis && !receiverClassDeclaresMethod;
       // Compare the target to the field, such as `this.f.g`.
-      if (areSameField(adaptedTarget, fieldExpr, permitSubclass)) {
+      if (areSameField(adaptedTarget, fieldExpr, isOuterThis, permitSubclass)) {
         return FieldReset.FIELD;
       }
       // Compare the target to each object through which the field is accessed, such as `this.f` and
@@ -2607,7 +2612,7 @@ public class MustCallConsistencyAnalyzer {
       JavaExpression accessed = fieldExpr;
       while (accessed instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
         accessed = fieldAccess.getReceiver();
-        if (areSameField(adaptedTarget, accessed, permitSubclass)) {
+        if (areSameField(adaptedTarget, accessed, isOuterThis, permitSubclass)) {
           result = FieldReset.CONTAINING_OBJECT;
           break;
         }
@@ -2662,25 +2667,32 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true if the two expressions are the same. Unlike {@link JavaExpression#equals}, this
+   * Returns true if the two expressions are the same, or if they might denote the same object
+   * because {@code expr1} contains an enclosing object. Unlike {@link JavaExpression#equals}, this
    * method distinguishes {@code this.f} from {@code Outer.this.f}, by comparing the types of the
    * {@code this} references that are receivers of field accesses.
    *
    * @param expr1 an expression
    * @param expr2 an expression
-   * @param permitSubclass if true, a {@code this} in {@code expr1} denotes an unknown enclosing
-   *     object of the receiver of an invocation, so it matches any expression, such as a {@code
-   *     this} or a local variable, whose type is the same as, a subtype of, or a supertype of its
-   *     type, because they might denote the same object; if false, two {@code this} references
-   *     match only if their classes are the same
-   * @return true if the two expressions are the same
+   * @param isOuterThis if true, a {@code this} in {@code expr1} denotes an enclosing object of the
+   *     receiver of an invocation, so it matches any expression other than a {@code this}, such as
+   *     a local variable, whose type is the same as, a subtype of, or a supertype of its type,
+   *     because they might denote the same object
+   * @param permitSubclass if true, which enclosing object a {@code this} in {@code expr1} denotes
+   *     is unknown, so it also matches a {@code this} whose type is so related to its type; if
+   *     false, two {@code this} references match only if their classes are the same. It is true
+   *     only if {@code isOuterThis} is true.
+   * @return true if the two expressions are the same or might denote the same object
    */
-  private boolean areSameField(JavaExpression expr1, JavaExpression expr2, boolean permitSubclass) {
+  private boolean areSameField(
+      JavaExpression expr1, JavaExpression expr2, boolean isOuterThis, boolean permitSubclass) {
     if (expr1 instanceof FieldAccess fa1 && expr2 instanceof FieldAccess fa2) {
       return fa1.getField().equals(fa2.getField())
-          && (fa1.isStatic() || areSameField(fa1.getReceiver(), fa2.getReceiver(), permitSubclass));
+          && (fa1.isStatic()
+              || areSameField(fa1.getReceiver(), fa2.getReceiver(), isOuterThis, permitSubclass));
     }
-    if (permitSubclass && expr1 instanceof ThisReference) {
+    if (expr1 instanceof ThisReference
+        && (permitSubclass || (isOuterThis && !(expr2 instanceof ThisReference)))) {
       Types types = cmAtf.getProcessingEnv().getTypeUtils();
       return TypesUtils.isErasedSubtype(expr1.getType(), expr2.getType(), types)
           || TypesUtils.isErasedSubtype(expr2.getType(), expr1.getType(), types);
@@ -2868,7 +2880,7 @@ public class MustCallConsistencyAnalyzer {
    * @return the class whose {@code this} {@code receiver} denotes, or null if {@code receiver} is
    *     not a {@code this} or {@code super}
    */
-  private static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
+  public static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
     receiver = NodeUtils.removeCasts(receiver);
     if (receiver instanceof SuperNode) {
       return innermostEnclosingClass(path);
