@@ -2577,6 +2577,20 @@ public class ReassignedFieldSeonly {
     incrementNext(assigned);
   }
 
+  // Assigning to a field of the new object is not visible to the caller, but the callee modifies
+  // `shared`.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfNewObjectThenCall(Node p, Node shared) {
+    Node direct = new Node();
+    direct.next = shared;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementNext(direct);
+    Node assigned = (p.next = new Node());
+    assigned.next = shared;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementNext(assigned);
+  }
+
   // A primitive value is not an object, so an array of primitives remains fresh.
   @SideEffectsOnly("#1")
   static void assignPrimitiveElementOfFreshArray(Node p, int i) {
