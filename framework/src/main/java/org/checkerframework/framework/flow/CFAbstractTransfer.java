@@ -1661,10 +1661,6 @@ public abstract class CFAbstractTransfer<
       Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     if (!part.isLValue()) {
-      if (!dependentTypesHelper.hasDependentAnnotations()) {
-        // No transfer function tracks which variables an expression names.
-        return false;
-      }
       return dependentTypesHelper.mightNameVariableAssignedIn(
           partExpr.toString(), firstNode, secondNode);
     }
