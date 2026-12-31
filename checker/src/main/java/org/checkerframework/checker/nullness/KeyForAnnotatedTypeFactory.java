@@ -19,6 +19,8 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -32,6 +34,7 @@ import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -588,7 +591,7 @@ public class KeyForAnnotatedTypeFactory
      */
     private JavaExpression hiddenFieldOfThisToSuper(
         JavaExpression expr, @Nullable TypeElement currentClass) {
-      if (currentClass == null || hiddenFieldAccess(expr, currentClass) == null) {
+      if (currentClass == null || !expr.containsOfClass(FieldAccess.class)) {
         return expr;
       }
       TypeMirror superclass = currentClass.getSuperclass();
@@ -631,12 +634,17 @@ public class KeyForAnnotatedTypeFactory
       if (!TypesUtils.isErasedSubtype(currentClass.asType(), thisType, factory.types)) {
         return false;
       }
-      TypeElement outer = ElementUtils.enclosingTypeElement(currentClass.getEnclosingElement());
-      while (outer != null) {
+      TypeElement inner = currentClass;
+      // A static class has no enclosing instance.
+      while (!ElementUtils.isStatic(inner)) {
+        TypeElement outer = ElementUtils.strictEnclosingTypeElement(inner);
+        if (outer == null) {
+          return true;
+        }
         if (TypesUtils.isErasedSubtype(outer.asType(), thisType, factory.types)) {
           return false;
         }
-        outer = ElementUtils.enclosingTypeElement(outer.getEnclosingElement());
+        inner = outer;
       }
       return true;
     }
@@ -653,163 +661,241 @@ public class KeyForAnnotatedTypeFactory
      */
     private @Nullable String misnamedMessage(
         JavaExpression expr, @Nullable TypeElement currentClass) {
-      FieldAccess hidden = hiddenFieldAccess(expr, currentClass);
-      if (hidden != null) {
-        return hiddenFieldMessage(hidden);
-      }
-      if (!expr.containsOfClass(MethodCall.class)) {
+      if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
         return null;
       }
-      @Nullable String[] result = {null};
-      new JavaExpressionScanner<Void>() {
-        @Override
-        protected Void visitMethodCall(MethodCall methodCall, Void unused) {
-          ExecutableElement named = differentNamedMethod(methodCall, currentClass);
-          if (named != null) {
-            ExecutableElement method = methodCall.getElement();
-            result[0] =
+      MisnamedFinder finder = new MisnamedFinder(currentClass);
+      finder.convert(expr);
+      return finder.message;
+    }
+
+    /**
+     * Determines whether the string representation of an expression denotes a different field or
+     * method than the expression does; see {@link #misnamedMessage}. After a call to {@link
+     * #convert(JavaExpression)}, the field {@link #message} holds the outcome.
+     *
+     * <p>The result of converting an expression is the expression, but with the type that its
+     * string representation has in {@link #currentClass}. That type can differ from the type that
+     * the expression stores, which might have been computed in a superclass of {@link
+     * #currentClass}. For example, if a class overrides a method {@code Holder holder()} to return
+     * a subclass {@code SubHolder}, then {@code this.holder()} has type {@code Holder} in the
+     * superclass and type {@code SubHolder} in the class. The type of a subexpression affects which
+     * field or method an enclosing expression names.
+     */
+    private class MisnamedFinder extends JavaExpressionConverter {
+
+      /**
+       * The class in which the string representation will be interpreted; if null, use the types of
+       * the {@code this} and {@code super} expressions.
+       */
+      private final @Nullable TypeElement currentClass;
+
+      /**
+       * A message about a subexpression whose string representation denotes a different field or
+       * method, or null if none has been found.
+       */
+      @Nullable String message = null;
+
+      /**
+       * Creates a MisnamedFinder.
+       *
+       * @param currentClass the class in which the string representation will be interpreted; if
+       *     null, use the types of the {@code this} and {@code super} expressions
+       */
+      MisnamedFinder(@Nullable TypeElement currentClass) {
+        this.currentClass = currentClass;
+      }
+
+      @Override
+      protected JavaExpression visitThisReference(ThisReference thisRef, Void unused) {
+        // `this` might denote an enclosing instance.
+        TypeElement enclosing = currentClass;
+        while (enclosing != null) {
+          TypeMirror enclosingType = enclosing.asType();
+          if (TypesUtils.isErasedSubtype(enclosingType, thisRef.getType(), factory.types)) {
+            return new ThisReference(enclosingType);
+          }
+          enclosing = ElementUtils.enclosingTypeElement(enclosing.getEnclosingElement());
+        }
+        return thisRef;
+      }
+
+      @Override
+      protected JavaExpression visitSuperReference(SuperReference superRef, Void unused) {
+        // `I.super`, for an interface `I`, does not denote a member of the superclass, even if the
+        // superclass implements `I`.
+        if (currentClass != null && !JavaExpression.isInterfaceType(superRef.getType())) {
+          TypeMirror superclass = currentClass.getSuperclass();
+          if (superclass.getKind() == TypeKind.DECLARED
+              && TypesUtils.isErasedSubtype(superclass, superRef.getType(), factory.types)) {
+            return new SuperReference(superclass);
+          }
+        }
+        return superRef;
+      }
+
+      @Override
+      protected JavaExpression visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        JavaExpression array = convert(arrayAccess.getArray());
+        JavaExpression index = convert(arrayAccess.getIndex());
+        TypeMirror type =
+            array.getType() instanceof ArrayType arrayType
+                ? arrayType.getComponentType()
+                : arrayAccess.getType();
+        return new ArrayAccess(type, array, index);
+      }
+
+      /**
+       * {@inheritDoc}
+       *
+       * <p>Sets {@link #message} if the field is hidden, in which case the string representation of
+       * the field access denotes the hiding field instead.
+       *
+       * <p>For example, suppose that class {@code Sub} declares a field {@code map} that hides the
+       * field {@code map} of its superclass {@code Base}. If a method {@code m} of {@code Sub} has
+       * a parameter of type {@code @KeyFor("super.map")}, then at a call {@code other.m(k)},
+       * viewpoint adaptation yields an access of {@code Base}'s field on {@code other}. Its string
+       * representation is {@code other.map}, which denotes {@code Sub}'s field.
+       */
+      @Override
+      protected JavaExpression visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        // The string representation of a static field access names the class that declares it.
+        if (fieldAccess.isStatic()) {
+          return fieldAccess;
+        }
+        VariableElement field = fieldAccess.getField();
+        JavaExpression receiver = convert(fieldAccess.getReceiver());
+        TypeElement receiverClass;
+        if (currentClass != null && receiver instanceof ThisReference) {
+          receiverClass = currentClass;
+        } else if (currentClass != null && receiver instanceof SuperReference) {
+          receiverClass = TypesUtils.getTypeElement(currentClass.getSuperclass());
+        } else {
+          receiverClass = classOfType(receiver.getType());
+        }
+        if (isHiddenIn(field, receiverClass)) {
+          setMessage(
+              String.format(
+                  "%s does not denote field %s of %s, which another field hides",
+                  fieldAccess, field, field.getEnclosingElement()));
+          return fieldAccess;
+        }
+
+        TypeMirror type = fieldAccess.getType();
+        TypeMirror receiverType = TypesUtils.upperBound(receiver.getType());
+        if (!factory.types.isSameType(receiver.getType(), fieldAccess.getReceiver().getType())
+            && receiverType instanceof DeclaredType declaredType
+            && receiverType.getKind() == TypeKind.DECLARED
+            && TypesUtils.isErasedSubtype(
+                receiverType, field.getEnclosingElement().asType(), factory.types)) {
+          type = factory.types.asMemberOf(declaredType, field);
+        }
+        return new FieldAccess(receiver, type, field);
+      }
+
+      /**
+       * {@inheritDoc}
+       *
+       * <p>Sets {@link #message} if the string representation of {@code methodCall} names a
+       * different method than {@code methodCall} invokes. It can do so because viewpoint adaptation
+       * changes the types of the receiver and the arguments, which affects overload resolution.
+       *
+       * <p>For example, suppose that class {@code Base} declares {@code pick(Object)} and its
+       * subclass {@code Sub} declares {@code pick(String)}. If a method {@code m} of {@code Base}
+       * has a parameter of type {@code @KeyFor("this.pick(#1)")}, then at a call {@code
+       * super.m("a", k)} in {@code Sub}, viewpoint adaptation yields a call of {@code
+       * pick(Object)}. Its string representation is {@code this.pick("a")}, which denotes a call of
+       * {@code pick(String)}.
+       */
+      @Override
+      protected JavaExpression visitMethodCall(MethodCall methodCall, Void unused) {
+        ExecutableElement method = methodCall.getElement();
+        JavaExpression receiver = convert(methodCall.getReceiver());
+        List<JavaExpression> arguments = convert(methodCall.getArguments());
+        // The result, if the type of the call is the type that `methodCall` stores.
+        MethodCall withStoredType =
+            new MethodCall(methodCall.getType(), method, receiver, arguments);
+        if (receiver instanceof ClassName && !ElementUtils.isStatic(method)) {
+          // The receiver is a class literal, such as `String.class`.  Its type is not the type of
+          // the ClassName, and viewpoint adaptation does not change it.
+          return withStoredType;
+        }
+        TypeMirror receiverType;
+        if (currentClass != null && receiver instanceof ThisReference) {
+          receiverType = currentClass.asType();
+        } else if (currentClass != null
+            && receiver instanceof SuperReference
+            && !JavaExpression.isInterfaceType(receiver.getType())) {
+          receiverType = currentClass.getSuperclass();
+        } else {
+          // This case includes `I.super` for an interface `I`, which names a method of `I`.
+          receiverType = TypesUtils.upperBound(receiver.getType());
+        }
+
+        String name = method.getSimpleName().toString();
+        List<TypeMirror> argumentTypes = CollectionsP.mapList(JavaExpression::getType, arguments);
+        TreePath path = factory.getChecker().getPathToCompilationUnit();
+        TypeElement receiverClass = TypesUtils.getTypeElement(receiverType);
+        if (receiverType.getKind() != TypeKind.DECLARED || receiverClass == null) {
+          return withStoredType;
+        }
+        ExecutableElement named = resolver.findMethod(name, receiverType, path, argumentTypes);
+        // `this` might denote an enclosing instance.
+        while (named == null && receiver instanceof ThisReference) {
+          receiverClass = ElementUtils.enclosingTypeElement(receiverClass.getEnclosingElement());
+          if (receiverClass == null) {
+            return withStoredType;
+          }
+          receiverType = receiverClass.asType();
+          named = resolver.findMethod(name, receiverType, path, argumentTypes);
+        }
+        if (named == null) {
+          return withStoredType;
+        }
+
+        if (named.equals(method)) {
+          // Prefer the stored type, which might reflect inference of method type arguments.
+          if (ElementUtils.isStatic(method)
+              || !method.getTypeParameters().isEmpty()
+              || factory.types.isSameType(receiver.getType(), methodCall.getReceiver().getType())) {
+            return withStoredType;
+          }
+        } else {
+          // A call `super.m()` invokes exactly the method that it names.  Any other call dispatches
+          // on the receiver, so it does not matter whether it names an overriding or overridden
+          // method.
+          Elements elements = factory.getElementUtils();
+          if (receiver instanceof SuperReference
+              || !(elements.overrides(named, method, receiverClass)
+                  || elements.overrides(method, named, receiverClass))) {
+            setMessage(
                 String.format(
                     "%s denotes a call of %s in %s, not of %s in %s",
                     methodCall,
                     named,
                     named.getEnclosingElement(),
                     method,
-                    method.getEnclosingElement());
-          }
-          return super.visitMethodCall(methodCall, unused);
-        }
-      }.scan(expr, null);
-      return result[0];
-    }
-
-    /**
-     * Returns the method that the string representation of {@code methodCall} names, if it differs
-     * from the method that {@code methodCall} invokes. It can differ because viewpoint adaptation
-     * changes the types of the receiver and the arguments, which affects overload resolution.
-     *
-     * <p>For example, suppose that class {@code Base} declares {@code pick(Object)} and its
-     * subclass {@code Sub} declares {@code pick(String)}. If a method {@code m} of {@code Base} has
-     * a parameter of type {@code @KeyFor("this.pick(#1)")}, then at a call {@code super.m("a", k)}
-     * in {@code Sub}, viewpoint adaptation yields a call of {@code pick(Object)}. Its string
-     * representation is {@code this.pick("a")}, which denotes a call of {@code pick(String)}.
-     *
-     * @param methodCall a method call
-     * @param currentClass the class in which the string representation of {@code methodCall} will
-     *     be interpreted; if null, use the types of the {@code this} and {@code super} expressions
-     * @return the method that the string representation of {@code methodCall} names, or null if it
-     *     names the method that {@code methodCall} invokes or names no method
-     */
-    private @Nullable ExecutableElement differentNamedMethod(
-        MethodCall methodCall, @Nullable TypeElement currentClass) {
-      ExecutableElement method = methodCall.getElement();
-      JavaExpression receiver = methodCall.getReceiver();
-      if (receiver instanceof ClassName && !ElementUtils.isStatic(method)) {
-        // The receiver is a class literal, such as `String.class`.  Its type is not the type of
-        // the ClassName, and viewpoint adaptation does not change it.
-        return null;
-      }
-      TypeMirror receiverType;
-      if (currentClass != null && receiver instanceof ThisReference) {
-        receiverType = currentClass.asType();
-      } else if (currentClass != null
-          && receiver instanceof SuperReference
-          && !JavaExpression.isInterfaceType(receiver.getType())) {
-        receiverType = currentClass.getSuperclass();
-      } else {
-        // This case includes `I.super` for an interface `I`, which names a method of `I`.
-        receiverType = TypesUtils.upperBound(receiver.getType());
-      }
-
-      String name = method.getSimpleName().toString();
-      List<TypeMirror> argumentTypes =
-          CollectionsP.mapList(JavaExpression::getType, methodCall.getArguments());
-      TreePath path = factory.getChecker().getPathToCompilationUnit();
-      TypeElement receiverClass = TypesUtils.getTypeElement(receiverType);
-      if (receiverType.getKind() != TypeKind.DECLARED || receiverClass == null) {
-        return null;
-      }
-      ExecutableElement named = resolver.findMethod(name, receiverType, path, argumentTypes);
-      // `this` might denote an enclosing instance.
-      while (named == null && receiver instanceof ThisReference) {
-        receiverClass = ElementUtils.enclosingTypeElement(receiverClass.getEnclosingElement());
-        if (receiverClass == null) {
-          return null;
-        }
-        named = resolver.findMethod(name, receiverClass.asType(), path, argumentTypes);
-      }
-
-      if (named == null || named.equals(method)) {
-        return null;
-      }
-      // A call `super.m()` invokes exactly the method that it names.  Any other call dispatches on
-      // the receiver, so it does not matter whether it names an overriding or overridden method.
-      Elements elements = factory.getElementUtils();
-      if (!(receiver instanceof SuperReference)
-          && (elements.overrides(named, method, receiverClass)
-              || elements.overrides(method, named, receiverClass))) {
-        return null;
-      }
-      return named;
-    }
-
-    /**
-     * Returns a message stating that the given field access accesses a hidden field.
-     *
-     * @param hidden a non-null result of {@link #hiddenFieldAccess}
-     * @return a message about {@code hidden}
-     */
-    private static String hiddenFieldMessage(FieldAccess hidden) {
-      return String.format(
-          "%s does not denote field %s of %s, which another field hides",
-          hidden, hidden.getField(), hidden.getField().getEnclosingElement());
-    }
-  }
-
-  /**
-   * Returns a subexpression of {@code expr} that accesses a hidden field, or null if there is none.
-   * The string representation of such a field access denotes the hiding field instead.
-   *
-   * <p>For example, suppose that class {@code Sub} declares a field {@code map} that hides the
-   * field {@code map} of its superclass {@code Base}. If a method {@code m} of {@code Sub} has a
-   * parameter of type {@code @KeyFor("super.map")}, then at a call {@code other.m(k)}, viewpoint
-   * adaptation yields an access of {@code Base}'s field on {@code other}. Its string representation
-   * is {@code other.map}, which denotes {@code Sub}'s field. The KeyFor hierarchy compares map
-   * expressions as strings, so it would confuse the two maps.
-   *
-   * @param expr an expression
-   * @param currentClass the class in which the string representation of {@code expr} will be
-   *     interpreted, which determines what {@code this} and {@code super} mean; if null, use the
-   *     types of the {@code this} and {@code super} expressions
-   * @return a subexpression of {@code expr} that accesses a hidden field, or null
-   */
-  private static @Nullable FieldAccess hiddenFieldAccess(
-      JavaExpression expr, @Nullable TypeElement currentClass) {
-    if (!expr.containsOfClass(FieldAccess.class)) {
-      return null;
-    }
-    @Nullable FieldAccess[] result = {null};
-    new JavaExpressionScanner<Void>() {
-      @Override
-      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
-        // The string representation of a static field access names the class that declares it.
-        if (!fieldAccess.isStatic()) {
-          JavaExpression receiver = fieldAccess.getReceiver();
-          TypeElement receiverClass;
-          if (currentClass != null && receiver instanceof ThisReference) {
-            receiverClass = currentClass;
-          } else if (currentClass != null && receiver instanceof SuperReference) {
-            receiverClass = TypesUtils.getTypeElement(currentClass.getSuperclass());
-          } else {
-            receiverClass = classOfType(receiver.getType());
-          }
-          if (isHiddenIn(fieldAccess.getField(), receiverClass)) {
-            result[0] = fieldAccess;
+                    method.getEnclosingElement()));
+            return withStoredType;
           }
         }
-        return super.visitFieldAccess(fieldAccess, unused);
+        // An overriding method can have a more specific return type.
+        TypeMirror type =
+            TypesUtils.substituteMethodReturnType(named, receiverType, factory.getProcessingEnv());
+        return new MethodCall(type, method, receiver, arguments);
       }
-    }.scan(expr, null);
-    return result[0];
+
+      /**
+       * Sets {@link #message}, if it is not already set.
+       *
+       * @param newMessage the new value for {@link #message}
+       */
+      private void setMessage(String newMessage) {
+        if (message == null) {
+          message = newMessage;
+        }
+      }
+    }
   }
 
   /**
