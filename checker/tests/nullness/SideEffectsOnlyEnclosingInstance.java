@@ -22,6 +22,11 @@ public class SideEffectsOnlyEnclosingInstance {
       f = null;
     }
 
+    @SideEffectsOnly("SideEffectsOnlyEnclosingInstance.this.s")
+    void clearStringField() {
+      s = null;
+    }
+
     // `this` covers the enclosing instance, which is reached through `this`.
     @SideEffectsOnly("this")
     void clearThroughThis() {
@@ -63,9 +68,17 @@ public class SideEffectsOnlyEnclosingInstance {
       nested.g = new Object();
       clear();
       nested.g.toString();
-      clearField();
+      clearStringField();
       nested.g.toString();
       clearThroughThis();
+      nested.g.toString();
+    }
+
+    // The field `f`, whose type is Object, might hold `nested`.
+    void callOnThisMightClearFieldValue(Nested nested) {
+      nested.g = new Object();
+      clearField();
+      // :: error: (dereference.of.nullable)
       nested.g.toString();
     }
   }
@@ -305,12 +318,12 @@ public class SideEffectsOnlyEnclosingInstance {
   // The second initializer has no representation as a Java expression, but it is irrelevant.
   static void callWithElementOfNewArray(
       SideEffectsOnlyEnclosingInstance outer, Nested nested, Object other) {
-    outer.f = new Object();
-    nested.g = new Object();
+    outer.s = "hello";
+    nested.s = "hello";
     clearNested((new Nested[] {nested, (Nested) other})[0]);
-    outer.f.toString();
+    outer.s.toString();
     // :: error: (dereference.of.nullable)
-    nested.g.toString();
+    nested.s.toString();
   }
 
   interface Marker {}
