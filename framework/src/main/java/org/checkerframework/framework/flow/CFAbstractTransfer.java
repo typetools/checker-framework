@@ -2129,6 +2129,11 @@ public abstract class CFAbstractTransfer<
     List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
+    if (TreeUtils.hasInstanceInitializer(newClassTree.getClassBody())) {
+      // The anonymous class's instance initializers run after the superclass constructor, so they
+      // might invalidate its postconditions.
+      store.updateForObjectCreation(n);
+    }
     if (!clearedSelectorAliases.isEmpty()) {
       shareFreshRefinementsAmongAliases(clearedSelectorAliases, store);
     }
