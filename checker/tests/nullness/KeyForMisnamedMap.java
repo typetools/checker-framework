@@ -1,0 +1,231 @@
+// Viewpoint adaptation represents a map expression as a string.  These are tests of map expressions
+// whose string representation at a call site denotes a different map.
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.checkerframework.checker.nullness.qual.EnsuresKeyFor;
+import org.checkerframework.checker.nullness.qual.KeyFor;
+import org.checkerframework.dataflow.qual.Pure;
+
+class KeyForMisnamedMapBase {
+  Map<String, Object> map = new HashMap<>();
+
+  void needKeyForMap(@KeyFor("this.map") String key) {}
+
+  @EnsuresKeyFor(value = "#1", map = "this.map")
+  void ensureKeyForMap(String key) {
+    map.put(key, "");
+  }
+}
+
+// This class's field `map` hides the superclass's.
+class KeyForMisnamedMapHiding extends KeyForMisnamedMapBase {
+  Map<String, Object> map = new HashMap<>();
+
+  List<@KeyFor("super.map") String> superKeys() {
+    return new ArrayList<@KeyFor("super.map") String>();
+  }
+
+  void addToSuperKeysOfOther(KeyForMisnamedMapHiding other, String key) {
+    // :: error: (argument)
+    other.superKeys().add(key);
+  }
+
+  void readSuperKeysOfOther(KeyForMisnamedMapHiding other) {
+    for (String key : other.superKeys()) {
+      key.toString();
+    }
+  }
+
+  void addToSuperKeysOfThis(@KeyFor("super.map") String superKey, @KeyFor("this.map") String key) {
+    this.superKeys().add(superKey);
+    // :: error: (argument)
+    this.superKeys().add(key);
+  }
+
+  // In the superclass, `this.map` denotes the field that this class calls `super.map`.
+
+  void keyForSuperMap(@KeyFor("super.map") String key) {
+    super.needKeyForMap(key);
+    this.needKeyForMap(key);
+    needKeyForMap(key);
+  }
+
+  void keyForThisMap(@KeyFor("this.map") String key) {
+    // :: error: (argument)
+    super.needKeyForMap(key);
+    // :: error: (argument)
+    this.needKeyForMap(key);
+    // :: error: (argument)
+    needKeyForMap(key);
+  }
+
+  Object superEnsuresSuperMap(String key) {
+    super.ensureKeyForMap(key);
+    return super.map.get(key);
+  }
+
+  Object superEnsuresNotThisMap(String key) {
+    super.ensureKeyForMap(key);
+    // :: error: (return)
+    return this.map.get(key);
+  }
+
+  Object implicitThisEnsuresNotThisMap(String key) {
+    ensureKeyForMap(key);
+    // :: error: (return)
+    return this.map.get(key);
+  }
+
+  class Inner extends KeyForMisnamedMapHiding {
+    // `super.map` is a field of this object, not of the enclosing instance.
+    void keyForSuperMapOnOuter(@KeyFor("super.map") String key) {
+      // :: error: (argument)
+      KeyForMisnamedMapHiding.this.needKeyForMap(key);
+    }
+  }
+}
+
+// This class does not hide `map`.
+class KeyForMisnamedMapNotHiding extends KeyForMisnamedMapBase {
+  void keyForThisMap(@KeyFor("this.map") String key) {
+    super.needKeyForMap(key);
+    this.needKeyForMap(key);
+  }
+}
+
+// In a contract of a constructor, `this` and `super` denote the new object.
+class KeyForMisnamedMapConstructor extends HashMap<String, Object> {
+  KeyForMisnamedMapConstructor() {}
+
+  KeyForMisnamedMapConstructor(@KeyFor("super") String key) {}
+
+  @SuppressWarnings("nullness:method.invocation") // `put` does not depend on uninitialized fields
+  @EnsuresKeyFor(value = "#1", map = "super")
+  KeyForMisnamedMapConstructor(String key, int i) {
+    super.put(key, "");
+  }
+
+  KeyForMisnamedMapConstructor(Map<String, Object> m, @KeyFor("#1") String key) {}
+
+  KeyForMisnamedMapConstructor(int i, @KeyFor("this") String key) {}
+}
+
+class KeyForMisnamedMapConstructorCaller extends HashMap<String, Object> {
+  Map<String, Object> map = new HashMap<>();
+
+  void keyForThis(@KeyFor("this") String key) {
+    // :: error: (argument)
+    new KeyForMisnamedMapConstructor(key);
+    // :: error: (argument)
+    new KeyForMisnamedMapConstructor(key) {};
+    // :: error: (argument)
+    new KeyForMisnamedMapConstructor(0, key);
+  }
+
+  void keyForSuper(@KeyFor("super") String key) {
+    // :: error: (argument)
+    new KeyForMisnamedMapConstructor(key);
+  }
+
+  Object constructorEnsures(String key) {
+    new KeyForMisnamedMapConstructor(key, 0);
+    // :: error: (return)
+    return super.get(key);
+  }
+
+  void keyForArgument(@KeyFor("this") String key, @KeyFor("this.map") String mapKey) {
+    new KeyForMisnamedMapConstructor(this, key);
+    new KeyForMisnamedMapConstructor(this.map, mapKey);
+  }
+}
+
+class KeyForMisnamedMapSuperArgument extends KeyForMisnamedMapBase {
+  void keyForSuperArgument(@KeyFor("super.map") String key) {
+    new KeyForMisnamedMapConstructor(super.map, key);
+  }
+}
+
+class KeyForMisnamedMapOverloadBase {
+  Map<String, Object> baseMap = new HashMap<>();
+
+  @Pure
+  final Map<String, Object> pick(Object selector) {
+    return baseMap;
+  }
+
+  @Pure
+  Map<String, Object> overridden(Object selector) {
+    return baseMap;
+  }
+
+  void needThisPick(String selector, @KeyFor("this.pick(#1)") String key) {}
+
+  void needThisOverridden(String selector, @KeyFor("this.overridden(#1)") String key) {}
+}
+
+// The method `pick(String)` overloads the superclass's `pick(Object)`.
+class KeyForMisnamedMapOverload extends KeyForMisnamedMapOverloadBase {
+  Map<String, Object> childMap = new HashMap<>();
+
+  @Pure
+  Map<String, Object> pick(String selector) {
+    return childMap;
+  }
+
+  @Override
+  @Pure
+  Map<String, Object> overridden(Object selector) {
+    return childMap;
+  }
+
+  void needSuperPick(String selector, @KeyFor("super.pick(#1)") String key) {}
+
+  void keyForOverloadOnSuper(String selector, @KeyFor("this.pick(#1)") String key) {
+    // :: error: (argument)
+    super.needThisPick(selector, key);
+    // :: error: (argument)
+    this.needThisPick(selector, key);
+  }
+
+  void keyForOverloadOnOther(
+      KeyForMisnamedMapOverload other, String selector, @KeyFor("#1.pick(#2)") String key) {
+    // :: error: (argument)
+    other.needSuperPick(selector, key);
+    // :: error: (argument)
+    other.needThisPick(selector, key);
+  }
+
+  void keyForSuperPickOnThis(String selector, @KeyFor("super.pick(#1)") String key) {
+    this.needSuperPick(selector, key);
+  }
+
+  // A call on the superclass's `this` dispatches to the overriding method.
+  void keyForOverridingMethod(String selector, @KeyFor("this.overridden(#1)") String key) {
+    super.needThisOverridden(selector, key);
+    this.needThisOverridden(selector, key);
+  }
+
+  void keyForOverridingMethodOnOther(
+      KeyForMisnamedMapOverload other, String selector, @KeyFor("#1.overridden(#2)") String key) {
+    other.needThisOverridden(selector, key);
+  }
+}
+
+// This class does not overload `pick`.
+class KeyForMisnamedMapNoOverload extends KeyForMisnamedMapOverloadBase {
+  void needSuperPick(String selector, @KeyFor("super.pick(#1)") String key) {}
+
+  void keyForPick(String selector, @KeyFor("this.pick(#1)") String key) {
+    super.needThisPick(selector, key);
+    this.needThisPick(selector, key);
+  }
+
+  void keyForPickOnOther(
+      KeyForMisnamedMapNoOverload other, String selector, @KeyFor("#1.pick(#2)") String key) {
+    other.needSuperPick(selector, key);
+    other.needThisPick(selector, key);
+  }
+}
