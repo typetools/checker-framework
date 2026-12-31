@@ -1,6 +1,7 @@
 // Downcasts in which a type argument of the expression type is a type variable, but the
 // declaration of the class of the cast type fixes the corresponding type argument of its supertype.
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -85,5 +86,31 @@ public class CastFromTypeVariableTypeArgument {
     // :: warning: [cast.unsafe]
     StringList l1 = (StringList) c;
     NullableStringList l2 = (NullableStringList) c;
+  }
+
+  <T extends Comparable<T>> void arrayOfSelfBoundedTypeVariable(T[] a) {
+    Integer[] i = (Integer[]) a;
+  }
+
+  <T extends Comparable<? super T>> void arrayOfSuperWildcardBoundedTypeVariable(T[] a) {
+    Integer[] i = (Integer[]) a;
+  }
+
+  <T extends Number & Comparable<T>> void arrayOfIntersectionBoundedTypeVariable(T[] a) {
+    Integer[] i = (Integer[]) a;
+  }
+
+  <T extends Serializable & Comparable<T>> void arrayOfSecondBoundTypeVariable(T[] a) {
+    String[] s = (String[]) a;
+  }
+
+  <E, T extends Collection<E>> void arrayOfCollection(T[] a) {
+    StringList[] l = (StringList[]) a;
+  }
+
+  <E, T extends Collection<@Nullable E>> void arrayOfNullableTypeVariableUse(T[] a) {
+    // :: warning: [cast.unsafe]
+    StringList[] l1 = (StringList[]) a;
+    NullableStringList[] l2 = (NullableStringList[]) a;
   }
 }
