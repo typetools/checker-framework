@@ -8,6 +8,8 @@ import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -23,6 +25,8 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * about which a predicate postcondition of that invocation has been inserted. For each of them,
    * this store's negative facts, such as {@code "!b"}, come from postconditions of that invocation,
    * so another postcondition does not invalidate them. Null at all other times.
+   *
+   * <p>Each element is a result of {@link #trackingKey}.
    *
    * @see #startPostconditions
    * @see #finishPostconditions
@@ -73,6 +77,18 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
   }
 
   /**
+   * Returns the element of {@link #predicatePostconditionExpressions} that represents {@code expr}.
+   * The expressions {@code this} and {@code super} are not equal, but a store has a single value
+   * for both of them, so they have the same representation.
+   *
+   * @param expr an expression
+   * @return the element of {@link #predicatePostconditionExpressions} that represents {@code expr}
+   */
+  private static JavaExpression trackingKey(JavaExpression expr) {
+    return expr instanceof SuperReference ? new ThisReference(expr.getType()) : expr;
+  }
+
+  /**
    * {@inheritDoc}
    *
    * <p>If {@code newAnno} is an accumulator annotation and the store's value for {@code expr} is a
@@ -97,6 +113,12 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * accounts for a predicate postcondition of the same invocation, then this implementation retains
    * all of it, because both postconditions hold after the invocation. For example, postconditions
    * {@code "a && !b"} and {@code "a"} yield {@code "a && !b"}.
+   *
+   * <p>Likewise, if {@code newAnno} is a predicate postcondition and the old annotation is an
+   * accumulator, then this implementation combines {@code newAnno} with a predicate that says only
+   * that the accumulator's values have been accumulated. For example, if the old annotation
+   * accumulates {@code a} and {@code newAnno} is the predicate {@code "true"}, then the result is
+   * the predicate {@code "a"}, which does not satisfy {@code "!b"}.
    */
   @Override
   protected void insertOrRefine(
@@ -109,7 +131,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       // `add` returns false if a predicate postcondition of the same invocation has already been
       // inserted, in which case the negative facts from before the invocation are already gone.
       if (predicatePostconditionExpressions == null
-          || predicatePostconditionExpressions.add(expr)) {
+          || predicatePostconditionExpressions.add(trackingKey(expr))) {
         forgetNegativeFacts(expr, permitNondeterministic);
       }
     }
@@ -121,7 +143,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
         for (AnnotationMirror oldAnno : oldValue.getAnnotations()) {
           if (atypeFactory.isPredicate(oldAnno)) {
             if (predicatePostconditionExpressions != null
-                && predicatePostconditionExpressions.contains(expr)) {
+                && predicatePostconditionExpressions.contains(trackingKey(expr))) {
               refineByAccumulator(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
             } else {
               replaceWithAccumulation(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
@@ -154,8 +176,11 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
 
   /**
    * If the value of {@code expr} is a predicate, replaces it by what the predicate says about
-   * values having been accumulated. If this store has no value for {@code expr}, uses its declared
-   * type instead. The value retains its set of accumulated values, if any.
+   * values having been accumulated. If the postconditions of an invocation are being inserted and
+   * the value of {@code expr} is an accumulator, which is treated as saying that no other value has
+   * been accumulated, replaces it by a predicate that says only that its values have been
+   * accumulated. If this store has no value for {@code expr}, uses its declared type instead. The
+   * value retains its set of accumulated values, if any.
    *
    * @param expr an expression that can be inserted in this store
    * @param permitNondeterministic whether nondeterministic expressions may be inserted
@@ -170,12 +195,22 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
             : atypeFactory
                 .getQualifierHierarchy()
                 .findAnnotationInHierarchy(oldValue.getAnnotations(), atypeFactory.top);
-    if (oldAnno == null || !atypeFactory.isPredicate(oldAnno)) {
+    if (oldAnno == null) {
+      return;
+    }
+    AnnotationMirror positiveAnno;
+    if (atypeFactory.isPredicate(oldAnno)) {
+      positiveAnno = atypeFactory.forgetNegativeFacts(oldAnno);
+    } else if (predicatePostconditionExpressions != null
+        && atypeFactory.isAccumulatorAnnotation(oldAnno)) {
+      // The invocation might have accumulated values that its postcondition does not determine.
+      positiveAnno = atypeFactory.accumulatorAsOpenPredicate(oldAnno);
+    } else {
       return;
     }
     AccumulationValue positiveValue =
         analysis
-            .createSingleAnnotationValue(atypeFactory.forgetNegativeFacts(oldAnno), expr.getType())
+            .createSingleAnnotationValue(positiveAnno, expr.getType())
             .retainingAccumulatedValuesOf(oldValue, Collections.emptyList());
     clearValue(expr);
     insertValue(expr, positiveValue, permitNondeterministic);
@@ -206,6 +241,10 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * assigned {@code h.f}. In that case, this implementation returns what the declared predicate
    * says about values having been accumulated, such as {@code "c"}. That holds both for the object
    * that {@code h.f} denoted and for any new value, which must satisfy the declared type.
+   *
+   * <p>Likewise if the declared type of {@code expr} is a type variable whose upper bound is a
+   * predicate, as for {@code arr[0]} where {@code arr} has type {@code T[]} and the upper bound of
+   * {@code T} is annotated as {@code "c && !a"}.
    */
   @Override
   protected @Nullable AccumulationValue newValueAfterPossibleAssignment(
@@ -213,6 +252,10 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
     AccumulationAnnotatedTypeFactory accumulationAtf =
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
     AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(expr);
+    boolean isUpperBound = declaredAnno == null;
+    if (isUpperBound) {
+      declaredAnno = accumulationAtf.declaredUpperBoundAnnotation(expr);
+    }
     if (declaredAnno == null || !accumulationAtf.isPredicate(declaredAnno)) {
       return null;
     }
@@ -222,11 +265,21 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       return null;
     }
     QualifierHierarchy qualHierarchy = accumulationAtf.getQualifierHierarchy();
-    AnnotationMirror oldAnno =
-        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), accumulationAtf.top);
-    if (oldAnno != null
-        && value.getAccumulatedValues() == null
-        && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
+    AnnotationMirror oldAnno;
+    if (isUpperBound) {
+      oldAnno = accumulationAtf.refineUpperBound(declaredAnno, value);
+      if (oldAnno == null) {
+        // The upper bound describes the store's value, so it holds after the side effect.
+        return null;
+      }
+    } else {
+      oldAnno =
+          value.getAccumulatedValues() != null
+              ? null
+              : qualHierarchy.findAnnotationInHierarchy(
+                  value.getAnnotations(), accumulationAtf.top);
+    }
+    if (oldAnno != null && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
       // The store's value satisfies the declared type, so the declared type holds after the side
       // effect, unless a call accumulates values through an alias (see the manual).
       return null;

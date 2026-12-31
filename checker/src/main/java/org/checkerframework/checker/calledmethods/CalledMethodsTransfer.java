@@ -129,6 +129,9 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       superResult = superResult.withExceptionalStores(exceptionalStores);
     }
 
+    // Do this before accumulating values due to the invocation.
+    forgetNegativeFactsDueToReturnType(node, superResult);
+
     ExecutableElement method = TreeUtils.elementFromUse(node.getTree());
     handleEnsuresCalledMethodsVarargs(node, method, superResult);
     handleEnsuresCalledMethodsOnException(node, method, exceptionalStores);

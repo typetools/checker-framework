@@ -64,17 +64,24 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
       return false;
     }
     Set<String> accumulatedValues = value.getAccumulatedValues();
-    // If the value has an annotation, then the type of the expression is not merely the type
-    // variable, so the annotation on the type variable's upper bound is irrelevant.
+    // If the declared type of the expression has a primary annotation, then its type is not merely
+    // the type variable, so the annotation on the type variable's upper bound is irrelevant.  The
+    // value can have an annotation even if the declared type does not:  the store holds a predicate
+    // if an invocation might have accumulated unknown values.
     AnnotationMirror upperBoundAnno =
-        value.getAnnotations().isEmpty() ? atypeFactory.declaredUpperBoundAnnotation(value) : null;
+        value.getAnnotations().isEmpty()
+            ? atypeFactory.declaredUpperBoundAnnotation(value)
+            : atypeFactory.declaredUpperBoundAnnotation(expr);
     if (accumulatedValues == null && upperBoundAnno == null) {
       return false;
     }
-    AnnotationMirror accumulated =
-        atypeFactory.accumulateInto(
-            upperBoundAnno == null ? atypeFactory.top : upperBoundAnno,
-            accumulatedValues == null ? Collections.emptySet() : accumulatedValues);
+    AnnotationMirror base = upperBoundAnno == null ? atypeFactory.top : upperBoundAnno;
+    AnnotationMirror accumulated = atypeFactory.refineUpperBound(base, value);
+    if (accumulated == null) {
+      accumulated =
+          atypeFactory.accumulateInto(
+              base, accumulatedValues == null ? Collections.emptySet() : accumulatedValues);
+    }
     return super.checkContract(expr, necessaryAnnotation, accumulated, store);
   }
 }
