@@ -2213,6 +2213,32 @@ public class ReassignedFieldSeonly {
   }
 
   @SideEffectsOnly("#1")
+  static void incrementNextOfFirst(Node[] a) {
+    a[0].next.value++;
+  }
+
+  // `child` is a new object, but its field holds `SHARED`, so `scratch` reaches an object that
+  // existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignFreshLocalWithSharedFieldToElementThenCall(Node p) {
+    Node child = new Node();
+    Node[] scratch = new Node[1];
+    scratch[0] = child;
+    child.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementNextOfFirst(scratch);
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFreshLocalWithNewFieldToElementThenCall(Node p) {
+    Node child = new Node();
+    Node[] scratch = new Node[1];
+    scratch[0] = child;
+    child.next = new Node();
+    incrementNextOfFirst(scratch);
+  }
+
+  @SideEffectsOnly("#1")
   static void incrementFirstOfFirst(Node[][] a) {
     a[0][0].value++;
   }
