@@ -135,8 +135,9 @@ public class UnattributedGetterSeonly {
   }
 
   // Within the getter, `UnattributedShadowed` is a type parameter, so the getter returns
-  // `UnattributedBound.GLOBAL`.
-  @SideEffectsOnly({"UnattributedBound.class", "#1"})
+  // `UnattributedBound.GLOBAL`.  The annotation permits `UnattributedShadowed.GLOBAL`, so there
+  // would be no error if the checker resolved the name to the class `UnattributedShadowed`.
+  @SideEffectsOnly({"UnattributedBound.class", "UnattributedShadowed.GLOBAL"})
   static void reassignThenWriteThroughShadowingTypeParameterGetter(UnattributedShadowing h) {
     UnattributedBound.GLOBAL = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)

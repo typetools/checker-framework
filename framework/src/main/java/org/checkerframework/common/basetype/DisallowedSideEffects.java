@@ -9757,6 +9757,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * contains {@code this.saved[0] = n}. Like {@link #localsWithNonFreshContents}, this is
    * flow-insensitive, and it does not determine which published object a store changes.
    *
+   * <p>Returns false if the assigned value is an array whose elements are of primitive type or of
+   * an immutable JDK type, such as an {@code int[]}, because it cannot hold a modifiable object.
+   *
    * @param assignment an assignment expression
    * @param freshLocals the local variables that always hold an object that the code being checked
    *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
@@ -9770,6 +9773,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       AssignmentTree assignment,
       Set<VariableElement> freshLocals,
       Set<VariableElement> nonFreshContentsLocals) {
+    if (TreeUtils.typeOf(assignment.getExpression()) instanceof ArrayType arrayType
+        && TypesUtils.isImmutableTypeInJdk(arrayType.getComponentType())) {
+      // An array such as an `int[]` cannot hold an object that can be modified.
+      return false;
+    }
     if (!addPossibleValues(assignment.getExpression(), new ArrayList<>(1), thisType)) {
       return false;
     }
