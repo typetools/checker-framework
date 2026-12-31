@@ -105,6 +105,21 @@ public class SideEffectsOnlyEnclosingInstance {
       // :: error: (dereference.of.nullable)
       other.f.toString();
     }
+
+    // `this` covers `owner`, which `other` might be.
+    void callInheritedThroughThis(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      clearThroughThis();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    void callSuperThroughThis(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      super.clearThroughThis();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
   }
 
   static void callOnParameter(SideEffectsOnlyEnclosingInstance outer, Inner inner) {
