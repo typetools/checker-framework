@@ -266,4 +266,78 @@ public class OverridingMethodSeonly {
       }
     }
   }
+
+  interface Inner1 {
+    @Pure
+    Object inner();
+  }
+
+  interface Inner2 {
+    @Pure
+    Box inner();
+  }
+
+  interface Inner12 extends Inner1, Inner2 {}
+
+  interface GenericI<X extends Inner2> {
+    @Pure
+    X box();
+  }
+
+  interface GenericC<X extends Inner2> extends GenericI<X> {
+    @Override
+    @Pure
+    X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearInner(GenericI<Inner12> c) {
+    c.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearInner(GenericC<Inner12> c) {
+    clearInner(c);
+  }
+
+  // The type of `c.box()` is `Inner12`, the type argument in the bound of `T`, rather than
+  // `Inner2`, the bound of `GenericC`'s type parameter.  The method that represents `inner()`
+  // depends on that type.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends GenericC<Inner12>> void callsClearInnerTypeVariable(T c) {
+    clearInner(c);
+  }
+
+  // The same, where both declarations of `inner()` have the same return type, and where an abstract
+  // class rather than an interface overrides `GenericI.box`.
+
+  interface AnInner {
+    @Pure
+    Box inner();
+  }
+
+  interface NarrowInner extends AnInner, Inner2 {}
+
+  abstract static class AbstractGenericC<X extends Inner2> implements GenericI<X> {
+    @Override
+    @Pure
+    public abstract X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearNarrowInner(GenericI<NarrowInner> g) {
+    g.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearNarrowInner(AbstractGenericC<NarrowInner> c) {
+    clearNarrowInner(c);
+  }
+
+  // The type of `c.box()` is `NarrowInner`, from the bound of `T`, not `X extends Inner2`, from
+  // the declaration of `AbstractGenericC`.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends AbstractGenericC<NarrowInner>> void callsClearNarrowInnerOnTypeVariable(T c) {
+    clearNarrowInner(c);
+  }
 }
