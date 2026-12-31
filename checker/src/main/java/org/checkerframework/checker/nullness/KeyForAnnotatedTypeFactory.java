@@ -30,6 +30,7 @@ import org.checkerframework.checker.nullness.qual.PolyKeyFor;
 import org.checkerframework.checker.nullness.qual.UnknownKeyFor;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.common.basetype.BaseTypeChecker;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -846,6 +847,33 @@ public class KeyForAnnotatedTypeFactory
       current = TypesUtils.getTypeElement(current.getSuperclass());
     }
     return false;
+  }
+
+  /**
+   * Returns the string that represents, in a {@code @KeyFor} annotation, the map that is the
+   * receiver of the given call. Returns null if no string does so unambiguously: the receiver is an
+   * enclosing instance, such as {@code Outer.this}, and the class that contains the call is itself
+   * a map, so {@code this} denotes a different map.
+   *
+   * @param call a call of a method of {@code Map}, such as {@code get} or {@code containsKey}
+   * @return the string that represents the receiver of {@code call}, or null
+   */
+  @Nullable String receiverMapName(MethodInvocationNode call) {
+    JavaExpression mapExpr =
+        superMapToThis(JavaExpression.fromNode(call.getTarget().getReceiver()));
+    MethodInvocationTree invocation = call.getTree();
+    if (mapExpr instanceof ThisReference && invocation != null) {
+      ClassTree callerTree = TreePathUtil.enclosingClass(call.getTreePath());
+      if (callerTree != null) {
+        TypeMirror callerType = TreeUtils.elementFromDeclaration(callerTree).asType();
+        TypeMirror mapType = mapGet.getEnclosingElement().asType();
+        if (TypesUtils.isErasedSubtype(callerType, mapType, types)
+            && !JavaExpression.isCallersOwnReceiver(invocation, callerType, types)) {
+          return null;
+        }
+      }
+    }
+    return mapExpr.toString();
   }
 
   /**

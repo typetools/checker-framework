@@ -60,12 +60,12 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     KeyForAnnotatedTypeFactory factory = (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
     if (factory.isMapContainsKey(node) || factory.isMapPut(node)) {
 
-      Node receiver = node.getTarget().getReceiver();
       // A call `super.containsKey(k)` makes `k` a key for the map that the caller calls `this`,
       // because `super` and `this` denote the same object.
-      JavaExpression receiverJe =
-          KeyForAnnotatedTypeFactory.superMapToThis(JavaExpression.fromNode(receiver));
-      String mapName = receiverJe.toString();
+      String mapName = factory.receiverMapName(node);
+      if (mapName == null) {
+        return result;
+      }
       JavaExpression keyExpr = JavaExpression.fromNode(node.getArgument(0));
 
       LinkedHashSet<String> keyForMaps = new LinkedHashSet<>();
