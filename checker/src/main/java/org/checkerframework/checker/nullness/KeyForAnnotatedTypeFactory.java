@@ -30,6 +30,7 @@ import org.checkerframework.checker.nullness.qual.PolyKeyFor;
 import org.checkerframework.checker.nullness.qual.UnknownKeyFor;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.common.basetype.BaseTypeChecker;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -361,7 +362,7 @@ public class KeyForAnnotatedTypeFactory
     /**
      * {@inheritDoc}
      *
-     * <p>A map expression that contains {@code super} becomes an error expression; see {@link
+     * <p>A map expression that refers to the new object becomes an error expression; see {@link
      * #atConstructorInvocation(NewClassTree)}.
      */
     @Override
@@ -386,10 +387,10 @@ public class KeyForAnnotatedTypeFactory
      * Returns a function that parses a map expression that is written in a contract of a
      * constructor, and viewpoint-adapts it to an invocation of the constructor.
      *
-     * <p>The function throws an exception if the map expression contains {@code super}. There,
-     * {@code super} denotes the new object, which no expression at the invocation denotes. If the
-     * function returned {@code super}, then {@link #transform} would treat it as the caller's
-     * {@code this}.
+     * <p>The function throws an exception if the map expression refers to the new object, as {@code
+     * this} or {@code super}, because no expression at the invocation denotes the new object. If
+     * the function returned {@code this} or {@code super}, then {@link #transform} would treat it
+     * as the caller's {@code this}.
      *
      * @param newClassTree a constructor invocation
      * @return a function that viewpoint-adapts a map expression to {@code newClassTree}
@@ -401,10 +402,10 @@ public class KeyForAnnotatedTypeFactory
         JavaExpression atDeclaration =
             StringToJavaExpression.atMethodDecl(stringExpr, constructor, factory.getChecker());
         // Test the expression before viewpoint-adapting it, because a constructor argument might
-        // contain the caller's `super`.
-        if (atDeclaration.containsOfClass(SuperReference.class)) {
+        // contain the caller's `this` or `super`.
+        if (atDeclaration.containsObjectUnderConstruction(constructor)) {
           throw JavaExpressionParseException.construct(
-              stringExpr, "`super` denotes the object being constructed");
+              stringExpr, "it refers to the object being constructed");
         }
         return atDeclaration.atConstructorInvocation(newClassTree);
       };
@@ -427,10 +428,25 @@ public class KeyForAnnotatedTypeFactory
       ClassTree callerTree = callPath == null ? null : TreePathUtil.enclosingClass(callPath);
       TypeElement callerClass =
           callerTree == null ? null : TreeUtils.elementFromDeclaration(callerTree);
+      // For a call that corresponds to no AST tree, the leaf is not a method invocation.
+      MethodInvocationTree invocation =
+          callPath != null && callPath.getLeaf() instanceof MethodInvocationTree invocationTree
+              ? invocationTree
+              : null;
       return stringExpr -> {
         JavaExpression adapted = adaptToCall.toJavaExpression(stringExpr);
         if (adapted == null) {
           return null;
+        }
+        if (invocation != null
+            && callerClass != null
+            && confusesEnclosingInstance(stringExpr, invocation, callerClass)) {
+          onMisnamed.run();
+          throw JavaExpressionParseException.construct(
+              adapted.toString(),
+              String.format(
+                  "%s in the contract of %s refers to an enclosing instance of %s",
+                  stringExpr, TreeUtils.elementFromUse(invocation), callerClass));
         }
         JavaExpression result = hiddenFieldOfThisToSuper(adapted, callerClass);
         String error = misnamedMessage(result, callerClass);
@@ -444,6 +460,97 @@ public class KeyForAnnotatedTypeFactory
         }
         return result;
       };
+    }
+
+    /**
+     * Returns true if the receiver of {@code invocation} is an enclosing instance, such as {@code
+     * Outer.this}, and the string representation of a map expression in the invoked method's
+     * contract would instead denote a map of the caller's own {@code this}.
+     *
+     * <p>For example, suppose that {@code Outer} and its inner class {@code Inner} both extend
+     * {@code HashMap}, and that a method {@code require} of {@code Outer} has a parameter of type
+     * {@code @KeyFor("super")}. At a call {@code Outer.this.require(k)} in {@code Inner}, the map
+     * is {@code Outer.this}. The string representation of a {@link ThisReference} or {@link
+     * SuperReference} does not record which class's {@code this} it is, so the map would be written
+     * {@code this}, which denotes a different map in {@code Inner}.
+     *
+     * <p>If {@code callerClass} does not have the member that the map expression names, then the
+     * string representation is unambiguous, and this method returns false.
+     *
+     * @param stringExpr a map expression, as written in the contract of the invoked method
+     * @param invocation a method invocation
+     * @param callerClass the innermost class that encloses {@code invocation}
+     * @return true if the string representation of {@code stringExpr} at {@code invocation} would
+     *     denote a map of the caller's own {@code this} rather than of an enclosing instance
+     * @throws JavaExpressionParseException if {@code stringExpr} cannot be parsed
+     */
+    private boolean confusesEnclosingInstance(
+        String stringExpr, MethodInvocationTree invocation, TypeElement callerClass)
+        throws JavaExpressionParseException {
+      ExecutableElement method = TreeUtils.elementFromUse(invocation);
+      TypeMirror callerType = callerClass.asType();
+      if (ElementUtils.isStatic(method)
+          || JavaExpression.isCallersOwnReceiver(invocation, callerType, factory.types)) {
+        return false;
+      }
+      JavaExpression receiver = JavaExpression.getReceiver(invocation);
+      if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+        return false;
+      }
+
+      // Test the expression before viewpoint-adapting it, because an argument might contain the
+      // caller's own `this`.
+      JavaExpression atDeclaration =
+          StringToJavaExpression.atMethodDecl(stringExpr, method, factory.getChecker());
+      boolean[] result = {false};
+      new JavaExpressionScanner<Void>() {
+        // Sets `result` to true if `callerClass` is a subtype of the class that declares `member`,
+        // which is a field or method that is accessed via `this` or `super`.
+        private void checkMember(Element member) {
+          TypeElement declaringClass = ElementUtils.enclosingTypeElement(member);
+          if (declaringClass != null
+              && TypesUtils.isErasedSubtype(callerType, declaringClass.asType(), factory.types)) {
+            result[0] = true;
+          }
+        }
+
+        @Override
+        protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+          JavaExpression fieldReceiver = fieldAccess.getReceiver();
+          if (fieldReceiver instanceof ThisReference || fieldReceiver instanceof SuperReference) {
+            checkMember(fieldAccess.getField());
+            return null;
+          }
+          return super.visitFieldAccess(fieldAccess, unused);
+        }
+
+        @Override
+        protected Void visitMethodCall(MethodCall methodCall, Void unused) {
+          JavaExpression callReceiver = methodCall.getReceiver();
+          if (callReceiver instanceof ThisReference || callReceiver instanceof SuperReference) {
+            checkMember(methodCall.getElement());
+            scan(methodCall.getArguments(), unused);
+            return null;
+          }
+          return super.visitMethodCall(methodCall, unused);
+        }
+
+        // `this` or `super` is itself the map, or is an argument.  `this` denotes a map in
+        // `callerClass` only if `callerClass` has the methods of Map.
+
+        @Override
+        protected Void visitThisReference(ThisReference thisRef, Void unused) {
+          checkMember(((KeyForAnnotatedTypeFactory) factory).mapGet);
+          return null;
+        }
+
+        @Override
+        protected Void visitSuperReference(SuperReference superRef, Void unused) {
+          checkMember(((KeyForAnnotatedTypeFactory) factory).mapGet);
+          return null;
+        }
+      }.scan(atDeclaration, null);
+      return result[0];
     }
 
     /**
@@ -604,9 +711,12 @@ public class KeyForAnnotatedTypeFactory
       TypeMirror receiverType;
       if (currentClass != null && receiver instanceof ThisReference) {
         receiverType = currentClass.asType();
-      } else if (currentClass != null && receiver instanceof SuperReference) {
+      } else if (currentClass != null
+          && receiver instanceof SuperReference
+          && !JavaExpression.isInterfaceType(receiver.getType())) {
         receiverType = currentClass.getSuperclass();
       } else {
+        // This case includes `I.super` for an interface `I`, which names a method of `I`.
         receiverType = TypesUtils.upperBound(receiver.getType());
       }
 
@@ -737,6 +847,33 @@ public class KeyForAnnotatedTypeFactory
       current = TypesUtils.getTypeElement(current.getSuperclass());
     }
     return false;
+  }
+
+  /**
+   * Returns the string that represents, in a {@code @KeyFor} annotation, the map that is the
+   * receiver of the given call. Returns null if no string does so unambiguously: the receiver is an
+   * enclosing instance, such as {@code Outer.this}, and the class that contains the call is itself
+   * a map, so {@code this} denotes a different map.
+   *
+   * @param call a call of a method of {@code Map}, such as {@code get} or {@code containsKey}
+   * @return the string that represents the receiver of {@code call}, or null
+   */
+  @Nullable String receiverMapName(MethodInvocationNode call) {
+    JavaExpression mapExpr =
+        superMapToThis(JavaExpression.fromNode(call.getTarget().getReceiver()));
+    MethodInvocationTree invocation = call.getTree();
+    if (mapExpr instanceof ThisReference && invocation != null) {
+      ClassTree callerTree = TreePathUtil.enclosingClass(call.getTreePath());
+      if (callerTree != null) {
+        TypeMirror callerType = TreeUtils.elementFromDeclaration(callerTree).asType();
+        TypeMirror mapType = mapGet.getEnclosingElement().asType();
+        if (TypesUtils.isErasedSubtype(callerType, mapType, types)
+            && !JavaExpression.isCallersOwnReceiver(invocation, callerType, types)) {
+          return null;
+        }
+      }
+    }
+    return mapExpr.toString();
   }
 
   /**

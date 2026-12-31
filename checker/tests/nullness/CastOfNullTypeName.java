@@ -27,10 +27,27 @@ public class CastOfNullTypeName {
     this.lookup((String) null).toString();
   }
 
+  static class Outer<T> {
+    class Inner<U> {}
+  }
+
+  @Pure
+  @Nullable Object lookupInner(Outer<String>.@Nullable Inner<Integer> key) {
+    return value;
+  }
+
+  // The type of the cast is an inner class of a parameterized type.
+  @RequiresNonNull("this.lookupInner((Outer<String>.Inner<Integer>) null)")
+  void useLookupInner() {
+    this.lookupInner((Outer<String>.Inner<Integer>) null).toString();
+  }
+
   void caller() {
     // :: error: (contracts.precondition)
     useLookup();
     // :: error: (contracts.precondition)
     useLookupQualified();
+    // :: error: (contracts.precondition)
+    useLookupInner();
   }
 }
