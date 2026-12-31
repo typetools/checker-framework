@@ -2,6 +2,7 @@
 // through the interface method can run the inherited method, so the class is an error if the
 // inherited method is less pure than the interface method.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class PurityInheritedImplementationPurity {
@@ -77,4 +78,59 @@ public class PurityInheritedImplementationPurity {
     // :: error: [purity.functional.argument]
     return callPlain(p);
   }
+
+  interface PureToString {
+    @Override
+    @Pure
+    String toString();
+  }
+
+  // Object.toString is @SideEffectFree but not @Deterministic.
+  // :: error: [purity.inherited]
+  static class InheritsObjectToString implements PureToString {}
+
+  static class OverridesToString implements PureToString {
+    @Override
+    @Pure
+    public String toString() {
+      return "";
+    }
+  }
+
+  static class PureToStringBase {
+    @Override
+    @Pure
+    public String toString() {
+      return "";
+    }
+  }
+
+  // The implementation of toString is PureToStringBase.toString, not Object.toString.
+  static class InheritsPureToString extends PureToStringBase implements PureToString {}
+
+  abstract static class AbstractToStringBase {
+    @Override
+    public abstract String toString();
+  }
+
+  // The class inherits no implementation of toString.
+  abstract static class InheritsAbstractToString extends AbstractToStringBase
+      implements PureToString {}
+
+  interface SideEffectFreeObjectMethods {
+    @Override
+    @SideEffectFree
+    String toString();
+
+    @Override
+    @Pure
+    int hashCode();
+
+    @Override
+    @Pure
+    boolean equals(Object other);
+  }
+
+  // Each method of Object is as pure as the interface method that it implements.
+  static class InheritsObjectMethods implements SideEffectFreeObjectMethods {}
 }
