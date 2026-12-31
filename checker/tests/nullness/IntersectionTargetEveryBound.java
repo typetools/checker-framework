@@ -147,6 +147,28 @@ public class IntersectionTargetEveryBound {
     takeNarrowWideIn(s -> s.trim());
   }
 
+  interface GenericNarrowIn<R> {
+    R get(String s);
+  }
+
+  interface GenericBothIn<R> extends WideIn, GenericNarrowIn<R> {}
+
+  static <R> R takeGenericBothIn(R r, GenericBothIn<R> f) {
+    return r;
+  }
+
+  static <Q> Q identity(Q q) {
+    return q;
+  }
+
+  // While type argument inference for `takeGenericBothIn` is running, it reads the type of `s`,
+  // which at that time accounts only for `GenericNarrowIn.get`.  The final type of `s` also
+  // accounts for `WideIn.get`.
+  void parameterReadDuringInference() {
+    // :: error: [dereference.of.nullable]
+    takeGenericBothIn("", s -> identity(s.trim()));
+  }
+
   interface P<T> {
     T get();
   }

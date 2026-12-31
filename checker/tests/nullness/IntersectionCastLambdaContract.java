@@ -120,6 +120,37 @@ public class IntersectionCastLambdaContract {
         (NonNullNarrow & NullableNarrowReset & Defaults) IntersectionCastLambdaContract::nonNull;
   }
 
+  interface IntGet {
+    int get();
+  }
+
+  interface OtherIntGet {
+    int get();
+  }
+
+  // The method reference is checked against the method of each bound.  The receiver error does not
+  // depend on the method, so it is reported once.
+  void methodReferenceReceiver(@Nullable String nullable, String nonNull) {
+    // :: error: [methodref.receiver.bound]
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+    Object o2 = (IntGet & OtherIntGet) nonNull::length;
+  }
+
+  // The receiver error depends on the checker, so a suppression that names another checker of the
+  // same compound checker does not suppress it.
+  @SuppressWarnings("keyfor")
+  void methodReferenceReceiverSuppressOtherChecker(@Nullable String nullable) {
+    // :: error: [methodref.receiver.bound]
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+    // :: error: [methodref.receiver.bound]
+    IntGet o2 = nullable::length;
+  }
+
+  @SuppressWarnings("nullness")
+  void methodReferenceReceiverSuppressNullness(@Nullable String nullable) {
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+  }
+
   interface SideEffectFreeNarrow<T extends @Nullable Object> {
     @SideEffectFree
     T get();
@@ -182,20 +213,23 @@ public class IntersectionCastLambdaContract {
 
   interface SubBox<E extends @Nullable Object> extends Box<E> {}
 
-  interface WideBox<T extends @Nullable Object> {
+  interface WideApply<T extends @Nullable Object> {
     Box<T> apply(T x);
   }
 
-  interface NarrowBox<T extends @Nullable Object> {
+  interface NarrowApply<T extends @Nullable Object> {
     SubBox<T> apply(@Nullable T x);
   }
 
-  interface BothBox<T extends @Nullable Object> extends WideBox<T>, NarrowBox<T> {}
+  interface BothApply<T extends @Nullable Object> extends WideApply<T>, NarrowApply<T> {}
 
-  // A bound has one ground type, whichever of its methods the lambda is checked against.  The
-  // ground type of `BothBox<? super String>` is `BothBox<String>`, so the lambda must return a
-  // `Box<String>` through `WideBox.apply` and a `SubBox<String>` through `NarrowBox.apply`.
-  void oneGroundTypePerBound(SubBox<String> result) {
-    Object o = (Serializable & BothBox<? super String>) (@Nullable String x) -> result;
+  // The functional method is `NarrowApply.apply`, whose return type is more specific.  The object
+  // that the lambda evaluates to has one instantiation of `BothApply`, so `WideApply.apply` and
+  // `NarrowApply.apply` are members of the same ground type, `BothApply<String>`.
+  void methodsOfOneBound(SubBox<String> nonNullResult, SubBox<@Nullable String> nullableResult) {
+    Object o1 = (Serializable & BothApply<? super String>) (@Nullable String x) -> nonNullResult;
+    // :: error: [return]
+    Object o2 = (Serializable & BothApply<? super String>) (@Nullable String x) -> nullableResult;
+    BothApply<? super String> b1 = (@Nullable String x) -> nonNullResult;
   }
 }

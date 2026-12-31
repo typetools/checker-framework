@@ -178,6 +178,15 @@ public class OverrideChecker {
   protected final @Nullable Map<TypeVariable, AnnotatedTypeMirror> typeVarMapping;
 
   /**
+   * True if the current type-checker has already issued a "methodref.receiver.bound" error for
+   * {@link #overriderTree}, in which case this does not issue another. {@link
+   * BaseTypeVisitor#checkMethodReferenceAsOverride} checks a method reference using one
+   * OverrideChecker for each method through which a call can run it, and propagates this value from
+   * each one to the next.
+   */
+  boolean receiverBoundErrorReported = false;
+
+  /**
    * Creates an OverrideChecker.
    *
    * <p>Notice that the return types are passed in separately. This is to support some types of
@@ -298,7 +307,7 @@ public class OverrideChecker {
       // purity check.  The method reference might implement methods of other types as well, such
       // as other bounds of an intersection type.
       if (isMethodReference) {
-        checkMethodReferencePurity();
+        return checkMethodReferencePurity();
       }
       return true;
     }
@@ -308,7 +317,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      checkMethodReferencePurity();
+      result &= checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -358,13 +367,15 @@ public class OverrideChecker {
    * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
    * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
    * the same methods.
+   *
+   * @return true if this reported no error
    */
-  private void checkMethodReferencePurity() {
+  private boolean checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return;
+      return true;
     }
     // A method reference is checked as an override of each method through which a call can run
     // it, but this check considers all of those methods at once.  So that it reports each missing
@@ -372,7 +383,7 @@ public class OverrideChecker {
     ExecutableElement functionalMethod =
         TreeUtils.findFunction(overriderTree, visitor.atypeFactory.getProcessingEnv());
     if (!overridden.getElement().equals(functionalMethod)) {
-      return;
+      return true;
     }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
@@ -447,6 +458,7 @@ public class OverrideChecker {
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
+    return toReport.isEmpty();
   }
 
   /**
@@ -819,11 +831,13 @@ public class OverrideChecker {
         : "@AssumeAssertion(nullness): each remaining kind refers to a method with a receiver";
 
     boolean success = visitor.typeHierarchy.isSubtype(receiverArg, receiverDecl);
-    if (!success) {
-      // A method reference is checked once for each method through which a call can run it (see
-      // `BaseTypeVisitor.checkMethodReferenceAsOverride`).  This check does not depend on that
-      // method, so report the error once.
-      visitor.checker.reportErrorOnce(
+    if (!success && !receiverBoundErrorReported) {
+      // A method reference is checked against each method through which a call can run it, but this
+      // error is about the receiver expression rather than about that method, so report it once.
+      // Do not use `reportErrorOnce`, because the error depends on the checker's qualifiers:  a
+      // `@SuppressWarnings` that names a different checker must not suppress it.
+      receiverBoundErrorReported = true;
+      visitor.checker.reportError(
           overriderTree,
           "methodref.receiver.bound",
           receiverArg,
