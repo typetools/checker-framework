@@ -96,7 +96,7 @@ class KeyForMisnamedMapNotHiding extends KeyForMisnamedMapBase {
   }
 }
 
-// In a contract of a constructor, `super` denotes the new object.
+// In a contract of a constructor, `this` and `super` denote the new object.
 class KeyForMisnamedMapConstructor extends HashMap<String, Object> {
   KeyForMisnamedMapConstructor() {}
 
@@ -109,6 +109,8 @@ class KeyForMisnamedMapConstructor extends HashMap<String, Object> {
   }
 
   KeyForMisnamedMapConstructor(Map<String, Object> m, @KeyFor("#1") String key) {}
+
+  KeyForMisnamedMapConstructor(int i, @KeyFor("this") String key) {}
 }
 
 class KeyForMisnamedMapConstructorCaller extends HashMap<String, Object> {
@@ -119,6 +121,8 @@ class KeyForMisnamedMapConstructorCaller extends HashMap<String, Object> {
     new KeyForMisnamedMapConstructor(key);
     // :: error: (argument)
     new KeyForMisnamedMapConstructor(key) {};
+    // :: error: (argument)
+    new KeyForMisnamedMapConstructor(0, key);
   }
 
   void keyForSuper(@KeyFor("super") String key) {

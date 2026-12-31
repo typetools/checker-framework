@@ -216,3 +216,44 @@ class KeyForSuperFieldNotHidden extends KeyForSuperField {
     return this.keyForSuperFieldSuperGet(key);
   }
 }
+
+// At a call on an enclosing instance, the callee's `this` and `super` denote the enclosing
+// instance, not the caller's `this`.
+class KeyForSuperEnclosing extends HashMap<String, Object> {
+  void needKeyForSuper(@KeyFor("super") String key) {}
+
+  void needKeyForThis(@KeyFor("this") String key) {}
+
+  class InnerMap extends HashMap<String, Object> {
+    void keyForInnerMap(@KeyFor("this") String key) {
+      // :: error: (argument)
+      KeyForSuperEnclosing.this.needKeyForSuper(key);
+      // :: error: (argument)
+      needKeyForSuper(key);
+      // :: error: (argument)
+      KeyForSuperEnclosing.this.needKeyForThis(key);
+    }
+  }
+
+  // This class is not a map, so there is no other map with which to confuse the enclosing instance.
+  class InnerNonMap {
+    void keyForEnclosing(String key) {
+      if (KeyForSuperEnclosing.this.containsKey(key)) {
+        KeyForSuperEnclosing.this.needKeyForSuper(key);
+        needKeyForSuper(key);
+      }
+    }
+  }
+}
+
+// `super.map` is a field that both the enclosing instance and the inner class's instance have.
+class KeyForSuperFieldEnclosing extends KeyForSuperFieldBase {
+  void needKeyForSuperField(@KeyFor("super.map") String key) {}
+
+  class Inner extends KeyForSuperFieldBase {
+    void keyForInnerField(@KeyFor("super.map") String key) {
+      // :: error: (argument)
+      KeyForSuperFieldEnclosing.this.needKeyForSuperField(key);
+    }
+  }
+}

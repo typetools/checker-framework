@@ -883,14 +883,16 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
             JavaExpressionParseException.construct(
                 exprTree.toString(), "\"super\" is not allowed here"));
       }
-      if (!types.isSubtype(types.erasure(enclosingType), types.erasure(qualifierType))) {
+      // `qualifierType` is a raw type.  Use the supertype of the enclosing type, such as `I<Box>`
+      // for `class C implements I<Box>`, so that the type of a member of `I.super` is not erased
+      // and does not mention the type parameters of `I`.
+      TypeMirror implementedType = TypesUtils.asSuper(enclosingType, qualifierType, env);
+      if (implementedType == null) {
         throw new JavaExpressionParseExceptionUnchecked(
             JavaExpressionParseException.construct(
                 exprTree.toString(), enclosingType + " does not implement " + qualifierType));
       }
-      // `qualifierType` is a raw type.  Use the declaration's type, such as `I<T>` for `interface
-      // I<T>`, so that the type of a member of `I.super` is not erased.
-      return new SuperReference(((DeclaredType) qualifierType).asElement().asType());
+      return new SuperReference(implementedType);
     }
 
     // Check if the expression refers to a fully-qualified non-nested class name.
@@ -1054,7 +1056,17 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         if (typeElement.getTypeParameters().size() != typeArguments.length) {
           return null;
         }
-        return types.getDeclaredType(typeElement, typeArguments);
+        TypeMirror declaredEnclosingType = ((DeclaredType) typeElement.asType()).getEnclosingType();
+        if (!((Type) declaredEnclosingType).isParameterized()) {
+          return types.getDeclaredType(typeElement, typeArguments);
+        }
+        // `typeElement` is an inner (non-static) class of a generic class.  `getDeclaredType`
+        // throws an exception unless it is passed the parameterized enclosing type.
+        DeclaredType enclosingTypeUse =
+            enclosingTypeOfInnerClass(parameterized.getType(), declaredEnclosingType);
+        return enclosingTypeUse == null
+            ? null
+            : types.getDeclaredType(enclosingTypeUse, typeElement, typeArguments);
       }
       case ANNOTATED_TYPE -> {
         return referenceTypeNamedBy(((AnnotatedTypeTree) typeTree).getUnderlyingType());
@@ -1063,6 +1075,45 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         return null;
       }
     }
+  }
+
+  /**
+   * Returns the parameterized type that encloses a use of an inner class of a generic class, or
+   * null if this method cannot determine it. For example, returns {@code Outer<String>} for the
+   * name {@code Outer<String>.Inner} in {@code Outer<String>.Inner<Integer>}. For the simple name
+   * {@code Inner}, the result is the type of the enclosing instance that is in scope.
+   *
+   * @param innerClassName the name of the inner class, without its type arguments
+   * @param declaredEnclosingType the type that encloses the declaration of the inner class, such as
+   *     {@code Outer<T>}
+   * @return the parameterized type that encloses the use of the inner class, or null
+   */
+  private @Nullable DeclaredType enclosingTypeOfInnerClass(
+      Tree innerClassName, TypeMirror declaredEnclosingType) {
+    Tree name = innerClassName;
+    while (name instanceof AnnotatedTypeTree annotatedTypeTree) {
+      name = annotatedTypeTree.getUnderlyingType();
+    }
+    // The qualifier or enclosing class might inherit the inner class from a supertype, so use
+    // `asSuper`.
+    TypeMirror result = null;
+    if (name instanceof MemberSelectTree memberSelect) {
+      TypeMirror qualifierType = referenceTypeNamedBy(memberSelect.getExpression());
+      if (qualifierType != null) {
+        result = TypesUtils.asSuper(qualifierType, declaredEnclosingType, env);
+      }
+    } else {
+      TypeMirror searchType = enclosingType;
+      while (result == null && searchType.getKind() == TypeKind.DECLARED) {
+        result = TypesUtils.asSuper(searchType, declaredEnclosingType, env);
+        searchType = getTypeOfEnclosingClass((DeclaredType) searchType);
+      }
+    }
+    // The result is not parameterized if the qualifier is a raw type, as in the illegal type
+    // `Outer.Inner<Integer>`.
+    return result instanceof DeclaredType declaredResult && ((Type) result).isParameterized()
+        ? declaredResult
+        : null;
   }
 
   /**

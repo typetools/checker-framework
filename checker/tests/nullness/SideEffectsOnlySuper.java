@@ -398,6 +398,17 @@ public class SideEffectsOnlySuper {
     }
   }
 
+  static class IndexCaller {
+    // The callee's `this.boxes[super.index()]` might be `alias[0]`.
+    void refinesAliasOfElementClearedByIndexedSuper(IndexSub s) {
+      Box[] alias = s.boxes;
+      alias[0].content = new Object();
+      s.clearIndexed();
+      // :: error: (dereference.of.nullable)
+      alias[0].content.toString();
+    }
+  }
+
   static class IndexFieldBase {
     int index = 0;
   }
