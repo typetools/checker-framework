@@ -147,9 +147,14 @@ public class AinferValidatePerDirectoryTest extends CheckerFrameworkWPIPerDirect
     // Find all the annotation files associated with this class name. This approach is necessary
     // because (1) some tests are in packages, which will be included in the annotation file
     // names, and (2) separate astub files are generated for inner classes.
+    // The glob requires that any text before `fileBaseName` is a package name.  A glob that began
+    // with "*" would also match a class whose name merely ends with `fileBaseName`; for example,
+    // "Varargs.java" would match the annotation file for `ExpectedErrors.NullVarargs`.  Reading
+    // that annotation file could make javac compile ExpectedErrors.java, which might be in a
+    // different test directory, and issue diagnostics that the test does not expect.
     try (DirectoryStream<Path> dirStream =
         Files.newDirectoryStream(
-            Paths.get(inferenceBaseDir), "*" + fileBaseName + "{-,$}*" + extension)) {
+            Paths.get(inferenceBaseDir), "{,*.}" + fileBaseName + "{-,$}*" + extension)) {
       dirStream.forEach(f -> sb.append(f).append(':'));
     } catch (IOException ignored) {
       System.err.println("Ignored: " + ignored.getMessage());
