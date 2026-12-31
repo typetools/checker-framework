@@ -89,4 +89,35 @@ public class InterfaceSuperSeonly {
       I.super.clear();
     }
   }
+
+  interface GenericIface<T> {
+    @Pure
+    T held();
+
+    @Pure
+    default T get() {
+      return held();
+    }
+  }
+
+  // In this class, `GenericIface.super.get()` has type `Box`, not `T`, so it has a field `content`.
+  static class GenericImpl implements GenericIface<Box> {
+    Box b = new Box();
+
+    @Override
+    @Pure
+    public Box held() {
+      return b;
+    }
+
+    @SideEffectsOnly("GenericIface.super.get().content")
+    void modifiesGenericIfaceSuperGetContent() {
+      GenericIface.super.get().content = null;
+    }
+
+    @SideEffectsOnly("this.get().content")
+    void modifiesThisGetContent() {
+      this.get().content = null;
+    }
+  }
 }
