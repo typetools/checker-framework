@@ -1397,7 +1397,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
    * topLevel} is the type that its first element names. Each later identifier names a member type,
    * declared or inherited, as for {@link #memberBinaryName}. If an identifier names a class on the
-   * classpath that the stub file also declares, this method uses the stub file's declaration.
+   * classpath that the stub file also declares, this method uses the stub file's declaration. If
+   * that declaration neither declares nor inherits a member type that the next identifier names,
+   * this method seeks the member type in the class, because a stub declaration can omit a supertype
+   * or a member type.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
@@ -1417,6 +1420,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         nestedType = memberTypeDeclaration(declaration, identifiers[i]);
         if (nestedType == null) {
           nestedType = inheritedMemberType(declaration, identifiers[i]);
+        }
+        if (nestedType == null) {
+          // The stub declaration might omit a supertype or a member type.
+          Class<?> clazz = classpathClass(declaration);
+          if (clazz != null) {
+            nestedType = classMemberType(clazz, identifiers[i], null);
+          }
         }
       } else {
         nestedType = classMemberType((Class<?>) type, identifiers[i], null);

@@ -1541,6 +1541,71 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name in an import on demand can pass through a type whose stub declaration omits the
+   * supertype from which the type inherits the next member type. Here, the stub declaration of
+   * {@code HashMap} omits {@code Map}, from which {@code HashMap} inherits {@code Entry}.
+   */
+  @Test
+  public void testOnDemandImportViaTopLevelTypeWithOmittedSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.HashMap.Entry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package java.util;",
+            "public class HashMap {}",
+            "public interface Map {",
+            "  interface Entry {",
+            "    interface N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
+  }
+
+  /**
+   * The name in an import on demand can pass through an inherited member type whose stub
+   * declaration omits the supertype from which the member type inherits the next one. Here, {@code
+   * Sub} inherits {@code AccessibleAbstractButton} via {@code JButton}, which is only on the
+   * classpath, and the stub declaration of {@code AccessibleAbstractButton} omits {@code
+   * AccessibleJComponent}, from which it inherits {@code AccessibleContainerHandler}.
+   */
+  @Test
+  public void testOnDemandImportViaInheritedMemberTypeWithOmittedSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.AccessibleAbstractButton.AccessibleContainerHandler.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends javax.swing.JButton {}",
+            "package javax.swing;",
+            "public class AbstractButton {",
+            "  public class AccessibleAbstractButton {}",
+            "}",
+            "public class JComponent {",
+            "  public class AccessibleJComponent {",
+            "    public class AccessibleContainerHandler {",
+            "      public class N {}",
+            "    }",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(
+        jaif,
+        "C",
+        "m(Ljavax/swing/JComponent$AccessibleJComponent$AccessibleContainerHandler$N;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
