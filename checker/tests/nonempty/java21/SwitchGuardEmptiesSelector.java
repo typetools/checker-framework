@@ -293,4 +293,20 @@ public class SwitchGuardEmptiesSelector {
       case LinkedStrings last -> requireNonEmpty(last);
     }
   }
+
+  // `this` and `EnclosingList.this` denote different lists, so the postcondition about `this` does
+  // not refine the binding variable.
+  static class EnclosingList extends ArrayList<String> {
+    class InnerList extends ArrayList<String> {
+      void postconditionInnerInstanceLastCase() {
+        switch (EnclosingList.this) {
+          case EnclosingList first when ensure(this) -> {}
+          case EnclosingList last -> {
+            // :: error: (argument)
+            requireNonEmpty(last);
+          }
+        }
+      }
+    }
+  }
 }
