@@ -1570,6 +1570,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   public void reportErrorOnceIgnoringLastArg(
       Tree tree, @CompilerMessageKey String messageKey, Object... args) {
     DiagMessage d = new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args);
+    @SuppressWarnings("nullness:assignment") // the range is within `args`, so there is no padding
     Object[] identityArgs = Arrays.copyOfRange(args, 0, args.length - 1);
     reportOnce(tree, d, new DiagMessage(Diagnostic.Kind.ERROR, messageKey, identityArgs));
   }
