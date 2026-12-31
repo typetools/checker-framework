@@ -126,6 +126,7 @@ import org.checkerframework.framework.qual.Unused;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceVisitor;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
+import org.checkerframework.framework.type.AnnotatedTypeFactory.CallableDeclaration;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.FnInterfaceAndType;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.ParameterizedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -1954,8 +1955,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     result.addAll(written);
     while (!result.equals(written)) {
       EnumSet<PurityKind> newlyRequired = EnumSet.noneOf(PurityKind.class);
+      // A call to `method` would require what both `result` and the existing requirements require.
+      // The existing requirements can cover a kind in `result`, as side-effect-freedom covers
+      // determinism for an argument that returns no value.
+      EnumSet<PurityKind> withAlreadyRequired = EnumSet.copyOf(result);
+      withAlreadyRequired.addAll(alreadyRequired);
       for (ExecutableElement paramFunction : paramFunctions) {
-        EnumSet<PurityKind> required = purityRequiredOfArgument(paramFunction, result, false);
+        EnumSet<PurityKind> required =
+            purityRequiredOfArgument(paramFunction, withAlreadyRequired, false);
         required.removeAll(purityRequiredOfArgument(paramFunction, alreadyRequired, false));
         newlyRequired.addAll(required);
       }
@@ -2132,6 +2139,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!argKinds.containsAll(required)) {
       reportFunctionalArgumentError(arg, argKinds, required, param, callee);
     }
+  }
+
+  /**
+   * Returns true if {@code method} can be overridden.
+   *
+   * @param method a method or constructor
+   * @return true if {@code method} can be overridden
+   */
+  private static boolean isOverridable(ExecutableElement method) {
+    return method.getKind() == ElementKind.METHOD
+        && !ElementUtils.isStatic(method)
+        && !method.getModifiers().contains(Modifier.PRIVATE)
+        && !ElementUtils.isFinal(method)
+        && !ElementUtils.isFinal(method.getEnclosingElement());
   }
 
   /**
@@ -2396,8 +2417,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     and each callee that requires purity of the lambda, with the purity kinds that it requires;
    *     or an empty map to name no method. Together the methods require {@code expectedKinds}, but
    *     an individual method might not require a given kind, and its set might even be empty, as
-   *     for an unannotated functional method. An error message for a kind names only the methods
-   *     whose set contains that kind. Used for diagnostics.
+   *     for an unannotated functional method such as {@code Function.apply}. An error message for a
+   *     kind names only the methods whose set contains that kind. Used for diagnostics.
    */
   protected void reportPurityErrors(
       PurityResult result,
@@ -2483,8 +2504,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       args = new Object[] {violation.purityAdjective, requiredBy(violation, requirements)};
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
-    // constructor that runs it.
-    checker.reportErrorOnce(tree, msgKey, args);
+    // constructor that runs it, and an initializer of a local class is also checked as part of the
+    // method or lambda that declares the class.  Those checks can have different requirements, so
+    // ignore the last argument, which names the requiring methods, when testing for a duplicate.
+    checker.reportErrorOnceIgnoringLastArg(tree, msgKey, args);
   }
 
   /**
@@ -2501,7 +2524,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * have the same simple name, then they also qualify the declaring type, as in
    * "a.Callback.run(java.lang.String)". If those descriptions are still the same, because distinct
    * type variables have the same name, then they use the erasures of the parameter types, as in
-   * "a.Callback.run(java.lang.Runnable)" and "a.Callback.run(a.Marker)".
+   * "a.Callback.run(java.lang.Runnable)" and "a.Callback.run(a.Marker)". If those descriptions are
+   * still the same, because distinct local declaring types have the same name, then they use the
+   * binary name of the declaring type, as in "a.Outer$1Callback.run(java.lang.Runnable)".
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -2542,19 +2567,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // Distinct declaring types can have the same simple name, as `a.Callback` and
         // `b.Callback` do.
         ExecutableElement method = requiringMethods.get(i);
-        withQualifiedTypes.set(i, qualifiedDescription(method) + parameterTypes(method, true));
+        withQualifiedTypes.set(
+            i, qualifiedDescription(method, false) + parameterTypes(method, true));
       }
     }
-    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
-    methods.setEmptyValue("");
+    List<String> withErasedParamTypes = new ArrayList<>(withQualifiedTypes);
     for (int i = 0; i < withQualifiedTypes.size(); i++) {
-      String description = withQualifiedTypes.get(i);
       if (!isUnique(withQualifiedTypes, i)) {
         // Distinct type variables can have the same name, as the `T` of a class and the `T` of a
         // generic method do.  The two methods' parameter types have distinct erasures, as
         // `run(Runnable)` and `run(Marker)` do, if both methods are declared by the same type.
         ExecutableElement method = requiringMethods.get(i);
-        description = qualifiedDescription(method) + erasedParameterTypes(method);
+        withErasedParamTypes.set(
+            i, qualifiedDescription(method, false) + erasedParameterTypes(method));
+      }
+    }
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < withErasedParamTypes.size(); i++) {
+      String description = withErasedParamTypes.get(i);
+      if (!isUnique(withErasedParamTypes, i)) {
+        // Distinct local declaring types can have the same qualified name, because it does not
+        // include the enclosing method.  Their binary names are distinct.
+        ExecutableElement method = requiringMethods.get(i);
+        description = qualifiedDescription(method, true) + erasedParameterTypes(method);
       }
       methods.add(description);
     }
@@ -2579,14 +2615,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns a description of {@code method} like {@link ElementUtils#getSimpleDescription}, but
-   * with the qualified name of its declaring class or interface, as in "a.Callback.apply".
+   * with the qualified or binary name of its declaring class or interface, as in "a.Callback.apply"
+   * or "a.Outer$1Callback.apply".
    *
    * @param method a method or constructor
-   * @return a description of {@code method} that uses the qualified name of its declaring type
+   * @param binary if true, use the binary name of the declaring type; otherwise, its qualified name
+   * @return a description of {@code method} that uses the qualified or binary name of its declaring
+   *     type
    */
-  private static String qualifiedDescription(ExecutableElement method) {
+  private static String qualifiedDescription(ExecutableElement method, boolean binary) {
     TypeElement enclosing = (TypeElement) method.getEnclosingElement();
-    Name qualifiedTypeName = enclosing.getQualifiedName();
+    String qualifiedTypeName =
+        binary ? ElementUtils.getBinaryName(enclosing) : enclosing.getQualifiedName().toString();
     if (qualifiedTypeName.isEmpty()) {
       // An anonymous class has no qualified name.
       return ElementUtils.getSimpleDescription(method).toString();
@@ -3727,14 +3767,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * For each method through which a call can run the given lambda (see {@link #methodsThatRun}) to
-   * which a {@code @SideEffectsOnly} annotation applies -- whether that method declares the
-   * annotation or inherits it -- checks that the lambda's body side-effects at most the expressions
-   * that the annotation lists. Such a method is the functional interface method that the lambda
-   * implements, or another method of the functional interface, of one of its supertypes, or of
-   * another bound of an intersection target type. Nothing else checks a lambda's body against that
-   * annotation: unlike an overriding method, a lambda does not inherit the annotation, and unlike a
-   * method reference, a lambda has no declaration to compare the annotation against.
+   * If a {@code @SideEffectsOnly} annotation applies to the functional interface method that the
+   * given lambda implements -- whether that method declares the annotation or inherits it -- checks
+   * that the lambda's body side-effects at most the expressions that the annotation lists. Nothing
+   * else checks a lambda's body against that annotation: unlike an overriding method, a lambda does
+   * not inherit the annotation, and unlike a method reference, a lambda has no declaration to
+   * compare the annotation against.
    *
    * <p>An expression that mentions the interface method's {@code this} is ignored. It denotes the
    * object that evaluating the lambda expression creates, and that object has no state that the
@@ -3742,8 +3780,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A method that is {@code @SideEffectFree} or {@code @Pure} is not checked here; {@link
-   * #checkLambdaPurity} checks the lambda against it.
+   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
    *
    * @param tree a lambda expression
    */
@@ -3751,41 +3788,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!checkPurityAnnotationsOption) {
       return;
     }
-    ExecutableElement functionalMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
-    // The annotations that have been checked.  Two methods can have the same annotations, as when
-    // one inherits them from the other.
-    List<Map<ExecutableElement, List<String>>> checked = new ArrayList<>(1);
-    for (ExecutableElement method : methodsThatRun(tree, functionalMethod)) {
-      // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
-      // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
-      // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
-      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
-          atypeFactory.getSideEffectsOnlyExpressionMap(method);
-      if (seOnlyExpressionStrings == null
-          || getPureOrSideEffectFreeAnnotation(method) != null
-          || checked.contains(seOnlyExpressionStrings)) {
-        continue;
-      }
-      checked.add(seOnlyExpressionStrings);
-      checkLambdaSideEffectsOnly(tree, method, seOnlyExpressionStrings);
+    ExecutableElement interfaceMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
+    // The interface method might inherit the annotation rather than declare it, and
+    // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
+    // it; see `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        atypeFactory.getSideEffectsOnlyExpressionMap(interfaceMethod);
+    if (seOnlyExpressionStrings == null
+        || getPureOrSideEffectFreeAnnotation(interfaceMethod) != null) {
+      return;
     }
-  }
-
-  /**
-   * Checks that the lambda's body side-effects at most the expressions that the {@code
-   * SideEffectsOnly} annotations of {@code interfaceMethod} list. See {@link
-   * #checkLambdaSideEffectsOnly(LambdaExpressionTree)}.
-   *
-   * @param tree a lambda expression
-   * @param interfaceMethod a method through which a call can run {@code tree}, which is neither
-   *     {@code @SideEffectFree} nor {@code @Pure}
-   * @param seOnlyExpressionStrings the result of {@link
-   *     AnnotatedTypeFactory#getSideEffectsOnlyExpressionMap} for {@code interfaceMethod}
-   */
-  private void checkLambdaSideEffectsOnly(
-      LambdaExpressionTree tree,
-      ExecutableElement interfaceMethod,
-      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<? extends VariableTree> lambdaParameters = tree.getParameters();
     if (interfaceMethod.getParameters().size() != lambdaParameters.size()) {
       // javac rejects a lambda whose arity differs from that of the interface method that the
@@ -3885,7 +3897,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // If the lambda is passed to a functional-interface parameter, the body must also have the
     // purity that the callee requires of it; see `checkFunctionalArgument`.  The callee is named
     // with the other methods in a diagnostic.
-    @Nullable FunctionalArgumentRequirements argumentRequirements =
+    FunctionalArgumentRequirements argumentRequirements =
         functionalArgumentRequirements.remove(tree);
     if (argumentRequirements != null) {
       argumentRequirements
@@ -3946,7 +3958,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // `checkFunctionalArguments` records nothing.
       return Collections.emptyList();
     }
-    @Nullable List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
+    List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
     // An ArrayList allocates no storage until an element is added, and most invocations record
     // nothing.
     List<LambdaExpressionTree> recorded = new ArrayList<>();
@@ -3965,17 +3977,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement
-   * that the visit of the lambda did not consume, and discards the requirement. That happens only
-   * if a subclass overrides {@link #visitLambdaExpression} without calling {@code super}. A
-   * requirement that the visit of the lambda consumed is not checked again.
+   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement,
+   * during the current invocation, that the visit of the lambda did not consume, and discards the
+   * requirement. That happens only if a subclass overrides {@link #visitLambdaExpression} without
+   * calling {@code super}. A requirement that the visit of the lambda consumed is not checked
+   * again. If the arguments were not completely checked, because checking them threw an exception,
+   * call {@link #discardFunctionalArgumentRequirements} instead.
+   *
+   * <p>Requirements that an enclosing invocation recorded are not affected.
    *
    * @param recorded the lambdas for which requirements were recorded for the current invocation, as
    *     returned by {@link #recordFunctionalArguments}
    */
   private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
-    for (LambdaExpressionTree lambda : recorded) {
-      checkUnconsumedFunctionalArgumentRequirements(lambda);
+    try {
+      for (LambdaExpressionTree lambda : recorded) {
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      discardFunctionalArgumentRequirements(recorded);
     }
   }
 
@@ -4005,7 +4026,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param tree a lambda expression
    */
   private void checkUnconsumedFunctionalArgumentRequirements(LambdaExpressionTree tree) {
-    @Nullable FunctionalArgumentRequirements argumentRequirements =
+    FunctionalArgumentRequirements argumentRequirements =
         functionalArgumentRequirements.remove(tree);
     if (argumentRequirements == null || !checkPurityAnnotations || infer) {
       return;
@@ -4243,13 +4264,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
    * through other type variables, a type variable of the class. A type variable of the class whose
-   * bound's erasure is a class other than {@code Object}, as in {@code T extends Number}, does not
-   * count, because an overrider can specialize it only to a subclass, which is not a functional
-   * interface. Nor does a type variable of the class whose bound is a sealed interface whose
-   * permitted subtypes are final classes, as in {@code T extends Closed} where {@code sealed
-   * interface Closed permits Only} and {@code final class Only implements Closed} (see {@link
-   * #hasClosedSealedBound}). An overrider's other parameter types are the same as {@code method}'s,
-   * or are the erasures of intersection bounds; see {@link #erasedBoundFunctionalMethods}.
+   * effective upper bound is a class other than {@code Object}, as {@code T} in {@code interface
+   * Sink<T extends Number>}, in {@code T extends String}, or in {@code T extends Number &
+   * Runnable}, does not count, because no override can replace it by a type that holds code (see
+   * {@link #isBoundedByProperClass}): an overrider can specialize it only to a subclass, which is
+   * not a functional interface. Nor does a type variable of the class whose bound is a sealed
+   * interface whose permitted subtypes are final classes, as in {@code T extends Closed} where
+   * {@code sealed interface Closed permits Only} and {@code final class Only implements Closed}
+   * (see {@link #hasClosedSealedBound}). An overrider's other parameter types are the same as
+   * {@code method}'s, or are the erasures of intersection bounds; see {@link
+   * #erasedBoundFunctionalMethods}.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
@@ -4264,9 +4288,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       TypeMirror type = param.asType();
       while (type instanceof TypeVariable typeVar) {
         if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)
-            && !hasNonObjectClassBound(typeVar)
+            && !isBoundedByProperClass(typeVar)
             && !hasClosedSealedBound(typeVar)) {
-          // A type variable of a class, which an overrider can specialize to a functional type.
+          // A type variable of a class.  An override can replace it by any type within its bound,
+          // which might be a type that holds code.
           return true;
         }
         type = typeVar.getUpperBound();
@@ -4314,43 +4339,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if a method in another class can override {@code method}.
-   *
-   * @param method a method
-   * @return true if {@code method} is not static, private, or final, and its class is not final
-   */
-  private static boolean isOverridable(ExecutableElement method) {
-    Set<Modifier> modifiers = method.getModifiers();
-    return !modifiers.contains(Modifier.STATIC)
-        && !modifiers.contains(Modifier.PRIVATE)
-        && !modifiers.contains(Modifier.FINAL)
-        && !method.getEnclosingElement().getModifiers().contains(Modifier.FINAL);
-  }
-
-  /**
-   * Returns true if the erasure of the upper bound of {@code typeVar}, after following any type
-   * variables, is a class other than {@code Object}, as for {@code T extends Number} or {@code T
-   * extends Number & Runnable}. Then {@code typeVar} can stand only for a subclass of that class,
-   * which is not a functional interface, so an overrider that specializes {@code typeVar} cannot
-   * have a functional-interface parameter in its place. A bound of {@code Object} or of an
-   * interface, by contrast, permits a specialization such as {@code Runnable}.
+   * Returns true if the effective upper bound of {@code typeVar} is a class other than {@code
+   * Object}, as in {@code T extends Number} or {@code T extends Number & Runnable}, possibly
+   * through other type variables or as the first component of an intersection. Every subtype of
+   * such a bound is a class type, a type variable, or an intersection with a class component, none
+   * of which is a functional interface type, so an overrider that specializes {@code typeVar}
+   * cannot have a functional-interface parameter in its place. An unbounded type variable, or one
+   * bounded by an interface, does not count: an override can replace it by a functional interface
+   * type, such as {@code Runnable}.
    *
    * @param typeVar a type variable
-   * @return true if the erasure of the upper bound of {@code typeVar} is a class other than {@code
-   *     Object}
+   * @return true if the erasure of {@code typeVar} is a class other than {@code Object}
    */
-  private boolean hasNonObjectClassBound(TypeVariable typeVar) {
-    TypeMirror bound = typeVar.getUpperBound();
-    while (bound instanceof TypeVariable boundVar) {
-      bound = boundVar.getUpperBound();
-    }
-    // The erasure of an intersection type is its first bound, which is its class if it has one.
-    TypeMirror erasure = types.erasure(bound);
-    if (erasure.getKind() != TypeKind.DECLARED) {
-      return false;
-    }
-    Element boundElement = ((DeclaredType) erasure).asElement();
-    return boundElement.getKind().isClass() && !ElementUtils.isObject((TypeElement) boundElement);
+  private boolean isBoundedByProperClass(TypeVariable typeVar) {
+    TypeMirror erasure = types.erasure(typeVar);
+    return erasure instanceof DeclaredType declaredErasure
+        && !declaredErasure.asElement().getKind().isInterface()
+        && !TypesUtils.isObject(erasure);
   }
 
   /**
@@ -4461,9 +4466,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param functionalMethod the functional interface method that {@code tree} implements
    * @return the methods through which a call can run {@code tree}, starting with {@code
    *     functionalMethod}
+   * @see #callableDeclarationsThatRun
    */
   List<ExecutableElement> methodsThatRun(Tree tree, ExecutableElement functionalMethod) {
     return atypeFactory.methodsThatRun(tree, functionalMethod);
+  }
+
+  /**
+   * Returns the methods that {@link #methodsThatRun} returns, each together with the type through
+   * which a call to it can run the given lambda or method reference; see {@link
+   * AnnotatedTypeFactory#callableDeclarationsThatRun}.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the methods through which a call can run {@code tree}, starting with {@code
+   *     functionalMethod}, each with the type through which such a call is made
+   */
+  List<CallableDeclaration> callableDeclarationsThatRun(
+      Tree tree, ExecutableElement functionalMethod) {
+    return atypeFactory.callableDeclarationsThatRun(tree, functionalMethod);
   }
 
   /**
@@ -6747,21 +6768,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // If the functional interface return type is void, the overriding return type doesn't
       // matter.
       functionTypeReturnType = invocationReturnType;
-    }
-
-    if (functionalInterface.getKind() == TypeKind.INTERSECTION) {
-      // The target is an inferred intersection type, as for an argument whose parameter type is
-      // `T` where `<T extends A & B>`.  As for an intersection cast, use the bound that declares or
-      // inherits the functional method.
-      TypeMirror erasedFnOwner =
-          types.erasure(functionType.getElement().getEnclosingElement().asType());
-      for (AnnotatedTypeMirror bound :
-          ((AnnotatedIntersectionType) functionalInterface).getBounds()) {
-        if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedFnOwner)) {
-          functionalInterface = bound;
-          break;
-        }
-      }
     }
 
     if (functionalInterface.getKind() == TypeKind.DECLARED) {

@@ -7,32 +7,12 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter) or a
-field is discarded when the variable is reassigned.  Assigning an array element,
-as in `maps[0] = other`, does not discard a refined type that names the element,
-such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
-`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
-kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
-`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
-`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
-the whole refined type, including its fact about `b`.  A self-assignment such as
-`a = a` does not discard the refined type.  Within a lambda expression or a
-local or anonymous class, the refined type of a captured effectively final local
-variable is discarded if the code that declares the variable reassigns a
-variable that the type names, before or after the lambda expression or class.
-This affects every type system with expressions in its annotations, such as the
-Index Checker and `@KeyFor`.  Because a method call might read any field,
-assigning a field also discards a refined type that contains a method call other
-than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
-manual section "Reassigning a variable that a type names".
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 Purity checking and purity inference account for the implicit call to `close()`
 at the end of a try-with-resources statement.  In a method or lambda that must
-be side-effect-free, there is a `purity.call` error if a resource's `close()`
-method is not side-effect-free.
+be side-effect-free or deterministic, there is a `purity.call` error if a
+resource's `close()` method is not.
 
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
@@ -42,32 +22,33 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
 reports purity errors.  For a lambda body, its `Map` argument holds the purity
-requirements collected for the lambda:  each method through which a call can
-run the lambda, with the purity kinds that it requires, and each callee that the
-lambda is passed to, with the purity kinds that it requires beyond those that
-the parameter's functional interface method requires.  A callee that requires
-no additional purity kind is omitted.  Some entries might require no purity, or
-only purity that the lambda body has.  By default, each error names only the methods that
-require a purity kind that the reported operation violates.  For a method body,
-the map is empty, and the errors name no requiring method.  The
-existing two-argument `reportPurityErrors`, which reports the purity errors of
-both method bodies and lambda bodies, calls it.  A visitor that customizes
-purity diagnostics can override either method; overriding the new one gives
-access to a lambda body's purity requirements.  If an
-override of the new method calls the superclass's method for default
+requirements collected for the lambda:  each method through which a call can run
+the lambda, with the purity kinds that it requires, and each callee that the
+lambda is passed to, with the purity kinds that it requires beyond
+those that the parameter's functional interface method requires.  A callee that
+requires no additional purity kind is omitted.  Some entries might require no
+purity, such as an unannotated `Function.apply` with an empty set, or only purity
+that the lambda body has.  By default, each error names only the methods that
+require a purity kind that the reported operation violates; an override must
+filter the map in the same way.  For a method body, the map is empty, and the
+errors name no requiring method.  The existing two-argument `reportPurityErrors`,
+which reports the purity errors of both method bodies and lambda bodies, calls
+it.  A visitor that customizes purity diagnostics can override either method;
+overriding the new one gives access to a lambda body's purity requirements.  If
+an override of the new method calls the superclass's method for default
 reporting, it must call the three-argument
-`super.reportPurityErrors(result, expectedKinds, requirements)`: the
-two-argument method calls the three-argument one, so calling it from an
-override of the three-argument method recurses infinitely.
+`super.reportPurityErrors(result, expectedKinds, requirements)`:  the
+two-argument method calls the three-argument one, so calling it from an override
+of the three-argument method recurses infinitely.
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
 
 New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
 specific declaration of the method that a no-argument call invokes, whereas
 `ElementUtils.resolveNoArgumentCall()` returns just one.  They differ when the
 receiver's type inherits the method from unrelated interfaces.
-
-A default that a type system registers for an element through
-`QualifierDefaults.addElementDefault()` takes precedence over a
-`@DefaultQualifier` annotation on that same element.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,

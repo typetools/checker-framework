@@ -29,6 +29,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -1907,8 +1908,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>This method has two other effects. If {@code type} is not the same as the previously
    * recorded type of {@code param} (or there is none), this method clears the type argument
    * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
-   * this factory was constructed, this method discards the cached types of {@code param} and of its
-   * declaration.
+   * this factory was constructed, this method discards the cached types of {@code param}, of its
+   * declaration, and of every expression in the lambda's body.
    *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
@@ -1932,11 +1933,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // the same (see DefaultTypeArgumentInference), or, during inference, a type that does not
       // account for the other function types of the lambda (see TypeFromMemberVisitor).  Both the
       // element's type and the type of its declaration are cached, and fromMember consults the
-      // latter before reading lambdaParamTypes.
+      // latter before reading lambdaParamTypes.  The type of each expression in the lambda's body
+      // is cached, too, and it might have been computed from the parameter's type.
       elementCache.remove(param);
       Tree paramDecl = declarationFromElement(param);
       if (paramDecl != null) {
         fromMemberTreeCache.remove(paramDecl);
+        TreePath paramPath = getPath(paramDecl);
+        if (paramPath != null
+            && paramPath.getParentPath().getLeaf() instanceof LambdaExpressionTree lambda) {
+          new TreeScanner<Void, Void>() {
+            @Override
+            public Void scan(Tree tree, Void p) {
+              fromExpressionTreeCache.remove(tree);
+              return super.scan(tree, p);
+            }
+          }.scan(lambda.getBody(), null);
+        }
       }
     }
   }
@@ -5548,6 +5561,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedTypeMirror functionalInterfaceType = getFunctionalInterfaceType(tree);
     // Functional method
     ExecutableElement fnElement = TreeUtils.findFunction(tree, processingEnv);
+    if (functionalInterfaceType.getKind() == TypeKind.INTERSECTION) {
+      // The target is an inferred intersection type, as for an argument whose parameter type is
+      // `T` where `<T extends A & B>`.  As for an intersection cast, use the bound that declares or
+      // inherits the functional method.  Select it before computing the ground target type, so that
+      // the function type does not mention captured type variables.
+      TypeMirror erasedFnOwner = types.erasure(fnElement.getEnclosingElement().asType());
+      for (AnnotatedTypeMirror bound :
+          ((AnnotatedIntersectionType) functionalInterfaceType).getBounds()) {
+        if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedFnOwner)) {
+          functionalInterfaceType = bound;
+          break;
+        }
+      }
+    }
     if (functionalInterfaceType.getKind() == TypeKind.DECLARED) {
       AnnotatedDeclaredType functionalDeclaredType =
           (AnnotatedDeclaredType) functionalInterfaceType;
@@ -5827,8 +5854,37 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param functionalMethod the functional interface method that {@code tree} implements
    * @return the methods through which a call can run {@code tree}, starting with {@code
    *     functionalMethod}
+   * @see #callableDeclarationsThatRun
    */
   public List<ExecutableElement> methodsThatRun(Tree tree, ExecutableElement functionalMethod) {
+    return callableDeclarationsThatRun(tree, functionalMethod).stream()
+        .map(CallableDeclaration::declaration)
+        .toList();
+  }
+
+  /**
+   * A method through which a call can run an implementation, together with the type through which
+   * such a call is made.
+   *
+   * @param declaration a method that a call might invoke
+   * @param receiverType a type of which {@code declaration} is a member, and that every receiver of
+   *     such a call has
+   */
+  public record CallableDeclaration(ExecutableElement declaration, DeclaredType receiverType) {}
+
+  /**
+   * Returns the methods that {@link #methodsThatRun} returns, each together with the type through
+   * which a call to it can run the given lambda or method reference: the type that declares or
+   * inherits the functional interface method, or, for a method of another bound of an intersection
+   * cast, that bound.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the methods through which a call can run {@code tree}, starting with {@code
+   *     functionalMethod}, each with the type through which such a call is made
+   */
+  public List<CallableDeclaration> callableDeclarationsThatRun(
+      Tree tree, ExecutableElement functionalMethod) {
     List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
     TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
     TypeMirror erasedOwner = types.erasure(owner.asType());
@@ -5858,8 +5914,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    List<ExecutableElement> result = new ArrayList<>();
-    result.add(functionalMethod);
+    List<CallableDeclaration> result = new ArrayList<>();
+    // The declarations in `result`, for fast membership tests.
+    Set<ExecutableElement> found = new HashSet<>();
+    result.add(new CallableDeclaration(functionalMethod, targetType));
+    found.add(functionalMethod);
     TypeElement functionalInterface = (TypeElement) targetType.asElement();
     // Use the functional interface's declared type, whose type arguments are its own type
     // variables, so that a wildcard in the type of `tree` does not matter.
@@ -5873,9 +5932,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
         if (!method.equals(functionalMethod)
-            && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)) {
-          result.add(method);
+            && isOverrideEquivalent(method, interfaceType, functionalMethod, functionalMethodType)
+            && found.add(method)) {
+          result.add(new CallableDeclaration(method, targetType));
         }
       }
     }
@@ -5901,9 +5960,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (!result.contains(method)
+            if (!found.contains(method)
                 && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
-              result.add(method);
+              found.add(method);
+              result.add(new CallableDeclaration(method, bound));
             }
           }
         }
@@ -7266,7 +7326,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // together, and all of them are replaced.
     //
     // A candidate can also make some other ground type argument, such as a fallback, violate its
-    // declared bound.  Once no candidate violates its own bound, such candidates are replaced, too.
+    // declared bound.  If any bound is violated once no candidate violates its own bound, then
+    // every remaining candidate is replaced.
     //
     // Each iteration but the last replaces at least one candidate, so the loop terminates.
     while (true) {
@@ -7285,22 +7346,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         }
       }
       if (failing.isEmpty()) {
-        Set<Integer> violatingOtherBounds =
-            candidatesViolatingOtherBounds(
-                lambdaParts,
-                fallbackParts,
-                functionalType,
-                groundTargetJavaType,
-                declaredType,
-                typeVarToTypeArg);
-        if (violatingOtherBounds.isEmpty()) {
+        if (lambdaParts.isEmpty()
+            || !violatesDeclaredBound(functionalType, declaredType, typeVarToTypeArg)) {
           break;
         }
-        for (int i : violatingOtherBounds) {
-          List<ParameterPart> parts = lambdaParts.remove(i);
-          assert parts != null : "@AssumeAssertion(nullness): i was a key of lambdaParts";
-          fallbackParts.put(i, parts);
-        }
+        fallbackParts.putAll(lambdaParts);
+        lambdaParts.clear();
         // The next iteration computes the fallbacks.
         continue;
       }
@@ -7358,108 +7409,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the indexes of the candidates (the ground type arguments that come from the lambda's
-   * parameter types) that should be replaced by their fallbacks because they make some other ground
-   * type argument violate its declared bound.
+   * Returns true if some ground type argument is not within the declared bound of its type
+   * parameter.
    *
-   * <p>For example, suppose that the target of {@code (List<String> a, @Nullable String b) -> null}
-   * is {@code F<? super List<String>, ? super String>}, where {@code F} is declared as {@code F<A
-   * extends List<? super B>, B extends @Nullable Object>}. The ground type argument for {@code A}
-   * is {@code List<String>}, which is not within its declared bound if the ground type argument for
-   * {@code B} is {@code @Nullable String}, but is within it if the latter is {@code String}. So the
-   * result contains the index of {@code B}.
-   *
-   * <p>If replacing the candidates to which a declared bound refers does not repair the violation
-   * of that bound, or if it introduces a different violation, then the result does not contain them
-   * on account of that bound. For example, the target type itself might be ill-formed.
-   *
-   * @param lambdaParts for each index of a candidate, the parts of the lambda's declared parameter
-   *     types that correspond to occurrences of the type parameter at that index
-   * @param fallbackParts like {@code lambdaParts}, but for each index whose ground type argument
-   *     comes from {@link #groundSuperWildcardFromJavac}
-   * @param functionalType the functional interface type
-   * @param groundTargetJavaType javac's ground target type, an instantiation of the generic
-   *     declaration of {@code functionalType}
-   * @param declaredType the generic declaration of {@code functionalType}, whose type arguments are
-   *     its own type parameters
-   * @param groundArgs the ground type argument for every type parameter of {@code declaredType};
-   *     not side-effected
-   * @return the indexes of the candidates to replace, a subset of the keys of {@code lambdaParts}
-   */
-  private Set<Integer> candidatesViolatingOtherBounds(
-      Map<Integer, List<ParameterPart>> lambdaParts,
-      Map<Integer, List<ParameterPart>> fallbackParts,
-      AnnotatedDeclaredType functionalType,
-      DeclaredType groundTargetJavaType,
-      DeclaredType declaredType,
-      Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
-    Set<Integer> result = new HashSet<>();
-    if (lambdaParts.isEmpty()) {
-      return result;
-    }
-    Set<Integer> violations =
-        boundViolations(lambdaParts.keySet(), functionalType, declaredType, groundArgs);
-    for (int i : violations) {
-      Type bound = (Type) ((TypeVariable) declaredType.getTypeArguments().get(i)).getUpperBound();
-      // The candidates to which the violated bound refers.
-      Set<Integer> referenced = new HashSet<>();
-      Map<Integer, List<ParameterPart>> trialFallbackParts = new LinkedHashMap<>(fallbackParts);
-      for (Map.Entry<Integer, List<ParameterPart>> entry : lambdaParts.entrySet()) {
-        int candidate = entry.getKey();
-        if (bound.contains((Type) declaredType.getTypeArguments().get(candidate))) {
-          referenced.add(candidate);
-          trialFallbackParts.put(candidate, entry.getValue());
-        }
-      }
-      if (referenced.isEmpty()) {
-        continue;
-      }
-      // The ground type arguments if every candidate in `referenced` is replaced by its fallback.
-      Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(groundArgs);
-      groundFallbacks(
-          trialFallbackParts, functionalType, groundTargetJavaType, declaredType, trial);
-      Set<Integer> remainingCandidates = new HashSet<>(lambdaParts.keySet());
-      remainingCandidates.removeAll(referenced);
-      Set<Integer> trialViolations =
-          boundViolations(remainingCandidates, functionalType, declaredType, trial);
-      if (!trialViolations.contains(i) && violations.containsAll(trialViolations)) {
-        result.addAll(referenced);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the indexes of the ground type arguments that are not within the declared bounds of
-   * their type parameters, other than those in {@code excluded}.
-   *
-   * @param excluded the indexes of type arguments that this method does not check
    * @param functionalType the functional interface type
    * @param declaredType the generic declaration of {@code functionalType}, whose type arguments are
    *     its own type parameters
-   * @param groundArgs the ground type arguments for type parameters of {@code declaredType}
-   * @return the indexes of the ground type arguments that violate their declared bounds
+   * @param groundArgs the ground type argument for every type parameter of {@code declaredType}
+   * @return true if some ground type argument violates its declared bound
    */
-  private Set<Integer> boundViolations(
-      Set<Integer> excluded,
+  private boolean violatesDeclaredBound(
       AnnotatedDeclaredType functionalType,
       DeclaredType declaredType,
       Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
-    Set<Integer> result = new HashSet<>();
-    for (int i = 0; i < declaredType.getTypeArguments().size(); i++) {
-      if (excluded.contains(i)) {
-        continue;
-      }
-      TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
+    for (TypeMirror typeParam : declaredType.getTypeArguments()) {
+      TypeVariable typeVariable = (TypeVariable) typeParam;
       AnnotatedTypeMirror arg = groundArgs.get(typeVariable);
       // A ground type argument that is a wildcard comes from a raw type, so ignore it.
       if (arg != null
           && arg.getKind() != TypeKind.WILDCARD
           && !isWithinDeclaredBound(arg, typeVariable, declaredType, functionalType, groundArgs)) {
-        result.add(i);
+        return true;
       }
     }
-    return result;
+    return false;
   }
 
   /**
@@ -7539,9 +7512,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * String>>} when javac's type argument is {@code List<String>}. The type arguments of that
    * supertype come from the lower bound, so its Java type can differ from javac's type argument:
    * for example, it can be {@code List<String>} where javac's type argument is {@code List<?
-   * extends String>}. In that case, neither type of javac's shape is suitable. By contrast, a
-   * supertype of the lower bound describes every value that the target permits, so the check of the
-   * lambda's parameter is sound.
+   * extends String>}. In that case, the result is instead the type that {@link
+   * #adaptQualifiersToShape} computed, even though it is not suitable, if it is a supertype of the
+   * lower bound; but if the lambda's parameters accept the lower bound and not that type, this
+   * happens only if the type parameter occurs in the return type of the functional method. Either
+   * result, as a supertype of the lower bound, describes every value that the target permits, so
+   * the check of the lambda's parameter is sound.
    *
    * @param index the index of the type argument
    * @param functionalType the functional interface type, whose type argument at {@code index} is a
@@ -7604,7 +7580,41 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (isSuitable.test(adaptedArg)) {
       return adaptedArg;
     }
-    return AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    AnnotatedTypeMirror lowerBoundAsSuper =
+        AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    if (TypesUtils.isSameTypeModuloCaptures(
+        lowerBoundAsSuper.getUnderlyingType(), correctArgType, types)) {
+      return lowerBoundAsSuper;
+    }
+    // The type arguments of lowerBoundAsSuper are not those of javac's type argument.  Comparing
+    // the lambda's result to such a type can crash, as when the result is a `Map<? extends
+    // Serializable, String>` and lowerBoundAsSuper is `Map<String[], String>`.  So use adaptedArg,
+    // unless that would be unsound, or would lead to a false positive `lambda.param` error when the
+    // lambda's result is not compared to the ground type argument.
+    boolean useAdaptedArg =
+        getTypeHierarchy().isSubtype(superBound, adaptedArg)
+            && (!lowerBoundAccepted
+                || lambdaParametersAccept(parts, adaptedArg)
+                || functionalMethodReturnTypeContains(declaredType, typeVariable));
+    return useAdaptedArg ? adaptedArg : lowerBoundAsSuper;
+  }
+
+  /**
+   * Returns true if {@code typeVariable} occurs in the return type of the functional method of
+   * {@code functionalType}.
+   *
+   * @param functionalType the generic declaration of a functional interface, whose type arguments
+   *     are its own type parameters, such as {@code Function<T, R>}
+   * @param typeVariable a type parameter of {@code functionalType}
+   * @return true if {@code typeVariable} occurs in the return type of the functional method
+   */
+  private boolean functionalMethodReturnTypeContains(
+      DeclaredType functionalType, TypeVariable typeVariable) {
+    // The method might be inherited from a superinterface, so view it as a member of
+    // functionalType to express its return type in terms of functionalType's type parameters.
+    ExecutableElement method = TypesUtils.findFunction(functionalType, processingEnv);
+    ExecutableType methodType = (ExecutableType) types.asMemberOf(functionalType, method);
+    return ((Type) methodType.getReturnType()).contains((Type) typeVariable);
   }
 
   /**
@@ -7614,18 +7624,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * and {@code source} is {@code Map<@Nullable String, String>}, then the result is {@code Map<?
    * extends @Nullable String, ? extends String>}. The {@code extends} bound of a wildcard of {@code
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
-   * its {@code super} bound: all of them if it is the same Java type, and otherwise the primary
-   * qualifiers, as in {@code ? super @Nullable String} for the type argument {@code @Nullable
-   * Object}. If the corresponding type argument of {@code source} is itself a different {@code
-   * extends} wildcard, then the {@code extends} bound of the wildcard of {@code shape} is adapted
-   * to that of {@code source}; if it is a different {@code super} wildcard, then the wildcard of
-   * {@code shape} gets the primary qualifiers of the {@code super} bound of {@code source}, or that
-   * whole {@code super} bound if it is the same Java type, and the upper qualifiers of {@code
-   * source}. If {@code source} is an array type and {@code shape} is a declared type, such as
-   * {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}. If
-   * {@code source} is a type variable and {@code shape} is a declared type, then {@code shape} is
-   * adapted to the upper bound of {@code source}. Other positions keep the qualifiers of {@code
-   * shape}, if any.
+   * its {@code super} bound, as computed by {@link #adaptSuperBoundToShape}, as in {@code ?
+   * super @Nullable String} for the type argument {@code @Nullable Object}. If the corresponding
+   * type argument of {@code source} is itself a different {@code extends} wildcard, then the {@code
+   * extends} bound of the wildcard of {@code shape} is adapted to that of {@code source}; if it is
+   * a different {@code super} wildcard, then the wildcard of {@code shape} gets the qualifiers of
+   * the {@code super} bound of {@code source}, as computed by {@link #adaptSuperBoundToShape}, and
+   * the upper qualifiers of {@code source}, as in {@code @NonNull ? super String}. If {@code
+   * source} is an array type and {@code shape} is a declared type, such as {@code Serializable},
+   * then {@code shape} gets the primary qualifiers of {@code source}. If {@code source} is a type
+   * variable and {@code shape} is not, then {@code shape} is adapted to the upper bound of {@code
+   * source}, except that its primary qualifiers are the effective qualifiers of {@code source}.
+   * Other positions keep the qualifiers of {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -7637,6 +7647,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       AnnotatedTypeMirror shape, AnnotatedTypeMirror source) {
     if (types.isSameType(shape.getUnderlyingType(), source.getUnderlyingType())) {
       return source.deepCopy();
+    }
+    if (source.getKind() == TypeKind.TYPEVAR && shape.getKind() != TypeKind.TYPEVAR) {
+      // The Java type of shape is a supertype of that of the upper bound of source, which supplies
+      // the nested qualifiers.  The primary qualifiers are the effective qualifiers of source,
+      // which might have its own primary qualifiers, as `@NonNull E` does.
+      AnnotationMirrorSet sourceAnnos =
+          AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, source);
+      AnnotatedTypeMirror result =
+          adaptQualifiersToShape(shape, ((AnnotatedTypeVariable) source).getUpperBound());
+      result.replaceAnnotations(sourceAnnos);
+      return result;
     }
     if (shape.getKind() == TypeKind.ARRAY && source.getKind() == TypeKind.ARRAY) {
       AnnotatedArrayType shapeArray = (AnnotatedArrayType) shape;
@@ -7651,12 +7672,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // `Serializable` keeps the reference, so it keeps the reference's qualifiers.
       shape.replaceAnnotations(source.getPrimaryAnnotations());
       return shape;
-    }
-    if (shape.getKind() == TypeKind.DECLARED && source.getKind() == TypeKind.TYPEVAR) {
-      // A declared supertype of a type variable is a supertype of its upper bound, which has the
-      // effective qualifiers of the type variable.  The caller checks the result against the type
-      // variable itself.
-      return adaptQualifiersToShape(shape, ((AnnotatedTypeVariable) source).getUpperBound());
     }
     if (shape.getKind() != TypeKind.DECLARED || source.getKind() != TypeKind.DECLARED) {
       return shape;
@@ -7689,14 +7704,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // sourceArg with the same qualifiers.
           shapeWildcard.setExtendsBound(
               adaptQualifiersToShape(shapeWildcard.getExtendsBound(), sourceArg));
-        } else if (types.isSameType(
-            shapeWildcard.getSuperBound().getUnderlyingType(), sourceArg.getUnderlyingType())) {
-          shapeWildcard.setSuperBound(sourceArg.deepCopy());
         } else {
-          // `? super X` contains sourceArg if X is a subtype of sourceArg.  The Java type X is a
-          // subtype of the Java type of sourceArg, so give X the primary qualifiers of sourceArg.
-          shapeWildcard.setSuperBound(
-              withPrimaryQualifiersOf(shapeWildcard.getSuperBound(), sourceArg));
+          // `? super X`, which contains sourceArg if X is a subtype of sourceArg, qualifiers
+          // included.
+          adaptSuperBoundToShape(shapeWildcard, sourceArg);
         }
       } else if (shapeArg instanceof AnnotatedWildcardType shapeWildcard
           && sourceArg instanceof AnnotatedWildcardType sourceWildcard
@@ -7709,19 +7720,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                   shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
         } else if (shapeWildcard.getUnderlyingType().getSuperBound() != null
             && sourceWildcard.getUnderlyingType().getSuperBound() != null) {
-          // `? super X` contains `? super Y` if X is a subtype of Y and the upper bound of `? super
-          // Y` is a subtype of that of `? super X`.  The wildcards differ, so the Java type X is a
-          // proper subtype of the Java type Y; give X the primary qualifiers of Y.
-          AnnotatedTypeMirror sourceSuper = sourceWildcard.getSuperBound();
-          shapeWildcard.setSuperBound(
-              types.isSameType(
-                      shapeWildcard.getSuperBound().getUnderlyingType(),
-                      sourceSuper.getUnderlyingType())
-                  ? sourceSuper.deepCopy()
-                  : withPrimaryQualifiersOf(shapeWildcard.getSuperBound(), sourceSuper));
-          shapeWildcard.setExtendsBound(
-              withPrimaryQualifiersOf(
-                  shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
+          // `? super X` contains `? super Y` if X is a subtype of Y, qualifiers included, and the
+          // upper bound of `? super Y` is a subtype of that of `? super X`.  The upper bound has a
+          // qualifier, as in `@NonNull ? super String`.
+          adaptSuperBoundToShape(shapeWildcard, sourceWildcard.getSuperBound());
+          AnnotatedTypeMirror shapeExtends = shapeWildcard.getExtendsBound().deepCopy();
+          shapeExtends.replaceAnnotations(sourceWildcard.getExtendsBound().getPrimaryAnnotations());
+          shapeWildcard.setExtendsBound(shapeExtends);
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));
@@ -7732,20 +7737,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns a copy of {@code type} with the primary qualifiers of {@code source}, for {@link
-   * #adaptQualifiersToShape}. If {@code source} has no primary qualifier in some hierarchy, as an
-   * unannotated type variable does not, then the result keeps the primary qualifier of {@code type}
-   * in that hierarchy.
+   * Gives the {@code super} bound of {@code shapeWildcard} the qualifiers of {@code source}, for
+   * {@link #adaptQualifiersToShape}. If the {@code super} bound is the same Java type as {@code
+   * source}, then it becomes a copy of {@code source}, nested qualifiers included. Otherwise, its
+   * Java type is a proper subtype of that of {@code source}, as when the {@code super} bound is
+   * {@code String} and {@code source} is {@code @Nullable Object}, and it gets the effective
+   * lower-bound qualifiers of {@code source} as its primary qualifiers. A {@code super} bound that
+   * is a type variable keeps its qualifiers, because a primary qualifier on a type variable would
+   * also change its upper bound.
    *
-   * @param type an annotated type; not side-effected
-   * @param source an annotated type; not side-effected
-   * @return a copy of {@code type} with the primary qualifiers of {@code source}
+   * @param shapeWildcard a {@code ? super} wildcard; is side-effected
+   * @param source a type whose Java type is a supertype of that of the {@code super} bound of
+   *     {@code shapeWildcard}; not side-effected
    */
-  private AnnotatedTypeMirror withPrimaryQualifiersOf(
-      AnnotatedTypeMirror type, AnnotatedTypeMirror source) {
-    AnnotatedTypeMirror result = type.deepCopy();
-    result.replaceAnnotations(source.getPrimaryAnnotations());
-    return result;
+  private void adaptSuperBoundToShape(
+      AnnotatedWildcardType shapeWildcard, AnnotatedTypeMirror source) {
+    AnnotatedTypeMirror shapeSuperBound = shapeWildcard.getSuperBound();
+    if (types.isSameType(shapeSuperBound.getUnderlyingType(), source.getUnderlyingType())) {
+      shapeWildcard.setSuperBound(source.deepCopy());
+    } else if (shapeSuperBound.getKind() == TypeKind.DECLARED
+        || shapeSuperBound.getKind() == TypeKind.ARRAY) {
+      shapeSuperBound.replaceAnnotations(
+          AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, source));
+    }
   }
 
   /**

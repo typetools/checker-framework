@@ -167,6 +167,8 @@ public class IntersectionTargetEveryBound {
   void parameterReadDuringInference() {
     // :: error: [dereference.of.nullable]
     takeGenericBothIn("", s -> identity(s.trim()));
+    // :: error: [dereference.of.nullable]
+    takeGenericBothIn("", s -> s.trim());
   }
 
   interface P<T> {
