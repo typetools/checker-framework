@@ -426,9 +426,9 @@ public final class TreePathUtil {
         return getContextForPolyExpression(parentPath, isLambdaOrMethodRef);
       }
       default -> {
-        // This case includes every compound assignment, such as `s += id(5)`.  A compound
-        // assignment is not an assignment context (JLS 5.2), so its right operand is not a poly
-        // expression.
+        // This case includes every compound assignment, such as `s += id(5)`.  Its right operand
+        // has no target type, because it is an operand of a binary operator: `E1 op= E2` means
+        // `E1 = (T) ((E1) op (E2))` (JLS 15.26.2).
         return null;
       }
     }
