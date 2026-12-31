@@ -1223,6 +1223,43 @@ public class Reassignment {
     }
   }
 
+  /** A sequence whose length method has a formal parameter. */
+  static class Seq {
+    @org.checkerframework.dataflow.qual.Pure
+    @LengthOf("this") int length(int unused) {
+      return 0;
+    }
+  }
+
+  // The argument of the length call changes the index of the target after the assignment, so
+  // afterward `rows[k]` denotes a different element than the one whose length was compared.
+  void lengthCallArgumentChangesTargetIndex(Seq @MinLen(2) [] rows, Seq incoming, Seq saved) {
+    int k = 0;
+    if ((rows[k] = incoming).length(k = 1) == saved.length(0)) {
+      // :: error: [assignment]
+      @SameLen("saved") Seq c = rows[k];
+    }
+  }
+
+  // The argument of the length call reassigns the target itself, so afterward `a` denotes a
+  // different sequence than the one whose length was compared.
+  void lengthCallArgumentReassignsTarget(Seq a, Seq incoming, Seq other, Seq saved) {
+    if ((a = incoming).length((a = other).length(0)) == saved.length(0)) {
+      // :: error: [assignment]
+      @SameLen("saved") Seq c = a;
+    }
+  }
+
+  // The argument of the length call assigns an unrelated variable, so the equality gives `rows[k]`
+  // the same length as `saved`.
+  void lengthCallArgumentAssignsOtherVariable(
+      Seq @MinLen(2) [] rows, Seq incoming, Seq saved, int n) {
+    int k = 0;
+    if ((rows[k] = incoming).length(n = 1) == saved.length(0)) {
+      @SameLen("saved") Seq c = rows[k];
+    }
+  }
+
   // Assigning an `int` element does not change `cells[0]`, so the equality gives `cells[0][0]` the
   // refined type of `i`.
   void equalityOperandAssignsPrimitiveElement(
