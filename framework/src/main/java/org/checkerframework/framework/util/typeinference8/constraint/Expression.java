@@ -500,13 +500,13 @@ public class Expression extends TypeConstraint {
     // declared type and both of the following are non-null.
     List<AbstractType> As = t.getTypeArguments();
     assert As != null : "@AssumeAssertion(nullness): t is a wildcard-parameterized declared type";
-    List<ProperType> typeParameterBounds = t.getTypeParameterBounds();
+    List<AbstractType> typeParameterBounds = t.getTypeParameterBounds();
     assert typeParameterBounds != null
         : "@AssumeAssertion(nullness): t is a wildcard-parameterized declared type";
-    Iterator<ProperType> Bs = typeParameterBounds.iterator();
+    Iterator<AbstractType> Bs = typeParameterBounds.iterator();
     List<AbstractType> Ts = new ArrayList<>();
     for (AbstractType Ai : As) {
-      ProperType bi = Bs.next();
+      AbstractType bi = Bs.next();
       if (Ai.getTypeKind() != TypeKind.WILDCARD) {
         Ts.add(Ai);
       } else if (Ai.isUnboundWildcard()) {

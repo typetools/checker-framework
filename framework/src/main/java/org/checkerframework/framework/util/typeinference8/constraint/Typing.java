@@ -327,7 +327,7 @@ public class Typing extends TypeConstraint {
           // `NumberBox<? super Integer>` as a subtype of `NumberBox<? extends Number>`, given
           // `class NumberBox<N extends Number>`.  Like capture conversion, use the glb of the
           // declared bound and the wildcard's own upper bound, which can have annotations.
-          List<ProperType> declaredBounds = sAsSuper.getTypeParameterBounds();
+          List<AbstractType> declaredBounds = sAsSuper.getTypeParameterBounds();
           assert declaredBounds != null : "@AssumeAssertion(nullness): sAsSuper is a declared type";
           AbstractType bUpperBound =
               context.inferenceTypeFactory.glb(
