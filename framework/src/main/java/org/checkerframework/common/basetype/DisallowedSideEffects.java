@@ -1769,6 +1769,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * modifies that array, or the objects in it, modifies nothing that the caller can observe and
    * that the {@link SideEffectsOnly} annotation does not permit.
    *
+   * <p>If {@code atDeclaration} is an element of a varargs formal parameter, such as {@code #1[0]},
+   * then the argument is the one that supplies that element, as in {@code m(new Node[] {new
+   * Node()})} for a method that is declared as {@code m(Node[]... a)}.
+   *
    * <p>This test is made on the trees, rather than on the {@link ArrayCreation} that viewpoint
    * adaptation produces, because {@link JavaExpression#fromTree} maps a {@code new} expression for
    * an object, and a cast, to {@link org.checkerframework.dataflow.expression.Unknown}.
@@ -1786,12 +1790,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExecutableElement invokedElem,
       List<? extends ExpressionTree> argTrees,
       boolean isVarargsCall) {
+    int numParams = invokedElem.getParameters().size();
+    if (isVarargsCall
+        && atDeclaration instanceof ArrayAccess arrayAccess
+        && arrayAccess.getArray() instanceof FormalParameter arrayParameter
+        && arrayParameter.getIndex() == numParams
+        && arrayAccess.getIndex() instanceof ValueLiteral literal
+        && literal.getValue() instanceof Integer elementIndex
+        && elementIndex >= 0
+        && elementIndex < argTrees.size() - (numParams - 1)) {
+      // The expression is an element of the array that the call site creates, so it denotes the
+      // corresponding argument.
+      ExpressionTree element =
+          TreeUtils.withoutParensOrReferenceCasts(argTrees.get(numParams - 1 + elementIndex));
+      return element instanceof NewArrayTree && isFreshOrPermittedContent(element);
+    }
     if (!(atDeclaration instanceof FormalParameter formalParameter)) {
       return false;
     }
     // `FormalParameter.getIndex` is 1-based.
     int index = formalParameter.getIndex();
-    int numParams = invokedElem.getParameters().size();
     if (isVarargsCall && index == numParams) {
       for (int i = numParams - 1; i < argTrees.size(); i++) {
         if (!isFreshOrPermittedContent(argTrees.get(i))) {
