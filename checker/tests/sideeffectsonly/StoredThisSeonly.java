@@ -134,6 +134,32 @@ public class StoredThisSeonly {
       bumpAll(rows[0]);
     }
 
+    // Only one of the arrays that `choice` might refer to holds the object.
+    @SideEffectsOnly("this")
+    Inner(boolean flag, int i) {
+      Inner[] clean = new Inner[1];
+      Inner[] holding = new Inner[] {this};
+      Inner[] choice = flag ? clean : holding;
+      bumpAll(clean);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(holding);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(choice);
+    }
+
+    // The store through `choice` might store the object in either array.
+    @SideEffectsOnly("this")
+    Inner(boolean flag, long l) {
+      Inner[] a = new Inner[1];
+      Inner[] b = new Inner[1];
+      Inner[] choice = flag ? a : b;
+      choice[0] = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(a);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(b);
+    }
+
     // The `this` of a local class is not the object under construction, so there is no
     // `purity.unknown.sideeffectsonly` error.  The error is a false positive.  The check treats the
     // assignments to `node` and `node.next` as possibly changing which objects a callee reaches

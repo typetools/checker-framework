@@ -780,25 +780,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // A least fixed point: the variables that might hold the object under construction.
     Set<VariableElement> mightHold = new HashSet<>(1);
+    // The subset of `mightHold` through which the constructor might store the object into an array.
+    // Such a store affects every array that the variable might refer to.  By contrast, a variable
+    // that might hold the object only because of a value that is assigned to it, as `c` does after
+    // `Inner[] c = flag ? a : b;` where only `b` holds the object, implies nothing about `a`.
+    Set<VariableElement> storedThrough = new HashSet<>(1);
     boolean changed = true;
     while (changed) {
       changed = false;
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry : values.entrySet()) {
+        if (!mightHold.contains(entry.getKey())
+            && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
+          mightHold.add(entry.getKey());
+          changed = true;
+        }
+      }
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry : storedValues.entrySet()) {
+        if (!storedThrough.contains(entry.getKey())
+            && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
+          storedThrough.add(entry.getKey());
+          changed = true;
+        }
+      }
       for (Map<VariableElement, List<JavaExpression>> assignments : List.of(values, storedValues)) {
         for (Map.Entry<VariableElement, List<JavaExpression>> entry : assignments.entrySet()) {
-          if (!mightHold.contains(entry.getKey())
-              && anyMightBeObjectUnderConstruction(entry.getValue(), thisType, mightHold, types)) {
-            mightHold.add(entry.getKey());
-            changed = true;
-          }
-          if (mightHold.contains(entry.getKey())) {
-            // If an array that is assigned to the variable is the one that holds the object, then
-            // so does every other variable that refers to the array.
+          if (storedThrough.contains(entry.getKey())) {
+            // The object might have been stored into any array that is assigned to the variable, so
+            // every other variable that refers to the array might hold the object too.
             for (JavaExpression value : entry.getValue()) {
-              changed |= addArrayVariables(value, mightHold);
+              changed |= addArrayVariables(value, storedThrough);
             }
           }
         }
       }
+      changed |= mightHold.addAll(storedThrough);
     }
     // A greatest fixed point: the local variables that hold nothing else.  A method call might
     // return another object, so a local variable that is assigned one is not in the result.  Nor is
