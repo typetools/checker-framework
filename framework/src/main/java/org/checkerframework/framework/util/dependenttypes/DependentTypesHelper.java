@@ -2892,8 +2892,9 @@ public class DependentTypesHelper {
    * (see {@link TypesUtils#canAlias}). For example, if {@code Left} and {@code Right} are unrelated
    * classes that inherit the field {@code arr}, then assigning {@code left.arr} does not affect
    * {@code right.arr}. Unlike {@link #mightName(String, VariableElement, TreePath)}, this method
-   * treats a method call, other than one of {@code String.length()}, as reading every field and
-   * every array element.
+   * treats a method call as reading every field and every array element, unless the method reads
+   * only immutable values (see {@link #readsOnlyImmutableValues}), as {@code Math.min(int, int)}
+   * does.
    *
    * <p>{@code expression} must denote what it denotes at the assignment. That is so if it was
    * created from a part of the assignment, rather than parsed at a different location.
@@ -2943,8 +2944,9 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
-        // String.length() reads only the string's own state.  Its receiver is scanned.
-        if (!(target instanceof LocalVariable) && !isStringLength(methodCallExpr)) {
+        // The call to `super.visitMethodCall` scans the receiver and the arguments, which might
+        // read the variable even if the method does not.
+        if (!(target instanceof LocalVariable) && !readsOnlyImmutableValues(methodCallExpr)) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -3095,6 +3097,41 @@ public class DependentTypesHelper {
       rest = assignment.getExpression();
     }
     return false;
+  }
+
+  /**
+   * Returns true if the method that {@code methodCall} calls reads only immutable values, so that
+   * no assignment of a field or an array element changes its result. That is so if {@code String},
+   * a boxed primitive type, {@code Math}, or {@code StrictMath} declares the method, and the type
+   * of each formal parameter is a primitive type, a boxed primitive type, or {@code String}.
+   * Examples are {@code Math.min(int, int)}, {@code String.length()}, and {@code
+   * Integer.intValue()}, which unboxes an {@code Integer}. A counterexample is {@code
+   * String.valueOf(char[])}, which reads array elements.
+   *
+   * <p>This method does not examine the receiver expression and the argument expressions. For
+   * example, it returns true for {@code Math.min(a[0], 3)}, even though evaluating {@code a[0]}
+   * reads an array element.
+   *
+   * @param methodCall a method call
+   * @return true if the method that {@code methodCall} calls reads only immutable values
+   */
+  private static boolean readsOnlyImmutableValues(MethodCall methodCall) {
+    ExecutableElement method = methodCall.getElement();
+    // Each of these classes is final, so no user-written method overrides `method`.
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    if (!(TypesUtils.isString(declaringType)
+        || TypesUtils.isBoxedPrimitive(declaringType)
+        || TypesUtils.isDeclaredOfName(declaringType, "java.lang.Math")
+        || TypesUtils.isDeclaredOfName(declaringType, "java.lang.StrictMath"))) {
+      return false;
+    }
+    for (VariableElement parameter : method.getParameters()) {
+      TypeMirror parameterType = parameter.asType();
+      if (!TypesUtils.isPrimitiveOrBoxed(parameterType) && !TypesUtils.isString(parameterType)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
