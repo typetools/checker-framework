@@ -1606,6 +1606,60 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name in an import on demand cannot pass through a member type that the stub file declares
+   * private in a supertype, even if the member type is inherited on the classpath. Here, the
+   * classpath declaration of {@code AccessibleAbstractButton} is protected.
+   */
+  @Test
+  public void testOnDemandImportViaStubPrivateMemberTypeOfSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import javax.swing.JButton.AccessibleAbstractButton.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package javax.swing;",
+            "public class AbstractButton {",
+            "  private class AccessibleAbstractButton {",
+            "    public class N {}",
+            "  }",
+            "}",
+            "public class JButton extends AbstractButton {}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
+  }
+
+  /**
+   * Like {@link #testOnDemandImportViaStubPrivateMemberTypeOfSupertype}, but the inheritance path
+   * passes through {@code JButton}, which is only on the classpath.
+   */
+  @Test
+  public void testOnDemandImportViaStubPrivateMemberTypeOfClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.AccessibleAbstractButton.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Sub extends javax.swing.JButton {}",
+            "package javax.swing;",
+            "public class AbstractButton {",
+            "  private class AccessibleAbstractButton {",
+            "    public class N {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.

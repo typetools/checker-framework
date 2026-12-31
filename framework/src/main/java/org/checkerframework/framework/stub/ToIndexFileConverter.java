@@ -1400,7 +1400,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * classpath that the stub file also declares, this method uses the stub file's declaration. If
    * that declaration neither declares nor inherits a member type that the next identifier names,
    * this method seeks the member type in the class, because a stub declaration can omit a supertype
-   * or a member type.
+   * or a member type. A member type that the stub file declares private is not inherited, whatever
+   * its access modifier is on the classpath.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
@@ -1439,6 +1440,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // A search that reaches a member type via a supertype that is only on the classpath yields
         // a class, even if the stub file declares the member type.
         TypeDeclaration<?> stubDecl = stubDeclarationOfClass(topLevel, nestedClass);
+        if (stubDecl != null && stubDecl.isPrivate()) {
+          // `type` does not itself declare the member type in the stub file, so `type` would have
+          // to inherit it.  The stub file declares it private, so it is not inherited, even if the
+          // class on the classpath is not private.
+          return null;
+        }
         type = stubDecl != null ? stubDecl : nestedClass;
       } else {
         type = nestedType;
