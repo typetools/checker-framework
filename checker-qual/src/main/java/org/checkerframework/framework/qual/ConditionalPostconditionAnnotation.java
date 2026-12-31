@@ -20,9 +20,9 @@ import java.lang.annotation.Target;
  *         <li>an element {@code result} with the same meaning as {@link
  *             EnsuresQualifierIf#result()}.
  *       </ul>
- *   <li>If E is a type-specialized version of {@link EnsuresQualifierIf.List}, it must be named
- *       {@code List} and be nested within the definition of a conditional postcondition annotation
- *       A. Its only element must be {@code value}, whose type is array of A, analogous to {@link
+ *   <li>If E is a type-specialized version of {@link EnsuresQualifierIf.List}, E must be named
+ *       {@code List} and be nested within a conditional postcondition annotation A. Its only
+ *       element must be {@code value}, which must be an array of A, analogous to {@link
  *       EnsuresQualifierIf.List#value()}.
  * </ul>
  *

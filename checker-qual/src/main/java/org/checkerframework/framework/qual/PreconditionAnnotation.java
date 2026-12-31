@@ -16,9 +16,9 @@ import java.lang.annotation.Target;
  * <ul>
  *   <li>If R is a type-specialized version of {@link RequiresQualifier}, its {@code value} element
  *       must be an array of {@code String}s, analogous to {@link RequiresQualifier#expression()}.
- *   <li>If R is a type-specialized version of {@link RequiresQualifier.List}, it must be named
- *       {@code List} and be nested within the definition of a precondition annotation A. Its only
- *       element must be {@code value}, whose type is array of A, analogous to {@link
+ *   <li>If R is a type-specialized version of {@link RequiresQualifier.List}, R must be named
+ *       {@code List} and be nested within a precondition annotation A. Its only element must be
+ *       {@code value}, which must be an array of A, analogous to {@link
  *       RequiresQualifier.List#value()}.
  * </ul>
  *
