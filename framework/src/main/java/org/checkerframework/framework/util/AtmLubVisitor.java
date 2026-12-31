@@ -308,8 +308,9 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
    * {@code lub}.
    *
    * <p>If the {@code extends} bound cannot be converted to the Java type of the upper bound of
-   * {@code lub}, as when the former is {@code Object} and the latter is {@code Number}, then the
-   * result is the upper bound of {@code typeArgAsLub}.
+   * {@code lub}, then the result is the upper bound of {@code typeArgAsLub}. An example is an
+   * {@code extends} bound of {@code Object} when the upper bound of {@code lub} is {@code Number}
+   * or a type variable.
    *
    * @param typeArg a type argument of an operand
    * @param typeArgAsLub {@code typeArg}, or its {@code super} bound, converted to the Java type of
@@ -324,10 +325,12 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
         && wildcard.getUnderlyingType().getSuperBound() != null) {
       AnnotatedTypeMirror extendsBound = wildcard.getExtendsBound();
       AnnotatedTypeMirror lubUpperBound = lub.getUpperBound();
-      if (TypesUtils.isErasedSubtype(
-          extendsBound.getUnderlyingType(),
-          lubUpperBound.getUnderlyingType(),
-          atypeFactory.getProcessingEnv().getTypeUtils())) {
+      // A type variable erases to its bound, so the erased subtype test is insufficient for it.
+      if (lubUpperBound.getKind() != TypeKind.TYPEVAR
+          && TypesUtils.isErasedSubtype(
+              extendsBound.getUnderlyingType(),
+              lubUpperBound.getUnderlyingType(),
+              atypeFactory.getProcessingEnv().getTypeUtils())) {
         return AnnotatedTypes.asSuper(atypeFactory, extendsBound, lubUpperBound);
       }
     }
