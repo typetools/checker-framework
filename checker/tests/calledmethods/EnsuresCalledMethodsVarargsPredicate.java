@@ -56,9 +56,17 @@ public class EnsuresCalledMethodsVarargsPredicate {
     requiresB(r);
   }
 
-  void fieldWithDeclaredAccumulator() {
+  // These are two methods because requiresA() and requiresB() are not side-effect-free, so a call
+  // to
+  // either one discards the refined type of the field.
+
+  void fieldWithDeclaredAccumulatorA() {
     ensureB(fieldA);
     requiresA(fieldA);
+  }
+
+  void fieldWithDeclaredAccumulatorB() {
+    ensureB(fieldA);
     requiresB(fieldA);
   }
 }
