@@ -381,7 +381,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
             ? null
             : JavaExpression.superToThis(notSideEffectedExpression);
     for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
-      if (!seOnly.equals(notSideEffectedWithThis)
+      // An element of an array that the call site creates, such as `(new List[] {this})[0]`, denotes
+      // the same object as the corresponding initializer.
+      if (!ArrayAccess.resolveInitializers(seOnly).equals(notSideEffectedWithThis)
           && denotesModifiableObject(seOnly)
           && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
         return true;
