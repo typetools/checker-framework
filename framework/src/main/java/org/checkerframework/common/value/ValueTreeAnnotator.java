@@ -643,8 +643,15 @@ class ValueTreeAnnotator extends TreeAnnotator {
   @Override
   public Void visitUnary(UnaryTree tree, AnnotatedTypeMirror type) {
     switch (tree.getKind()) {
-      case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
-          addTopToTypeVariable(tree.getExpression(), type);
+      case PREFIX_INCREMENT, PREFIX_DECREMENT -> addTopToTypeVariable(tree.getExpression(), type);
+      case POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
+        if (type.getKind() == TypeKind.TYPEVAR) {
+          // The value of a postfix increment or decrement is the operand's value.  `type` lacks the
+          // annotations on the bounds of the type variable.
+          atypeFactory.replaceAnnotations(
+              atypeFactory.getAnnotatedType(tree.getExpression()), type);
+        }
+      }
       default -> {}
     }
     return null;
@@ -661,8 +668,8 @@ class ValueTreeAnnotator extends TreeAnnotator {
    * method leaves {@code type} as {@code T}, so that the expression can be assigned to a variable
    * of type {@code T}.
    *
-   * @param variable the variable that an assignment, compound assignment, increment, or decrement
-   *     expression modifies
+   * @param variable the variable that an assignment, compound assignment, prefix increment, or
+   *     prefix decrement expression modifies
    * @param type the type of the expression; side-effected by this method
    */
   private void addTopToTypeVariable(ExpressionTree variable, AnnotatedTypeMirror type) {

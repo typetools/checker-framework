@@ -78,6 +78,33 @@ public class TypeVariableAssignment {
       return t--;
     }
 
+    void postfixValue(T t) {
+      @IntRange(from = 0) int v = t++;
+      @IntRange(from = 0) Integer w = t--;
+      // :: error: [assignment]
+      @IntRange(from = 1) int wrong = t++;
+    }
+
+    T switchExpression(int i, T t) {
+      T local =
+          switch (i) {
+            case 0 -> t;
+            default -> value;
+          };
+      return switch (i) {
+        case 0 -> t;
+        default -> {
+          yield local;
+        }
+      };
+    }
+
+    @SuppressWarnings("unchecked")
+    T cast(Integer i) {
+      // The Lower Bound Checker, not the Constant Value Checker, issues a warning.
+      return (T) i;
+    }
+
     void assignArray(T[] ts) {
       T[] same = ts;
     }
@@ -88,6 +115,25 @@ public class TypeVariableAssignment {
       @IntRange(from = 2) Integer wrong = u;
       return u;
     }
+  }
+
+  <E extends Enum<E>> E enumValueOf(Class<E> c, String s, boolean b) {
+    E local = Enum.valueOf(c, "A");
+    if (b) {
+      return local;
+    }
+    return b ? Enum.valueOf(c, "A") : Enum.valueOf(c, s);
+  }
+
+  enum Letter {
+    A,
+    B
+  }
+
+  void enumValueOfConcrete() {
+    @StringVal("A") Letter a = Enum.valueOf(Letter.class, "A");
+    // :: error: [assignment]
+    @StringVal("B") Letter b = Enum.valueOf(Letter.class, "A");
   }
 
   // The rest of this file tests the type of an expression that modifies a variable whose type is a
@@ -137,6 +183,13 @@ public class TypeVariableAssignment {
   <T extends String> T compoundAssignmentUnannotated(T t) {
     t += "b";
     return t += "b";
+  }
+
+  // A caller can instantiate `T` as `@IntVal(1) Integer`, so `x + 1` is not necessarily a `T`.
+  <T extends Integer> T returnIncremented(T x) {
+    T y = ++x;
+    // :: error: [return]
+    return y;
   }
 
   <T extends Integer> void nestedAssignment(@IntVal(1) T one) {

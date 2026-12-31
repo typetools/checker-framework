@@ -32,6 +32,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeScanner;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -358,6 +359,15 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
   // is `byte`, but not for any other underlying type.
   @Override
   protected boolean isTypeCastSafe(AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    if (castType instanceof AnnotatedTypeVariable castTypeVar
+        && !castType.hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)
+        && !(exprType instanceof AnnotatedTypeVariable exprTypeVar
+            && AnnotatedTypes.haveSameDeclaration(types, castTypeVar, exprTypeVar))) {
+      // The Lower Bound Checker checks the IntRangeFromX annotations in the bounds of `castType`.
+      castType = castType.deepCopy();
+      replaceSpecialIntRangeAnnotations(castType, true);
+    }
+
     TypeKind castTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType.getUnderlyingType());
     TypeKind exprTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType.getUnderlyingType());
 

@@ -79,6 +79,19 @@ public class TypeVarBoundAssignment {
     T[] same = ts;
   }
 
+  static <T extends @NonNegative Integer> T switchExpression(int i, T t) {
+    return switch (i) {
+      case 0 -> t;
+      default -> t;
+    };
+  }
+
+  @SuppressWarnings("unchecked")
+  static <T extends @NonNegative Integer> T cast(Integer i) {
+    // :: warning: [cast.unsafe]
+    return (T) i;
+  }
+
   static class GenericMethod {
     <T extends @NonNegative Integer> T same(T t) {
       return t;
