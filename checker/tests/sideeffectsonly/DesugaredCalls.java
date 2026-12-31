@@ -417,8 +417,8 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
-  // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
-  // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
+  // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is probably
+  // an `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not just `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
     @Override
     @SideEffectsOnly("DesugaredCalls.log")
@@ -532,6 +532,89 @@ public class DesugaredCalls {
   void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
     // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
+  }
+
+  // `MixedIterable` inherits a generic and a non-generic `iterator()`, in the opposite order from
+  // `PlainAndGenericMethodIterable`.  Resolution chooses the non-generic one, whose return type is
+  // `Iterator<String>`.  The iterator is also an instance of the generic one's return type, so the
+  // check uses `LoggingNext.next()`.
+  interface MixedIterable extends GenericMethodIterable, UnannotatedIterableInterface {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMixedIterable(MixedIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.log")
+  void enhancedForOverMixedIterablePermitted(MixedIterable r) {
+    for (String s : r) {}
+  }
+
+  // The same, where the `iterator()` that resolution does not choose is a member of a raw type.
+  @SuppressWarnings("rawtypes")
+  interface RawAndPlainIterable extends IntersectionIterableInterface, PlainIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawAndPlainIterable(RawAndPlainIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A raw type does not guarantee the bounds that erasure discards.  A class that implements
+  // `RawFreeAndBufferIterable` may return any `BufferIterator`, which need not be a
+  // `SideEffectFreeObjectNext`.  Therefore, the contract of `SideEffectFreeObjectNext.next()` does
+  // not hide the side effect that the contract of `BufferIterator.next()` permits.
+  interface FreeIterable<I extends Iterator<Object> & SideEffectFreeObjectNext>
+      extends Iterable<Object> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  // This does not extend `Iterable<Object>`, because a type may not inherit both that and the raw
+  // `Iterable` that is a supertype of the raw `FreeIterable`.
+  interface BufferIteratorSource {
+    @SideEffectFree
+    BufferIterator iterator();
+  }
+
+  interface BufferIterable extends BufferIteratorSource, Iterable<Object> {}
+
+  @SuppressWarnings("rawtypes")
+  interface RawFreeAndBufferIterable extends FreeIterable, BufferIteratorSource {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBufferIterable(BufferIterable r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawFreeAndBufferIterable(RawFreeAndBufferIterable r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The leftmost bound is guaranteed even for a raw type, because its erasure is the erasure of
+  // `I`.  The other bound is guaranteed only if the type is not raw.
+  interface LoggingAndFreeIterable<I extends LoggingObjectNext & SideEffectFreeObjectNext>
+      extends Iterable<Object> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawLoggingAndFreeIterable(LoggingAndFreeIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  <I extends LoggingObjectNext & SideEffectFreeObjectNext>
+      void enhancedForOverLoggingAndFreeIterable(LoggingAndFreeIterable<I> r) {
+    for (Object o : r) {}
   }
 
   // `CombinedIterator` inherits `LoggingNextBase.next()`, which overrides `ThisObjectNext.next()`
