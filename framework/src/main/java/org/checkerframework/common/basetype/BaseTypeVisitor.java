@@ -4838,8 +4838,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (shouldSkipUses(valueExpTree)) {
       return true;
     }
-    if (valueExpTree instanceof MemberReferenceTree
-        || valueExpTree instanceof LambdaExpressionTree) {
+    ExpressionTree valueWithoutParens = TreeUtils.withoutParens(valueExpTree);
+    if (valueWithoutParens instanceof ConditionalExpressionTree condExprTree
+        && TreeUtils.isPolyExpression(condExprTree)) {
+      // A poly conditional expression is compatible with a target type if each of its second and
+      // third operands is.  Do not compare the type of the conditional expression with `varType`:
+      // the type of an operand that is a lambda or method reference has only default qualifiers.
+      boolean trueResult =
+          commonAssignmentCheck(varType, condExprTree.getTrueExpression(), errorKey, extraArgs);
+      boolean falseResult =
+          commonAssignmentCheck(varType, condExprTree.getFalseExpression(), errorKey, extraArgs);
+      return trueResult && falseResult;
+    }
+    if (valueWithoutParens instanceof MemberReferenceTree
+        || valueWithoutParens instanceof LambdaExpressionTree) {
       // Member references and lambda expressions are type checked separately
       // and do not need to be checked again as arguments.
       if (showchecks) {
