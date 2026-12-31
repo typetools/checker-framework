@@ -86,6 +86,29 @@ class KeyForMisnamedMapHiding extends KeyForMisnamedMapBase {
       KeyForMisnamedMapHiding.this.needKeyForMap(key);
     }
   }
+
+  // The enclosing class is a subtype of this class's superclass, but this class has no enclosing
+  // instance.
+  static class StaticNested extends KeyForMisnamedMapBase {
+    Map<String, Object> map = new HashMap<>();
+
+    void keyForSuperMap(@KeyFor("super.map") String key) {
+      super.needKeyForMap(key);
+      needKeyForMap(key);
+    }
+
+    void keyForThisMap(@KeyFor("this.map") String key) {
+      // :: error: (argument)
+      super.needKeyForMap(key);
+      // :: error: (argument)
+      needKeyForMap(key);
+    }
+
+    Object superEnsuresSuperMap(String key) {
+      super.ensureKeyForMap(key);
+      return super.map.get(key);
+    }
+  }
 }
 
 // This class does not hide `map`.
