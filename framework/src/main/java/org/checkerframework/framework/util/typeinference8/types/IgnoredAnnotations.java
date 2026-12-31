@@ -31,10 +31,13 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
+import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Utility methods for operating on types while ignoring some of their annotations.
@@ -987,6 +990,40 @@ final class IgnoredAnnotations {
   }
 
   /**
+   * Returns true if the enclosing types within {@code sub} and {@code sup} permit {@code sub} to be
+   * a subtype of {@code sup}. The type hierarchy does not compare enclosing types, so a caller that
+   * needs {@code sub} to be a subtype of {@code sup} must call both this method and the type
+   * hierarchy.
+   *
+   * <p>If {@code sub} and {@code sup} are declared types, then {@code sub} is first viewed as the
+   * class of {@code sup}. Its enclosing type must be a subtype of that of {@code sup}, and the
+   * enclosing types within each type argument of {@code sup} must permit it to contain the
+   * corresponding type argument of {@code sub}:
+   *
+   * <ul>
+   *   <li>{@code ? extends T} requires subtyping, so {@code ? extends Outer<? extends @Nullable
+   *       Object>.Inner} can contain {@code Outer<@NonNull String>.Inner}.
+   *   <li>{@code ? super T} requires subtyping in the opposite direction.
+   *   <li>Any other type argument requires {@link
+   *       Java8InferenceContext#enclosingTypesAndWildcardBoundsAreMutualSubtypes}.
+   * </ul>
+   *
+   * <p>Array types are compared by their component types. This method does not examine types of any
+   * other kind, such as type variables; it returns true for them.
+   *
+   * @param sub a potential subtype
+   * @param sup the potential supertype
+   * @param context the context
+   * @return true if the enclosing types within {@code sub} and {@code sup} permit {@code sub} to be
+   *     a subtype of {@code sup}
+   */
+  static boolean enclosingTypesAreSubtypes(
+      AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, Java8InferenceContext context) {
+    return enclosingTypesAreSubtypes(
+        sub, sup, context, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  /**
    * Returns the upper bound of {@code type} if it is a type variable, following the bounds of type
    * variables whose upper bound is a type variable; otherwise, returns {@code type} itself.
    *
@@ -1113,6 +1150,104 @@ final class IgnoredAnnotations {
    */
   private static boolean isDeclaredArrayOrPrimitive(TypeKind kind) {
     return kind == TypeKind.DECLARED || kind == TypeKind.ARRAY || kind.isPrimitive();
+  }
+
+  /**
+   * Implements {@link #enclosingTypesAreSubtypes(AnnotatedTypeMirror, AnnotatedTypeMirror,
+   * Java8InferenceContext)}.
+   *
+   * @param sub a potential subtype
+   * @param sup the potential supertype
+   * @param context the context
+   * @param visiting the wildcards, as an identity set, whose bounds are being compared; this method
+   *     modifies it, but restores it before returning
+   * @return true if the enclosing types within {@code sub} and {@code sup} permit {@code sub} to be
+   *     a subtype of {@code sup}
+   */
+  private static boolean enclosingTypesAreSubtypes(
+      AnnotatedTypeMirror sub,
+      AnnotatedTypeMirror sup,
+      Java8InferenceContext context,
+      Set<AnnotatedTypeMirror> visiting) {
+    if (sub instanceof AnnotatedArrayType subArray && sup instanceof AnnotatedArrayType supArray) {
+      return enclosingTypesAreSubtypes(
+          subArray.getComponentType(), supArray.getComponentType(), context, visiting);
+    }
+    if (!(sub instanceof AnnotatedDeclaredType)
+        || !(sup instanceof AnnotatedDeclaredType supDeclared)
+        || !TypesUtils.isErasedSubtype(
+            sub.getUnderlyingType(), sup.getUnderlyingType(), context.modelTypes)) {
+      return true;
+    }
+    // View the subtype as the class of the supertype, so that their type arguments and enclosing
+    // types correspond.
+    AnnotatedDeclaredType subAsSuper =
+        AnnotatedTypes.asSuper(context.typeFactory, sub, supDeclared);
+    AnnotatedDeclaredType subEnclosing = subAsSuper.getEnclosingType();
+    AnnotatedDeclaredType supEnclosing = supDeclared.getEnclosingType();
+    if (subEnclosing != null
+        && supEnclosing != null
+        && !(context.typeFactory.getTypeHierarchy().isSubtype(subEnclosing, supEnclosing)
+            && enclosingTypesAreSubtypes(subEnclosing, supEnclosing, context, visiting))) {
+      return false;
+    }
+    List<AnnotatedTypeMirror> subArgs = subAsSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> supArgs = supDeclared.getTypeArguments();
+    if (subArgs.size() != supArgs.size()) {
+      return true;
+    }
+    Iterator<AnnotatedTypeMirror> supArgsIter = supArgs.iterator();
+    for (AnnotatedTypeMirror subArg : subArgs) {
+      if (!enclosingTypesPermitContainment(subArg, supArgsIter.next(), context, visiting)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the enclosing types within {@code subArg} and {@code supArg} permit {@code
+   * supArg} to contain {@code subArg}; see {@link #enclosingTypesAreSubtypes(AnnotatedTypeMirror,
+   * AnnotatedTypeMirror, Java8InferenceContext)}.
+   *
+   * @param subArg a type argument of a potential subtype
+   * @param supArg the corresponding type argument of the potential supertype
+   * @param context the context
+   * @param visiting the wildcards, as an identity set, whose bounds are being compared; this method
+   *     modifies it, but restores it before returning
+   * @return true if the enclosing types within {@code subArg} and {@code supArg} permit {@code
+   *     supArg} to contain {@code subArg}
+   */
+  private static boolean enclosingTypesPermitContainment(
+      AnnotatedTypeMirror subArg,
+      AnnotatedTypeMirror supArg,
+      Java8InferenceContext context,
+      Set<AnnotatedTypeMirror> visiting) {
+    if (!(supArg instanceof AnnotatedWildcardType supWildcard)) {
+      return context.enclosingTypesAndWildcardBoundsAreMutualSubtypes(subArg, supArg);
+    }
+    // The type argument of a raw type can be a wildcard that is reachable from its own bound (see
+    // BoundsInitializer), so do not compare a wildcard's bound while already comparing it.
+    if (!visiting.add(supWildcard)) {
+      return true;
+    }
+    boolean result;
+    if (supWildcard.getSuperBound().getKind() == TypeKind.NULL) {
+      AnnotatedTypeMirror subBound =
+          subArg instanceof AnnotatedWildcardType subWildcard
+              ? subWildcard.getExtendsBound()
+              : subArg;
+      result =
+          enclosingTypesAreSubtypes(subBound, supWildcard.getExtendsBound(), context, visiting);
+    } else {
+      // If subArg is a wildcard with no lower bound, then boundOf returns its upper bound.  But
+      // then supArg does not contain subArg, which the type hierarchy reports.
+      result =
+          enclosingTypesAreSubtypes(
+              supWildcard.getSuperBound(), boundOf(subArg), context, visiting);
+    }
+    visiting.remove(supWildcard);
+    return result;
   }
 
   /**
