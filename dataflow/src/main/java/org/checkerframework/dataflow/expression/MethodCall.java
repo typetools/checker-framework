@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -67,6 +68,64 @@ public class MethodCall extends JavaExpression {
         && method.getParameters().isEmpty()
         && !ElementUtils.isStatic(method)
         && TypesUtils.isString(TypesUtils.upperBound(receiver.getType()));
+  }
+
+  /**
+   * Returns true if the called method is known to read no field or array element that a program can
+   * assign. The expressions for the receiver and the arguments might nonetheless read one. For
+   * example, this method returns true for {@code n.name.charAt(i)}, even though evaluating the
+   * receiver reads the field {@code n.name}.
+   *
+   * <p>This method returns true for a method of {@code String}, of a boxed primitive type, of
+   * {@code Math}, or of {@code StrictMath}, if every argument is a string, a primitive, or a boxed
+   * primitive.
+   *
+   * @return true if the called method is known to read no assignable field or array element
+   */
+  private boolean methodReadsNoAssignableLocation() {
+    TypeMirror type;
+    if (ElementUtils.isStatic(method)) {
+      TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
+      if (enclosingType == null) {
+        return false;
+      }
+      type = enclosingType.asType();
+      if (TypesUtils.isDeclaredOfName(type, "java.lang.Math")
+          || TypesUtils.isDeclaredOfName(type, "java.lang.StrictMath")) {
+        return argumentsAreImmutable();
+      }
+    } else if (receiver instanceof ClassName) {
+      // The receiver is a class literal, such as `String.class`, so the method is a method of
+      // `Class`, not of `String`.
+      return false;
+    } else {
+      // Use the type of the receiver rather than the class that declares the method, because the
+      // method might be declared in a supertype, such as `CharSequence.charAt()`.
+      type = receiver.getType();
+    }
+    return isStringOrPrimitiveOrBoxed(type) && argumentsAreImmutable();
+  }
+
+  /**
+   * Returns true if every argument is a string, a primitive, or a boxed primitive.
+   *
+   * @return true if every argument is a string, a primitive, or a boxed primitive
+   */
+  private boolean argumentsAreImmutable() {
+    return arguments.stream().allMatch(arg -> isStringOrPrimitiveOrBoxed(arg.getType()));
+  }
+
+  /**
+   * Returns true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   * primitive type. Each of the classes is final, so every value of such a type is immutable.
+   *
+   * @param type a type
+   * @return true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   *     primitive type
+   */
+  private static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    return TypesUtils.isString(upperBound) || TypesUtils.isPrimitiveOrBoxed(upperBound);
   }
 
   /**
@@ -195,9 +254,7 @@ public class MethodCall extends JavaExpression {
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     // The method might read any field or array element, not only those reachable from its receiver
     // and arguments.  The only local variables that it reads are its receiver and arguments.
-    // `String.length()` reads no assignable location other than those that its receiver reads,
-    // because a string is immutable.
-    if (!(other instanceof LocalVariable) && !isStringLength()) {
+    if (!(other instanceof LocalVariable) && !methodReadsNoAssignableLocation()) {
       return true;
     }
     return receiver.containsModifiableAliasOf(store, other)

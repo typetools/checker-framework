@@ -104,6 +104,59 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `flags[0]` does not change `s.charAt(i)`, because a string is immutable.
+  static void arrayIndexedByCharAt(@Nullable Object[] a, boolean[] flags, String s, int i) {
+    if (a[s.charAt(i) - 'a'] != null) {
+      flags[0] = true;
+      a[s.charAt(i) - 'a'].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `s.indexOf(t)`, because a string is immutable.
+  static void arrayIndexedByIndexOf(@Nullable Object[] a, boolean[] flags, String s, String t) {
+    if (a[s.indexOf(t)] != null) {
+      flags[0] = true;
+      a[s.indexOf(t)].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `Math.min(i, j)`, which reads only its arguments.
+  static void arrayIndexedByMathMin(@Nullable Object[] a, boolean[] flags, int i, int j) {
+    if (a[Math.min(i, j)] != null) {
+      flags[0] = true;
+      a[Math.min(i, j)].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `Character.getNumericValue(c)`, which reads only its
+  // argument.
+  static void arrayIndexedByGetNumericValue(@Nullable Object[] a, boolean[] flags, char c) {
+    if (a[Character.getNumericValue(c)] != null) {
+      flags[0] = true;
+      a[Character.getNumericValue(c)].toString();
+    }
+  }
+
+  // Assigning `h.count` changes `Math.min(h.count, i)`, because the call's argument reads
+  // `h.count`.
+  static void arrayIndexedByMathMinOfReassignedField(@Nullable Object[] a, Holder h, int i) {
+    if (a[Math.min(h.count, i)] != null) {
+      h.count = 1;
+      // :: error: [dereference.of.nullable]
+      a[Math.min(h.count, i)].toString();
+    }
+  }
+
+  // Assigning `chars[0]` changes `Character.codePointAt(chars, 0)`, because the method reads an
+  // element of its argument.
+  static void arrayIndexedByCodePointAt(@Nullable Integer[] a, char[] chars) {
+    if (a[Character.codePointAt(chars, 0)] != null) {
+      chars[0] = 'x';
+      // :: error: [dereference.of.nullable]
+      a[Character.codePointAt(chars, 0)].toString();
+    }
+  }
+
   static class Named {
     String name = "";
   }
