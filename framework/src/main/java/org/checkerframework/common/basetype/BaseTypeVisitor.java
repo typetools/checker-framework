@@ -3613,8 +3613,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * This method validates the type of the switch expression. It issues an error if the type of a
-   * value that the switch expression can result in is not a subtype of the switch type.
+   * This method validates the type of the switch expression. If the switch expression is a
+   * standalone expression, this method issues a "switch.expression" error at each result expression
+   * whose type is not a subtype of the type of the switch expression. If the switch expression is a
+   * poly expression, {@link #commonAssignmentCheck(AnnotatedTypeMirror, ExpressionTree, String,
+   * Object...)} checks each result expression against the target type instead.
    *
    * <p>If a subclass overrides this method, it must call {@code super.scan(switchExpressionTree,
    * null)} so that the blocks and statements in the cases are checked.
@@ -3631,7 +3634,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     Tree startSlowTypeCheckingTree = slowTypecheckingTree;
 
     boolean valid = validateTypeOf(switchExpressionTree);
-    if (valid) {
+    if (valid && !TreeUtils.isPolyExpression(switchExpressionTree)) {
       AnnotatedTypeMirror switchType = atypeFactory.getAnnotatedType(switchExpressionTree);
       SwitchExpressionScanner<Void, Void> scanner =
           new FunctionalSwitchExpressionScanner<>(
@@ -4849,6 +4852,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       boolean falseResult =
           commonAssignmentCheck(varType, condExprTree.getFalseExpression(), errorKey, extraArgs);
       return trueResult && falseResult;
+    }
+    if (valueWithoutParens instanceof SwitchExpressionTree switchExprTree
+        && TreeUtils.isPolyExpression(switchExprTree)) {
+      // Likewise, a poly switch expression is compatible with a target type if each of its result
+      // expressions is.
+      SwitchExpressionScanner<Boolean, Void> scanner =
+          new FunctionalSwitchExpressionScanner<>(
+              (ExpressionTree resultTree, Void unused) ->
+                  commonAssignmentCheck(varType, resultTree, errorKey, extraArgs),
+              (r1, r2) -> !Boolean.FALSE.equals(r1) && !Boolean.FALSE.equals(r2));
+      return scanner.scanSwitchExpression(switchExprTree, null);
     }
     if (valueWithoutParens instanceof MemberReferenceTree
         || valueWithoutParens instanceof LambdaExpressionTree) {

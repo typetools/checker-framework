@@ -13,6 +13,10 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+An incorrect result expression of a `switch` expression that is assigned, passed
+as an argument, or returned is reported at the result expression, with error key
+`assignment`, `argument`, or `return` rather than `switch.expression`.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
