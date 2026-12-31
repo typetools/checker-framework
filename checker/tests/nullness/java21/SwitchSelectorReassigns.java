@@ -8,7 +8,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// A case label or a comparison does not refine an expression that names a variable that the selector
+// A case label or a comparison does not refine an expression that names a variable that the
+// selector
 // expression or an operand of the comparison reassigns:  afterward, the expression denotes a
 // different value than the one that was tested.
 public class SwitchSelectorReassigns {
