@@ -2304,10 +2304,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the final class of which every object of the given type is an instance: the class of the
-   * type, or of its upper bound if it is a type variable or a wildcard. If the upper bound is an
-   * intersection type, returns the class of its component that is a final class. For example, if the
-   * upper bound is {@code String & Comparable<String>}, then the result is {@code String}.
+   * Returns the final class of which every object of the given type is an instance: the class of
+   * the type, or of its upper bound if it is a type variable or a wildcard. If the upper bound is
+   * an intersection type, returns the class of its component that is a final class. For example, if
+   * the upper bound is {@code String & Comparable<String>}, then the result is {@code String}.
    *
    * @param type a type
    * @return the final class of which every object of type {@code type} is an instance, or null if
