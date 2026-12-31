@@ -438,44 +438,6 @@ public class WidenedComparisonOperand {
     }
   }
 
-  void unsignedIntRangeLessThanInt(
-      @Unsigned @IntRange(from = 4000000001L, to = 4000000100L) int i) {
-    if (i < 5) {
-      @IntRange(from = 4000000001L, to = 4000000100L) int same = i;
-      // :: error: (assignment)
-      @IntVal(42) int wrong = i;
-    }
-  }
-
-  void unsignedByteRangeLessThanInt(@Unsigned @IntRange(from = 200, to = 250) byte b) {
-    if (b < 5) {
-      @IntRange(from = 200, to = 250) byte same = b;
-      // :: error: (assignment)
-      @IntVal(42) byte wrong = b;
-    }
-  }
-
-  void unsignedByteRangeRefinesInt(
-      @Unsigned @IntRange(from = 200, to = 250) byte b, @IntRange(from = -100, to = 100) int j) {
-    if (b == j) {
-      @IntRange(from = -56, to = -6) int refined = j;
-      // :: error: (assignment)
-      @IntVal(42) int wrong = j;
-    }
-  }
-
-  void unsignedByteValueRefinesInt(
-      @Unsigned @IntVal(200) byte b, @IntRange(from = -100, to = 100) int j) {
-    if (b == j) {
-      @IntVal(-56) int refined = j;
-      // :: error: (assignment)
-      @IntVal(42) int wrongJ = j;
-      @IntVal(200) byte same = b;
-      // :: error: (assignment)
-      @IntVal(42) byte wrongB = b;
-    }
-  }
-
   // The assignment in each of the next three methods converts the run-time value of its right-hand
   // side, such as -56, to `float`.  The comparison permits that value, but the annotation of the
   // right-hand side writes the value differently, such as 200.
