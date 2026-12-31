@@ -162,7 +162,6 @@ public class SideEffectsOnlyCastShadowedTypeName {
 
     // `String` names the type parameter, so the annotation's call is to `lookup(Object)`.
     @SideEffectsOnly("this.lookup((String) null)")
-    @SuppressWarnings("nullness:cast.unsafe") // cast of null to a type variable
     void clearLookupNull() {
       lookup((String) null).content = null;
     }
@@ -176,7 +175,6 @@ public class SideEffectsOnlyCastShadowedTypeName {
     class Inner {
       // `String` names the type parameter of the outer class.
       @SideEffectsOnly("TypeParameterHolder.this.lookup((String) null)")
-      @SuppressWarnings("nullness:cast.unsafe") // cast of null to a type variable
       void clearLookupNull() {
         TypeParameterHolder.this.lookup((String) null).content = null;
       }
@@ -236,7 +234,6 @@ public class SideEffectsOnlyCastShadowedTypeName {
     }
 
     @SideEffectsOnly("this.lookup((String) null)")
-    @SuppressWarnings("nullness:cast.unsafe") // cast of null to a type variable
     void clearLookupNull() {
       lookup((String) null).content = null;
     }
