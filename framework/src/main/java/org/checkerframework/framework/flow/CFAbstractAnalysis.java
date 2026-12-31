@@ -538,8 +538,7 @@ public abstract class CFAbstractAnalysis<
                     ? thisAtSuperCall(call, receiverThis)
                     : receiverThis)
                 .getType());
-    return receiverClass != null
-        && receiverClass.equals(TypesUtils.getTypeElement(expr.getType()));
+    return receiverClass != null && receiverClass.equals(TypesUtils.getTypeElement(expr.getType()));
   }
 
   /**
