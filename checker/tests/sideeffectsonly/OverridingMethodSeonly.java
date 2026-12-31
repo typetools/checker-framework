@@ -344,4 +344,37 @@ public class OverridingMethodSeonly {
   static <T extends GenericC<Inner12>> void callsClearInnerTypeVariable(T c) {
     clearInner(c);
   }
+
+  // The same, where both declarations of `inner()` have the same return type, and where an abstract
+  // class rather than an interface overrides `GenericI.box`.
+
+  interface AnInner {
+    @Pure
+    Box inner();
+  }
+
+  interface NarrowInner extends AnInner, Inner2 {}
+
+  abstract static class AbstractGenericC<X extends Inner2> implements GenericI<X> {
+    @Override
+    @Pure
+    public abstract X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearNarrowInner(GenericI<NarrowInner> g) {
+    g.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearNarrowInner(AbstractGenericC<NarrowInner> c) {
+    clearNarrowInner(c);
+  }
+
+  // The type of `c.box()` is `NarrowInner`, from the bound of `T`, not `X extends Inner2`, from
+  // the declaration of `AbstractGenericC`.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends AbstractGenericC<NarrowInner>> void callsClearNarrowInnerOnTypeVariable(T c) {
+    clearNarrowInner(c);
+  }
 }
