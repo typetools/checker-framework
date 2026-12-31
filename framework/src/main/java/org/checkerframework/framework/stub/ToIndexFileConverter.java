@@ -7180,24 +7180,35 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * class can be loaded and the input JAIF file defines no such annotation interface. A fully
    * qualified name does not indicate which of its dot-separated components are packages and which
    * are enclosing classes, so this method tries each possibility, starting with the one that has
-   * the fewest enclosing classes.
+   * the fewest enclosing classes. It skips a definition in the input JAIF file if a class file
+   * contradicts the nesting that the definition's binary name suggests, as {@link
+   * #isPossibleMemberChain} determines, such as that of a member {@code q.Outer$A$N} of a top-level
+   * class {@code q.Outer$A} for the name {@code q.Outer.A.N}.
    *
    * @param fqName a fully qualified class name
    * @return the binary name of the class that {@code fqName} refers to, or null
    */
   @SuppressWarnings("signature") // string manipulation of signature strings
   private @Nullable @BinaryName String loadClassBinaryName(String fqName) {
+    @Identifier String[] identifiers = identifiers(fqName);
+    // The first `start` identifiers name a package and a top-level type, and the others name member
+    // types.
+    int start = identifiers.length;
     StringBuilder candidate = new StringBuilder(fqName);
     int dot = candidate.length();
     while (true) {
-      if (classExists(candidate.toString())) {
-        return candidate.toString();
+      String binaryName = candidate.toString();
+      if (classExists(binaryName)
+          && !(isJaifDefined(binaryName)
+              && !isPossibleMemberChain(fqName.substring(0, dot), identifiers, start))) {
+        return binaryName;
       }
       dot = candidate.lastIndexOf(".", dot - 1);
       if (dot < 0) {
         return null;
       }
       candidate.setCharAt(dot, '$');
+      start--;
     }
   }
 

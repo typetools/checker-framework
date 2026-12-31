@@ -6045,6 +6045,69 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name {@code Outer.A.N} does not denote a member type of an unrelated top-level class {@code
+   * Outer$A}, so the converter does not use the definition of {@code Outer$A$N} in the input JAIF
+   * file, whether or not {@code Outer$A$N} can be loaded. As a control, the converter uses the
+   * definition of {@code Absent$A$N}, because no class file contradicts that it is the member type
+   * {@code Absent.A.N}.
+   */
+  @Test
+  public void testDottedNameDoesNotUseDefinitionOfMemberOfTopLevelDollarClass() throws Exception {
+    for (boolean loadable : new boolean[] {false, true}) {
+      // Use a different package each time, because the class loader retains the classes it loads.
+      String pkg =
+          "org.checkerframework.framework.stub.dollarowner"
+              + (loadable ? "loadable" : "unloadable");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "public class Outer$A { public @interface N {} }",
+            loadable ? new String[] {"Outer$A", "Outer$A$N"} : new String[] {"Outer$A"});
+        for (String owner : new String[] {"Outer", "Absent"}) {
+          String ownerName = pkg + "." + owner + ".A";
+          // Each element is an import declaration and the name of the annotation.
+          for (String[] use :
+              new String[][] {
+                {"import " + ownerName + ".N;", "N"},
+                {"import " + ownerName + ".*;", "N"},
+                {"import " + ownerName + ";", "A.N"},
+                {"", ownerName + ".N"}
+              }) {
+            String name = use[1];
+            AField f =
+                fieldOfStubWithDefs(
+                    new String[] {
+                      "package " + pkg + ":",
+                      "annotation @"
+                          + owner
+                          + "$A$N: @java.lang.annotation.Target(value={TYPE_USE})"
+                    },
+                    "package p;",
+                    use[0],
+                    "class C {",
+                    "  @" + name + " String f;",
+                    "}");
+            boolean isMember = owner.equals("Absent");
+            String description = "loadable=" + loadable + ", " + use[0] + " @" + name;
+            Assert.assertEquals(
+                description + ": whether the annotation was recorded on the type",
+                isMember,
+                f.type.lookup(name) != null);
+            Assert.assertEquals(
+                description + ": whether the annotation was recorded on the field",
+                !isMember,
+                f.lookup(name) != null);
+          }
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
    * A top-level type of the stub file whose name contains {@code $}, such as {@code Outer$Base}, is
    * not the type {@code Outer.Base} that a static import imports from. As a control, it is the type
    * {@code Outer$Base} that a static import imports from.
