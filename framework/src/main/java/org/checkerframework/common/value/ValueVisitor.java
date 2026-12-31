@@ -341,7 +341,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    * to = -46) byte}.
    *
    * <p>Returns false if {@code exprType} is neither a numeric type nor a reference type, such as
-   * {@code Object} or {@code Number}, whose annotation is an integer range.
+   * {@code Object} or {@code Number}, whose annotation is an integer range or {@code @IntVal}.
    *
    * @param castType the annotated type of a cast
    * @param exprType the annotated type of the expression being cast
@@ -368,10 +368,12 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // A cast from a reference type such as Object or Number (for which `exprTypeKind` is null) does
     // not convert the value; it throws an exception if the value does not have the cast type.  The
     // check is sound for such a cast because the conversion does not change a value that already
-    // has the cast type.  The check requires an integer range because `getCastResultAnnotation`
-    // cannot convert every annotation, such as `@StringVal`, to a numeric type.
+    // has the cast type.  The check requires an integer range or `@IntVal` because
+    // `getCastResultAnnotation` cannot convert every annotation, such as `@StringVal`, to a numeric
+    // type.
     if (exprTypeKind == null
-        ? !atypeFactory.isIntRange(exprAnno)
+        ? !(atypeFactory.isIntRange(exprAnno)
+            || atypeFactory.areSameByClass(exprAnno, IntVal.class))
         : !TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
       return false;
     }
