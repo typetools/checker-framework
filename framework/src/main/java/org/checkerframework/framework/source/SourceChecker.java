@@ -635,7 +635,8 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * is desugared into calls to {@code iterator()}, {@code hasNext()}, and {@code next()}, each of
    * which is reported at the {@code for} statement. The message is represented as its string
    * rendering, because two checkers of a compound checker produce equal text from arguments that
-   * are not {@code equals()} to one another.
+   * are not {@code equals()} to one another. The rendering of a message that {@link
+   * #reportErrorOnceIgnoringLastArg} reports omits the message's last argument.
    */
   private final Set<TreeAndMessage> reportOnceReported = new HashSet<>();
 
@@ -1488,8 +1489,22 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param path the path whose leaf is the tree at which to report the message
    * @param d the diagnostic message
    */
-  @SuppressWarnings("interning:not.interned") // each compilation unit is a distinct tree
   public void reportOnce(TreePath path, DiagMessage d) {
+    reportOnce(path, d, d);
+  }
+
+  /**
+   * Reports a diagnostic message at the leaf of the given path, like {@link #reportOnce(TreePath,
+   * DiagMessage)}, but uses {@code identity} rather than {@code d} to determine whether the message
+   * has already been reported.
+   *
+   * @param path the path whose leaf is the tree at which to report the message
+   * @param d the diagnostic message
+   * @param identity the message to compare to those of previous reports at the same tree; it is not
+   *     output
+   */
+  @SuppressWarnings("interning:not.interned") // each compilation unit is a distinct tree
+  private void reportOnce(TreePath path, DiagMessage d, DiagMessage identity) {
     SourceChecker ultimateParent = getUltimateParentChecker();
     // Retaining a tree retains its whole compilation unit, so retain only the trees of the
     // compilation unit that is being processed.  A compilation unit is never processed again after
@@ -1511,7 +1526,8 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         || shouldSuppressWarnings(path, prefixes, messageKey)) {
       return;
     }
-    if (!ultimateParent.reportOnceReported.add(new TreeAndMessage(path.getLeaf(), d.toString()))) {
+    if (!ultimateParent.reportOnceReported.add(
+        new TreeAndMessage(path.getLeaf(), identity.toString()))) {
       return;
     }
     // Use the given path rather than `report(Tree, DiagMessage)`, which would recompute the path
@@ -1535,7 +1551,28 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param args arguments for interpolation in the string corresponding to the given message key
    */
   public void reportErrorOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
-    reportOnce(tree, new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args));
+    DiagMessage d = new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args);
+    reportOnce(tree, d, d);
+  }
+
+  /**
+   * Reports an error at {@code tree}, like {@link #reportErrorOnce}, but treats two errors that
+   * differ only in their last argument as the same error. Only the first of them is reported.
+   *
+   * <p>Use this for an error whose last argument is supplementary information that can differ among
+   * multiple checks of the same tree.
+   *
+   * @param tree a tree at which to report the error
+   * @param messageKey the message key
+   * @param args arguments for interpolation in the string corresponding to the given message key;
+   *     must be non-empty
+   */
+  public void reportErrorOnceIgnoringLastArg(
+      Tree tree, @CompilerMessageKey String messageKey, Object... args) {
+    DiagMessage d = new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args);
+    @SuppressWarnings("nullness:assignment") // the range is within `args`, so there is no padding
+    Object[] identityArgs = Arrays.copyOfRange(args, 0, args.length - 1);
+    reportOnce(tree, d, new DiagMessage(Diagnostic.Kind.ERROR, messageKey, identityArgs));
   }
 
   /**
@@ -1547,19 +1584,22 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param args arguments for interpolation in the string corresponding to the given message key
    */
   public void reportWarningOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
-    reportOnce(tree, new DiagMessage(Diagnostic.Kind.MANDATORY_WARNING, messageKey, args));
+    DiagMessage d = new DiagMessage(Diagnostic.Kind.MANDATORY_WARNING, messageKey, args);
+    reportOnce(tree, d, d);
   }
 
   /**
    * Reports {@code d} at {@code tree}, unless this checker or another checker of the same compound
-   * checker has already reported it there; see {@link #reportOnce(TreePath, DiagMessage)}. If
-   * {@code tree} is not in the compilation unit that this checker is processing, reports {@code d}
-   * without testing whether another checker has reported it.
+   * checker has already reported it there; see {@link #reportOnce(TreePath, DiagMessage,
+   * DiagMessage)}. If {@code tree} is not in the compilation unit that this checker is processing,
+   * reports {@code d} without testing whether another checker has reported it.
    *
    * @param tree a tree at which to report the message
    * @param d the diagnostic message
+   * @param identity the message to compare to those of previous reports at the same tree; it is not
+   *     output
    */
-  private void reportOnce(Tree tree, DiagMessage d) {
+  private void reportOnce(Tree tree, DiagMessage d, DiagMessage identity) {
     // Like `shouldSuppressWarnings(Tree, String)`, which `report` calls, use `trees.getPath` rather
     // than `getTreePathCacher()`.  The type factories share that cacher, and it caches null for a
     // tree that is not in `currentRoot`, such as an artificial tree.
@@ -1567,7 +1607,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     if (path == null) {
       report(tree, d);
     } else {
-      reportOnce(path, d);
+      reportOnce(path, d, identity);
     }
   }
 
@@ -3478,7 +3518,9 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         } else if (this.visitor != null) {
           pos = (DiagnosticPosition) this.visitor.lastVisited;
         }
-        if (pos != null) {
+        // `currentRoot` is null if the checker fails before it starts to process a compilation
+        // unit, as in `typeProcessingStart`.
+        if (pos != null && this.currentRoot != null && this.currentRoot.getSourceFile() != null) {
           DiagnosticSource source = new DiagnosticSource(this.currentRoot.getSourceFile(), null);
           int linenr = source.getLineNumber(pos.getStartPosition());
           int col = source.getColumnNumber(pos.getStartPosition(), true);

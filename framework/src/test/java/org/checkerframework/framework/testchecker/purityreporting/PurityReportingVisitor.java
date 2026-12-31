@@ -2,9 +2,8 @@ package org.checkerframework.framework.testchecker.purityreporting;
 
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.LambdaExpressionTree;
-import com.sun.source.tree.MethodInvocationTree;
-import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -19,14 +18,11 @@ import org.checkerframework.javacutil.TreePathUtil;
 /**
  * A visitor that overrides only the two-argument {@link #reportPurityErrors(PurityResult,
  * EnumSet)}, as a visitor written before the three-argument overload existed might. The override
- * suppresses every purity error in a method body or a lambda body, so such an error in a test case
- * shows that the override was bypassed. (It does not suppress a {@code purity.functional.argument}
- * error, which is reported at an argument rather than in a body.) Instead, the override reports a {@code purityreporting.override} error at each tree
+ * suppresses every purity error, so a purity error in a test case shows that the override was
+ * bypassed. Instead, the override reports a {@code purityreporting.override} error at each tree
  * that makes the checked code impure, so a missing {@code purityreporting.override} error shows
- * that the override was not called. If the override is called while a method invocation or a
- * constructor invocation is being visited, then it also reports a {@code
- * purityreporting.invocation} error at that invocation, which shows which invocation reports the
- * errors in the body of a lambda argument.
+ * that the override was not called. If the tree is not within the tree that is being visited, the
+ * error is {@code purityreporting.override.elsewhere} instead.
  */
 public class PurityReportingVisitor extends BaseTypeVisitor<FlowTestAnnotatedTypeFactory> {
 
@@ -77,16 +73,28 @@ public class PurityReportingVisitor extends BaseTypeVisitor<FlowTestAnnotatedTyp
           reason.tree(),
           // An error specific to this checker, with no corresponding text in a
           // messages.properties file; this checker is just for testing.
-          "purityreporting.override",
+          isInVisitedTree(reason.tree())
+              ? "purityreporting.override"
+              : "purityreporting.override.elsewhere",
           reason.msgId());
     }
-    // Show which invocation, if any, reports the errors in the body of a lambda argument whose
-    // visit was skipped.  The invocation that passes the lambda must report them, not an
-    // invocation nested in one of its arguments.
-    Tree leaf = getCurrentPath().getLeaf();
-    if (!reasons.isEmpty()
-        && (leaf instanceof MethodInvocationTree || leaf instanceof NewClassTree)) {
-      checker.reportError(leaf, "purityreporting.invocation");
+  }
+
+  /**
+   * Returns true if the tree that this visitor is currently visiting is {@code tree} or encloses
+   * it. If not, then an error in a lambda body is being reported by an invocation other than the
+   * one that the lambda is passed to.
+   *
+   * @param tree a tree in the compilation unit that is being visited
+   * @return true if the currently visited tree is {@code tree} or encloses it
+   */
+  private boolean isInVisitedTree(Tree tree) {
+    Tree visited = getCurrentPath().getLeaf();
+    for (TreePath path = atypeFactory.getPath(tree); path != null; path = path.getParentPath()) {
+      if (path.getLeaf() == visited) {
+        return true;
+      }
     }
+    return false;
   }
 }

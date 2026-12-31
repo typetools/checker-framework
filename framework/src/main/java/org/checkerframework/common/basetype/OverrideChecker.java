@@ -19,13 +19,13 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.basetype.BaseTypeVisitor.CallableDeclaration;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -298,7 +298,7 @@ public class OverrideChecker {
       // purity check.  The method reference might implement methods of other types as well, such
       // as other bounds of an intersection type.
       if (isMethodReference) {
-        checkMethodReferencePurity();
+        return checkMethodReferencePurity();
       }
       return true;
     }
@@ -308,7 +308,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      checkMethodReferencePurity();
+      result &= checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -337,13 +337,15 @@ public class OverrideChecker {
    * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
    * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
    * the same methods.
+   *
+   * @return true if this reported no error
    */
-  private void checkMethodReferencePurity() {
+  private boolean checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return;
+      return true;
     }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
@@ -352,9 +354,10 @@ public class OverrideChecker {
         visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
     // The methods to report, each paired with the purity kinds that it requires and the
     // referenced method lacks.  No element's kinds are a subset of another element's kinds.
-    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
-    for (ExecutableElement declaration :
-        visitor.methodsThatRun(overriderTree, overridden.getElement())) {
+    Map<CallableDeclaration, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    for (CallableDeclaration callable :
+        visitor.callableDeclarationsThatRun(overriderTree, overridden.getElement())) {
+      ExecutableElement declaration = callable.declaration();
       EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(visitor.atypeFactory, declaration);
       missing.removeAll(subPurity);
       if (missing.isEmpty()
@@ -362,10 +365,11 @@ public class OverrideChecker {
         continue;
       }
       toReport.values().removeIf(missing::containsAll);
-      toReport.put(declaration, missing);
+      toReport.put(callable, missing);
     }
 
-    for (ExecutableElement declaration : toReport.keySet()) {
+    for (CallableDeclaration callable : toReport.keySet()) {
+      ExecutableElement declaration = callable.declaration();
       TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
       // The type that the error message says declares `declaration`.  It is the type that imposes
       // the requirement, not the target type that inherits `declaration` from it.
@@ -387,25 +391,21 @@ public class OverrideChecker {
                 : AnnotatedTypes.asMemberOf(
                     types, visitor.atypeFactory, overriddenType, declaration);
       } else {
-        // The declaration is in the hierarchy of another bound of an intersection target.  View it
-        // as a member of that bound, as javac grounds it, so that its type arguments are those in
-        // the method's signature.  The message omits qualifiers, so the bound needs none.
-        DeclaredType bound = intersectionBoundInheriting(declaringType);
-        if (bound != null) {
-          AnnotatedDeclaredType annotatedBound =
-              (AnnotatedDeclaredType)
-                  AnnotatedTypeMirror.createType(bound, visitor.atypeFactory, false);
-          declarationOwnerType =
-              AnnotatedTypes.asSuper(
-                  visitor.atypeFactory,
-                  annotatedBound,
-                  visitor.atypeFactory.getAnnotatedType(declaringType));
-          declarationType =
-              AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, annotatedBound, declaration);
-        } else {
-          declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
-          declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
-        }
+        // The declaration is in the hierarchy of another bound of an intersection target, which
+        // `callable.receiverType()` is.  View the declaring type as a supertype of that bound, so
+        // that its type arguments are those that the bound supplies, as `Wide<CharSequence>` for
+        // `Wide<T>` when the bound is `WideBound extends Wide<CharSequence>`.  The message omits
+        // qualifiers, so default qualifiers suffice.
+        AnnotatedDeclaredType bound =
+            (AnnotatedDeclaredType)
+                AnnotatedTypeMirror.createType(
+                    callable.receiverType(), visitor.atypeFactory, false);
+        visitor.atypeFactory.addDefaultAnnotations(bound);
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory, bound, visitor.atypeFactory.getAnnotatedType(declaringType));
+        declarationType =
+            AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, bound, declaration);
       }
       visitor.checker.reportErrorOnce(
           overriderTree,
@@ -418,31 +418,7 @@ public class OverrideChecker {
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
-  }
-
-  /**
-   * Returns the first bound of the intersection type that is the target of {@link #overriderTree}
-   * that is a subtype of the given type, or null if there is none. The bound is javac's ground
-   * bound, whose type arguments are those that a call through it uses.
-   *
-   * @param declaringType a type that declares a method through which a call can run the method
-   *     reference
-   * @return the first ground bound of the intersection target that is a subtype of {@code
-   *     declaringType}, or null if the target is not an intersection type or no bound is such a
-   *     subtype
-   */
-  private @Nullable DeclaredType intersectionBoundInheriting(TypeElement declaringType) {
-    if (!(TreeUtils.typeOf(overriderTree) instanceof IntersectionType intersection)) {
-      return null;
-    }
-    TypeMirror erasedDeclaringType = types.erasure(declaringType.asType());
-    for (TypeMirror bound : intersection.getBounds()) {
-      if (bound instanceof DeclaredType declaredBound
-          && types.isSubtype(types.erasure(declaredBound), erasedDeclaringType)) {
-        return declaredBound;
-      }
-    }
-    return null;
+    return toReport.isEmpty();
   }
 
   /**
