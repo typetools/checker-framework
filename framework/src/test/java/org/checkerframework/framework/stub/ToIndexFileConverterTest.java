@@ -3813,6 +3813,55 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A class file whose InnerClasses attribute gives a member type a simple name that disagrees with
+   * the member type's binary name does not prove that the class declares no member type of either
+   * name. The classpath class {@code A} declares {@code N}, whose class file is missing, and the
+   * class file of {@code A} names {@code A$N} {@code O}. The converter cannot determine whether
+   * {@code A} declares {@code N}, so it must not resolve {@code N}, written in a subclass of {@code
+   * A}, to the member type {@code N} of the superclass {@code Base} of {@code A}. The inconsistent
+   * entry does not affect the lookup of another member type of {@code Base}, {@code P}.
+   */
+  @Test
+  public void testMisnamedInnerClassesEntryDoesNotProveMemberTypeAbsent() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.misnamedinnerclassesentry";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class A extends Base { public static class N {} }"
+              + " class Base { public static class N {} public static class P {} }",
+          "A",
+          "Base",
+          "Base$N",
+          "Base$P");
+      // In the class file of `A`, the only CONSTANT_Utf8 entry "N" is the simple name in its
+      // InnerClasses attribute.
+      Path classFile = packageDir.resolve("A.class");
+      byte[] bytes = Files.readAllBytes(classFile);
+      byte[] simpleNameN = {1, 0, 1, 'N'};
+      int index = indexOf(bytes, simpleNameN, 0);
+      Assert.assertTrue("no simple name N", index >= 0);
+      Assert.assertTrue("two entries N", indexOf(bytes, simpleNameN, index + 1) < 0);
+      bytes[index + 3] = 'O';
+      Files.write(classFile, bytes);
+      String jaif =
+          convert(
+              "package q;", //
+              "class C extends " + pkg + ".A {",
+              "  void m(N x) {}",
+              "  void n(P x) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(LN;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/Base$P;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An annotation interface whose class file is too new for this JVM has an unknown
    * {@code @Target}, so the converter records an annotation of that interface as a declaration
    * annotation, rather than failing. The classpath class {@code C} declares the annotation
@@ -7105,6 +7154,74 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$B$N$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype name that a single-type import supplies denotes the type that the import names,
+   * even if the stub file and the classpath declare different types with the same binary name. The
+   * classpath member type {@code A.B.N} inherits {@code X} from the classpath interface {@code I}.
+   * The stub file declares a top-level class {@code A$B} whose member type {@code N}, which has the
+   * same binary name, declares its own {@code X}.
+   *
+   * <ul>
+   *   <li>Via {@code import pkg.A.B.N;}, the name {@code N} denotes the classpath type.
+   *   <li>Via {@code import r.B;}, where the stub class {@code r.B} extends the stub class {@code
+   *       A$B}, the name {@code B.N} denotes the stub type, even though it is also the end of the
+   *       canonical name {@code pkg.A.B.N} of the classpath type.
+   * </ul>
+   */
+  @Test
+  public void testImportedSupertypeWithBinaryNameOfStubAndClasspathType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.importedsupertypeownerchain";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class A {"
+              + " public static class B { public static class N implements I {} } }"
+              + " interface I { class X {} }",
+          "A",
+          "A$B",
+          "A$B$N",
+          "I",
+          "I$X");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".A.B.N;",
+              "class C extends N {",
+              "  void m(X x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class A$B {",
+              "  public static class N {",
+              "    public static class X {}",
+              "  }",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$B$N$X;)V");
+      jaif =
+          convert(
+              "package q;",
+              "import r.B;",
+              "class C extends B.N {",
+              "  void m(X x) {}",
+              "}",
+              "package r;",
+              "public class B extends " + pkg + ".A$B {}",
+              "package " + pkg + ";",
+              "public class A$B {",
+              "  public static class N {",
+              "    public static class X {}",
+              "  }",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/A$B$N$X;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
     } finally {
       deleteRecursively(packageDir);
     }
