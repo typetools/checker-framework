@@ -239,6 +239,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
       @Nullable List<JavaExpression> seOnlyExpressions =
           analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
+      // The expressions whose objects' type qualifiers the call might change.
+      @Nullable List<JavaExpression> unrefinedObjects =
+          hasDoesNotUnrefineReceiver
+              ? analysis.getSideEffectsOnlyExpressionsExceptReceiver(methodInvocationNode)
+              : seOnlyExpressions;
 
       // TODO: Also remove if any element/argument to the annotation is not
       // isUnmodifiableByOtherCode.  Example: @KeyFor("valueThatCanBeMutated").
@@ -247,10 +252,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (sideEffectsUnrefineAliases) {
         localVariableValues
             .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+            .removeIf(e -> isSideEffected(
+                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
         iteratedCollectionElements
             .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+            .removeIf(e -> isSideEffected(
+                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
       }
 
       // Update this value.
@@ -262,11 +269,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (sideEffectsUnrefineAliases
           && thisValue != null
           && (seOnlyExpressions == null
+              || unrefinedObjects == null
               || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference)
               || mightDenoteSideEffectedObject(
-                  new ThisReference(thisValue.getUnderlyingType()),
-                  unrefinableReceiverJe,
-                  seOnlyExpressions))
+                  new ThisReference(thisValue.getUnderlyingType()), unrefinedObjects))
           && !(unrefinableReceiverJe instanceof ThisReference)
           && !(unrefinableReceiverJe instanceof SuperReference)) {
         thisValue = null;
@@ -276,7 +282,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (sideEffectsUnrefineAliases) {
         fieldValues
             .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+            .removeIf(e -> isSideEffected(
+                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
       } else {
         // Case 2 (unassignable fields) and case 3 (monotonic fields).
         updateFieldValuesForMethodCall(atypeFactory, unrefinableReceiverJe, seOnlyExpressions);
@@ -285,12 +292,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // Update array values.
       arrayValues
           .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+          .removeIf(e -> isSideEffected(
+              e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
 
       // Update information about method calls.
       methodCallExpressions
           .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+          .removeIf(e -> isSideEffected(
+              e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
     }
 
     // Store information about method calls if possible.
@@ -305,12 +314,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
    * #mayChangeValue} holds of it and one of those expressions, or if side effects unrefine aliases
-   * and {@link #mightDenoteSideEffectedObject} holds of it and those expressions. Those expressions
-   * use {@code this} rather than {@code super}, so this method first replaces every {@code super}
-   * in {@code expr} by {@code this}; for example, it compares a stored {@code super.f} as {@code
-   * this.f}. It treats accesses of a static field through different qualifiers as the same
-   * expression. This is the counterpart of the exact-equality test used at the declaration site in
-   * {@code DisallowedSideEffects}, which checks what the method body actually modifies.
+   * and {@link #mightDenoteSideEffectedObject} holds of it and {@code unrefinedObjects}. Those
+   * expressions use {@code this} rather than {@code super}, so this method first replaces every
+   * {@code super} in {@code expr} by {@code this}; for example, it compares a stored {@code
+   * super.f} as {@code this.f}. It treats accesses of a static field through different qualifiers
+   * as the same expression. This is the counterpart of the exact-equality test used at the
+   * declaration site in {@code DisallowedSideEffects}, which checks what the method body actually
+   * modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -325,14 +335,20 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     null
    * @param sideEffectsOnlyExpressions if non-null, only these expressions (and expressions whose
    *     value they might change) are considered to be side-effected
+   * @param unrefinedObjects the elements of {@code sideEffectsOnlyExpressions} whose objects' type
+   *     qualifiers the call might change: all of them, except the receiver if the call does not
+   *     unrefine it. Null if {@code sideEffectsOnlyExpressions} is null. Used only if side effects
+   *     unrefine aliases.
    * @return true if the abstract value of the expression might have changed
    */
   private boolean isSideEffected(
       JavaExpression expr,
       @Nullable JavaExpression notSideEffectedExpression,
-      @Nullable List<JavaExpression> sideEffectsOnlyExpressions) {
+      @Nullable List<JavaExpression> sideEffectsOnlyExpressions,
+      @Nullable List<JavaExpression> unrefinedObjects) {
     if (expr instanceof IteratedCollectionElement ice) {
-      return isSideEffected(ice.reference, notSideEffectedExpression, sideEffectsOnlyExpressions);
+      return isSideEffected(
+          ice.reference, notSideEffectedExpression, sideEffectsOnlyExpressions, unrefinedObjects);
     }
     if (!expr.isModifiableByOtherCode()) {
       return false;
@@ -340,11 +356,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (notSideEffectedExpression != null && expr.equals(notSideEffectedExpression)) {
       return false;
     }
-    if (sideEffectsOnlyExpressions != null) {
+    if (sideEffectsOnlyExpressions != null && unrefinedObjects != null) {
       return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions)
           || (analysis.atypeFactory.sideEffectsUnrefineAliases
-              && mightDenoteSideEffectedObject(
-                  expr, notSideEffectedExpression, sideEffectsOnlyExpressions));
+              && mightDenoteSideEffectedObject(expr, unrefinedObjects));
     }
     return true;
   }
@@ -361,28 +376,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * list is no longer known to hold a non-empty list.
    *
    * @param expr an expression
-   * @param notSideEffectedExpression an expression whose object's type qualifiers the call does not
-   *     change, or null
-   * @param sideEffectsOnlyExpressions the expressions that the call might side-effect
+   * @param sideEffectsOnlyExpressions the expressions that the call might side-effect, except the
+   *     receiver if the call does not change the type qualifiers of the receiver's object
    * @return true if the call might modify the object that {@code expr} denotes
    */
   private boolean mightDenoteSideEffectedObject(
-      JavaExpression expr,
-      @Nullable JavaExpression notSideEffectedExpression,
-      List<JavaExpression> sideEffectsOnlyExpressions) {
+      JavaExpression expr, List<JavaExpression> sideEffectsOnlyExpressions) {
     if (!denotesModifiableObject(expr)) {
       return false;
     }
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
-    // The side-effected expressions use `this` rather than `super`, but the receiver of a call
-    // `super.m()` is `super`.
-    JavaExpression notSideEffectedWithThis =
-        notSideEffectedExpression == null
-            ? null
-            : JavaExpression.superToThis(notSideEffectedExpression);
     for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
-      if (!seOnly.equals(notSideEffectedWithThis)
-          && denotesModifiableObject(seOnly)
+      if (denotesModifiableObject(seOnly)
           && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
         return true;
       }
@@ -957,7 +962,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess fieldAccess = e.getKey();
       V previousValue = e.getValue();
 
-      if (!isSideEffected(fieldAccess, unrefinableReceiverJe, sideEffectsOnlyExpressions)) {
+      // This method is called only if side effects do not unrefine aliases, so the last argument is
+      // not used.
+      if (!isSideEffected(
+          fieldAccess,
+          unrefinableReceiverJe,
+          sideEffectsOnlyExpressions,
+          sideEffectsOnlyExpressions)) {
         // If the field hasn't been side-effected, there is no need to compute a new value for it.
         // For unmodifiable fields, this is safe because they are not assignable by other code.
         // For the exempt receiver, skipping recomputation is necessary to preserve its value.
