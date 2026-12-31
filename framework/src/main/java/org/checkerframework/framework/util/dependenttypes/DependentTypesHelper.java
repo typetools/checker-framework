@@ -70,6 +70,7 @@ import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -1387,10 +1388,10 @@ public class DependentTypesHelper {
    * any receiver, because that receiver might be an alias of the object whose field is assigned. An
    * expression that contains a method call, such as "this.getArr()", might name any field, because
    * the method might read the field. An array element might be named by an expression that contains
-   * an array access, because any two arrays might be aliases and any two indices might be equal.
-   * For an array element, this method is unsound: it ignores method calls, even though a method
-   * might read the array element. An expression that could not be parsed (see {@link
-   * DependentTypesError}) names nothing; the checker reports it separately.
+   * an array access, because any two arrays might be aliases and any two indices might be equal,
+   * except as described below. For an array element, this method is unsound: it ignores method
+   * calls, even though a method might read the array element. An expression that could not be
+   * parsed (see {@link DependentTypesError}) names nothing; the checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field or a method call.
@@ -1402,9 +1403,11 @@ public class DependentTypesHelper {
    *
    * <p>Likewise, if {@code variable} is null and {@code path} is the path to the array access that
    * is assigned, an expression names the array element only if it contains an access of an array
-   * that might be the same array, according to the types of the two arrays' elements. For example,
-   * if {@code grid} is an {@code int[][]}, then assigning {@code grid[i][j]} does not affect
-   * "grid[i]", because an {@code int} element cannot be an {@code int[]}.
+   * that might be the same array, according to the types of the two arrays' elements, with an index
+   * that might be the same index. For example, if {@code grid} is an {@code int[][]}, then
+   * assigning {@code grid[i][j]} does not affect "grid[i]", because an {@code int} element cannot
+   * be an {@code int[]}; and assigning {@code grid[0]} does not affect "grid[1]", because the two
+   * indices are different integral literals.
    *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
@@ -2767,11 +2770,11 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression}, parsed at {@code elementPath}, might contain an access of
-   * the array element that {@code elementPath} denotes: that is, if it contains an access of an
-   * array that might be the same array (see {@link #mightBeElementsOfSameArray}), or if the types
-   * of its array accesses are not known. The types are not known if {@code expression} cannot be
-   * parsed at {@code elementPath}, or if a name in it might denote a different variable there than
-   * where the expression was written:
+   * the array element that {@code elementPath} denotes: that is, if it contains an array access
+   * that might denote the same element (see {@link #mightBeSameElement}), or if the types of its
+   * array accesses are not known. The types are not known if {@code expression} cannot be parsed at
+   * {@code elementPath}, or if a name in it might denote a different variable there than where the
+   * expression was written:
    *
    * <ul>
    *   <li>{@code this} or {@code super}, in a class that has an enclosing instance (see {@link
@@ -2805,7 +2808,7 @@ public class DependentTypesHelper {
     if (!javaExpr.toString().equals(expression)) {
       return true;
     }
-    TypeMirror elementType = TreeUtils.typeOf(elementTree);
+    ArrayAccess element = (ArrayAccess) JavaExpression.fromTree(elementTree);
     boolean mightHideEnclosingFields = hasEnclosingInstance(elementPath);
     /* Sets {@code found} if the scanned expression might contain an access of the element. */
     class ElementAccessFinder extends JavaExpressionScanner<Void> {
@@ -2814,7 +2817,7 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
-        if (mightBeElementsOfSameArray(arrayAccessExpr.getType(), elementType)) {
+        if (mightBeSameElement(arrayAccessExpr, element)) {
           found = true;
         }
         return super.visitArrayAccess(arrayAccessExpr, p);
@@ -2823,7 +2826,8 @@ public class DependentTypesHelper {
       @Override
       protected Void visitLocalVariable(LocalVariable localVarExpr, Void p) {
         // Another variable of the same type does not matter, because only the types of the array
-        // accesses matter.  For example, a method might contain two loops that declare `int i`.
+        // accesses and their literal indices matter.  For example, a method might contain two loops
+        // that declare `int i`.
         TypeMirror localType = localVarExpr.getElement().asType();
         if (mightDenoteAnotherLocal(
             localVarExpr, elementPath, type -> !factory.types.isSameType(type, localType))) {
@@ -3070,9 +3074,10 @@ public class DependentTypesHelper {
    * Returns true if evaluating {@code expression} might read the variable that {@code target}
    * denotes, so that assigning {@code target} might change the value of {@code expression}. An
    * assignment of an array element does not affect an access of an array that cannot be the same
-   * array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code cube[0][0]}
-   * does not affect {@code cube[0]}, but if {@code rows} is an {@code int[][]}, then assigning
-   * {@code rows[i]} might affect {@code rows[0].length}. Likewise, an assignment of an instance
+   * array, or an access whose index is a different integral literal. For example, if {@code cube}
+   * is an {@code int[][][]}, then assigning {@code cube[0][0]} does not affect {@code cube[0]}, and
+   * if {@code rows} is an {@code int[][]}, then assigning {@code rows[1]} does not affect {@code
+   * rows[0].length}, but assigning {@code rows[i]} might. Likewise, an assignment of an instance
    * field does not affect an access of the field through a receiver that cannot be the same object
    * (see {@link TypesUtils#canAlias}). For example, if {@code Left} and {@code Right} are unrelated
    * classes that inherit the field {@code arr}, then assigning {@code left.arr} does not affect
@@ -3119,8 +3124,8 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
-        if (target instanceof ArrayAccess
-            && mightBeElementsOfSameArray(arrayAccessExpr.getType(), target.getType())) {
+        if (target instanceof ArrayAccess targetAccess
+            && mightBeSameElement(arrayAccessExpr, targetAccess)) {
           found = true;
         }
         return super.visitArrayAccess(arrayAccessExpr, p);
@@ -3144,6 +3149,47 @@ public class DependentTypesHelper {
     ReadFinder finder = new ReadFinder();
     finder.scan(expression, null);
     return finder.found;
+  }
+
+  /**
+   * Returns true if {@code access1} and {@code access2} might denote the same array element. They
+   * do not if no array has elements of both of their types (see {@link
+   * #mightBeElementsOfSameArray}). They also do not if their indices are integral literals with
+   * different values, as in {@code a[0]} and {@code b[1]}, even if the two arrays are the same
+   * array. This method compares only the two accesses themselves, not the array accesses within
+   * them: {@code a[0][0]} and {@code a[1][0]} might denote the same element, because {@code a[0]}
+   * and {@code a[1]} might be the same array.
+   *
+   * @param access1 an array access
+   * @param access2 an array access
+   * @return true if {@code access1} and {@code access2} might denote the same array element
+   */
+  private boolean mightBeSameElement(ArrayAccess access1, ArrayAccess access2) {
+    Long index1 = integralLiteralValue(access1.getIndex());
+    Long index2 = integralLiteralValue(access2.getIndex());
+    if (index1 != null && index2 != null && !index1.equals(index2)) {
+      return false;
+    }
+    return mightBeElementsOfSameArray(access1.getType(), access2.getType());
+  }
+
+  /**
+   * Returns the value of {@code expression} if it is an integral literal, such as {@code 97},
+   * {@code 0x61}, {@code 97L}, or {@code 'a'}, all of which have the same value. Returns null for
+   * any other expression, even if it is a compile-time constant.
+   *
+   * @param expression a Java expression
+   * @return the value of {@code expression}, or null if it is not an integral literal
+   */
+  private static @Nullable Long integralLiteralValue(JavaExpression expression) {
+    if (!(expression instanceof ValueLiteral literal)) {
+      return null;
+    }
+    Object value = literal.getValue();
+    if (value instanceof Character c) {
+      return (long) c;
+    }
+    return value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : null;
   }
 
   /**
