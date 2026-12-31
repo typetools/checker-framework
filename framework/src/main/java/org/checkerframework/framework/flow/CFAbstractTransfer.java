@@ -5465,6 +5465,23 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Parses the expression of a postcondition and viewpoint-adapts it to a method invocation.
+   * Subclasses can override this method, for example to ignore casts at the call site.
+   *
+   * @param expressionString the postcondition's expression, as written at the declaration of the
+   *     invoked method
+   * @param invocationNode a method invocation
+   * @return the postcondition's expression, viewpoint-adapted to {@code invocationNode}
+   * @throws JavaExpressionParseException if {@code expressionString} cannot be parsed
+   */
+  protected JavaExpression postconditionExpressionAtInvocation(
+      String expressionString, MethodInvocationNode invocationNode)
+      throws JavaExpressionParseException {
+    return StringToJavaExpression.atMethodInvocation(
+        expressionString, invocationNode, analysis.checker);
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -5483,9 +5500,7 @@ public abstract class CFAbstractTransfer<
 
     StringToJavaExpression stringToJavaExpr = null;
     if (invocationNode instanceof MethodInvocationNode min) {
-      stringToJavaExpr =
-          stringExpr ->
-              StringToJavaExpression.atMethodInvocation(stringExpr, min, analysis.checker);
+      stringToJavaExpr = stringExpr -> postconditionExpressionAtInvocation(stringExpr, min);
     } else if (invocationNode instanceof ObjectCreationNode) {
       stringToJavaExpr =
           stringExpr ->
