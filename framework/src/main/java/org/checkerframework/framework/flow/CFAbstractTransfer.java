@@ -2502,6 +2502,7 @@ public abstract class CFAbstractTransfer<
       List<List<JavaExpression>> branches = Collections.singletonList(Collections.emptyList());
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
       boolean selectorHasStablePart = selectorHasStablePart(selector);
+      JavaExpression reassignedPart = null;
       while (true) {
         selector = TreeUtils.withoutParens(selector);
         if (selector instanceof AssignmentTree assignment) {
@@ -2516,7 +2517,13 @@ public abstract class CFAbstractTransfer<
           branches = getBranchAliases(selector);
           break;
         } else {
-          parts.add(JavaExpression.fromTree(selector));
+          JavaExpression rhs = JavaExpression.fromTree(selector);
+          // If `rhs` is also an assignment target, as in `switch (x = x)`, then it still denotes
+          // the tested value.
+          if (!parts.contains(rhs) && selectorMightReassign(caseTree, rhs)) {
+            reassignedPart = rhs;
+          }
+          parts.add(rhs);
           break;
         }
       }
@@ -2527,7 +2534,9 @@ public abstract class CFAbstractTransfer<
           parts.add(bindingVar);
         }
       }
-      groups.add(new SelectorAliasGroup(caseTree, inBody, parts, branches, selectorHasStablePart));
+      groups.add(
+          new SelectorAliasGroup(
+              caseTree, inBody, parts, reassignedPart, branches, selectorHasStablePart));
     }
     if (groups.stream().allMatch(SelectorAliasGroup::inBody)) {
       // No case's labels or guard run after a case body.
@@ -2573,7 +2582,11 @@ public abstract class CFAbstractTransfer<
         if (isStableSelectorPart(part)
             && (!group.inBody() || isEffectivelyFinalLocalVariable(part))) {
           store.clearValue(part);
-          stableParts.add(part);
+          // A part such as `x.next` in `switch (x = (saved = x.next))` might denote a different
+          // value than the tested one, so it must not share refinements with the other parts.
+          if (!part.equals(group.reassignedPart())) {
+            stableParts.add(part);
+          }
         }
       }
       // Merge the stable parts with those of each overlapping affected group, so that
@@ -2757,6 +2770,9 @@ public abstract class CFAbstractTransfer<
    *     is in a label or the guard
    * @param parts the expressions that denote the value that the switch tests: the parts of the
    *     selector expression and the binding variables of the type patterns of {@code caseTree}
+   * @param reassignedPart the element of {@code parts} that might no longer denote the value that
+   *     the switch tests, because the selector expression assigns a variable that it names, such as
+   *     {@code x.next} in {@code switch (x = (saved = x.next))}; null if there is none
    * @param branches for each branch of the selector expression, the expressions, other than {@code
    *     parts}, that denote the value that the switch tests if the selector expression evaluates to
    *     that branch. For example, for {@code switch (b ? xs : (ys = xs))}, it is {@code [[xs], [xs,
@@ -2770,8 +2786,35 @@ public abstract class CFAbstractTransfer<
       CaseTree caseTree,
       boolean inBody,
       List<JavaExpression> parts,
+      @Nullable JavaExpression reassignedPart,
       List<List<JavaExpression>> branches,
       boolean selectorHasStablePart) {}
+
+  /**
+   * Returns true if the selector expression of the switch that contains {@code caseTree} might
+   * assign a variable that {@code expr} names. Then {@code expr} might denote a different value
+   * after the switch evaluates the selector expression. For example, this method returns true for
+   * {@code x.next} in {@code switch (x = (saved = x.next))}.
+   *
+   * @param caseTree a case of a switch
+   * @param expr the final right-hand side of the switch selector expression
+   * @return true if the selector expression might assign a variable that {@code expr} names
+   */
+  private boolean selectorMightReassign(CaseTree caseTree, JavaExpression expr) {
+    Set<Node> nodes = analysis.getNodesForTree(caseTree);
+    if (nodes == null) {
+      return false;
+    }
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    for (Node node : nodes) {
+      if (node instanceof CaseNode caseNode
+          && dependentTypesHelper.mightNameVariableAssignedIn(
+              expr.toString(), caseNode.getSwitchOperand().getExpression())) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
    * Returns true if a part of the switch selector expression {@code selector} is stable (see {@link
@@ -3708,7 +3751,9 @@ public abstract class CFAbstractTransfer<
    * leave a stale refinement on another part, and the call's postconditions refine all the parts
    * that it cannot reassign (see {@link #shareFreshRefinementsAmongAliases}). Thus, a stale
    * refinement of one part does not restore a refinement that a side effect invalidated on another
-   * part.
+   * part. This method ignores a part that names a variable that the selector expression assigns,
+   * such as {@code x.next} in {@code switch (x = (saved = x.next))}, because afterward the part
+   * denotes a different value than the one that the switch tests.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
@@ -3769,13 +3814,20 @@ public abstract class CFAbstractTransfer<
     V selectorValue = null;
     V lubOfParts = null;
     boolean somePartInvalidated = false;
-    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
-      JavaExpression selector = JavaExpression.fromNode(selectorPart);
+    Node switchTemporary = n.getSwitchOperand().getTarget();
+    Node selector = n.getSwitchOperand().getExpression();
+    for (Node selectorPart : splitAssignments(selector)) {
+      JavaExpression partExpr = JavaExpression.fromNode(selectorPart);
       // The selector part might no longer evaluate to the object that the switch tests.  A method
       // call is excluded even if its receiver and arguments are unassignable, because the method
       // might read mutable state that the intervening code changed.  The store reflects a mutation
       // of that object, so the selector part's value need not be unmodifiable.
-      if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
+      if (partExpr.isAssignableByOtherCode() || partExpr.containsOfClass(MethodCall.class)) {
+        continue;
+      }
+      // Skip a part that denotes a different value once the selector expression has been evaluated,
+      // such as `x.next` in `switch (x = (saved = x.next))`.
+      if (mightDenoteOtherValueAfter(selectorPart, partExpr, switchTemporary, selector)) {
         continue;
       }
       V partValue = getCurrentSelectorPartValue(store, selectorPart);
