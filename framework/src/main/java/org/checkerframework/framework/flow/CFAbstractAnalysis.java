@@ -315,20 +315,27 @@ public abstract class CFAbstractAnalysis<
           JavaExpression atDeclaration =
               JavaExpression.superToThisExceptCallReceivers(
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
+          // The expression at the call site, for diagnostics.
           JavaExpression exprJe;
+          // The location that `exprJe` denotes, for determining which refinements to discard.
+          JavaExpression locationJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
             // superclass's `m` directly.  No expression at the call site denotes its result.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
+            locationJe = exprJe;
           } else {
             // At a call that passes several arguments to a varargs formal parameter, an element of
             // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that
-            // modifies the element modifies the argument.
-            exprJe =
-                ArrayAccess.resolveInitializers(
-                    atDeclaration.atMethodInvocation(methodInvocationNode));
+            // modifies the element modifies the argument.  But a callee that assigns to the element
+            // changes only the array that the call site creates.  For example, the call
+            // `m(a[0], x)` might modify the object that `a[0]` holds, but it does not assign to
+            // `a[0]`.
+            JavaExpression atCall = atDeclaration.atMethodInvocation(methodInvocationNode);
+            exprJe = ArrayAccess.resolveInitializers(atCall);
+            locationJe = ArrayAccess.resolveInitializersInLocation(atCall);
           }
 
           if (exprJe.containsUnknown()) {
@@ -345,7 +352,7 @@ public abstract class CFAbstractAnalysis<
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
-            seOnlyExpressions.add(exprJe);
+            seOnlyExpressions.add(JavaExpression.superToThis(locationJe));
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
         } catch (JavaExpressionParseException ex) {
