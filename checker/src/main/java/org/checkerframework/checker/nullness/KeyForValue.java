@@ -125,6 +125,18 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
   /**
    * {@inheritDoc}
    *
+   * <p>If {@link #keyForMaps} is non-null, then {@link #upperBound(KeyForValue, TypeMirror,
+   * boolean)} might refine the annotation to include the maps, even when the two operands are
+   * equal.
+   */
+  @Override
+  protected boolean isLeastUpperBoundWithItself() {
+    return keyForMaps == null;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>This also examines the maps for which this value is a key, which need not appear in an
    * annotation.
    */
