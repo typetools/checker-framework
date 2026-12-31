@@ -349,8 +349,8 @@ public class Test {
     resource.close();
   }
 
-  interface ReadThrowsTypeVariable1<T, E extends Exception> {
-    void read(T arg) throws E;
+  interface ReadThrowsTypeVariable1<E extends Exception> {
+    void read(String arg) throws E;
   }
 
   interface ReadThrowsTypeVariable2<F extends Exception> {
@@ -358,7 +358,7 @@ public class Test {
   }
 
   interface ReadThrowsBothTypeVariables<E extends Exception, F extends Exception>
-      extends ReadThrowsTypeVariable1<String, E>, ReadThrowsTypeVariable2<F> {}
+      extends ReadThrowsTypeVariable1<E>, ReadThrowsTypeVariable2<F> {}
 
   // The type variables might denote the same subclass of IOException.  The called method has a
   // formal parameter.
