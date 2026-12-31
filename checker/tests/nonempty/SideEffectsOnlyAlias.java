@@ -75,6 +75,11 @@ class SideEffectsOnlyAlias {
 
     @SideEffectsOnly("this")
     void doNotKeep() {}
+
+    @SafeVarargs
+    @SideEffectsOnly("#1[0]")
+    @DoesNotUnrefineReceiver("nonempty")
+    final void keepElement(List<String>... lists) {}
   }
 
   // A call that does not unrefine its receiver does not unrefine an alias of the receiver, whether
@@ -97,6 +102,25 @@ class SideEffectsOnlyAlias {
         super.keep();
         requireNonEmpty(alias);
         super.doNotKeep();
+        // :: error: [argument]
+        requireNonEmpty(alias);
+      }
+    }
+
+    // The varargs element is the receiver.
+    void receiverAsVarargsElement() {
+      List<String> alias = this;
+      if (!alias.isEmpty()) {
+        this.keepElement(this);
+        requireNonEmpty(alias);
+      }
+    }
+
+    // The varargs element is not the receiver.
+    void otherVarargsElement(List<String> other) {
+      List<String> alias = other;
+      if (!alias.isEmpty()) {
+        this.keepElement(other);
         // :: error: [argument]
         requireNonEmpty(alias);
       }
