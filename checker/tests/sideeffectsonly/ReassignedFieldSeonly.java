@@ -1328,6 +1328,18 @@ public class ReassignedFieldSeonly {
     p.pick().value++;
   }
 
+  static class RowHolder {
+    Node[][] rows;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds a `Node[]`, so assigning to
+  // `p.rows[0][0]` does not change which array `p.rows[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void assignElementOfRowThenWriteOtherElement(RowHolder p, Node shared) {
+    p.rows[0][0] = shared;
+    p.rows[0][1].value++;
+  }
+
   // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
   // not change which array `a[0]` denotes, even for the next iteration.
   @SideEffectsOnly("#1")
