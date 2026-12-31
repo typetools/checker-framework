@@ -105,6 +105,14 @@ public class TypeVariableAssignment {
       return (T) i;
     }
 
+    void castToSameTypeVariable(T t) {
+      T same = (T) t;
+      T incremented = (T) (++t);
+      T local = t;
+      local++;
+      T fromLocal = (T) local;
+    }
+
     void assignArray(T[] ts) {
       T[] same = ts;
     }
@@ -115,6 +123,20 @@ public class TypeVariableAssignment {
       @IntRange(from = 2) Integer wrong = u;
       return u;
     }
+  }
+
+  // Every `char` is between 0 and 65535.
+  <C extends Character> C characterBound(C c, Character boxed) {
+    @IntRange(from = 0) int fromTypeVariable = c;
+    @IntRange(from = 0, to = 65535) int fromBoxed = boxed;
+    // :: error: [assignment]
+    @IntRange(from = 1) int wrongFromTypeVariable = c;
+    // :: error: [assignment]
+    @IntRange(from = 1) int wrongFromBoxed = boxed;
+    Character supertype = c;
+    Object object = boxed;
+    C same = c;
+    return c;
   }
 
   <E extends Enum<E>> E enumValueOf(Class<E> c, String s, boolean b) {

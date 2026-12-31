@@ -97,9 +97,12 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
                 && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL));
     replaceSpecialIntRangeAnnotations(varType, replaceBounds);
 
-    if (valueType.getKind() == TypeKind.CHAR
-        && valueType.hasPrimaryAnnotation(getTypeFactory().UNKNOWNVAL)) {
-      valueType.addAnnotation(getTypeFactory().createIntRangeAnnotation(Range.CHAR_EVERYTHING));
+    // Every `char` is in the range `CHAR_EVERYTHING`.  If both types are type variables, don't
+    // annotate `valueType`, because a type such as `@IntRange(from = 0) T` is not a subtype of `T`.
+    if ((valueType.getKind().isPrimitive() || varType.getKind() != TypeKind.TYPEVAR)
+        && TypeKindUtils.primitiveOrBoxedToTypeKind(valueType.getUnderlyingType()) == TypeKind.CHAR
+        && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL)) {
+      valueType.replaceAnnotation(atypeFactory.createIntRangeAnnotation(Range.CHAR_EVERYTHING));
     }
 
     return super.commonAssignmentCheck(varType, valueType, errorLocation, errorKey, extraArgs);
@@ -362,8 +365,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     if (castType instanceof AnnotatedTypeVariable castTypeVar
         && !castType.hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)
         && !(exprType instanceof AnnotatedTypeVariable exprTypeVar
-            && AnnotatedTypes.haveSameDeclaration(types, castTypeVar, exprTypeVar))) {
+            && AnnotatedTypes.haveSameDeclaration(types, castTypeVar, exprTypeVar)
+            && !exprType.hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)
+            && !exprType.hasAnnotation(atypeFactory.UNKNOWNVAL))) {
       // The Lower Bound Checker checks the IntRangeFromX annotations in the bounds of `castType`.
+      // Don't replace them if `exprType` has the same bounds, because then the types are the same.
       castType = castType.deepCopy();
       replaceSpecialIntRangeAnnotations(castType, true);
     }
