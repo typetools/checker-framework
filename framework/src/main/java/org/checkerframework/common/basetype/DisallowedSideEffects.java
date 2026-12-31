@@ -311,6 +311,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final Set<VariableElement> localsWithNonFreshContents;
 
   /**
+   * True if the code being checked might store a pre-existing object, whose modification the {@link
+   * SideEffectsOnly} annotation does not permit, into an object that the code has itself stored
+   * into pre-existing state. An example is {@code this.saved[0] = n}, after {@code this.saved = new
+   * Node[1]}. {@link #localsWithNonFreshContents(LocalAssignmentScanner, Set, Set, Set)} sets this
+   * field.
+   */
+  private boolean publishedContentsUnknown = false;
+
+  /**
    * The values that each {@code new} expression for an object of a local or anonymous class
    * captures; see {@link LocalAssignmentScanner#capturedValues}.
    */
@@ -4970,9 +4979,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     with it, each paired with the value of {@code isDereferenced} for the comparison; this
    *     method adds to it. Every comparison must succeed for the whole comparison to succeed, so
    *     making one twice would be redundant. A comparison with {@code isDereferenced} true does not
-   *     make one with it false redundant, because only the latter fails if a local variable might be
-   *     {@code null}. Java's definite assignment rules ensure that a cycle of copies starts from a
-   *     value that is compared.
+   *     make one with it false redundant, because only the latter fails if a local variable might
+   *     be {@code null}. Java's definite assignment rules ensure that a cycle of copies starts from
+   *     a value that is compared.
    * @return true if {@code expr} surely has the same value as {@code listed}
    */
   private boolean hasListedValue(
@@ -8751,6 +8760,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       @Nullable Set<VariableElement> mightReachPreexisting) {
     // If true, compute the result as if the annotation permitted nothing.
     boolean permitsNothing = mightReachPreexisting == null;
+    // A store in a lambda body or class body might store such a value, because its value is not
+    // analyzed.
+    publishedContentsUnknown = localAssignments.storesInDeferredBody;
     NonFreshContents sets = new NonFreshContents();
     // The local variables whose objects the code stores into pre-existing state.
     Set<VariableElement> published = new HashSet<>(localAssignments.escaped);
@@ -8838,9 +8850,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // operand that is that local variable no longer fresh, and can affect the local variable's
     // aliases and the objects that its object contains or is contained in.
     boolean changed = true;
-    // True if the code might store a value that is not fresh or permitted into a published object.
-    // A store in a lambda body or class body might do so, because its value is not analyzed.
-    boolean publishedContentsUnknown = localAssignments.storesInDeferredBody;
     while (changed) {
       changed = false;
       for (ExpressionTree value : untrackedStoreValues) {
@@ -9444,6 +9453,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       it {@linkplain #holdsNoObjects cannot hold an object}, as an {@code int[]} cannot), or an
    *       element of the array that such a local variable holds, as in {@code a[0]} or {@code
    *       a[0][1]}, or
+   *   <li>an assignment expression whose right-hand side satisfies this predicate, unless {@link
+   *       #mightChangeThroughTarget} returns true for it, or
    *   <li>an expression whose modification the {@link SideEffectsOnly} annotation {@linkplain
    *       #sideEffectsOnlyPermitsModification permits}, including that of its enclosing instances
    *       if it might be the object under construction; see {@link #permitsModificationAsContent}.
@@ -9479,6 +9490,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (stripped instanceof ConditionalExpressionTree conditional) {
       parts = List.of(conditional.getTrueExpression(), conditional.getFalseExpression());
     } else if (stripped instanceof AssignmentTree assignment) {
+      if (mightChangeThroughTarget(assignment, freshLocals, nonFreshContentsLocals)) {
+        return false;
+      }
       parts = List.of(assignment.getExpression());
     } else if (stripped instanceof SwitchExpressionTree switchExpression) {
       parts = switchResults(switchExpression);
@@ -9560,6 +9574,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given assignment expression might evaluate to a new object into which the
+   * code being checked stores, through the assignment's target, a pre-existing object whose
+   * modification is not permitted. An example is {@code this.saved = new Node[1]} in code that also
+   * contains {@code this.saved[0] = n}. Like {@link #localsWithNonFreshContents}, this is
+   * flow-insensitive, and it does not determine which published object a store changes.
+   *
+   * @param assignment an assignment expression
+   * @param freshLocals the local variables that always hold an object that the code being checked
+   *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
+   *     #freshOrPermittedLocals}
+   * @param nonFreshContentsLocals the local variables currently known to hold an object that might
+   *     hold a pre-existing object whose modification is not permitted
+   * @return true if {@code assignment} might evaluate to a new object that holds a pre-existing
+   *     object that was stored through the assignment's target
+   */
+  private boolean mightChangeThroughTarget(
+      AssignmentTree assignment,
+      Set<VariableElement> freshLocals,
+      Set<VariableElement> nonFreshContentsLocals) {
+    if (!addPossibleValues(assignment.getExpression(), new ArrayList<>(1), thisType)) {
+      return false;
+    }
+    // The local variable that is the target, or through which the target is reached.
+    VariableElement root = LocalAssignmentScanner.rootLocal(assignment.getVariable());
+    if (root != null && nonFreshContentsLocals.contains(root)) {
+      return true;
+    }
+    return publishedContentsUnknown && (root == null || !freshLocals.contains(root));
+  }
+
+  /**
    * Returns true if every value that an object of a local or anonymous class captures is fresh or
    * permitted, in the sense of {@link #isFreshOrPermittedContent(ExpressionTree, Set, Set,
    * boolean)}: each captured variable cannot hold an object that can be modified, is in {@code
@@ -9634,6 +9679,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (stripped instanceof ConditionalExpressionTree conditional) {
       parts = List.of(conditional.getTrueExpression(), conditional.getFalseExpression());
     } else if (stripped instanceof AssignmentTree assignment) {
+      if (mightChangeThroughTarget(assignment, freshLocals, nonFreshContentsLocals)) {
+        return false;
+      }
       parts = List.of(assignment.getExpression());
     } else if (stripped instanceof SwitchExpressionTree switchExpression) {
       parts = switchResults(switchExpression);
@@ -11372,9 +11420,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *
      * <p>Each conditional or {@code switch} expression is split into its {@linkplain
      * #thrownAlternatives alternatives}. A thrown {@code catch} parameter also yields the values
-     * that the {@code catch} clause might have caught. A thrown variable, such as {@code copy} after
-     * {@code CellException copy = caught;}, also yields the values that the scanned code assigns to
-     * it, wherever the assignments appear.
+     * that the {@code catch} clause might have caught. A thrown variable, such as {@code copy}
+     * after {@code CellException copy = caught;}, also yields the values that the scanned code
+     * assigns to it, wherever the assignments appear.
      *
      * <p>Clients call {@link #scanCode} rather than {@link #scan}.
      */
