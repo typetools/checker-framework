@@ -56,4 +56,24 @@ public class LubSuperWildcardTypeArgument {
       boolean b, Box<? super Integer> x, List<List<? super List<? super Integer>>> y) {
     int i = (b ? consumers(x.list()) : y).size();
   }
+
+  interface BoxWithTypeVariableBound<A extends @Nullable Object, N extends A> {
+    List<N> list();
+  }
+
+  static <T extends @Nullable Object> List<List<? super List<T>>> nullableConsumers(List<T> l) {
+    throw new Error();
+  }
+
+  // The type argument of the least upper bound is a captured type variable whose upper bound is the
+  // type variable `T`, but the `extends` bound of `? super U` is `Object`.
+  <T extends @Nullable Object, U extends T> void capturedTypeVariableWithTypeVariableBound(
+      boolean b,
+      BoxWithTypeVariableBound<T, ? super U> x,
+      List<? super List<? super U>> y1,
+      List<? super List<? super U>> y2,
+      List<List<? super List<? super U>>> y3) {
+    sameElement(x.list(), b ? y1 : y2);
+    int i = (b ? nullableConsumers(x.list()) : y3).size();
+  }
 }
