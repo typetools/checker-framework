@@ -24,7 +24,6 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
-import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -52,6 +51,7 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -2195,8 +2195,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (!isFinalClassType(receiverType)) {
         return null;
       }
-      ExecutableElement implementation =
-          implementationIn(method, TypesUtils.getTypeElement(TypesUtils.upperBound(receiverType)));
+      ExecutableElement implementation = implementationIn(method, finalClassOf(receiverType));
       if (implementation == null) {
         return null;
       }
@@ -2294,19 +2293,42 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given type, or its upper bound if it is a type variable or a wildcard, is a
-   * class type whose class is final, so no object of that type is an instance of a subclass.
+   * Returns true if every object of the given type is an instance of one final class, in the sense
+   * of {@link #finalClassOf}, so no object of that type is an instance of a subclass.
    *
    * @param type a type
-   * @return true if the upper bound of {@code type} is the type of a final class
+   * @return true if every object of type {@code type} is an instance of one final class
    */
   private static boolean isFinalClassType(TypeMirror type) {
+    return finalClassOf(type) != null;
+  }
+
+  /**
+   * Returns the final class of which every object of the given type is an instance: the class of the
+   * type, or of its upper bound if it is a type variable or a wildcard. If the upper bound is an
+   * intersection type, returns the class of its component that is a final class. For example, if the
+   * upper bound is {@code String & Comparable<String>}, then the result is {@code String}.
+   *
+   * @param type a type
+   * @return the final class of which every object of type {@code type} is an instance, or null if
+   *     there is none
+   */
+  private static @Nullable TypeElement finalClassOf(TypeMirror type) {
     TypeMirror upperBound = TypesUtils.upperBound(type);
+    if (upperBound instanceof IntersectionType intersection) {
+      for (TypeMirror component : intersection.getBounds()) {
+        TypeElement result = finalClassOf(component);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
     if (upperBound.getKind() != TypeKind.DECLARED) {
-      return false;
+      return null;
     }
     TypeElement typeElt = TypesUtils.getTypeElement(upperBound);
-    return typeElt != null && typeElt.getModifiers().contains(Modifier.FINAL);
+    return typeElt != null && typeElt.getModifiers().contains(Modifier.FINAL) ? typeElt : null;
   }
 
   /**
@@ -2318,8 +2340,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Otherwise returns null.
    *
    * <p>This does not require the method's class to have been attributed. The field of an
-   * unattributed field access is looked up in the class of its receiver, or in the class that its
-   * qualifier names, as in {@code C.f}.
+   * unattributed field access is looked up in the class of its receiver, or in the class or type
+   * parameter that its qualifier names, as in {@code C.f}.
    *
    * @param tree an expression in the body of a method
    * @param receiver the receiver of a call to the method
@@ -2409,25 +2431,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               qualifierChain == null
                   ? null
                   : declaredTypeOfChain(qualifierChain, receiver, declaringClass);
+          if (qualifierChain == null
+              && qualifier instanceof IdentifierTree typeName
+              && !isParameterName(typeName.getName(), method)) {
+            // `qualifier` is not a field, so it might be the name of a class or type parameter, as
+            // in `C.f`.
+            qualifierType = unattributedType(typeName.getName(), declaringClass, method);
+          }
           if (qualifierType != null) {
             // The members of a type variable are those of its bound.
             TypeMirror qualifierBound = TypesUtils.upperBound(qualifierType);
-            if (qualifierBound.getKind() == TypeKind.DECLARED) {
-              qualifierClass = TypesUtils.getTypeElement(qualifierBound);
-            } else if (qualifierBound.getKind() == TypeKind.ARRAY
+            if (qualifierBound.getKind() == TypeKind.ARRAY
                 && memberSelect.getIdentifier().contentEquals("length")) {
               // No class declares the `length` field of an array.  This is the symbol that javac
               // uses for it when it attributes an expression.
               element =
                   Symtab.instance(InternalUtils.getJavacContext(checker.getProcessingEnvironment()))
                       .lengthVar;
+            } else {
+              element = unattributedFieldOfType(memberSelect.getIdentifier(), qualifierBound);
             }
-          } else if (qualifierChain == null
-              && qualifier instanceof IdentifierTree className
-              && !isParameterName(className.getName(), method)
-              && !isTypeParameterName(className.getName(), method)) {
-            // `qualifier` is not a field, so it might be the name of a class, as in `C.f`.
-            qualifierClass = unattributedClass(className.getName(), declaringClass);
           }
         }
         if (qualifierClass != null) {
@@ -2480,9 +2503,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return declaredType;
     }
     Types types = checker.getTypeUtils();
-    TypeMirror receiverType = TypesUtils.upperBound(type);
-    if (receiverType.getKind() != TypeKind.DECLARED
-        || !types.isSubtype(types.erasure(receiverType), types.erasure(fieldClass.asType()))) {
+    // If the upper bound of `type` is an intersection type, this is the component with the field.
+    DeclaredType receiverType = declaredSubtypeOf(type, fieldClass, types);
+    if (receiverType == null) {
       return declaredType;
     }
     // Capture conversion replaces a wildcard, as in `Holder<? extends Node>`, by a type variable.
@@ -2743,36 +2766,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if a type parameter of the given method has the given name. Such a type parameter
-   * shadows a class of the same name within the method.
+   * Returns the type that the given simple name denotes within the body of the given method of the
+   * given class, where no local variable or formal parameter of the method has that name. The type
+   * is that of a class or of a type parameter of the method, which shadows a class of the same
+   * name. This does not require the body to have been attributed: javac enters the signature of
+   * every method before it attributes any method body.
    *
-   * @param name a simple name
-   * @param method a method declaration
-   * @return true if a type parameter of {@code method} is named {@code name}
-   */
-  private static boolean isTypeParameterName(Name name, MethodTree method) {
-    for (TypeParameterTree typeParameter : method.getTypeParameters()) {
-      if (typeParameter.getName().contentEquals(name)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns the class that the given simple name denotes within the body of a method of the given
-   * class, where no local variable, formal parameter, or type parameter of the method has that
-   * name. This does not require the body to have been attributed.
-   *
-   * <p>This returns null if the name might instead denote a field, which would obscure the class
+   * <p>This returns null if the name might instead denote a field, which would obscure the type
    * (JLS 6.4.2): a field that the given class or a class that encloses it declares or inherits, or
    * one that a static import declaration imports.
    *
    * @param name a simple name
-   * @param classElt the class whose method body contains {@code name}
-   * @return the class that {@code name} denotes, or null if it is not known
+   * @param classElt the class that declares {@code method}
+   * @param method the method whose body contains {@code name}
+   * @return the type that {@code name} denotes, or null if it is not known
    */
-  private @Nullable TypeElement unattributedClass(Name name, TypeElement classElt) {
+  private @Nullable TypeMirror unattributedType(
+      Name name, TypeElement classElt, MethodTree method) {
     Elements elements = checker.getElementUtils();
     Element enclosing = classElt;
     while (enclosing instanceof TypeElement enclosingClass) {
@@ -2799,11 +2809,50 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return null;
       }
     }
+    ExecutableElement methodElt = TreeUtils.elementFromDeclaration(method);
+    if (methodElt == null) {
+      return null;
+    }
+    for (TypeParameterElement typeParameter : methodElt.getTypeParameters()) {
+      if (typeParameter.getSimpleName().contentEquals(name)) {
+        return typeParameter.asType();
+      }
+    }
     // The result of `findClass` is not a TypeElement if the name is ambiguous or is not found.
     return new Resolver(checker.getProcessingEnvironment()).findClass(name.toString(), classPath)
             instanceof TypeElement result
-        ? result
+        ? result.asType()
         : null;
+  }
+
+  /**
+   * Returns the field that the given simple name denotes in a field access {@code e.name}, where
+   * the type of {@code e} is the given type, or where {@code e} is the name of that type. This does
+   * not require the field access to have been attributed; see {@link #unattributedField}.
+   *
+   * @param name a simple name
+   * @param type a type that is not a type variable or a wildcard
+   * @return the field that {@code name} denotes, or null if it is not known
+   */
+  private static @Nullable VariableElement unattributedFieldOfType(Name name, TypeMirror type) {
+    if (type instanceof IntersectionType intersection) {
+      // Only the first component can be a class; the others are interfaces.
+      List<? extends TypeMirror> components = intersection.getBounds();
+      Set<TypeElement> visitedInterfaces = new HashSet<>();
+      for (TypeMirror iface : components.subList(1, components.size())) {
+        TypeElement ifaceElt = TypesUtils.getTypeElement(iface);
+        if (ifaceElt == null || mightDeclareField(name, ifaceElt, visitedInterfaces)) {
+          // The name might be ambiguous.
+          return null;
+        }
+      }
+      return unattributedFieldOfType(name, components.get(0));
+    }
+    if (type.getKind() != TypeKind.DECLARED) {
+      return null;
+    }
+    TypeElement classElt = TypesUtils.getTypeElement(type);
+    return classElt == null ? null : unattributedField(name, classElt);
   }
 
   /**

@@ -1310,6 +1310,27 @@ public class ReassignedFieldSeonly {
     h.getNode().value = 1;
   }
 
+  interface Tag {}
+
+  static final class FinalTaggedNodeHolder extends NodeBase implements Tag {}
+
+  // A component of the upper bound of the receiver's type is a final class.
+  @SideEffectsOnly("#1")
+  static <T extends FinalTaggedNodeHolder & Tag>
+      void assignNullThenAssignThroughIntersectionBoundedGetter(T h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  // No component of the upper bound of the receiver's type is a final class.
+  @SideEffectsOnly("#1")
+  static <T extends NodeBase & Tag>
+      void assignNullThenAssignThroughIntersectionBoundedOverridableGetter(T h) {
+    h.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNode().value = 1;
+  }
+
   static class StableBase {
     Node stable = new Node();
     Node redirect;
