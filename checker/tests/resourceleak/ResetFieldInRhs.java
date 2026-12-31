@@ -4,6 +4,7 @@
 import org.checkerframework.checker.calledmethods.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 class ResetFieldInRhs {
 
@@ -225,6 +226,92 @@ class ResetFieldInRhs {
       // :: error: (required.method.not.called)
       ((Sub) this).f = makeFoo(((Sub) this).resetF(), 0);
     }
+
+    // Resetting an object might assign a new value to a field of the object.
+
+    @SideEffectFree
+    @CreatesMustCallFor("this")
+    int resetOwnerAndInt() {
+      return 0;
+    }
+
+    @SideEffectFree
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    int resetOwnerAndFinish() {
+      this.f.a();
+      return 0;
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedOwnerReset() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = makeFoo(this.resetOwnerAndInt(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedOwnerResetAssignThroughCast() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      ((Sub) this).f = makeFoo(this.resetOwnerAndInt(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void ownerResetBeforeAssignment() {
+      this.f.a();
+      this.resetOwnerAndInt();
+      // :: error: (required.method.not.called)
+      this.f = new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void cleanupAfterNestedOwnerReset() {
+      this.f = makeFoo(this.resetOwnerAndInt(), cleanup(this.f));
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedOwnerResetWithPostcondition() {
+      this.f = makeFoo(this.resetOwnerAndFinish(), 0);
+    }
+
+    @CreatesMustCallFor("this")
+    void nestedResetOfOtherOwner(@Owning Sub other) {
+      this.f.a();
+      this.f = makeFoo(other.resetOwnerAndInt(), 0);
+      other.b();
+    }
+
+    // A @SideEffectsOnly annotation that does not list the field does not prevent the method's
+    // @CreatesMustCallFor annotation from making a call discard the methods called on the field.
+
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    @CreatesMustCallFor("this")
+    Foo resetWithSideEffectsOnly() {
+      return null;
+    }
+
+    @SideEffectsOnly("this.counter")
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    Foo finishWithSideEffectsOnly() {
+      this.f.a();
+      return null;
+    }
+
+    @CreatesMustCallFor("this")
+    void resetWithSideEffectsOnlyInRhs() {
+      this.f.a();
+      // :: error: (required.method.not.called)
+      this.f = this.resetWithSideEffectsOnly();
+    }
+
+    @CreatesMustCallFor("this")
+    void finishWithSideEffectsOnlyInRhs() {
+      this.f = this.finishWithSideEffectsOnly();
+    }
   }
 
   // In this class, `SubOfSub.super` denotes the same object as `this`.
@@ -260,6 +347,30 @@ class ResetFieldInRhs {
     @CreatesMustCallFor("this")
     void cleanupAfterResetThroughQualifiedSuper() {
       this.f = makeFoo(SubOfSub.super.resetF(), cleanup(this.f));
+    }
+  }
+
+  static class QualifiedOuter extends Sub {
+    class QualifiedInner extends Sub {
+      // `QualifiedInner.super` and `QualifiedOuter.super` denote different objects.
+
+      void noReset() {
+        QualifiedInner.super.f.a();
+        QualifiedInner.super.f = null;
+      }
+
+      void resetFieldOfOuter() {
+        QualifiedInner.super.f.a();
+        QualifiedOuter.super.resetF();
+        QualifiedInner.super.f = null;
+      }
+
+      void resetFieldOfInner() {
+        QualifiedInner.super.f.a();
+        QualifiedInner.super.resetF();
+        // :: error: (required.method.not.called)
+        QualifiedInner.super.f = null;
+      }
     }
   }
 
@@ -328,6 +439,21 @@ class ResetFieldInRhs {
       int resetOuterFAndInt() {
         return 0;
       }
+
+      void overwriteLocal(@Owning Outer outer) {
+        outer.f.a();
+        // `outer` might be `Outer.this`.
+        // :: error: (required.method.not.called)
+        ((Outer) outer).f = this.resetOuterF();
+        outer.b();
+      }
+
+      void overwriteUnrelatedLocal(@Owning Sub other) {
+        other.f.a();
+        // `other` cannot be `Outer.this`.
+        other.f = this.resetOuterF();
+        other.b();
+      }
     }
 
     class InheritsResetsOuter extends ResetsOuter {
@@ -367,6 +493,53 @@ class ResetFieldInRhs {
       void finishOuterBeforeAssignment() {
         this.finishOuterAndInt();
         // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      // The enclosing object of `this` is the same in the caller as in the callee.
+
+      @EnsuresCalledMethods(value = "Outer.this.f", methods = "a")
+      int forwardFinishOuter() {
+        return this.finishOuterAndInt();
+      }
+
+      @EnsuresCalledMethods(value = "Outer.this.f", methods = "a")
+      int forwardFinishOuterImplicitThis() {
+        return finishOuterAndInt();
+      }
+
+      @SideEffectFree
+      @EnsuresCalledMethodsIf(expression = "Outer.this.f", result = true, methods = "a")
+      boolean finishOuterIf() {
+        Outer.this.f.a();
+        return true;
+      }
+
+      @EnsuresCalledMethodsIf(expression = "Outer.this.f", result = true, methods = "a")
+      boolean forwardFinishOuterIf() {
+        return this.finishOuterIf();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void finishOuterThenOverwriteOuter() {
+        this.finishOuterAndInt();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void finishOuterOfOtherThenOverwriteOuter(FinishesOuter other) {
+        other.finishOuterAndInt();
+        // The enclosing object of `other` might not be the enclosing object of `this`.
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void finishThisThenOuter() {
+        this.f.a();
+        // The postcondition about the enclosing object's field does not discard the facts about the
+        // field of `this`.
+        this.finishOuterAndInt();
         this.f = new Foo();
       }
     }
