@@ -52,8 +52,6 @@ public class ConstructorPostcondition {
         outerField = "";
       }
 
-      // This tests the postcondition, not initialization.
-      @SuppressWarnings("nullness:method.invocation")
       @EnsuresNonNull("outerGetter()")
       Inner(String s, int i) {
         if (outerGetter() == null) {
