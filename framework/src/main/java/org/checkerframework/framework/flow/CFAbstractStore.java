@@ -621,12 +621,28 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayChangeValue(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    return mayChangeValueIgnoringCalls(analysis, expr, seOnlyExpr)
+        || callMayChangeValue(analysis, expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if modifying {@code seOnlyExpr}, or anything reached through it, might change the
+   * value of {@code expr} in one of the ways that {@link #mayChangeValue} describes, other than by
+   * changing the value of a method call within {@code expr} (see {@link #callMayChangeValue}).
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}, without
+   *     regard to the state that method calls within {@code expr} read
+   */
+  private static boolean mayChangeValueIgnoringCalls(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsStaticFieldOfClass(expr, seOnlyExpr)
         || containsAliasedFieldAccess(analysis, expr, seOnlyExpr)
         || containsAliasedArrayAccess(analysis, expr, seOnlyExpr)
-        || containsAccessOfAlias(analysis, expr, seOnlyExpr)
-        || callMayChangeValue(analysis, expr, seOnlyExpr);
+        || containsAccessOfAlias(analysis, expr, seOnlyExpr);
   }
 
   /**
@@ -1015,19 +1031,29 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayReach(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
-    // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
-    // itself a method call.
     if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr)) {
+        || mayChangeValueIgnoringCalls(analysis, input, seOnlyExpr)) {
       return true;
     }
     if (input instanceof ArrayCreation arrayCreation) {
+      // Do not call `callMayChangeValue` on `input`.  It would examine the calls in each
+      // initializer, which the recursive call to `mayReach` also does, so the running time would be
+      // exponential in the nesting depth of calls to varargs methods.
+      for (JavaExpression dimension : arrayCreation.getDimensions()) {
+        if (dimension != null && callMayChangeValue(analysis, dimension, seOnlyExpr)) {
+          return true;
+        }
+      }
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
         if (mayReach(analysis, initializer, seOnlyExpr)) {
           return true;
         }
       }
       return false;
+    }
+    // This handles a nested call such as `x.getA().getB()`, whose receiver is itself a method call.
+    if (callMayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
     }
     if (!denotesModifiableObject(input)
         || CFAbstractTransfer.isImmutableWithSubtypes(input.getType())) {
