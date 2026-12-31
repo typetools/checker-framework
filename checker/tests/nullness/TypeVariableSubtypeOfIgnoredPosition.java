@@ -531,6 +531,32 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     iHolder2AndHolder(h, nullableHolder);
   }
 
+  static <B extends @Nullable Object, C extends B> void takeSubtypeBox(
+      Box<C> b, IHolder2<B, @Nullable String> h) {}
+
+  static <B extends @Nullable Object, C extends B> void takeSubtypeBoxLast(
+      IHolder2<B, @Nullable String> h, Box<C> b) {}
+
+  // The argument `nullableU` makes C @Nullable U.  B has the lower bound @Nullable U only because C
+  // is a subtype of B, so inference must incorporate the bounds of C before it chooses a component
+  // of the upper bound of H.  Only the first component, NullableNonNullIHolder2<U>, makes B
+  // @Nullable U, and only the second component agrees with the type argument @Nullable String.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionBoundFromOtherVariable(Box<@Nullable U> nullableU, H h) {
+    takeSubtypeBox(nullableU, h);
+    takeSubtypeBoxLast(h, nullableU);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionBoundFromOtherVariableReversed(Box<@Nullable U> nullableU, H h) {
+    takeSubtypeBox(nullableU, h);
+    takeSubtypeBoxLast(h, nullableU);
+  }
+
   static <B extends @Nullable Object> Box<B> idBox(Box<B> b) {
     return b;
   }
