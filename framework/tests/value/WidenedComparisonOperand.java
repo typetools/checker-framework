@@ -761,7 +761,8 @@ public class WidenedComparisonOperand {
 
   // The left operand is read before the right operand assigns to `i`, so the comparison does not
   // refine `i` by the left operand's value.
-  void rightOperandAssignsToLeftOperand(@IntVal(16777217) int i) {
+  void rightOperandAssignsToLeftOperand() {
+    int i = 16777217;
     if (i <= ((i = 16777216) + 0f)) {
       // Both sides are 16777216f, so this branch is reachable.
       @IntVal(16777216) int same = i;
@@ -770,7 +771,8 @@ public class WidenedComparisonOperand {
     }
   }
 
-  void rightOperandAssignsToIntLeftOperand(@IntVal(3) int i) {
+  void rightOperandAssignsToIntLeftOperand() {
+    int i = 3;
     if (i == (i = 5)) {
       // `3 == 5` is false, so this branch is unreachable.
     } else {
