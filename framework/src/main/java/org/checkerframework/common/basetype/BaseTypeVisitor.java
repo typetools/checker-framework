@@ -2397,7 +2397,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       // Whether the body might rely on the parameter; computed when first needed.
-      @Nullable Boolean mightRely = null;
+      Boolean mightRely = null;
       boolean reported = false;
       for (CallableDeclaration callable : declarations) {
         ExecutableElement declaration = callable.declaration();
@@ -2546,7 +2546,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private TypeMirror unboundReceiverType(
       List<CallableDeclaration> declarations, TypeMirror qualifierType) {
-    @Nullable TypeMirror result = null;
+    TypeMirror result = null;
     for (CallableDeclaration callable : declarations) {
       List<? extends TypeMirror> parameterTypes =
           ((ExecutableType) types.asMemberOf(callable.receiverType(), callable.declaration()))
