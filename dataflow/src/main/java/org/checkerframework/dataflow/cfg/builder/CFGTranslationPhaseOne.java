@@ -333,6 +333,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
 
   /**
+   * The maximum number of sets of types that one search for a common subclass examines. See {@link
+   * #mayHaveCommonSubclass(List, List, Set)}.
+   */
+  private static final int COMMON_SUBCLASS_SEARCH_BUDGET = 1_000;
+
+  /**
    * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
    * once for each extra copy that contains it, so a node in an extra copy that is nested within
    * another extra copy is counted more than once.
@@ -3499,14 +3505,25 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
    * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
    * parameterizations of the same interface. A final class that implements a raw type, such as
-   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. If a bound is a sealed
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. Likewise, a class that
+   * implements the raw type of a generic interface {@code Leaf<T> extends Tag<Integer>} might be a
+   * {@code Tag<String>}, because the supertypes of a raw type are erased. If a bound is a sealed
    * type, then one of its permitted subclasses must have a common subclass with all the other
    * bounds.
    *
    * <p>If either type is itself an intersection type, rather than a type variable whose bound is
    * one, then this method disregards the type arguments of its bounds. Such a type usually comes
    * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at
-   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}.
+   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}. An
+   * intersection type that is inferred, as for {@code throw b ? x : y}, is treated the same way,
+   * because the type does not indicate where it came from. For it, the result might be true even
+   * though the type arguments conflict.
+   *
+   * <p>This method assumes that an exception whose type is a type variable satisfies every bound of
+   * the variable. That can be false if a method declared {@code throws E} has an override that
+   * javac accepts with an unchecked warning and that throws an exception that satisfies only the
+   * erasure of {@code E}. Then the result might be false even though the exceptions can be the
+   * same.
    *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
@@ -3560,8 +3577,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * sealed interfaces permit the same two interfaces. {@code visited} prevents examining the same
    * types once per path, because the number of paths can be exponential in the depth of the sealed
    * hierarchy. The elements of {@code current} determine the result of a search for given {@code
-   * bounds}, because each type in {@code current} is either in {@code bounds} or is the erasure of
-   * a permitted subclass. Searches for different {@code bounds} must not share {@code visited}.
+   * bounds}, because each type in {@code current} is either in {@code bounds} or is the declared
+   * type of a permitted subclass. Searches for different {@code bounds} must not share {@code
+   * visited}.
+   *
+   * <p>The number of different sets of types can be exponential in the number of sealed types in
+   * {@code bounds}. So, once the search has examined {@link #COMMON_SUBCLASS_SEARCH_BUDGET} sets,
+   * it gives up and conservatively returns true.
    *
    * @param bounds the types that the search started with, none of which is a type variable or an
    *     intersection type
@@ -3571,7 +3593,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param visited the sets of the elements of {@code current} that this search has already
    *     examined; side-effected by this method
    * @return true if some class might be a subtype of every type in {@code bounds} and {@code
-   *     current}; false if the elements of {@code current} are in {@code visited}
+   *     current}, or if the search exhausts its budget; false if the elements of {@code current}
+   *     are in {@code visited}
    */
   private boolean mayHaveCommonSubclass(
       List<TypeMirror> bounds, List<TypeMirror> current, Set<Set<Element>> visited) {
@@ -3589,6 +3612,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // The search stops as soon as it finds a possible common subclass, so these types have none.
       return false;
     }
+    if (visited.size() > COMMON_SUBCLASS_SEARCH_BUDGET) {
+      // The search is too expensive to complete.  Every caller stops when this returns true.
+      return true;
+    }
     for (int i = 0; i < current.size(); i++) {
       if (!(types.asElement(current.get(i)) instanceof TypeElement typeElement)
           || !typeElement.getModifiers().contains(Modifier.SEALED)) {
@@ -3602,10 +3629,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // No type in `current` is a subtype of another, so a common subclass is a proper subclass of
       // the sealed type.  Therefore, it is a subtype of one of the permitted subclasses.
       for (TypeMirror permitted : permittedSubclasses) {
-        TypeMirror permittedErased = types.erasure(permitted);
-        if (mayOverlapEach(permittedErased, bounds) && mayOverlapEach(permittedErased, current)) {
+        // Do not erase `permitted`.  If it is generic, its erasure has no parameterized supertypes,
+        // so mayOverlap would not detect that, for example, no subtype of an interface `Leaf<T>`
+        // that extends Tag<Integer> is a subtype of a non-generic class that implements
+        // Tag<String>.
+        if (mayOverlapEach(permitted, bounds) && mayOverlapEach(permitted, current)) {
           List<TypeMirror> next = new ArrayList<>(current);
-          next.set(i, permittedErased);
+          next.set(i, permitted);
           if (mayHaveCommonSubclass(bounds, mostSpecificTypes(next), visited)) {
             return true;
           }
@@ -3751,11 +3781,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if {@code a} and {@code b} (or their supertypes) are parameterizations of the same
-   * generic type that cannot have a common subclass, such as {@code Tag<String>} and {@code
-   * Tag<Integer>} (JLS 8.1.5), or {@code Tag<String>} and {@code Tag<? extends Number>}. This
-   * method is conservative: if it cannot tell whether two type arguments conflict, as when one is a
-   * type variable or both are wildcards, then it assumes that they do not.
+   * Returns true if {@code a} and {@code b} have supertypes that are parameterizations of the same
+   * generic type and that prevent {@code a} and {@code b} from having a common subclass. For
+   * example, a non-generic class that implements {@code Tag<String>} conflicts with {@code
+   * Tag<Integer>} (JLS 8.1.5) and with {@code Tag<? extends Number>}. This method is conservative:
+   * if it cannot tell whether two type arguments conflict, as when one is a type variable or both
+   * are wildcards, then it assumes that they do not.
+   *
+   * <p>If both {@code a} and {@code b} are parameterized types, then they do not conflict. A class
+   * that implements the raw types of both is assignable to both by unchecked conversions, because
+   * the supertypes of a raw type are erased (JLS 4.8). For example, a class that implements the raw
+   * type {@code Tag} is assignable to both {@code Tag<String>} and {@code Tag<Integer>}. If only
+   * one of them is parameterized, then the raw type does not help: a class cannot inherit both a
+   * parameterization of a generic interface and its raw type (JLS 8.1.5).
    *
    * @param a a type
    * @param b a type
@@ -3764,6 +3802,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
     if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    if (!((DeclaredType) a).getTypeArguments().isEmpty()
+        && !((DeclaredType) b).getTypeArguments().isEmpty()) {
+      // A class might implement the raw types of both.
       return false;
     }
     Map<Element, DeclaredType> aSupertypes = parameterizedSupertypes(a);
@@ -4081,6 +4124,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
+    // Groups that differ only in the predicate of an enclosing finally block, or only in where the
+    // copy rethrows them, then share a copy.  That merges their stores, which is sound but loses
+    // precision:  for example, it might cause a false positive warning in a handler for the
+    // IllegalArgumentException of an enclosing try-with-resources statement.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 

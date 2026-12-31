@@ -1,3 +1,4 @@
+import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -18,6 +19,16 @@ public class ReceiverStaticFieldOtherQualifier {
     @SideEffectsOnly("ReceiverStaticFieldOtherQualifier.B.f")
     void clearThroughOtherSubclass() {
       B.f = null;
+    }
+
+    @SideEffectFree
+    void sefRead(@Nullable Object o) throws IOException {}
+
+    // The class literal permits modification of every static field of Base.
+    @SideEffectsOnly("ReceiverStaticFieldOtherQualifier.Base.class")
+    static @Nullable Object clearThroughClassLiteral() {
+      Base.f = null;
+      return null;
     }
   }
 
@@ -46,6 +57,29 @@ public class ReceiverStaticFieldOtherQualifier {
       this.f.clearThroughOtherSubclass();
       // :: error: (dereference.of.nullable)
       this.f.toString();
+    }
+
+    // The argument's effect is a class literal that names the class that declares the receiver's
+    // static field, but the receiver is qualified by a subclass.
+    void argumentClearsThroughClassLiteral() {
+      if (A.f == null) {
+        return;
+      }
+      A.f.sefAccept(clearThroughClassLiteral());
+      // :: error: (dereference.of.nullable)
+      A.f.toString();
+    }
+
+    void argumentClearsThroughClassLiteralInHandler() {
+      if (A.f == null) {
+        return;
+      }
+      try {
+        A.f.sefRead(clearThroughClassLiteral());
+      } catch (IOException e) {
+        // :: error: (dereference.of.nullable)
+        A.f.toString();
+      }
     }
   }
 

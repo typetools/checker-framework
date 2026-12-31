@@ -1,0 +1,3 @@
+MissingSupertype.java:31:10: compiler.err.proc.messager: [dereference.of.nullable] dereference of possibly-null reference other.field
+MissingSupertype.java:32:10: compiler.err.proc.messager: [dereference.of.nullable] dereference of possibly-null reference other.field
+2 errors
