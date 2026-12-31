@@ -213,6 +213,13 @@ public class AnnotatedRecursiveBound {
     @Untainted Object a = s.get();
   }
 
+  // The annotation on the type of `s` does not apply to the use of `S` in `Box<S>`.
+  <S extends Box<S>> void annotatedParameter(@Untainted S s) {
+    @Untainted Object a = s;
+    // :: error: (assignment)
+    @Untainted Object b = s.get();
+  }
+
   <S extends Mark & Box<@Untainted S>> void intersectionBound(S s) {
     // :: error: (assignment)
     @Untainted Object a = s;
