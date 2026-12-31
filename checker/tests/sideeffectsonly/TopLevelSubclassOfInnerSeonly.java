@@ -91,11 +91,12 @@ public class TopLevelSubclassOfInnerSeonly extends TopLevelSubclassOfInnerSeonly
     touchAll(new TopLevelSubclassOfInnerSeonly[] {self()});
   }
 
-  // The enclosing instance of the `Parent` part cannot be written here.
+  // The enclosing instance of the `Parent` part cannot be written here, so it is not known to be
+  // permitted.
   @SideEffectsOnly("#1")
   TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, float f) {
     this(outer, 0L);
-    // :: error: (purity.unknown.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly)
     touchAll(new TopLevelSubclassOfInnerSeonly[] {this});
   }
 
