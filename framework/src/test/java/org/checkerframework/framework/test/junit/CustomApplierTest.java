@@ -8,7 +8,7 @@ import org.junit.runners.Parameterized.Parameters;
 /**
  * Tests a checker whose applier overrides {@code
  * QualifierDefaults.DefaultApplierElement.addAnnotation}, for which every default must be applied,
- * including the ones that {@code QualifierDefaults.minimizeDefaults} would remove.
+ * including a default that would have no effect under the standard applier.
  */
 public class CustomApplierTest extends CheckerFrameworkPerDirectoryTest {
 

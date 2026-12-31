@@ -9,8 +9,8 @@ import org.junit.runners.Parameterized.Parameters;
 /**
  * Tests a checker whose applier overrides {@code
  * QualifierDefaults.DefaultApplierElement.shouldBeAnnotated} so that its result depends on the
- * defaults that have already been applied. Every default must be applied, including the ones that
- * {@code QualifierDefaults.minimizeDefaults} would remove.
+ * defaults that have already been applied. Every default must be applied, including a default that
+ * would have no effect under the standard applier.
  */
 public class DependentShouldBeAnnotatedTest extends CheckerFrameworkPerDirectoryTest {
 
