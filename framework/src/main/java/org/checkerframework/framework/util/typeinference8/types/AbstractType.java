@@ -38,6 +38,7 @@ import org.checkerframework.framework.util.typeinference8.constraint.Constraint;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -428,9 +429,11 @@ public abstract class AbstractType {
    * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code Pair<@NonNull
    * U, @Nullable String>[]}. If {@code superArg} is a wildcard, the result is usually a wildcard
    * whose bound is computed in the same way; see {@link #replaceInferencePositionsInWildcard}.
-   * Otherwise, if {@code superArg} is not a declared type with the same class and the same number
-   * of type arguments as {@code viewArg} (for example, if it is a use of an inference variable),
-   * then the result is {@code viewArg}'s annotated type.
+   * If {@code superArg} is a use of an inference variable, the result is {@code viewArg}'s
+   * annotated type with the fixed primary annotations of the use; see {@link
+   * #replaceUseOfVariable}. Otherwise, if {@code superArg} is not a declared type with the same
+   * class and the same number of type arguments as {@code viewArg}, then the result is {@code
+   * viewArg}'s annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -486,7 +489,47 @@ public abstract class AbstractType {
     if (superArg.getTypeKind() == TypeKind.WILDCARD) {
       return replaceInferencePositionsInWildcard(superArg, viewArg);
     }
+    if (superArg.isUseOfVariable()) {
+      return replaceUseOfVariable(superArg, viewArg);
+    }
     return viewArg.getAnnotatedType();
+  }
+
+  /**
+   * Returns the annotated type of {@code viewPart}, except that each fixed primary annotation of
+   * {@code use} replaces the annotation in the same hierarchy. For example, if {@code use} is
+   * {@code @NonNull B} for an inference variable B and {@code viewPart} is {@code @Nullable
+   * String}, then the result is {@code @NonNull String}. This is the type that {@code use} has if B
+   * is instantiated to {@code viewPart}; see {@link UseOfVariable#applyInstantiations}.
+   *
+   * @param use a use of an inference variable
+   * @param viewPart the part of a view that corresponds to {@code use}
+   * @return the annotated type of {@code viewPart}, with the fixed primary annotations of {@code
+   *     use}
+   */
+  private static AnnotatedTypeMirror replaceUseOfVariable(AbstractType use, AbstractType viewPart) {
+    AnnotationMirrorSet fixedAnnos = fixedPrimaryAnnotations(use);
+    if (fixedAnnos.isEmpty()) {
+      return viewPart.getAnnotatedType();
+    }
+    AnnotatedTypeMirror result = viewPart.getAnnotatedType().deepCopy();
+    result.replaceAnnotations(fixedAnnos);
+    return result;
+  }
+
+  /**
+   * Returns the primary annotations of {@code type} that are not polymorphic qualifiers. Inference
+   * solves for a polymorphic qualifier (see {@link QualifierVar}), so it is not fixed.
+   *
+   * @param type a type
+   * @return the primary annotations of {@code type} that are not polymorphic qualifiers
+   */
+  private static AnnotationMirrorSet fixedPrimaryAnnotations(AbstractType type) {
+    QualifierHierarchy qh = type.typeFactory.getQualifierHierarchy();
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    result.addAll(type.getAnnotatedType().getPrimaryAnnotations());
+    result.removeIf(qh::isPolymorphicQualifier);
+    return result;
   }
 
   /**
@@ -504,8 +547,10 @@ public abstract class AbstractType {
    * component types of arrays, such as in {@code ? extends Pair<B, C>[]}; see {@link
    * #replaceInferencePositionsInBound}.
    *
-   * <p>If the bound of {@code superArg} is a use of an inference variable, or if {@code viewArg}
-   * has no corresponding bound, then the result is {@code viewArg}'s annotated type.
+   * <p>If the bound of {@code superArg} is a use of an inference variable that has no fixed primary
+   * annotation, or if {@code viewArg} has no corresponding bound, then the result is {@code
+   * viewArg}'s annotated type. If the use has a fixed primary annotation, as in {@code ?
+   * extends @NonNull B}, then the result is a wildcard whose bound has that annotation.
    *
    * @param superArg a wildcard type argument of a parameterized type, which is not a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -527,7 +572,7 @@ public abstract class AbstractType {
       viewBound =
           isLowerBounded ? viewArg.getWildcardLowerBound() : viewArg.getWildcardUpperBound();
     }
-    if (superBound.isUseOfVariable()) {
+    if (superBound.isUseOfVariable() && fixedPrimaryAnnotations(superBound).isEmpty()) {
       return viewArg.getAnnotatedType();
     }
 
@@ -569,7 +614,7 @@ public abstract class AbstractType {
   private static @Nullable AnnotatedTypeMirror replaceInferencePositionsInBound(
       AbstractType superBound, AbstractType viewBound, boolean isLowerBounded) {
     if (superBound.isUseOfVariable()) {
-      return viewBound.getAnnotatedType();
+      return replaceUseOfVariable(superBound, viewBound);
     }
     if (superBound.getTypeKind() == TypeKind.ARRAY && viewBound.getTypeKind() == TypeKind.ARRAY) {
       // Recur on the component types rather than calling `asSuper` on the arrays, because javac's
@@ -891,8 +936,20 @@ public abstract class AbstractType {
       return sView == null
           || typeArgumentsAreConsistentWithVariableBounds(sView, t, kind, impliedBounds);
     }
-    if (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
-      AbstractType sComponent = s.getComponentType();
+    if (kind == Constraint.Kind.SUBTYPE
+        && t.getTypeKind() == TypeKind.TYPEVAR
+        && t.isLowerBoundTypeVariable()) {
+      // As the reduction does, compare with the lower bound of a captured type variable.
+      return isConsistentWithVariableBounds(s, t.getTypeVarLowerBound(), kind, impliedBounds);
+    }
+    if (t.getTypeKind() == TypeKind.ARRAY) {
+      // As the reduction does, view the subtype, which can be a captured type variable whose upper
+      // bound is an array type, as an array type.
+      AbstractType sArray = kind == Constraint.Kind.SUBTYPE ? s.getMostSpecificArrayType() : s;
+      if (sArray == null || sArray.getTypeKind() != TypeKind.ARRAY) {
+        return true;
+      }
+      AbstractType sComponent = sArray.getComponentType();
       AbstractType tComponent = t.getComponentType();
       if (sComponent == null || tComponent == null) {
         return true;
