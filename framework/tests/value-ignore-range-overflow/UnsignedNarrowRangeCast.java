@@ -17,4 +17,15 @@ public class UnsignedNarrowRangeCast {
     @IntVal({0, 1, 254, 255}) byte b1 = (@Unsigned byte) i;
     byte b2 = (@Unsigned @IntRange(from = 0, to = 255) byte) i;
   }
+
+  void overflowIsNotDiscarded(@IntRange(from = 125, to = 130) int i) {
+    byte b1 = (@Unsigned @IntRange(from = 125, to = 130) byte) i;
+    // :: warning: [cast.unsafe]
+    byte b2 = (@Unsigned @IntRange(from = 120, to = 127) byte) i;
+  }
+
+  // The cast type may give the values as signed values.
+  void signedRepresentation(@IntRange(from = 250, to = 255) int i) {
+    byte b = (@Unsigned @IntRange(from = -6, to = -1) byte) i;
+  }
 }
