@@ -4,6 +4,7 @@ import java.util.List;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.framework.qual.Covariant;
+import org.checkerframework.framework.qual.HasQualifierParameter;
 
 // Casts whose class has a type argument that is declared @Covariant.
 public class CovariantCast {
@@ -609,5 +610,60 @@ public class CovariantCast {
   void unsafeClassInWildcardLowerBound(Shared<List<? super Class<@Tainted String>>> s) {
     // :: warning: [cast.unsafe]
     ClassLowerBoundChild<@Tainted String> c = (ClassLowerBoundChild<@Tainted String>) s;
+  }
+
+  interface ArrayChild<E> extends View<E[]> {
+    void set(E value);
+  }
+
+  // Array components are covariant, so the value of `v` can be an `ArrayChild<@Untainted String>`.
+  // With -AinvariantArrays, the cast is safe; see InvariantArrayCast.java.
+  void unsafeArrayComponent(View<@Tainted String[]> v) {
+    // :: warning: [cast.unsafe]
+    ArrayChild<@Tainted String> c = (ArrayChild<@Tainted String>) v;
+  }
+
+  @HasQualifierParameter(Tainted.class)
+  static class Buffer {}
+
+  @Covariant(0)
+  interface BufferView<E extends Buffer> {}
+
+  interface BufferChild<E extends Buffer> extends BufferView<E> {}
+
+  // Buffer has a qualifier parameter, so @Untainted Buffer is not a subtype of @Tainted Buffer, and
+  // the type argument of the value cannot vary.
+  void qualifierParameter(BufferView<@Tainted Buffer> v) {
+    Object c = (BufferChild<@Tainted Buffer>) v;
+  }
+
+  static class PlainBuffer {}
+
+  @Covariant(0)
+  interface PlainBufferView<E extends PlainBuffer> {}
+
+  interface PlainBufferChild<E extends PlainBuffer> extends PlainBufferView<E> {}
+
+  // PlainBuffer has no qualifier parameter, so the value of `v` can be a
+  // `PlainBufferChild<@Untainted PlainBuffer>`.
+  void unsafeNoQualifierParameter(PlainBufferView<@Tainted PlainBuffer> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (PlainBufferChild<@Tainted PlainBuffer>) v;
+  }
+
+  interface ListChild<T> extends View<List<T>> {
+    void set(T value);
+  }
+
+  // The upper bound of X is not captured, so the type argument of View is a wildcard.  The
+  // invariant type argument of List determines T.
+  <X extends View<? extends List<@Untainted String>>> void wildcardInTypeVariableBound(X x) {
+    ListChild<@Untainted String> c = (ListChild<@Untainted String>) x;
+  }
+
+  // The value of `x` is a `ListChild<@Untainted String>`.
+  <X extends View<? extends List<@Untainted String>>> void unsafeWildcardInTypeVariableBound(X x) {
+    // :: warning: [cast.unsafe]
+    ListChild<@Tainted String> c = (ListChild<@Tainted String>) x;
   }
 }
