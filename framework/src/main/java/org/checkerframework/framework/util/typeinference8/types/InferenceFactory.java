@@ -1184,7 +1184,9 @@ public class InferenceFactory {
    */
   public @Nullable ProperType lub(Set<ProperType> properTypes) {
     ProperType lub = null;
-    for (ProperType properType : properTypes) {
+    for (AbstractType type : withIgnoredReplacedFromAll(properTypes)) {
+      // Each element is a proper type, because each element of `properTypes` is.
+      ProperType properType = (ProperType) type;
       // `lub(lub, properType)` brings both of its inputs up to date.
       lub = (lub == null) ? upToDate(properType) : lub(lub, properType);
     }
@@ -1204,6 +1206,63 @@ public class InferenceFactory {
   private ProperType asSuperIfProper(ProperType type, TypeMirror superType) {
     AbstractType asSuper = IgnoredAnnotations.asSuper(type, superType, context.modelTypes);
     return asSuper instanceof ProperType properAsSuper ? properAsSuper : type;
+  }
+
+  /**
+   * Returns {@code types}, in the same order. If there are three or more of them, then each ignored
+   * position (see {@link IgnoredAnnotations}) of each type in the result has the annotations of a
+   * corresponding position of another of the types at which annotations are not ignored, if there
+   * is one. The position is still an ignored position.
+   *
+   * <p>A least upper bound or greatest lower bound of several types is computed by combining two
+   * types at a time. Combining two types that both ignore the annotations at a position can yield a
+   * type in which that position is not ignored (see the TODO in {@link #withOriginOf}). Without
+   * this replacement, that position would then have annotations that come only from ignored ones,
+   * and they would affect the combination with a third type whose annotations there are not
+   * ignored. So the result would depend on the order in which the types are combined.
+   *
+   * <p>For two types, {@link IgnoredAnnotations#replaceIgnoredForLubOrGlb} suffices.
+   *
+   * <p>A type gets no annotations from another type of an unrelated class. For example, an {@code
+   * ArrayList} gets annotations from a {@code List}, but none from a {@code LinkedList}.
+   *
+   * @param types the inputs to a least upper bound or greatest lower bound computation
+   * @return {@code types}, with ignored positions replaced if there are three or more types
+   */
+  private List<AbstractType> withIgnoredReplacedFromAll(Collection<? extends AbstractType> types) {
+    if (types.size() < 3) {
+      return new ArrayList<>(types);
+    }
+    List<AbstractType> inputs = new ArrayList<>(types.size());
+    for (AbstractType type : types) {
+      inputs.add(upToDate(type));
+    }
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    List<AbstractType> result = new ArrayList<>(inputs.size());
+    for (int i = 0; i < inputs.size(); i++) {
+      AbstractType input = inputs.get(i);
+      if (!(input instanceof ProperType properInput) || properInput.getOrigin() == null) {
+        // `input` has no ignored positions.
+        result.add(input);
+        continue;
+      }
+      ProperType replaced = properInput;
+      for (int j = 0; j < inputs.size(); j++) {
+        if (i == j) {
+          continue;
+        }
+        // Passing the Java type of `replaced` views the other type as the class of `replaced`, if
+        // possible, and leaves `replaced` as its own class, so type1() has the Java type of
+        // `replaced`.  Passing false for `forGlb` leaves a position unchanged if it is ignored in
+        // both types.
+        ReplacedTypes pair =
+            IgnoredAnnotations.replaceIgnoredForLubOrGlb(
+                replaced, inputs.get(j), replaced.getJavaType(), false, qh, context.modelTypes);
+        replaced = replaced.withAnnotatedType(pair.type1(), replaced.ignoreAnnotations);
+      }
+      result.add(replaced);
+    }
+    return result;
   }
 
   /**
@@ -1443,15 +1502,18 @@ public class InferenceFactory {
     // TODO: Keep the origin at the positions that are ignored in `result`, rather than discarding
     // it, when the ignored positions of each input include some that are not ignored positions of
     // the other input.  As it is, a position that is ignored in both inputs then holds the lub or
-    // glb of their annotations as annotations that are not ignored.  So a later lub or glb of
-    // `result` with a third type keeps those annotations rather than replacing them by the third
-    // type's, and the result of a lub or glb of several types depends on the order in which they
-    // are combined.  For example, let `A` ignore the first two type arguments of `Triple<String,
-    // String, String>`, `B` ignore the first and third, and `C` ignore none.  The glb of `A` and
-    // `B` has no origin, and its first type argument is the glb of theirs; the glb of that with
-    // `C` keeps it, although `C` is the only one of the three whose first type argument is not
-    // ignored.  Fixing this requires an origin that combines the ignored positions of several
+    // glb of their annotations as annotations that are not ignored.  For example, let `A` ignore
+    // the first two type arguments of `Triple<String, String, String>`, and let `B` ignore the
+    // first and third.  The glb of `A` and `B` has no origin, and its first type argument is the
+    // glb of theirs, so a later comparison of that glb with another type does not ignore its first
+    // type argument.  Fixing this requires an origin that combines the ignored positions of several
     // inputs.
+    //
+    // Suppose that a set of types to lub or glb also contains `C`, whose first type argument is not
+    // ignored.  #withIgnoredReplacedFromAll has already given the first type arguments of `A` and
+    // `B` the annotations of `C`'s, so losing the origin does not lose the constraint from `C`,
+    // whatever the order of the types.  An exception is when the class of `C` is unrelated to that
+    // of `A` or `B`; then the result can still depend on the order.
     //
     // When a position is an ignored position of `other` too, keeping the origin of `input` alone
     // makes the position depend on the instantiation from `input` only.  #withOriginOfEither
@@ -1477,9 +1539,9 @@ public class InferenceFactory {
    * @param abstractTypes types to glb
    * @return the greatest lower bound of {@code abstractTypes}, or null
    */
-  public @Nullable AbstractType glb(Set<AbstractType> abstractTypes) {
+  public @Nullable AbstractType glb(Set<? extends AbstractType> abstractTypes) {
     AbstractType glb = null;
-    for (AbstractType abstractType : abstractTypes) {
+    for (AbstractType abstractType : withIgnoredReplacedFromAll(abstractTypes)) {
       glb = (glb == null) ? abstractType : glb(glb, abstractType);
     }
     return glb;

@@ -529,7 +529,8 @@ public class VariableBounds {
    * Adds constraints from complementary bounds.
    *
    * <p>The qualifier bounds are copied to each variable that a bound of this variable is a use of,
-   * but only in the hierarchies in which that use has no primary annotation; see {@link
+   * but only in the hierarchies in which that use has no primary annotation, because a primary
+   * annotation determines the qualifier of the use in its hierarchy; see {@link
    * UseOfVariable#addQualifierBound}. A use that ignores annotations relates only the Java types of
    * the two variables, so this variable's qualifier bounds imply nothing about the other variable,
    * and none are copied.

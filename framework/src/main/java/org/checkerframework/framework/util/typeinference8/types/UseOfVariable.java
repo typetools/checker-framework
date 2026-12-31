@@ -227,13 +227,14 @@ public class UseOfVariable extends AbstractType {
   /**
    * Returns the elements of {@code qualifiers} that are in a qualifier hierarchy in which this use
    * does not have a primary annotation. Only in those hierarchies is the qualifier of this use that
-   * of the variable, so only those qualifiers relate to the variable through this use. Returns the
-   * empty set if this use ignores annotations: such a use relates only Java types, so no qualifier
-   * relates to the variable through it.
+   * of the variable, so only those qualifiers relate to the variable through this use; see {@link
+   * #addQualifierBound}. Returns the empty set if this use ignores annotations: such a use relates
+   * only Java types, so no qualifier relates to the variable through it.
    *
    * @param qualifiers a set of qualifiers
    * @return the elements of {@code qualifiers} in hierarchies where this use has no primary
-   *     annotation, or the empty set if this use ignores annotations
+   *     annotation, or the empty set if this use ignores annotations; possibly {@code qualifiers}
+   *     itself
    */
   public Set<? extends AbstractQualifier> inUnannotatedHierarchies(
       Set<? extends AbstractQualifier> qualifiers) {
