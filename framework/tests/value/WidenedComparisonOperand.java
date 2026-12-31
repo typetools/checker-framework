@@ -1,5 +1,6 @@
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.signedness.qual.Unsigned;
+import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
@@ -101,10 +102,32 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void doubleVariableFromFloatCast(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    double d = (float) i;
+    if (j == d) {
+      // If `i` is 16777217, then `(float) i` is 16777216f, so `d` is 16777216.0 and `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
   // Every int converts to double exactly, even if the int's range is not known.
   void unannotatedIntEqualsDouble(int i, @IntRange(from = 5, to = 20) int j) {
     if (i == (double) j) {
       @IntRange(from = 5, to = 20) int k = i;
+    }
+  }
+
+  void castFloatVariableFromLargeInt(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    float f = i;
+    if (j == (int) f) {
+      // If `i` is 16777217, then `f` is 16777216f and `(int) f` is 16777216, so `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
     }
   }
 
@@ -165,6 +188,17 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void explicitCastOfFloatVariableFromLargeIntVal(@IntVal(16777217) int i) {
+    float f = i;
+    // `f` is 16777216f, and so is `(double) f`.
+    @DoubleVal(16777216) double d = (double) f;
+    if ((double) f > 0d) {
+      // `f` is 16777216f, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void explicitCastOfFloatVariableComparedToRange(
       @IntVal(16777217) int i, @IntRange(from = -10, to = 0) int k) {
     float f = i;
@@ -185,6 +219,31 @@ public class WidenedComparisonOperand {
       @DoubleVal(16777216) float ok = f;
       // :: error: (assignment)
       @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  void doubleVariableFromCastToFloat(
+      @IntRange(from = 16777217, to = 16777300) int i,
+      int @ArrayLenRange(from = 0, to = 16777216) [] a) {
+    // If `i` is 16777217, then `(float) i` is 16777216f, and so is `d`.
+    double d = (float) i;
+    if (d == (double) a.length) {
+      // If `i` is 16777217, then `d` is 16777216.0, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) double wrong = d;
+    }
+  }
+
+  void nestedAssignmentThatRounds(@IntRange(from = 16777217, to = 16777300) int i) {
+    float f;
+    double d;
+    if ((d = (f = i)) == 16777216.0) {
+      // If `i` is 16777217, then `f` is 16777216f and `d` is 16777216.0, so this branch is
+      // reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) double wrongD = d;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrongF = f;
     }
   }
 
@@ -222,6 +281,18 @@ public class WidenedComparisonOperand {
     double d = 16777217d;
     if (l < d) {
       @IntRange(from = 0, to = 16777216) long m = l;
+    }
+  }
+
+  void doubleVariableFromFloatConditional(
+      boolean b, @IntVal(16777217) int i, @IntRange(from = 0, to = 16777216) int j) {
+    // If `b` is true, then `f` is 16777216f.
+    float f = b ? i : 33554432f;
+    double d = f;
+    if (j == d) {
+      // If `b` is true, then `j` can be 16777216, so this branch is reachable.
+      // :: error: (assignment)
+      @IntVal(42) int wrong = j;
     }
   }
 
@@ -709,5 +780,19 @@ public class WidenedComparisonOperand {
       // :: error: (assignment)
       @IntVal(42) int wrong = i;
     }
+  }
+
+  // Each `long` in the range converts to 0x1.0000000000001p62 as a `double`, but to 0x1p62 as a
+  // `float`.
+  void longRangeAssignedToFloat(
+      @IntRange(from = 0x4000000000000400L, to = 0x400000000000040aL) long n,
+      @IntVal(0x4000000000000400L) long m) {
+    @DoubleVal(0x1.0000000000001p62) double d = n;
+    @DoubleVal(0x1p62) float ok = n;
+    // :: error: (assignment)
+    @DoubleVal(0x1.0000000000001p62) float wrong = n;
+    @DoubleVal(0x1p62) float ok2 = m;
+    // :: error: (assignment)
+    @DoubleVal(0x1.0000000000001p62) float wrong2 = m;
   }
 }
