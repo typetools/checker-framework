@@ -483,7 +483,8 @@ public class VariableBounds {
    * Adds constraints from complementary bounds.
    *
    * <p>The qualifier bounds are copied to each variable that a bound of this variable is a use of,
-   * but only in the hierarchies in which that use has no primary annotation; see {@link
+   * but only in the hierarchies in which that use has no primary annotation, because a primary
+   * annotation determines the qualifier of the use in its hierarchy; see {@link
    * UseOfVariable#addQualifierBound}.
    *
    * @param kind kind of bound
