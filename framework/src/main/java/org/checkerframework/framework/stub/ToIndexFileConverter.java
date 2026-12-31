@@ -1210,17 +1210,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the type declaration of the stub file that {@code fqName} names. The first identifiers
-   * of {@code fqName} are found as for {@link #declaredInStubFile}, and each later identifier names
-   * a member type, declared or inherited. Unlike {@link #declaredInStubFile}, this method never
-   * guesses: it returns null if an identifier names no member type, or if the stub file does not
-   * declare the type that {@code fqName} names.
+   * of {@code fqName} are found as for {@link #declaredInStubFile}. Each later identifier names a
+   * member type that the stub file declares in the type that the preceding identifiers name. Unlike
+   * {@link #declaredInStubFile}, this method ignores an inherited member type, and it never
+   * guesses: it returns null if the stub file does not declare a type whose canonical name is
+   * {@code fqName}.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param fqName a fully qualified type name
-   * @return the type declaration of the stub file that {@code fqName} names, or null if there is
-   *     none
-   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
-   *     determined
+   * @return the type declaration of the stub file whose canonical name is {@code fqName}, or null
+   *     if there is none
    */
   @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
   private @Nullable TypeDeclaration<?> stubDeclarationOfName(
@@ -1245,79 +1244,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
-   * topLevel} is the type that its first element names. Each later identifier names a member type,
-   * declared or inherited, as for {@link #memberBinaryName}. If an identifier names a class on the
-   * classpath that the stub file also declares, this method uses the stub file's declaration. If
-   * that declaration neither declares nor inherits a member type that the next identifier names,
-   * this method seeks the member type in the class, because a stub declaration can omit a supertype
-   * or a member type. A member type that the stub file declares private is not inherited, whatever
-   * its access modifier is on the classpath.
+   * topLevel} is the type that its first element names. Each later identifier names a member type
+   * that the stub file declares in the type that the preceding identifiers name.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @return the type declaration that {@code identifiers} names, or null if an identifier names no
-   *     member type or if the stub file does not declare the type that {@code identifiers} names
-   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
-   *     determined
+   * @return the type declaration that {@code identifiers} names, or null if the stub file does not
+   *     declare one of the member types
    */
   private @Nullable TypeDeclaration<?> stubMemberDeclaration(
       TypeDeclaration<?> topLevel, @Identifier String[] identifiers) {
-    // The type that the identifiers so far name:  a TypeDeclaration, or a Class that the stub file
-    // does not declare.
-    Object type = topLevel;
+    TypeDeclaration<?> result = topLevel;
     for (int i = 1; i < identifiers.length; i++) {
-      Object nestedType;
-      if (type instanceof TypeDeclaration<?> declaration) {
-        nestedType = memberTypeDeclaration(declaration, identifiers[i]);
-        if (nestedType == null) {
-          nestedType = inheritedMemberType(declaration, identifiers[i]);
-        }
-        if (nestedType == null) {
-          // The stub declaration might omit a supertype or a member type.
-          Class<?> clazz = classpathClass(declaration);
-          if (clazz != null) {
-            nestedType = classMemberType(clazz, identifiers[i], null);
-          }
-        }
-      } else {
-        nestedType = classMemberType((Class<?>) type, identifiers[i], null);
-      }
-      if (nestedType == null) {
+      result = memberTypeDeclaration(result, identifiers[i]);
+      if (result == null) {
         return null;
-      } else if (nestedType instanceof UndeterminedMemberType) {
-        throw new UndeterminedNameException();
-      } else if (nestedType instanceof Class<?> nestedClass) {
-        // A search that reaches a member type via a supertype that is only on the classpath yields
-        // a class, even if the stub file declares the member type.
-        TypeDeclaration<?> stubDecl = stubDeclarationOfClass(topLevel, nestedClass);
-        if (stubDecl != null && stubDecl.isPrivate()) {
-          // `type` does not itself declare the member type in the stub file, so `type` would have
-          // to inherit it.  The stub file declares it private, so it is not inherited, even if the
-          // class on the classpath is not private.
-          return null;
-        }
-        type = stubDecl != null ? stubDecl : nestedClass;
-      } else {
-        type = nestedType;
       }
     }
-    return type instanceof TypeDeclaration<?> result ? result : null;
-  }
-
-  /**
-   * Returns the stub file's declaration of the given class on the classpath. A stub declaration
-   * that merely has the class's binary name, such as a top-level type {@code p.I$M} for a member
-   * type {@code p.I.M}, is not a declaration of the class.
-   *
-   * @param node a node in the stub file's AST
-   * @param clazz a class on the classpath that is not an array
-   * @return the stub file's declaration of {@code clazz}, or null if there is none
-   */
-  private @Nullable TypeDeclaration<?> stubDeclarationOfClass(Node node, Class<?> clazz) {
-    @SuppressWarnings("signature") // the name of a non-array class
-    @BinaryName String binaryName = clazz.getName();
-    TypeDeclaration<?> result = stubDeclarationOfBinaryName(node, binaryName);
-    return result != null && classpathClass(result) == clazz ? result : null;
+    return result;
   }
 
   /**
@@ -1930,8 +1874,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param cu the stub file's compilation unit in which the import is written
    * @return the type that the first element of {@code identifiers} names via the import, or null if
    *     it names no type that the stub file declares in {@code prefix}
-   * @throws UndeterminedNameException if whether an identifier of {@code prefix} names a member
-   *     type cannot be determined
    */
   private @Nullable OnDemandStubType onDemandImportStubType(
       @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
@@ -1943,9 +1885,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
     TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
     if (first == null) {
-      // Walk the stub declarations that `prefix` names, rather than reading back the binary name
-      // that `declaredInStubFile` yields.  That binary name might be a guess, which might be the
-      // name of an unrelated top-level type whose name contains `$`.
+      // `prefix` must be a canonical name (JLS 7.5.2), so it cannot name an inherited member type.
+      // Do not read back the binary name that `declaredInStubFile` yields, because it might be that
+      // of an inherited member type, or it might be a guess, which might be the name of an
+      // unrelated top-level type whose name contains `$`.
       TypeDeclaration<?> prefixDecl = stubDeclarationOfName(cu, prefix);
       first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }

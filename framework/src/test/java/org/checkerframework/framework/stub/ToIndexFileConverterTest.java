@@ -1352,12 +1352,37 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * An import on demand of a member type that is inherited via a type that is only on the classpath
-   * imports from the stub file's declaration of the member type. Here, the stub file does not
-   * declare {@code HashMap}, and the classpath's {@code Map.Entry} does not declare {@code N}.
+   * An import on demand of a member type of a member type makes available the member types that the
+   * stub file declares in the imported type.
    */
   @Test
-  public void testOnDemandImportOfStubMemberTypeInheritedViaClasspath() throws Exception {
+  public void testOnDemandImportOfNestedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {",
+            "  public static class Base {",
+            "    public static class Entry {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lp/Outer$Base$Entry;)V");
+  }
+
+  /**
+   * An import on demand must use the canonical name of a type (JLS 7.5.2), so an import whose name
+   * passes through an inherited member type makes no type available. Here, {@code Sub} inherits
+   * {@code Entry} from {@code Base}, so {@code p.Sub.Entry} is not a canonical name.
+   */
+  @Test
+  public void testOnDemandImportOfInheritedMemberType() throws Exception {
     String jaif =
         convert(
             "package q;",
@@ -1367,159 +1392,12 @@ public class ToIndexFileConverterTest {
             "  void m(N n) {}",
             "}",
             "package p;",
-            "public class Sub extends java.util.HashMap {}",
-            "package java.util;",
-            "public interface Map {",
-            "  interface Entry {",
-            "    interface N {}",
-            "  }",
-            "}",
-            "package r;",
-            "public class N {}");
-    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
-  }
-
-  /**
-   * The name in an import on demand can pass through a member type that is only on the classpath,
-   * here {@code Line2D.Float}, to one that the stub file declares, here {@code Line2D.Double}.
-   */
-  @Test
-  public void testOnDemandImportOfStubMemberTypeOfClasspathMemberType() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import p.Sub.Float.Double.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package p;",
-            "public class Sub extends java.awt.geom.Line2D.Float {}",
-            "package java.awt.geom;",
-            "public class Line2D {",
-            "  public static class Double {",
+            "public class Base {",
+            "  public static class Entry {",
             "    public static class N {}",
             "  }",
             "}",
-            "package r;",
-            "public class N {}");
-    assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
-  }
-
-  /**
-   * The name in an import on demand can pass through a type whose stub declaration omits the
-   * supertype from which the type inherits the next member type. Here, the stub declaration of
-   * {@code HashMap} omits {@code Map}, from which {@code HashMap} inherits {@code Entry}.
-   */
-  @Test
-  public void testOnDemandImportViaTopLevelTypeWithOmittedSupertype() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import java.util.HashMap.Entry.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package java.util;",
-            "public class HashMap {}",
-            "public interface Map {",
-            "  interface Entry {",
-            "    interface N {}",
-            "  }",
-            "}",
-            "package r;",
-            "public class N {}");
-    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
-  }
-
-  /**
-   * The name in an import on demand can pass through an inherited member type whose stub
-   * declaration omits the supertype from which the member type inherits the next one. Here, {@code
-   * Sub} inherits {@code AccessibleAbstractButton} via {@code JButton}, which is only on the
-   * classpath, and the stub declaration of {@code AccessibleAbstractButton} omits {@code
-   * AccessibleJComponent}, from which it inherits {@code AccessibleContainerHandler}.
-   */
-  @Test
-  public void testOnDemandImportViaInheritedMemberTypeWithOmittedSupertype() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import p.Sub.AccessibleAbstractButton.AccessibleContainerHandler.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package p;",
-            "public class Sub extends javax.swing.JButton {}",
-            "package javax.swing;",
-            "public class AbstractButton {",
-            "  public class AccessibleAbstractButton {}",
-            "}",
-            "public class JComponent {",
-            "  public class AccessibleJComponent {",
-            "    public class AccessibleContainerHandler {",
-            "      public class N {}",
-            "    }",
-            "  }",
-            "}",
-            "package r;",
-            "public class N {}");
-    assertMethod(
-        jaif,
-        "C",
-        "m(Ljavax/swing/JComponent$AccessibleJComponent$AccessibleContainerHandler$N;)V");
-  }
-
-  /**
-   * The name in an import on demand cannot pass through a member type that the stub file declares
-   * private in a supertype, even if the member type is inherited on the classpath. Here, the
-   * classpath declaration of {@code AccessibleAbstractButton} is protected.
-   */
-  @Test
-  public void testOnDemandImportViaStubPrivateMemberTypeOfSupertype() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import javax.swing.JButton.AccessibleAbstractButton.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package javax.swing;",
-            "public class AbstractButton {",
-            "  private class AccessibleAbstractButton {",
-            "    public class N {}",
-            "  }",
-            "}",
-            "public class JButton extends AbstractButton {}",
-            "package r;",
-            "public class N {}");
-    assertMethod(jaif, "C", "m(Lr/N;)V");
-  }
-
-  /**
-   * Like {@link #testOnDemandImportViaStubPrivateMemberTypeOfSupertype}, but the inheritance path
-   * passes through {@code JButton}, which is only on the classpath.
-   */
-  @Test
-  public void testOnDemandImportViaStubPrivateMemberTypeOfClasspathSupertype() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import p.Sub.AccessibleAbstractButton.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package p;",
-            "public class Sub extends javax.swing.JButton {}",
-            "package javax.swing;",
-            "public class AbstractButton {",
-            "  private class AccessibleAbstractButton {",
-            "    public class N {}",
-            "  }",
-            "}",
+            "public class Sub extends Base {}",
             "package r;",
             "public class N {}");
     assertMethod(jaif, "C", "m(Lr/N;)V");
