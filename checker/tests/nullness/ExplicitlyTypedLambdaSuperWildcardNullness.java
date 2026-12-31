@@ -522,6 +522,35 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (List<@Nullable String> a, @Nullable String b) -> null;
   }
 
+  // As above, but no declared bound refers to `C`.  So only `B` falls back to its lower bound, and
+  // the lambda may return null as a `C` but not as a `B`.  The result does not depend on the order
+  // of the type parameters.
+
+  interface UnrelatedParameterLast<
+      A extends List<? super B>, B extends @Nullable Object, C extends @Nullable Object> {
+    C apply(A a, B b, C c);
+  }
+
+  interface UnrelatedParameterFirst<
+      C extends @Nullable Object, B extends @Nullable Object, A extends List<? super B>> {
+    C apply(A a, B b, C c);
+  }
+
+  interface UnrelatedParameterReturnsB<
+      A extends List<? super B>, B extends @Nullable Object, C extends @Nullable Object> {
+    B apply(A a, B b, C c);
+  }
+
+  void unrelatedParameterIsKept() {
+    UnrelatedParameterLast<? super List<String>, ? super String, ? super String> f1 =
+        (List<String> a, @Nullable String b, @Nullable String c) -> null;
+    UnrelatedParameterFirst<? super String, ? super String, ? super List<String>> f2 =
+        (List<String> a, @Nullable String b, @Nullable String c) -> null;
+    UnrelatedParameterReturnsB<? super List<String>, ? super String, ? super String> f3 =
+        // :: error: [return]
+        (List<String> a, @Nullable String b, @Nullable String c) -> null;
+  }
+
   // The first lambda parameter does not accept null, which the target permits, so the ground type
   // argument for `A` falls back to javac's type argument, `View<? super String>`.  Its qualifiers
   // depend on the ground type argument for `B`:  to be within the declared bound, it must be
