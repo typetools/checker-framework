@@ -563,7 +563,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
 
     OffsetEquation leftExpression =
         OffsetEquation.createOffsetFromNode(minusNode.getLeftOperand(), atypeFactory, '+');
-    // The string of an equation with an error omits the erroneous term.
+    // If the equation has an error, then its string representation omits part of the left operand.
     if (!leftExpression.hasError()) {
       if (atypeFactory
           .getLessThanAnnotatedTypeFactory()
