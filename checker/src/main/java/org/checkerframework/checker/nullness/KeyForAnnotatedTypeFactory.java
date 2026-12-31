@@ -503,12 +503,8 @@ public class KeyForAnnotatedTypeFactory
           StringToJavaExpression.atMethodDecl(stringExpr, method, factory.getChecker());
       boolean[] result = {false};
       new JavaExpressionScanner<Void>() {
-        /**
-         * Sets {@code result} to true if {@code callerClass} is a subtype of the class that
-         * declares {@code member}.
-         *
-         * @param member a field or method that is accessed via {@code this} or {@code super}
-         */
+        // Sets `result` to true if `callerClass` is a subtype of the class that declares `member`,
+        // which is a field or method that is accessed via `this` or `super`.
         private void checkMember(Element member) {
           TypeElement declaringClass = ElementUtils.enclosingTypeElement(member);
           if (declaringClass != null
