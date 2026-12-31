@@ -233,6 +233,37 @@ class KeyForSuperEnclosing extends HashMap<String, Object> {
       // :: error: (argument)
       KeyForSuperEnclosing.this.needKeyForThis(key);
     }
+
+    Object keyForInnerMapOuterGet(@KeyFor("super") String key) {
+      // :: error: (return)
+      return KeyForSuperEnclosing.this.get(key);
+    }
+
+    Object keyForInnerMapThisGet(@KeyFor("super") String key) {
+      return this.get(key);
+    }
+
+    Object keyForInnerMapQualifiedThisGet(@KeyFor("super") String key) {
+      return InnerMap.this.get(key);
+    }
+
+    Object keyForInnerMapSuperGet(@KeyFor("super") String key) {
+      return super.get(key);
+    }
+
+    Object outerContainsKeyThisGet(String key) {
+      if (KeyForSuperEnclosing.this.containsKey(key)) {
+        // :: error: (return)
+        return this.get(key);
+      }
+      return "";
+    }
+
+    Object outerPutThisGet(String key) {
+      KeyForSuperEnclosing.this.put(key, "");
+      // :: error: (return)
+      return this.get(key);
+    }
   }
 
   // This class is not a map, so there is no other map with which to confuse the enclosing instance.
@@ -242,6 +273,13 @@ class KeyForSuperEnclosing extends HashMap<String, Object> {
         KeyForSuperEnclosing.this.needKeyForSuper(key);
         needKeyForSuper(key);
       }
+    }
+
+    Object enclosingContainsKeyEnclosingGet(String key) {
+      if (KeyForSuperEnclosing.this.containsKey(key)) {
+        return KeyForSuperEnclosing.this.get(key);
+      }
+      return "";
     }
   }
 }
