@@ -2341,7 +2341,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>This does not require the method's class to have been attributed. The field of an
    * unattributed field access is looked up in the class of its receiver, or in the class or type
-   * parameter that its qualifier names, as in {@code C.f}.
+   * parameter that its qualifier names, as in {@code C.f}. An unattributed simple name can also
+   * denote a statically imported field.
    *
    * @param tree an expression in the body of a method
    * @param receiver the receiver of a call to the method
@@ -2381,6 +2382,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (element == null && !isParameterName(name, method)) {
         // The method's class has not been attributed.
         element = unattributedField(name, declaringClass);
+        if (element == null) {
+          element = staticallyImportedField(name, declaringClass);
+        }
       }
       if (!(element instanceof VariableElement variable) || !variable.getKind().isField()) {
         return null;
@@ -2783,18 +2787,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private @Nullable TypeMirror unattributedType(
       Name name, TypeElement classElt, MethodTree method) {
-    Elements elements = checker.getElementUtils();
-    Element enclosing = classElt;
-    while (enclosing instanceof TypeElement enclosingClass) {
-      for (Element member : elements.getAllMembers(enclosingClass)) {
-        if (member.getKind().isField() && member.getSimpleName().contentEquals(name)) {
-          return null;
-        }
-      }
-      enclosing = enclosing.getEnclosingElement();
-    }
-    if (enclosing == null || enclosing.getKind() != ElementKind.PACKAGE) {
-      // The class is within a method, one of whose local variables might have the name.
+    if (mightBeVariableOfEnclosingScope(name, classElt)) {
       return null;
     }
     TreePath classPath = checker.getTreeUtils().getPath(classElt);
@@ -2823,6 +2816,54 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             instanceof TypeElement result
         ? result.asType()
         : null;
+  }
+
+  /**
+   * Returns the statically imported field that the given simple name denotes within the body of a
+   * method of the given class, where no local variable or formal parameter of the method has that
+   * name. This does not require the body to have been attributed.
+   *
+   * <p>This returns null if the name might instead denote a variable of an enclosing scope, which
+   * would shadow the imported field, or if the imports make the name ambiguous.
+   *
+   * @param name a simple name
+   * @param classElt the class whose method body contains {@code name}
+   * @return the statically imported field that {@code name} denotes, or null if it is not known
+   */
+  private @Nullable VariableElement staticallyImportedField(Name name, TypeElement classElt) {
+    if (mightBeVariableOfEnclosingScope(name, classElt)) {
+      return null;
+    }
+    TreePath classPath = checker.getTreeUtils().getPath(classElt);
+    return classPath == null
+        ? null
+        : new Resolver(checker.getProcessingEnvironment())
+            .findFieldInScope(name.toString(), classPath);
+  }
+
+  /**
+   * Returns true if the given simple name, within the given class, might denote a field that the
+   * class or a class that encloses it declares or inherits, or a local variable of a method that
+   * encloses the class. This does not consider static imports.
+   *
+   * @param name a simple name
+   * @param classElt a class
+   * @return true if {@code name} might denote a variable of {@code classElt} or of a scope that
+   *     encloses it
+   */
+  private boolean mightBeVariableOfEnclosingScope(Name name, TypeElement classElt) {
+    Elements elements = checker.getElementUtils();
+    Element enclosing = classElt;
+    while (enclosing instanceof TypeElement enclosingClass) {
+      for (Element member : elements.getAllMembers(enclosingClass)) {
+        if (member.getKind().isField() && member.getSimpleName().contentEquals(name)) {
+          return true;
+        }
+      }
+      enclosing = enclosing.getEnclosingElement();
+    }
+    // If the class is within a method, one of the method's local variables might have the name.
+    return enclosing == null || enclosing.getKind() != ElementKind.PACKAGE;
   }
 
   /**
