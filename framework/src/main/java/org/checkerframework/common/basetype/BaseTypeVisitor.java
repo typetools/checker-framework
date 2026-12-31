@@ -2182,14 +2182,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     Elements elements = env.getElementUtils();
-    for (ExecutableElement inherited : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
-      Element declaringType = inherited.getEnclosingElement();
-      if (declaringType.equals(classElt)
-          || declaringType.getKind().isInterface()
-          || inherited.getModifiers().contains(Modifier.STATIC)
-          || inherited.getModifiers().contains(Modifier.ABSTRACT)) {
-        continue;
-      }
+    for (ExecutableElement inherited : inheritedImplementations(classElt)) {
       // The methods through which a call can run the inherited method, for every interface at
       // once, so that an interface method and a method that it overrides, both of which the
       // inherited method implements, yield one error rather than one for each.  Omit a method that
@@ -2229,6 +2222,41 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       checkInheritedImplementationPurity(classTree, inherited, methods);
     }
+  }
+
+  /**
+   * Returns the concrete instance methods that {@code classElt} inherits from its superclasses,
+   * including {@code Object}.
+   *
+   * @param classElt a class
+   * @return the concrete instance methods that {@code classElt} inherits from its superclasses
+   */
+  private Set<ExecutableElement> inheritedImplementations(TypeElement classElt) {
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    Elements elements = env.getElementUtils();
+    // The methods that `classElt` declares or inherits from a superclass.
+    Set<ExecutableElement> classMethods = new LinkedHashSet<>();
+    for (ExecutableElement method : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
+      if (!method.getEnclosingElement().getKind().isInterface()) {
+        classMethods.add(method);
+      }
+    }
+    // `getAllMembers` omits a method of Object that an interface of `classElt` redeclares, even if
+    // `classElt` inherits its implementation from Object.
+    Element objectElt = TypesUtils.getObjectTypeMirror(env).asElement();
+    for (ExecutableElement objectMethod :
+        ElementFilter.methodsIn(objectElt.getEnclosedElements())) {
+      if (objectMethod.getModifiers().contains(Modifier.PUBLIC)
+          && classMethods.stream()
+              .noneMatch(method -> elements.overrides(method, objectMethod, classElt))) {
+        classMethods.add(objectMethod);
+      }
+    }
+    classMethods.removeIf(method ->
+        method.getEnclosingElement().equals(classElt)
+            || method.getModifiers().contains(Modifier.STATIC)
+            || method.getModifiers().contains(Modifier.ABSTRACT));
+    return classMethods;
   }
 
   /**
