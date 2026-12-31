@@ -2,7 +2,8 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // Inference defers the constraint H <: IHolder2<B, B>, where the upper bound of H is an
-// intersection type, until it has reduced the other constraints.  One of those can give B an instantiation.
+// intersection type, until it has reduced the other constraints.  One of those can give B an
+// instantiation.
 // Inference must still require that some bound of the intersection gives B compatible bounds.
 public class IntersectionViewInstantiatedVariable {
   interface Box<T extends @Nullable Object> {}
