@@ -1198,6 +1198,13 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
         return null;
       }
 
+      // The class has no extends clause, so the annotation cannot already be present on it.
+      if (TreePathUtil.hasClassKind(node)
+          && i.getCriteria().isOnTypeDeclarationExtendsClause()
+          && ((ClassTree) node).getExtendsClause() == null) {
+        return implicitClassBoundPosition((JCClassDecl) node, i);
+      }
+
       // TODO: Find a more fine-grained replacement for the 2nd conjunct below.
       // The real issue is whether the insertion will add non-annotation code,
       // which is only sometimes the case for a TypedInsertion.
@@ -1263,11 +1270,6 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
         dbug.debug("TreeFinder.scan: node=%s%n  criteria=%s%n", node, i.getCriteria());
       }
 
-      if (TreePathUtil.hasClassKind(node)
-          && i.getCriteria().isOnTypeDeclarationExtendsClause()
-          && ((ClassTree) node).getExtendsClause() == null) {
-        return implicitClassBoundPosition((JCClassDecl) node, i);
-      }
       if (node instanceof MethodTree && i.getCriteria().isOnReturnType()) {
         JCMethodDecl jcnode = (JCMethodDecl) node;
         Tree returnType = jcnode.getReturnType();
@@ -1406,6 +1408,14 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
         return null;
       }
 
+      // The class has no extends clause, so the annotation cannot already be present on it.
+      if (TreePathUtil.hasClassKind(node)
+          && entry.childSelectorIs(ASTPath.BOUND)
+          && entry.getArgument() < 0
+          && ((ClassTree) node).getExtendsClause() == null) {
+        return implicitClassBoundPosition((JCClassDecl) node, i);
+      }
+
       if (alreadyPresent(path, i)) {
         // Don't insert a duplicate if this particular annotation is already
         // present at this location.
@@ -1463,12 +1473,6 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
         dbug.debug("TreeFinder.scan: node=%s%n  criteria=%s%n", node, i.getCriteria());
       }
 
-      if (TreePathUtil.hasClassKind(node)
-          && entry.childSelectorIs(ASTPath.BOUND)
-          && entry.getArgument() < 0
-          && ((ClassTree) node).getExtendsClause() == null) {
-        return implicitClassBoundPosition((JCClassDecl) node, i);
-      }
       if (node instanceof MethodTree
           && i.getCriteria().isOnMethod("<init>()V")
           && entry.childSelectorIs(ASTPath.PARAMETER)
@@ -1622,9 +1626,17 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
     JCModifiers mods = cd.getModifiers();
     String name = cd.getSimpleName().toString();
     if (cd.typarams == null || cd.typarams.isEmpty()) {
-      int start = cd.getStartPosition();
-      int offset = Math.max(start, TreePathUtil.getEndPosition(mods, tree) + 1);
-      String s = cd.toString().substring(offset - start);
+      // If the class has no modifiers, then their end position is Position.NOPOS, which is
+      // negative.
+      int start = Math.max(cd.getStartPosition(), TreePathUtil.getEndPosition(mods, tree));
+      // Do not use `cd.toString()`, whose text can differ from the source code.  For example, it
+      // contains `@A()` where the source code contains `@A`.
+      CharSequence s;
+      try {
+        s = tree.getSourceFile().getCharContent(true);
+      } catch (IOException e) {
+        throw new RuntimeException(e);
+      }
       Pattern p =
           Pattern.compile(
               "(?:\\s|"
@@ -1633,12 +1645,13 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
                   + comment
                   + ")++"
                   + Pattern.quote(name)
-                  + "\\b");
-      Matcher m = p.matcher(s);
-      if (!m.find() || m.start() != 0) {
+                  + "\\b",
+              Pattern.MULTILINE);
+      Matcher m = p.matcher(s).region(start, s.length());
+      if (!m.lookingAt()) {
         return null;
       }
-      pos = offset + m.end() - 1;
+      pos = m.end();
     } else { // generic class
       JCTypeParameter param = cd.typarams.get(cd.typarams.length() - 1);
       int start = TreePathUtil.getEndPosition(param, tree);
@@ -1692,7 +1705,8 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
 
   /**
    * Determines if the annotation in the given insertion is already present at the given location in
-   * the AST.
+   * the AST. An annotation on an enclosing class or method is not at the given location. For
+   * example, an annotation on a class is not on the class's extends clause.
    *
    * @param path the location in the AST to check for the annotation
    * @param ins the annotation to check for
@@ -1701,19 +1715,29 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
    */
   private boolean alreadyPresent(TreePath path, Insertion ins) {
     List<? extends AnnotationTree> alreadyPresent = null;
-    // non-null if the previously-visited node was an ExpressionTree
-    ExpressionTree childExpression = null;
+    // The previously-visited node, which is a child of `n`; null if `n` is the leaf of `path`.
+    Tree child = null;
     if (path != null) {
       for (Tree n : path) {
-        if (n.getKind() == Tree.Kind.CLASS) {
-          alreadyPresent = ((ClassTree) n).getModifiers().getAnnotations();
+        if (n instanceof ClassTree ct) {
+          // If `child` is non-null, then `path` leads to a part of the class, such as its extends
+          // clause, that the class's modifiers do not annotate.
+          if (child == null) {
+            alreadyPresent = ct.getModifiers().getAnnotations();
+          }
           break;
         } else if (n instanceof MethodTree mt) {
-          alreadyPresent = mt.getModifiers().getAnnotations();
+          // A method's modifiers annotate the method and its return type, but not any other part of
+          // the method, such as the bound of a type parameter.
+          @SuppressWarnings("interning:not.interned") // reference equality check
+          boolean isReturnType = child == mt.getReturnType();
+          if (child == null || isReturnType) {
+            alreadyPresent = mt.getModifiers().getAnnotations();
+          }
           break;
         } else if (n instanceof VariableTree vt) {
           @SuppressWarnings("interning:not.interned") // reference equality check
-          boolean foundChild = childExpression != null && vt.getInitializer() == childExpression;
+          boolean foundChild = child != null && vt.getInitializer() == child;
           if (foundChild) {
             break;
           }
@@ -1752,7 +1776,7 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
           break;
         }
 
-        childExpression = (n instanceof ExpressionTree et) ? et : null;
+        child = n;
         // TODO: don't add cast insertion if it's already present.
       }
     }
