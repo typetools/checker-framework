@@ -1,4 +1,5 @@
-// An array that a call site creates might also be held by a local variable, if the array is the value
+// An array that a call site creates might also be held by a local variable, if the array is the
+// value
 // of an assignment expression.  A store through the local variable changes the array.
 
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
