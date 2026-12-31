@@ -5772,10 +5772,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
-    // name of a member type of the stub file.
+    // name of a member type of the stub file.  As in `classFileMemberAccess`, check both the list
+    // of the enclosing type and what each nested class's own class file shows, because the two
+    // class files might come from different compilations.
     TypeDeclaration<?> decl = declaration;
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
     while (enclosing != null) {
+      @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+      @Identifier String simpleName = decl.getNameAsString();
       DeclaredMemberTypes enclosingMemberTypes =
           classFileMemberTypeNames(qualifiedStubBinaryName(enclosing));
       if (enclosingMemberTypes == null) {
@@ -5783,12 +5787,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             ? UndeterminedMemberType.INSTANCE
             : null;
       }
-      if (!enclosingMemberTypes.accessFlags().containsKey(decl.getNameAsString())) {
+      if (!enclosingMemberTypes.accessFlags().containsKey(simpleName)) {
         // The class file of the enclosing type shows that the class is unrelated to `declaration`.
+        return null;
+      }
+      @BinaryName String declBinaryName = qualifiedStubBinaryName(decl);
+      if (!isMemberTypeClassFile(readClassFileInfo(declBinaryName), declBinaryName, simpleName)) {
+        // The class's own class file shows that the class is unrelated to `declaration`.
         return null;
       }
       decl = enclosing;
       enclosing = enclosingTypeDeclaration(decl);
+    }
+    ClassFileInfo outermost = readClassFileInfo(qualifiedStubBinaryName(decl));
+    if (outermost != null && outermost.nested()) {
+      // `decl` is top-level, but the class with its binary name is not.
+      return null;
     }
     if (isMisnamed) {
       // As in `declaresMemberTypeNamed`, neither the binary name nor the absence of the member type
