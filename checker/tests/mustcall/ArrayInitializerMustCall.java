@@ -41,4 +41,13 @@ class ArrayInitializerMustCall {
     // :: error: [assignment]
     @MustCall("close") Object o3 = new Object[] {s, r}[0];
   }
+
+  // An explicit qualifier on a String contributes to the component type, in either order.
+  void explicitString(@Owning @MustCall({}) Object r, @Owning @MustCall("hashCode") String s) {
+    @MustCall("hashCode") Object o1 = new Object[] {r, s}[0];
+    // :: error: [assignment]
+    @MustCall({}) Object o2 = new Object[] {r, s}[0];
+    // :: error: [assignment]
+    @MustCall({}) Object o3 = new Object[] {s, r}[1];
+  }
 }

@@ -48,4 +48,14 @@ public class CastUnboxing {
     @NotPromoted int n = (int) i;
     @NotPromoted Integer m = (Integer) x;
   }
+
+  // The unboxed value is @Promoted, so a cast to a @NotPromoted primitive type is unsafe.
+  void explicitQualifier(@NotPromoted Object o, @NotPromoted Integer i, @NotPromoted Boolean b) {
+    // :: warning: [cast.unsafe]
+    @NotPromoted int fromObject = (@NotPromoted int) o;
+    // :: warning: [cast.unsafe]
+    @NotPromoted int fromInteger = (@NotPromoted int) i;
+    // :: warning: [cast.unsafe]
+    @NotPromoted boolean fromBoolean = (@NotPromoted boolean) b;
+  }
 }
