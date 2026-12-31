@@ -4847,10 +4847,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // A poly conditional expression is compatible with a target type if each of its second and
       // third operands is.  Do not compare the type of the conditional expression with `varType`:
       // the type of an operand that is a lambda or method reference has only default qualifiers.
+      // Pass a copy of `varType` because an overriding method can side-effect it, as when the
+      // Nullness Checker replaces `@PolyNull` based on the operand.
       boolean trueResult =
-          commonAssignmentCheck(varType, condExprTree.getTrueExpression(), errorKey, extraArgs);
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getTrueExpression(), errorKey, extraArgs);
       boolean falseResult =
-          commonAssignmentCheck(varType, condExprTree.getFalseExpression(), errorKey, extraArgs);
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getFalseExpression(), errorKey, extraArgs);
       return trueResult && falseResult;
     }
     if (valueWithoutParens instanceof SwitchExpressionTree switchExprTree
