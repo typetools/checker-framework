@@ -332,6 +332,7 @@ public class SameLenTransfer extends CFTransfer {
       Node otherOperand,
       List<JavaExpression> exprs,
       List<AnnotationMirror> annos) {
+    Node[] evaluatedOutsideSide = evaluatedOutsideSide(side, ownOperand, otherOperand);
     for (Node internal : nodesWithValueOf(side)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
       // Examine the whole chain of assignments, not only the assignment to `internal`:  after an
@@ -339,8 +340,8 @@ public class SameLenTransfer extends CFTransfer {
       // does after `cube[0][0] = x` in `cube[0] = cube[0][0] = x`.
       boolean stale =
           internal.isLValue()
-              ? mightChangeAssignedTarget(expr, side, otherOperand)
-                  || mightNameVariableAssignedIn(expr, otherOperand)
+              ? mightChangeAssignedTarget(expr, side, evaluatedOutsideSide)
+                  || mightNameVariableAssignedIn(expr, evaluatedOutsideSide)
               : mightNameVariableAssignedIn(expr, ownOperand, otherOperand);
       if (!stale) {
         exprs.add(expr);
@@ -370,6 +371,28 @@ public class SameLenTransfer extends CFTransfer {
     }
     result.add(current);
     return result;
+  }
+
+  /**
+   * Returns the parts of the operands of an equality operator that are evaluated outside {@code
+   * side}: {@code otherOperand} and, if {@code ownOperand} is a call of a length method on {@code
+   * side}, each argument of the call. For example, for the side {@code rows[k] = incoming} of
+   * {@code (rows[k] = incoming).length(k = 1) == n}, returns {@code n} and {@code k = 1}. Java
+   * evaluates the arguments of the call after {@code side}, so an argument might reassign a
+   * variable that {@code side} assigns or reads.
+   *
+   * @param side an argument to the equality operator, or its sequence
+   * @param ownOperand the operand of the equality operator that contains {@code side}
+   * @param otherOperand the other operand of the equality operator
+   * @return the parts of the operands that are evaluated outside {@code side}
+   */
+  private static Node[] evaluatedOutsideSide(Node side, Node ownOperand, Node otherOperand) {
+    List<Node> result = new ArrayList<>();
+    result.add(otherOperand);
+    if (ownOperand != side && ownOperand instanceof MethodInvocationNode lengthCall) {
+      result.addAll(lengthCall.getArguments());
+    }
+    return result.toArray(new Node[0]);
   }
 
   /**
@@ -443,10 +466,12 @@ public class SameLenTransfer extends CFTransfer {
    * @param target the Java expression for the target of an assignment
    * @param side the argument to the equality operator, or its sequence, that contains the
    *     assignment
-   * @param otherOperand the other operand of the equality operator
+   * @param evaluatedOutsideSide the parts of the operands that are evaluated outside {@code side}
+   *     (see {@link #evaluatedOutsideSide})
    * @return true if evaluating the operands might change what {@code target} denotes
    */
-  private boolean mightChangeAssignedTarget(JavaExpression target, Node side, Node otherOperand) {
+  private boolean mightChangeAssignedTarget(
+      JavaExpression target, Node side, Node... evaluatedOutsideSide) {
     if (!SameLenAnnotatedTypeFactory.mayAppearInSameLen(target)) {
       return false;
     }
@@ -454,7 +479,7 @@ public class SameLenTransfer extends CFTransfer {
     if (target instanceof LocalVariable
         || target instanceof FieldAccess
         || target instanceof ArrayAccess) {
-      return dependentTypesHelper.mightChangeSelector(target, side, otherOperand);
+      return dependentTypesHelper.mightChangeSelector(target, side, evaluatedOutsideSide);
     }
     return dependentTypesHelper.mightNameVariableAssignedIn(target.toString(), side);
   }
