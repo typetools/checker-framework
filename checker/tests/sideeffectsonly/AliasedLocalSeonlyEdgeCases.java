@@ -70,6 +70,90 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyFirstElement(a);
   }
 
+  @SideEffectsOnly("#1")
+  static void modifyFirstOfFirst(Cell[][] a, Object unused) {
+    a[0][0].val = 1;
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void modifyFirstVarargsElement(Cell[][]... a) {
+    a[0][0][0].val = 1;
+  }
+
+  static class FirstVarargsElementModifier {
+    @SideEffectsOnly("#1[0]")
+    FirstVarargsElementModifier(Cell[][]... a) {
+      a[0][0][0].val = 1;
+    }
+  }
+
+  // The array that the first argument holds is also `this.left`, into which the second argument
+  // stores `n`.
+  @SideEffectsOnly("this")
+  void argumentStoresIntoPublishedArray(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstOfFirst(new Cell[][] {this.left = new Cell[1]}, this.left[0] = n);
+  }
+
+  @SideEffectsOnly("this")
+  void varargsArgumentStoresIntoPublishedArray(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVarargsElement(
+        new Cell[][] {this.left = new Cell[1]}, new Cell[][] {new Cell[] {this.left[0] = n}});
+  }
+
+  @SideEffectsOnly("this")
+  void constructorArgumentStoresIntoPublishedArray(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new FirstVarargsElementModifier(
+        new Cell[][] {this.left = new Cell[1]}, new Cell[][] {new Cell[] {this.left[0] = n}});
+  }
+
+  @SideEffectsOnly("this")
+  void argumentStoresIntoArrayOfLocal(Cell n) {
+    Cell[] a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstOfFirst(new Cell[][] {a = new Cell[1]}, a[0] = n);
+  }
+
+  @SideEffectsOnly("this")
+  void storeIntoPublishedArrayWithinArrayOfLocal(Cell n) {
+    Cell[][] a = {this.left = new Cell[1]};
+    this.left[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstOfFirst(a, null);
+  }
+
+  @SideEffectsOnly("this")
+  void elementOfPublishedArrayInFreshArray(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(this.left = new Cell[] {new Cell()})[index(this.left[0] = n)]});
+  }
+
+  @Pure
+  static int index(Object unused) {
+    return 0;
+  }
+
+  @SideEffectsOnly("this")
+  void argumentStoresFreshIntoPublishedArray() {
+    modifyFirstOfFirst(new Cell[][] {this.left = new Cell[1]}, this.left[0] = new Cell());
+  }
+
+  // Nothing is stored into the published array.
+  @SideEffectsOnly("this")
+  void argumentDoesNotStoreIntoPublishedArray(Cell n) {
+    modifyFirstOfFirst(new Cell[][] {this.left = new Cell[1]}, new Cell[] {n});
+  }
+
+  @SideEffectsOnly("this")
+  void argumentStoresPermittedIntoPublishedArray() {
+    // This is a false positive.  The annotation permits modifying `this.right[0]`, but the
+    // assignments to `this.left` and `this.left[0]` might have changed which object it denotes.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstOfFirst(new Cell[][] {this.left = new Cell[1]}, this.left[0] = this.right[0]);
+  }
+
   // Each branch reads a cell that the annotation permits to be modified.
   @SideEffectsOnly("this")
   void conditionalArrayInFreshArray(boolean flag) {
@@ -430,6 +514,35 @@ public class AliasedLocalSeonlyEdgeCases {
           throw a;
         } catch (CellException caught) {
           throw caught;
+        }
+      }
+    }
+    try {
+      new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  // The constructor rethrows the object that it catches, through a copy of the `catch` parameter.
+  @SideEffectsOnly("this")
+  void freshExceptionCopiedThenRethrownWithinLocalConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    class Raising {
+      @SideEffectFree
+      Raising() {
+        try {
+          throw a;
+        } catch (CellException caught) {
+          CellException copy = caught;
+          throw copy;
         }
       }
     }

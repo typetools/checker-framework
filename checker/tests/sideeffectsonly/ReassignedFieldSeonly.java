@@ -104,6 +104,23 @@ public class ReassignedFieldSeonly {
     nodes[0].value++;
   }
 
+  // At a call `redirectVarargsElement(q, n)`, `#2[0]` is `n`, but the write would modify `q`.
+  @SideEffectsOnly("#2[0]")
+  static void redirectVarargsElement(Node q, Node... nodes) {
+    nodes[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  static class VarargsElementRedirector {
+    @SideEffectsOnly("#2[0]")
+    VarargsElementRedirector(Node q, Node... nodes) {
+      nodes[0] = q;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      nodes[0].value++;
+    }
+  }
+
   // The value of an operation on literals is known, just as that of a literal is.
   @SideEffectsOnly("#1")
   static void assignConstantOperationElementThenWriteThroughOtherElement(Node[] a, Node q) {
@@ -1275,6 +1292,49 @@ public class ReassignedFieldSeonly {
     a.children[a.index] = null;
   }
 
+  // A copy of a listed index has its value, unless the copy is changed.
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughCopiedIndex(Node[] a, int i) {
+    int j = i;
+    a[j] = null;
+  }
+
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughIncrementedIndex(Node[] a, int i) {
+    int j = i;
+    j++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[j] = null;
+  }
+
+  @SideEffectsOnly("#1[#2]")
+  static void assignElementThroughCopyOfDecrementedIndex(Node[] a, int i) {
+    int j = i;
+    --j;
+    int k = j;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[k] = null;
+  }
+
+  static class Flags {
+    boolean flag;
+  }
+
+  @Pure
+  static int slot(boolean b) {
+    return b ? 1 : 0;
+  }
+
+  // `b` might be null even if `p` is not.  That is irrelevant to `b.flag` but not to `b == null`.
+  @SideEffectsOnly("#1[slot((#3 || #2.flag) && (#2 == null))]")
+  static void assignElementThroughNullableIndexAlias(
+      Node[] cells, Flags p, boolean skip, boolean choose) {
+    Flags a = choose ? p : null;
+    Flags b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    cells[slot((skip || b.flag) && (b == null))] = null;
+  }
+
   // An increment or a compound assignment changes the value of an index, too.
   @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
   static void incrementIndexThenWrite(Indexed p) {
@@ -1631,6 +1691,13 @@ public class ReassignedFieldSeonly {
     p.pick(i).value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditional(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    p.pick(flag ? 0 : 1).value++;
+  }
+
   // But a primitive argument might be read from an object that the method created, so a store to
   // that object might change which object the call returns.
   @SideEffectsOnly("#1")
@@ -1639,6 +1706,14 @@ public class ReassignedFieldSeonly {
     scratch.value = 1;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick(scratch.value).value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditionalField(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(flag ? scratch.value : 1).value++;
   }
 
   @SideEffectsOnly("#1")
@@ -2102,6 +2177,29 @@ public class ReassignedFieldSeonly {
     h.getNode().value = 1;
   }
 
+  // The upper bound of the receiver's type is a final class.
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder> void assignNullThenAssignThroughBoundedGetter(T h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder, U extends T> void assignNullThenAssignThroughNestedBoundGetter(
+      U h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  // The upper bound of the receiver's type is not final, so the call might run an overriding
+  // method.
+  @SideEffectsOnly("#1")
+  static <T extends NodeBase> void assignNullThenAssignThroughBoundedOverridableGetter(T h) {
+    h.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNode().value = 1;
+  }
+
   static class StableBase {
     Node stable = new Node();
     Node redirect;
@@ -2129,6 +2227,14 @@ public class ReassignedFieldSeonly {
   // the called method.
   @SideEffectsOnly("#1")
   static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
+    c.redirect = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementThroughGetter(c);
+  }
+
+  // The same is true if the final class is the upper bound of the receiver's type.
+  @SideEffectsOnly("#1")
+  static <T extends RedirectingChild> void reassignThenCallThroughBoundedOverridingGetter(T c) {
     c.redirect = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     incrementThroughGetter(c);
@@ -2170,6 +2276,18 @@ public class ReassignedFieldSeonly {
     p.next = null;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick().value++;
+  }
+
+  static class RowHolder {
+    Node[][] rows;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds a `Node[]`, so assigning to
+  // `p.rows[0][0]` does not change which array `p.rows[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void assignElementOfRowThenWriteOtherElement(RowHolder p, Node shared) {
+    p.rows[0][0] = shared;
+    p.rows[0][1].value++;
   }
 
   // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
@@ -2665,6 +2783,13 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("QualifierOwner.ROOT")
     QualifiedSuperCall(int unused) {
       QualifierOwner.ROOT.super();
+      QualifierOwner.ROOT.next = QualifierOwner.OTHER;
+    }
+
+    // The cast does not perform an assignment.
+    @SideEffectsOnly("QualifierOwner.ROOT")
+    QualifiedSuperCall(String unused) {
+      ((QualifierOwner) QualifierOwner.ROOT).super();
       QualifierOwner.ROOT.next = QualifierOwner.OTHER;
     }
   }

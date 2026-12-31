@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.Collections;
 import java.util.Objects;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -112,6 +113,43 @@ public class ArrayAccess extends JavaExpression {
         return ((ArrayAccess) super.visitArrayAccess(arrayAccessExpr, unused)).resolveInitializer();
       }
     }.convert(expr);
+  }
+
+  /**
+   * Returns an expression that denotes the same location as {@code expr}, with each array access
+   * within the location's array, index, or receiver replaced by the result of {@link
+   * #resolveInitializer}. For example, the result for {@code new Object[] {x, y}[1].f} is {@code
+   * y.f}.
+   *
+   * <p>This method differs from {@link #resolveInitializers} only if {@code expr} itself is an
+   * access to a known element of an array creation expression. The element of the fresh array holds
+   * the same value as the initializer, but the two are different locations: assigning to the
+   * element does not change the initializer. For such an {@code expr}, the result is an element of
+   * a fresh array that has only that initializer. For example, the result for {@code new Object[]
+   * {x, y}[1]} is {@code new Object[] {y}[0]}, not {@code y}. The result does not mention the other
+   * initializers, because an assignment to the location, or to the object that it holds, does not
+   * affect them.
+   *
+   * @param expr an expression that code might assign to, or whose value code might modify
+   * @return an expression for the same location, which mentions an initializer of an array creation
+   *     expression only if the location holds it or is reached through it
+   */
+  public static JavaExpression resolveInitializersInLocation(JavaExpression expr) {
+    if (!(expr instanceof ArrayAccess arrayAccess)) {
+      return resolveInitializers(expr);
+    }
+    JavaExpression array = resolveInitializers(arrayAccess.getArray());
+    JavaExpression index = resolveInitializers(arrayAccess.getIndex());
+    ArrayAccess result = new ArrayAccess(arrayAccess.getType(), array, index);
+    JavaExpression initializer = result.resolveInitializer();
+    if (initializer.equals(result)) {
+      return result;
+    }
+    return new ArrayAccess(
+        arrayAccess.getType(),
+        new ArrayCreation(
+            array.getType(), Collections.emptyList(), Collections.singletonList(initializer)),
+        new ValueLiteral(index.getType(), 0));
   }
 
   @Override
