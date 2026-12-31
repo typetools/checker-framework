@@ -295,9 +295,14 @@ public class Typing extends TypeConstraint {
       // wildcard by a capture variable and lose alpha.
       // A raw T is skipped because this method returns UNCHECKED_CONVERSION for it below, without
       // looking at the type arguments that capture conversion would have changed.
-      AbstractType capturedS =
-          !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      AbstractType sAsSuper;
+      if (!T.isRaw() && S.isProper() && S.getTypeKind() == TypeKind.INTERSECTION) {
+        sAsSuper = intersectionAsSuper(context);
+      } else {
+        AbstractType capturedS =
+            !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
@@ -333,6 +338,42 @@ public class Typing extends TypeConstraint {
       // otherwise.
       return ((InferenceType) S).isSubType((ProperType) T);
     }
+  }
+
+  /**
+   * Returns the supertype of {@code S} that is the same class as {@code T}, assuming that {@code S}
+   * is a proper intersection type. Returns null if there is no such supertype.
+   *
+   * <p>This method captures each bound of {@code S}. If several bounds have a supertype that is the
+   * same class as {@code T}, then this method uses the first one that has no captured type variable
+   * as a type argument, because it is the most informative. For example, if {@code S} is {@code
+   * ArrayList<?> & List<Number>} and {@code T} is {@code List<E>}, then the result is {@code
+   * List<Number>}.
+   *
+   * @param context the context
+   * @return the supertype of {@code S} that is the same class as {@code T}, or null if one does not
+   *     exist
+   */
+  private @Nullable AbstractType intersectionAsSuper(Java8InferenceContext context) {
+    AbstractType firstAsSuper = null;
+    for (AbstractType bound : S.getIntersectionBounds()) {
+      AbstractType capturedBound =
+          bound.isWildcardParameterizedType() ? bound.capture(context) : bound;
+      AbstractType boundAsSuper = capturedBound.asSuper(T.getJavaType());
+      if (boundAsSuper == null) {
+        continue;
+      }
+      List<AbstractType> typeArguments = boundAsSuper.getTypeArguments();
+      assert typeArguments != null : "@AssumeAssertion(nullness): boundAsSuper is a declared type";
+      if (typeArguments.stream()
+          .noneMatch(arg -> TypesUtils.isCapturedTypeVariable(arg.getJavaType()))) {
+        return boundAsSuper;
+      }
+      if (firstAsSuper == null) {
+        firstAsSuper = boundAsSuper;
+      }
+    }
+    return firstAsSuper;
   }
 
   /**

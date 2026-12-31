@@ -827,12 +827,38 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       for (AnnotatedTypeMirror superBound : supertype.getBounds()) {
         if (TypesUtils.isErasedSubtype(
                 subBound.getUnderlyingType(), superBound.getUnderlyingType(), types)
-            && !isSubtype(subBound, superBound, currentTop)) {
+            && !isSubtype(subBound, superBound, currentTop)
+            && !isSubtypeExceptJavaTypeArguments(subBound, superBound)) {
           return false;
         }
       }
     }
     return true;
+  }
+
+  /**
+   * Returns true if the Java type of {@code subBound} is not a subtype of that of {@code
+   * superBound}, but the qualifiers of the two types do not conflict. In that case, {@code
+   * subBound} does not prevent the intersection type that contains it from being a subtype of
+   * {@code superBound}, because another bound can be the subtype. For example, {@code ArrayList<?>
+   * & List<Number>} is a subtype of itself even though {@code ArrayList<?>} is not a subtype of
+   * {@code List<Number>}.
+   *
+   * @param subBound a bound of an intersection type
+   * @param superBound a bound of a supertype of that intersection type; its erased Java type is a
+   *     supertype of that of {@code subBound}
+   * @return true if the types differ in their Java type arguments but their qualifiers do not
+   *     conflict
+   */
+  private boolean isSubtypeExceptJavaTypeArguments(
+      AnnotatedTypeMirror subBound, AnnotatedTypeMirror superBound) {
+    return subBound instanceof AnnotatedDeclaredType declaredSubBound
+        && superBound instanceof AnnotatedDeclaredType declaredSuperBound
+        && !checker
+            .getTypeUtils()
+            .isSubtype(subBound.getUnderlyingType(), superBound.getUnderlyingType())
+        && isPrimarySubtype(subBound, superBound)
+        && !hasConflictingTypeArgument(declaredSubBound, declaredSuperBound);
   }
 
   @Override
@@ -1359,7 +1385,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    * arguments for the same reason.
    *
    * @param subtype a type whose erased Java type is a subtype of that of {@code supertype}
-   * @param supertype an interface type
+   * @param supertype a class or interface type
    * @return true if the qualifiers of some type argument conflict
    */
   private boolean hasConflictingTypeArgument(
