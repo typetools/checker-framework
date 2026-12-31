@@ -39,6 +39,11 @@ import org.checkerframework.javacutil.TypesUtils;
  *   <li>a try-with-resources statement, which calls {@code close()}.
  * </ul>
  *
+ * <p>This class treats an implicit accessor method of a record that was read from a class file as
+ * having a side effect, unless a stub file annotates the accessor method as {@code @SideEffectFree}
+ * or {@code @Pure}. The reason is that a class file does not indicate whether an accessor method is
+ * implicit or explicit, and an explicit accessor method might have a side effect.
+ *
  * <p>This class ignores class initialization, which an expression such as a read of a static field
  * can trigger and which can have side effects. A store ignores it too: for example, a read of a
  * static field does not undo flow-sensitive refinement.
