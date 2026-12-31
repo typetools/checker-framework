@@ -808,7 +808,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Reports {@code purity.unparseable.sideeffectsonly} at {@code node} for each expression in the
    * {@link SideEffectsOnly} contract of any of the given declarations that cannot be parsed. This
    * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)}
-   * reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   * reports for such an expression, and {@code reportErrorOnce} reports it only once. The error
+   * names the method whose annotation contains the expression, so it is reported only once even if
+   * several declarations inherit that annotation.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that an implicit call might invoke
@@ -834,7 +836,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 node,
                 "purity.unparseable.sideeffectsonly",
                 exprString,
-                ElementUtils.getSimpleDescription(declaration));
+                ElementUtils.getSimpleDescription(declaringMethod));
           }
         }
       }
@@ -944,7 +946,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
-              ElementUtils.getSimpleDescription(invokedElem));
+              ElementUtils.getSimpleDescription(declaringMethod));
           return;
         }
         atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
