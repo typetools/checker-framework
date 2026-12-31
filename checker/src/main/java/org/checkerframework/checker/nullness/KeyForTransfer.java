@@ -108,7 +108,7 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     StringToJavaExpression mapToJavaExpr;
     if (invocationNode instanceof MethodInvocationNode methodInvocation) {
       mapToJavaExpr =
-          helper.atMethodInvocation(stringToJavaExpr, methodInvocation.getTreePath(), () -> {});
+          helper.atInvocation(stringToJavaExpr, methodInvocation.getTreePath(), () -> {});
     } else if (invocationNode instanceof ObjectCreationNode objectCreation) {
       mapToJavaExpr = helper.atConstructorInvocation(objectCreation.getTree());
     } else {
