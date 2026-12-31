@@ -2,6 +2,7 @@
 // constructor's permission to modify `this` does not extend to the enclosing instances of that
 // object, no matter how the constructor refers to it.
 
+import java.util.List;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -22,6 +23,11 @@ public class StoredThisSeonly {
 
   @SideEffectsOnly("#1")
   static void edit(Object o) {}
+
+  @Pure
+  static List<Inner> listOf(Inner inner) {
+    return inner.list;
+  }
 
   static class Node {
 
@@ -47,6 +53,8 @@ public class StoredThisSeonly {
     Inner[] inners;
 
     Inner[][] rows;
+
+    List<Inner> list;
 
     Node node;
 
@@ -263,6 +271,75 @@ public class StoredThisSeonly {
       bumpAll(a);
       Inner[] ofP = p.wrap(p);
       bumpAll(ofP);
+    }
+
+    // The variable of an enhanced `for` loop is explicitly assigned the object.
+    @SideEffectsOnly("this")
+    Inner(Inner[] input) {
+      for (Inner item : input) {
+        item = this;
+        self = item;
+      }
+      Inner alias = self;
+      alias.bumpOwn();
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpOuter();
+    }
+
+    // The loop assigns the object to its variable.
+    @SideEffectsOnly("this")
+    Inner(int i, long l) {
+      for (Inner item : new Inner[] {this}) {
+        self = item;
+      }
+      Inner alias = self;
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpOuter();
+    }
+
+    // The loop iterates over a variable that holds an array that holds the object.
+    @SideEffectsOnly("this")
+    Inner(int i, char c) {
+      Inner[] holding = new Inner[1];
+      holding[0] = this;
+      for (Inner item : holding) {
+        self = item;
+      }
+      // :: error: (purity.unknown.sideeffectsonly)
+      self.bumpOuter();
+    }
+
+    // The loop iterates over an Iterable that holds the object.
+    @SideEffectsOnly("this")
+    Inner(int i, short s) {
+      for (Inner item : listOf(this)) {
+        self = item;
+      }
+      // :: error: (purity.unknown.sideeffectsonly)
+      self.bumpOuter();
+    }
+
+    // The object is stored, through the loop variable, in an array that is an element of `matrix`.
+    @SideEffectsOnly("this")
+    Inner(int i, byte b) {
+      Inner[][] matrix = new Inner[1][1];
+      for (Inner[] row : matrix) {
+        // The loop variable is not known to hold a new array.
+        // :: error: (purity.incorrect.sideeffectsonly)
+        row[0] = this;
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(matrix[0]);
+    }
+
+    // The loop variable never holds the object.
+    @SideEffectsOnly({"this", "#1"})
+    Inner(Inner[] input, int i) {
+      for (Inner item : input) {
+        self = item;
+      }
+      bumpAll(input);
+      bumpArgument(self);
     }
 
     // The annotation permits modification of the enclosing instance.

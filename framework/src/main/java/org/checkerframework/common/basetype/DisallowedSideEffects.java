@@ -166,9 +166,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * While a constructor is checked, the local variables that might hold the object under
    * construction, because they are assigned {@code this}, another such local variable, or a method
    * call that {@linkplain #mightBeObjectUnderConstruction might return it}, as {@code alias} is in
-   * {@code Inner alias = this;} and in {@code Inner alias = self();}. Each is mapped to true if it
-   * is known to always hold that object (or {@code null}), and to false if it might also hold
-   * another object.
+   * {@code Inner alias = this;} and in {@code Inner alias = self();}; or because an enhanced {@code
+   * for} loop might assign it that object, as in {@code for (Inner alias : new Inner[] {this})}.
+   * Each is mapped to true if it is known to always hold that object (or {@code null}), and to
+   * false if it might also hold another object.
    *
    * <p>Also contains, mapped to false, each other variable in which the constructor might store the
    * object under construction: a field, as in {@code self = this;}, a formal parameter, and a
@@ -266,20 +267,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static Map<VariableElement, Boolean> objectUnderConstructionAliases(
       LocalAssignmentScanner localAssignments, TypeMirror thisType, Types types) {
-    // The values that each local variable is assigned.  A local variable that is also assigned
-    // otherwise, such as the variable of an enhanced `for` loop, might hold any object; it is not
-    // in `sideEffectsOnlyLocals`, so a call on it is not permitted anyway.
-    Map<VariableElement, List<JavaExpression>> values = new HashMap<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
-        localAssignments.assignedValues.entrySet()) {
-      if (localAssignments.otherwiseAssigned.contains(entry.getKey())) {
-        continue;
-      }
-      List<JavaExpression> localValues = new ArrayList<>(entry.getValue().size());
-      for (ExpressionTree value : entry.getValue()) {
-        addPossibleValues(value, localValues, thisType);
-      }
-      values.put(entry.getKey(), localValues);
+    // The values that each local variable is assigned, including those that an enhanced `for` loop
+    // assigns to its variable.  A call on a loop variable is not permitted anyway, because the
+    // variable is not in `sideEffectsOnlyLocals`, but the loop's body might copy the variable's
+    // value to another variable.
+    Map<VariableElement, List<JavaExpression>> values =
+        possibleValues(localAssignments.assignedValues, thisType);
+    for (Map.Entry<VariableElement, ExpressionTree> entry :
+        localAssignments.iteratedExpressions.entrySet()) {
+      VariableElement loopVariable = entry.getKey();
+      addIteratedValues(
+          entry.getValue(),
+          loopVariable.asType(),
+          values.computeIfAbsent(loopVariable, k -> new ArrayList<>(1)),
+          thisType,
+          types);
     }
     // The values that are stored in each field, formal parameter, and array.
     Map<VariableElement, List<JavaExpression>> storedValues =
@@ -375,10 +377,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // A greatest fixed point: the local variables that hold nothing else.  A method call might
     // return another object, so a local variable that is assigned one is not in the result.  Nor is
-    // a variable in `storedValues`:  a field or formal parameter might hold another object at other
-    // times, and an array is not itself the object under construction.
+    // a variable in `otherwiseAssigned`, such as the variable of an enhanced `for` loop:  it might
+    // hold any object.  Nor is a variable in `storedValues`:  a field or formal parameter might
+    // hold another object at other times, and an array is not itself the object under construction.
     Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
     alwaysHold.retainAll(values.keySet());
+    alwaysHold.removeAll(localAssignments.otherwiseAssigned);
     alwaysHold.removeAll(storedValues.keySet());
     alwaysHold.removeIf(variable -> variable.asType().getKind() == TypeKind.ARRAY);
     changed = true;
@@ -422,6 +426,74 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.put(entry.getKey(), variableValues);
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code values} expressions that stand for the elements that an enhanced {@code for}
+   * loop assigns to its variable. They are suitable only for {@link
+   * #mightBeObjectUnderConstruction} and {@link #addArrayVariables}.
+   *
+   * <p>For a loop over an array, they are accesses to elements of the array, at an unknown index.
+   *
+   * <p>For a loop over an {@code Iterable}, no expression denotes an element. The elements are
+   * treated like the result of a method call on the {@code Iterable}: if the type of the loop
+   * variable is a supertype or a subtype of the class being constructed, an element might be the
+   * {@code Iterable} itself or, if the {@code Iterable} is the result of a method call such as
+   * {@code List.of(this)}, the receiver or an argument of that call. The contents of a collection
+   * that a variable holds are not tracked, so a loop over {@code list} is not known to yield the
+   * object under construction after {@code list.add(this)} or {@code List<Inner> list =
+   * List.of(this)}.
+   *
+   * @param iterated the expression that the loop iterates over
+   * @param variableType the type of the loop variable
+   * @param values the list to which to add the expressions; is side-effected by this method
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param types the type utilities
+   */
+  private static void addIteratedValues(
+      ExpressionTree iterated,
+      TypeMirror variableType,
+      List<JavaExpression> values,
+      TypeMirror thisType,
+      Types types) {
+    List<JavaExpression> iteratedValues = new ArrayList<>(1);
+    addPossibleValues(iterated, iteratedValues, thisType);
+    if (TreeUtils.typeOf(iterated) instanceof ArrayType arrayType) {
+      JavaExpression index = new Unknown(types.getPrimitiveType(TypeKind.INT));
+      for (JavaExpression array : iteratedValues) {
+        values.add(new ArrayAccess(arrayType.getComponentType(), array, index));
+      }
+    } else if (mightHoldInstanceOf(variableType, thisType, types)) {
+      for (JavaExpression iterable : iteratedValues) {
+        values.add(iterable);
+        if (iterable instanceof MethodCall methodCall) {
+          JavaExpression receiver = methodCall.getReceiver();
+          values.add(receiver instanceof SuperReference ? new ThisReference(thisType) : receiver);
+          values.addAll(methodCall.getArguments());
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns true if the given type (or, for an array, its innermost component type) is a supertype
+   * or a subtype of the given class, disregarding type arguments.
+   *
+   * @param type a type
+   * @param classType the type of a class
+   * @param types the type utilities
+   * @return true if {@code type}, or its innermost component type, is a supertype or a subtype of
+   *     {@code classType}
+   */
+  private static boolean mightHoldInstanceOf(TypeMirror type, TypeMirror classType, Types types) {
+    TypeMirror innermostType =
+        type instanceof ArrayType arrayType
+            ? TypesUtils.getInnermostComponentType(arrayType)
+            : type;
+    TypeMirror erasedType = types.erasure(innermostType);
+    TypeMirror erasedClassType = types.erasure(classType);
+    return types.isSubtype(erasedClassType, erasedType)
+        || types.isSubtype(erasedType, erasedClassType);
   }
 
   /**
@@ -552,8 +624,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * store it there, and through variables that are related to that variable by assignments. For
    * example, after {@code Inner[] b = a; b[0] = this;}, this method returns true for both {@code a}
    * and {@code b}. It does not relate {@code b} to an array that a method call returns, as in
-   * {@code Inner[] b = getInners();}, nor to an array over which an enhanced {@code for} loop
-   * iterates.
+   * {@code Inner[] b = getInners();}.
    *
    * @param expr an expression
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
@@ -581,13 +652,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!(expr instanceof MethodCall methodCall)) {
       return isObjectUnderConstruction(expr, thisType, aliases);
     }
-    TypeMirror callType = methodCall.getType();
-    if (callType instanceof ArrayType arrayType) {
-      callType = TypesUtils.getInnermostComponentType(arrayType);
-    }
-    callType = types.erasure(callType);
-    TypeMirror erasedThisType = types.erasure(thisType);
-    if (!types.isSubtype(erasedThisType, callType) && !types.isSubtype(callType, erasedThisType)) {
+    if (!mightHoldInstanceOf(methodCall.getType(), thisType, types)) {
       return false;
     }
     if (methodCall.getReceiver() instanceof SuperReference
@@ -4864,6 +4929,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
 
     /**
+     * Maps the variable of each enhanced {@code for} loop to the array or {@code Iterable} that the
+     * loop iterates over. Each key is also in {@link #otherwiseAssigned}.
+     */
+    final Map<VariableElement, ExpressionTree> iteratedExpressions = new HashMap<>(2);
+
+    /**
      * The non-primitive values that are stored other than in a local variable. Each key is a field
      * or formal parameter to which the values are assigned, as in {@code self = v} and {@code x.f =
      * v}, or is a field, formal parameter, or local variable that holds an array to whose elements
@@ -4976,6 +5047,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       VariableElement local = localVariable(TreeUtils.elementFromDeclaration(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
+        iteratedExpressions.put(local, node.getExpression());
       }
       return super.visitEnhancedForLoop(node, aVoid);
     }
