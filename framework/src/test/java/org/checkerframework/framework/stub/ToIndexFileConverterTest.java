@@ -2703,6 +2703,29 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A superclass that is its own superclass is unreadable, not absent, so a search for an inherited
+   * member type does not skip it. The classpath class {@code Bad} extends {@code Y}, which extends
+   * {@code Bad}. The stub class {@code C} extends {@code Bad} and implements the stub interface
+   * {@code I}, which declares {@code Target}. The converter cannot tell whether {@code Bad}
+   * declares a {@code Target} too, so it must not resolve {@code Target} to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtCircularSuperclass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.circularsuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Bad extends Y {} class Y {}", "Bad");
+      writeClassFiles(packageDir, pkg, "class Bad {} class Y extends Bad {}", "Y");
+      String jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      // The converter emits `C.m`, with the unresolved name.
+      assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A malformed class file whose binary name is a guess does not abort the conversion. The stub
    * class {@code C} inherits the classpath member type {@code Holder.Owner}, which declares no
    * member type {@code Bad}, so the binary name of {@code Owner.Bad}, the superclass of the stub
@@ -6534,6 +6557,57 @@ public class ToIndexFileConverterTest {
               "package r;",
               "public class N {}");
       assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Outer$Owner$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The class file of an unrelated class does not supply a member type that the stub file omits.
+   * The classpath class {@code Outer} lists a member type {@code Owner}, but the class file {@code
+   * Outer$Owner}, from another compilation, is that of a top-level class, which cannot be linked
+   * and declares a member type {@code N}. So {@code N}, in the stub member type {@code
+   * Outer.Owner}, denotes the top-level type {@code N}. As a control, the class file {@code
+   * Nested$Owner} is that of the member type {@code Nested.Owner}, so it does supply {@code N}.
+   */
+  @Test
+  public void testOmittedMemberTypeAndUnrelatedUnlinkableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableunrelatedmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Outer { public static class Owner {} }", "Outer");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Outer$Owner extends Missing {"
+              + " public static class N {} }",
+          "Outer$Owner",
+          "Outer$Owner$N");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Nested {"
+              + " public static class Owner extends Missing { public static class N {} } }",
+          "Nested",
+          "Nested$Owner",
+          "Nested$Owner$N");
+      String pkgPath = pkg.replace('.', '/');
+      for (String outer : new String[] {"Outer", "Nested"}) {
+        String jaif =
+            convert(
+                "package " + pkg + ";",
+                "class N {}",
+                "public class " + outer + " {",
+                "  public static class Owner {",
+                "    void m(N x) {}",
+                "  }",
+                "}");
+        assertMethod(
+            jaif,
+            outer + "$Owner",
+            "m(L" + pkgPath + (outer.equals("Nested") ? "/Nested$Owner$N;)V" : "/N;)V"));
+      }
     } finally {
       deleteRecursively(packageDir);
     }

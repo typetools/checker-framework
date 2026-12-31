@@ -1360,7 +1360,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       boolean guess) {
     try {
       return classBinaryNameOrThrow(node, declaration, name, identifiers, guess);
-    } catch (UndeterminedNameException e) {
+    } catch (UndeterminedNameException | ClassFormatError e) {
+      // A ClassFormatError means that a class that the name might denote exists but cannot be read.
       return null;
     }
   }
@@ -5165,10 +5166,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     // An unrelated class, such as a top-level class whose name contains `$`, can have the binary
-    // name of a member type of the stub file.
+    // name of a member type of the stub file.  As in `classFileMemberAccess`, check both the list
+    // of the enclosing type and what each nested class's own class file shows, because the two
+    // class files might come from different compilations.
     TypeDeclaration<?> decl = declaration;
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(decl);
     while (enclosing != null) {
+      @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+      @Identifier String simpleName = decl.getNameAsString();
       DeclaredMemberTypes enclosingMemberTypes =
           classFileMemberTypes(qualifiedStubBinaryName(enclosing));
       if (enclosingMemberTypes == null) {
@@ -5176,12 +5181,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             ? UndeterminedMemberType.INSTANCE
             : null;
       }
-      if (!enclosingMemberTypes.bySimpleName().containsKey(decl.getNameAsString())) {
+      if (!enclosingMemberTypes.bySimpleName().containsKey(simpleName)) {
         // The class file of the enclosing type shows that the class is unrelated to `declaration`.
+        return null;
+      }
+      @BinaryName String declBinaryName = qualifiedStubBinaryName(decl);
+      if (!isMemberTypeClassFile(readClassFileInfo(declBinaryName), declBinaryName, simpleName)) {
+        // The class's own class file shows that the class is unrelated to `declaration`.
         return null;
       }
       decl = enclosing;
       enclosing = enclosingTypeDeclaration(decl);
+    }
+    ClassFileInfo outermost = readClassFileInfo(qualifiedStubBinaryName(decl));
+    if (outermost != null && outermost.nested()) {
+      // `decl` is top-level, but the class with its binary name is not.
+      return null;
     }
     if (isMisnamed) {
       // As in `declaresMemberTypeNamed`, neither the binary name nor the absence of the member type
@@ -5907,7 +5922,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     MemberName resolved;
     try {
       resolved = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers, true);
-    } catch (UndeterminedNameException e) {
+    } catch (UndeterminedNameException | ClassFormatError e) {
+      // A ClassFormatError means that a class that the name might denote exists but cannot be read.
       return UndeterminedMemberType.INSTANCE;
     }
     if (resolved == null) {
@@ -6452,8 +6468,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     a class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
    * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
-   *     it is malformed or its version is too new for this JVM. Such a class exists but its
-   *     contents are unknown, so a caller must not treat it as absent.
+   *     it is malformed or its version is too new for this JVM, or if the class is its own
+   *     superclass or superinterface. Such a class exists but its contents are unknown, so a caller
+   *     must not treat it as absent.
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     try {
@@ -6462,6 +6479,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // A class whose class file cannot be read, such as one that is malformed or compiled for a
       // newer JDK, is not absent; see the method documentation.
       throw e;
+    } catch (ClassCircularityError e) {
+      // The class is its own superclass or superinterface, so it is not absent, but it cannot be
+      // read.  Throw a ClassFormatError, so that callers handle it like any other class whose
+      // class file is invalid.
+      ClassFormatError unreadable = new ClassFormatError(className + " is its own supertype");
+      unreadable.initCause(e);
+      throw unreadable;
     } catch (LinkageError | SecurityException e) {
       // Any other LinkageError, such as a NoClassDefFoundError or an IncompatibleClassChangeError,
       // means that the class cannot be linked.
