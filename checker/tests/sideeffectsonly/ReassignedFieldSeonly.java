@@ -1425,6 +1425,13 @@ public class ReassignedFieldSeonly {
     p.pick(i).value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditional(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    p.pick(flag ? 0 : 1).value++;
+  }
+
   // But a primitive argument might be read from an object that the method created, so a store to
   // that object might change which object the call returns.
   @SideEffectsOnly("#1")
@@ -1433,6 +1440,14 @@ public class ReassignedFieldSeonly {
     scratch.value = 1;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick(scratch.value).value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenPassConditionalField(IndexPicker p, boolean flag) {
+    Node scratch = new Node();
+    scratch.value = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(flag ? scratch.value : 1).value++;
   }
 
   @SideEffectsOnly("#1")
@@ -1896,6 +1911,29 @@ public class ReassignedFieldSeonly {
     h.getNode().value = 1;
   }
 
+  // The upper bound of the receiver's type is a final class.
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder> void assignNullThenAssignThroughBoundedGetter(T h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static <T extends FinalNodeHolder, U extends T> void assignNullThenAssignThroughNestedBoundGetter(
+      U h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  // The upper bound of the receiver's type is not final, so the call might run an overriding
+  // method.
+  @SideEffectsOnly("#1")
+  static <T extends NodeBase> void assignNullThenAssignThroughBoundedOverridableGetter(T h) {
+    h.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNode().value = 1;
+  }
+
   static class StableBase {
     Node stable = new Node();
     Node redirect;
@@ -1923,6 +1961,14 @@ public class ReassignedFieldSeonly {
   // the called method.
   @SideEffectsOnly("#1")
   static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
+    c.redirect = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementThroughGetter(c);
+  }
+
+  // The same is true if the final class is the upper bound of the receiver's type.
+  @SideEffectsOnly("#1")
+  static <T extends RedirectingChild> void reassignThenCallThroughBoundedOverridingGetter(T c) {
     c.redirect = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     incrementThroughGetter(c);
@@ -1964,6 +2010,18 @@ public class ReassignedFieldSeonly {
     p.next = null;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick().value++;
+  }
+
+  static class RowHolder {
+    Node[][] rows;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds a `Node[]`, so assigning to
+  // `p.rows[0][0]` does not change which array `p.rows[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void assignElementOfRowThenWriteOtherElement(RowHolder p, Node shared) {
+    p.rows[0][0] = shared;
+    p.rows[0][1].value++;
   }
 
   // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
