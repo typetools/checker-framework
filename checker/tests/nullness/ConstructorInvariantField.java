@@ -45,6 +45,33 @@ public class ConstructorInvariantField {
     }
   }
 
+  // In the null branch, a constructor call does not establish that the field is non-null.
+
+  void nullBranchSideEffectFree(@UnknownInitialization Node a) {
+    if (a.f == null) {
+      new NoSideEffects();
+      // :: error: (dereference.of.nullable)
+      a.f.toString();
+    }
+  }
+
+  void nullBranchImpure(@UnknownInitialization Node a) {
+    if (a.f == null) {
+      new Impure();
+      // :: error: (dereference.of.nullable)
+      a.f.toString();
+    }
+  }
+
+  void nullBranchImpureTwice(@UnknownInitialization Node a) {
+    if (a.f == null) {
+      new Impure();
+      new Impure();
+      // :: error: (dereference.of.nullable)
+      a.f.toString();
+    }
+  }
+
   void reassigned(@UnknownInitialization Node a, @UnknownInitialization Node b) {
     if (a.f != null) {
       a = b;

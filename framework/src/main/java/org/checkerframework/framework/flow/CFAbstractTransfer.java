@@ -2092,6 +2092,11 @@ public abstract class CFAbstractTransfer<
     store.updateForObjectCreation(n);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
+    if (TreeUtils.hasInstanceInitializer(newClassTree.getClassBody())) {
+      // The anonymous class's instance initializers run after the superclass constructor, so they
+      // might invalidate its postconditions.
+      store.updateForObjectCreation(n);
+    }
     return new RegularTransferResult<>(finishValue(getValueFromFactory(n), store), store);
   }
 
