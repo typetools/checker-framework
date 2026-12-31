@@ -2028,6 +2028,23 @@ public class Reassignment {
     @LTEqLengthOf("out") int k = sf.length;
   }
 
+  // The length of `out` is `i`, even though the second dimension calls a method that assigns an
+  // array that the type of `i` names.
+  void laterDimensionCallKeepsNewBound(@NonNegative int i) {
+    if (i < sf.length) {
+      int[][] out = new int[i][resetSf()];
+      @LTEqLengthOf("out") int k = i;
+    }
+  }
+
+  // The same, where `i` is an operand of the first dimension.
+  void laterDimensionCallKeepsNewBoundOfOperand(@NonNegative int i) {
+    if (i < sf.length) {
+      int[][] out = new int[i + 1][resetSf()];
+      @LTLengthOf("out") int k = i;
+    }
+  }
+
   // The second dimension creates an instance of a local class whose initializer assigns `sf` after
   // the first dimension reads its length.
   void laterDimensionLocalClassAssignsField() {
