@@ -6698,6 +6698,57 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The class file of an unrelated class does not supply a member type that the stub file omits.
+   * The classpath class {@code Outer} lists a member type {@code Owner}, but the class file {@code
+   * Outer$Owner}, from another compilation, is that of a top-level class, which cannot be linked
+   * and declares a member type {@code N}. So {@code N}, in the stub member type {@code
+   * Outer.Owner}, denotes the top-level type {@code N}. As a control, the class file {@code
+   * Nested$Owner} is that of the member type {@code Nested.Owner}, so it does supply {@code N}.
+   */
+  @Test
+  public void testOmittedMemberTypeAndUnrelatedUnlinkableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableunrelatedmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Outer { public static class Owner {} }", "Outer");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Outer$Owner extends Missing {"
+              + " public static class N {} }",
+          "Outer$Owner",
+          "Outer$Owner$N");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Nested {"
+              + " public static class Owner extends Missing { public static class N {} } }",
+          "Nested",
+          "Nested$Owner",
+          "Nested$Owner$N");
+      String pkgPath = pkg.replace('.', '/');
+      for (String outer : new String[] {"Outer", "Nested"}) {
+        String jaif =
+            convert(
+                "package " + pkg + ";",
+                "class N {}",
+                "public class " + outer + " {",
+                "  public static class Owner {",
+                "    void m(N x) {}",
+                "  }",
+                "}");
+        assertMethod(
+            jaif,
+            outer + "$Owner",
+            "m(L" + pkgPath + (outer.equals("Nested") ? "/Nested$Owner$N;)V" : "/N;)V"));
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A fully qualified name whose qualifying type is on the classpath can name a member type that
    * the stub file declares in a supertype of the qualifying type, as a simple name can. So can a
    * name whose qualifying type is a classpath type of the current package.
