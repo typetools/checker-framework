@@ -2960,9 +2960,9 @@ public class DependentTypesHelper {
    * path}. For example, if {@code atm} is {@code @LTLengthOf("a") int}, {@code from} is {@code a},
    * and {@code to} is {@code c}, then the result is {@code @LTLengthOf("c") int}.
    *
-   * <p>A static field is the same variable whatever its qualifier. If class {@code Sub} inherits the
-   * static field {@code f} of class {@code Base}, then {@code Sub.f} and {@code Base.f} are treated
-   * as the same expression.
+   * <p>A static field is the same variable whatever its qualifier. If class {@code Sub} inherits
+   * the static field {@code f} of class {@code Base}, then {@code Sub.f} and {@code Base.f} are
+   * treated as the same expression.
    *
    * <p>An expression that cannot be parsed at {@code path} is replaced by an error string (see
    * {@link DependentTypesError}), which contains the original text of the expression.
@@ -2994,8 +2994,8 @@ public class DependentTypesHelper {
     if (!hasDependentType(result)) {
       return result;
     }
-    // Parsing an annotation's expression qualifies each static field by its declaring class.  `from`
-    // and `to` might come from trees, which retain the qualifier that the programmer wrote.
+    // Parsing an annotation's expression qualifies each static field by its declaring class.
+    // `from` and `to` might come from trees, which retain the qualifier that the programmer wrote.
     Types types = factory.getProcessingEnv().getTypeUtils();
     JavaExpression canonicalFrom = JavaExpression.qualifyStaticFieldsByDeclaringClass(from, types);
     JavaExpression canonicalTo = JavaExpression.qualifyStaticFieldsByDeclaringClass(to, types);
