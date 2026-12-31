@@ -316,6 +316,87 @@ public class ReceiverReassignedByImplicitCall {
     global.toString();
   }
 
+  // Does not extend AutoCloseable.
+  interface PureClose {
+    @SideEffectFree
+    void close();
+  }
+
+  // Neither interface extends the other.  The close() that an object of type T has implements both
+  // methods, so it is side-effect-free.
+  <T extends AutoCloseable & PureClose> void intersectionUnrelatedInterfaceCloseIsPure(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // As above, but the side-effect-free method is in the first component.
+  <T extends PureClose & AutoCloseable> void intersectionUnrelatedInterfaceCloseIsPureReversed(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  interface ImpureClose {
+    void close();
+  }
+
+  // Neither close() method is side-effect-free.
+  <T extends AutoCloseable & ImpureClose>
+      void intersectionUnrelatedInterfaceCloseMightClearReceiver(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  interface GlobalClearingClose {
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.global")
+    void close();
+  }
+
+  // The contracts of the two unrelated interface methods are equally restrictive, so both are
+  // used, and GlobalClearingClose.close() might reassign global.
+  <T extends TickingCloseable & GlobalClearingClose>
+      void intersectionEquallyRestrictiveInterfaceContractsAreBothUsed(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    global.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    global.toString();
+  }
+
   interface Marker {
     // A static method is not the close() that a try-with-resources statement invokes.  This one
     // is not side-effect-free.
