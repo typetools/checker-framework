@@ -26,4 +26,34 @@ public class LubSuperWildcardTypeArgument {
     Object o1 = pick(x, y);
     Object o2 = pick(y, x);
   }
+
+  static <T extends @Nullable Object> List<T> sameElement(List<T> l, List<? super List<T>> s) {
+    return l;
+  }
+
+  // The type argument of the least upper bound is the captured type variable for `? super String`.
+  // The qualifier on its upper bound is that of the `extends` bound of `? super String`, which is
+  // `@Nullable Object`.
+  void capturedTypeVariable(
+      boolean b,
+      List<? super String> x,
+      List<? super List<? super String>> y1,
+      List<? super List<? super String>> y2) {
+    sameElement(x, b ? y1 : y2);
+  }
+
+  interface Box<N extends Number> {
+    List<N> list();
+  }
+
+  static <T> List<List<? super List<T>>> consumers(List<T> l) {
+    throw new Error();
+  }
+
+  // The type argument of the least upper bound is a captured type variable whose upper bound is
+  // `Number`, but the `extends` bound of `? super Integer` is `Object`.
+  void capturedTypeVariableWithBound(
+      boolean b, Box<? super Integer> x, List<List<? super List<? super Integer>>> y) {
+    int i = (b ? consumers(x.list()) : y).size();
+  }
 }
