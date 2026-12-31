@@ -160,6 +160,46 @@ public class StoredThisSeonly {
       bumpAll(b);
     }
 
+    // Assigning an array that holds the object to a field does not store the object in any other
+    // array that the field might refer to.
+    @SideEffectsOnly("this")
+    Inner(boolean flag, char c) {
+      Inner[] clean = new Inner[1];
+      Inner[] holding = new Inner[] {this};
+      inners = flag ? clean : holding;
+      bumpAll(clean);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(holding);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(inners);
+    }
+
+    // The store through the field might store the object in either array.
+    @SideEffectsOnly("this")
+    Inner(boolean flag, short s) {
+      Inner[] a = new Inner[1];
+      Inner[] b = new Inner[1];
+      inners = flag ? a : b;
+      inners[0] = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(a);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(b);
+    }
+
+    // The object is stored in an array through an alias that is related to the field that holds the
+    // array by a variable whose type is not an array type.
+    @SideEffectsOnly("this")
+    Inner(Object unused) {
+      inners = new Inner[1];
+      Object o = inners;
+      Inner[] alias = (Inner[]) o;
+      alias[0] = this;
+      Inner receiver = inners[0];
+      // :: error: (purity.unknown.sideeffectsonly)
+      receiver.bumpOuter();
+    }
+
     // The `this` of a local class is not the object under construction, so there is no
     // `purity.unknown.sideeffectsonly` error.  The error is a false positive.  The check treats the
     // assignments to `node` and `node.next` as possibly changing which objects a callee reaches
