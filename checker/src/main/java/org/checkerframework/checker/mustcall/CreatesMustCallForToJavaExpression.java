@@ -55,7 +55,7 @@ public final class CreatesMustCallForToJavaExpression {
       JavaExpression expr =
           getCreatesMustCallForExpression(
               createsMustCallFor,
-              n.getTree(),
+              n.getTreePath().getLeaf(),
               method.getSimpleName(),
               atypeFactory,
               supplier,
