@@ -34,10 +34,10 @@ PurityErrorCount.java:117:12: compiler.err.proc.messager: [purity.functional.arg
   found:    (no side effect annotation)
   required: @SideEffectFree
 PurityErrorCount.java:117:54: compiler.err.proc.messager: [purity.call] call to non-deterministic side-effecting PurityErrorCount::impure not allowed in deterministic side-effect-free method (required by DetFunction.apply, PurityErrorCount.callee)
-PurityErrorCount.java:139:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements SefSubGetter.get in this class, but is less pure
+PurityErrorCount.java:139:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get() implements SefSubGetter.get() in this class, but is less pure
   found:    (no side effect annotation)
   required: @SideEffectFree
-PurityErrorCount.java:151:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements PureGetter.get in this class, but is less pure
+PurityErrorCount.java:151:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get() implements PureGetter.get() in this class, but is less pure
   found:    (no side effect annotation)
   required: @SideEffectFree @Deterministic
 14 errors

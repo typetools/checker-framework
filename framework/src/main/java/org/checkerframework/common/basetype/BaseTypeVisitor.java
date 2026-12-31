@@ -2697,6 +2697,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           !PurityChecker.functionalParameterKinds(atypeFactory, inherited, env).isEmpty();
       if (infer) {
         // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+        // If the purity of `inherited` has not been inferred yet, this records too little purity
+        // for `methods`.  That is not permanent:  each round of inference computes purity anew, so
+        // a later round uses the purity that an earlier round inferred for `inherited`.
         EnumSet<PurityKind> inheritedKinds = PurityUtils.getPurityKinds(atypeFactory, inherited);
         // The inherited method's purity holds only for arguments that have the purity that its body
         // assumes of them.  If a call through one of the methods does not guarantee a kind of that
@@ -2782,8 +2785,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       checker.reportErrorOnce(
           classTree,
           "purity.inherited",
-          ElementUtils.getSimpleDescription(inherited),
-          ElementUtils.getSimpleDescription(declaration),
+          descriptionWithParameterTypes(inherited),
+          descriptionWithParameterTypes(declaration),
           purityKindsToString(inheritedPurity),
           purityKindsToString(required));
     }
@@ -2839,6 +2842,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return false;
+  }
+
+  /**
+   * Returns a description of the given method, including its parameter types.
+   *
+   * <p>If an error is reported at a class rather than at a method, its message needs the parameter
+   * types. Otherwise, the messages for two overloads would be identical, and {@code
+   * reportErrorOnce()} would discard one of them.
+   *
+   * @param method a method, not a constructor
+   * @return the simple name of the enclosing type, the method name, and the simple names of the
+   *     parameter types
+   */
+  private static String descriptionWithParameterTypes(ExecutableElement method) {
+    return ElementUtils.getSimpleDescription((TypeElement) method.getEnclosingElement())
+        + "."
+        + ElementUtils.getSimpleSignature(method);
   }
 
   /**
