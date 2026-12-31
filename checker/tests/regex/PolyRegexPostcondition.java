@@ -21,7 +21,8 @@ public class PolyRegexPostcondition {
     }
   }
 
-  void conditional(@PolyRegex String s) {
+  void conditional(@PolyRegex String p) {
+    String s = p;
     // :: error: [argument]
     requiresRegex(s);
     if (RegexUtil.isRegex(s)) {
@@ -34,10 +35,29 @@ public class PolyRegexPostcondition {
     }
   }
 
-  void unconditional(@PolyRegex String s) {
+  void unconditional(@PolyRegex String p) {
+    String s = p;
     checkRegex(s);
     requiresRegex(s);
     // :: error: [argument]
     requiresRegex5(s);
+  }
+
+  void declaredPolyConditional(@PolyRegex String s) {
+    if (RegexUtil.isRegex(s)) {
+      // TODO: This is a false positive.  The store holds @Regex, but a use of `s` has its declared
+      // type because the two are incomparable.
+      // :: error: [argument]
+      requiresRegex(s);
+      // :: error: [argument]
+      requiresRegex5(s);
+    }
+  }
+
+  @PolyRegex String declaredPolyReturn(@PolyRegex String s) {
+    if (RegexUtil.isRegex(s)) {
+      return s;
+    }
+    return s;
   }
 }
