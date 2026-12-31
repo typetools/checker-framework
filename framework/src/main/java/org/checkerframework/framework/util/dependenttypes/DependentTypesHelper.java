@@ -2631,14 +2631,14 @@ public class DependentTypesHelper {
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
    * access of a field with the same name as {@code field} whose receiver is rooted at a local
    * variable (see {@link #isRootedAtLocalVariable}) counts: at {@code path}, the local variable's
-   * name might denote a different variable than where the expression was written. An array's {@code
+   * name might denote something else than where the expression was written. An array's {@code
    * length} does not count, unless that local variable might not be the one that the expression
-   * named where it was written (see {@link #mightDenoteAnotherLocal}). Otherwise, only an access of
-   * {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
+   * named where it was written (see {@link #mightDenoteSomethingElse}). Otherwise, only an access
+   * of {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
    * String.length()} whose receiver is rooted at {@code this} or {@code super} counts as a method
    * call that might read {@code field}, as does a call of {@code String.length()} whose receiver is
    * rooted at a local variable that might not be the one that the expression named where it was
-   * written (see {@link #mightDenoteAnotherLocal}).
+   * written (see {@link #mightDenoteSomethingElse}).
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2689,7 +2689,7 @@ public class DependentTypesHelper {
                 && !(receiver.getType().getKind() == TypeKind.ARRAY
                     && accessed.getSimpleName().contentEquals("length")
                     && rootLocal != null
-                    && !mightDenoteAnotherLocal(rootLocal, path)))) {
+                    && !mightDenoteSomethingElse(rootLocal, path)))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2710,7 +2710,7 @@ public class DependentTypesHelper {
         LocalVariable rootLocal = rootLocalVariable(receiver);
         if (!isStringLength(methodCallExpr)
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
-            || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
+            || (rootLocal != null && mightDenoteSomethingElse(rootLocal, path))) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -2808,26 +2808,43 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if an expression that was written elsewhere and that names {@code local} when
-   * parsed at {@code path} might have named a different local variable where it was written. That
-   * is so if the outermost method, initializer, or field declaration that encloses {@code path}
-   * (see {@link #outermostMember}), within which the facts of the store at {@code path} and of the
-   * variables that the code at {@code path} captures are written, declares another local variable
-   * with the same name as {@code local}. It is also so if that code cannot be determined, or if it
-   * declares a variable with the same name that has not been attributed.
+   * parsed at {@code path} might have named a different local variable, or a class, where it was
+   * written. That is so if the outermost method, initializer, or field declaration that encloses
+   * {@code path} (see {@link #outermostMember}), within which the facts of the store at {@code
+   * path} and of the variables that the code at {@code path} captures are written, declares another
+   * local variable or a class with the same name as {@code local}. It is also so if the unnamed
+   * package contains a class with that name, if the outermost member cannot be determined, or if
+   * the outermost member declares a variable with the same name that has not been attributed.
+   *
+   * <p>No other class matters, because a standardized expression prints the fully-qualified name of
+   * a class. That name is a simple name only for a local class and for a top-level class in the
+   * unnamed package.
    *
    * @param local a local variable, as parsed at {@code path}
    * @param path a location
    * @return true if an expression that names {@code local} at {@code path} might have named a
-   *     different local variable where it was written
+   *     different local variable, or a class, where it was written
    */
-  private static boolean mightDenoteAnotherLocal(LocalVariable local, TreePath path) {
+  private boolean mightDenoteSomethingElse(LocalVariable local, TreePath path) {
     Tree member = outermostMember(path);
     if (member == null) {
       return true;
     }
     Name name = local.getElement().getSimpleName();
+    if (factory.getElementUtils().getTypeElement(name) != null) {
+      // The unnamed package contains a class with the same name.
+      return true;
+    }
     boolean[] found = {false};
     new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        if (classTree.getSimpleName().contentEquals(name)) {
+          found[0] = true;
+        }
+        return super.visitClass(classTree, p);
+      }
+
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)) {
