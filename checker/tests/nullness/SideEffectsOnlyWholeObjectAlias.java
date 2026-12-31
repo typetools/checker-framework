@@ -559,9 +559,15 @@ public class SideEffectsOnlyWholeObjectAlias {
     boxes[0].item = null;
   }
 
-  // `holder.box` might be `a`.  The call passes `holder.box` as an element of a varargs formal
-  // parameter, along with a fresh object.
+  // `holder.box` might be `a`.  The first call passes only `holder.box` as an element of a varargs
+  // formal parameter.  The second call also passes a fresh object, which has no representation as a
+  // JavaExpression.
   void fieldOfAliasPassedAsVarargsElement(Box a, Holder holder) {
+    if (a.item != null) {
+      clearFirst(holder.box);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
     if (a.item != null) {
       clearFirst(holder.box, new Box());
       // :: error: (dereference.of.nullable)
@@ -578,13 +584,67 @@ public class SideEffectsOnlyWholeObjectAlias {
     arrays[0][0] = null;
   }
 
-  // `holder.array` might be `a`.  The call passes `holder.array` as an element of a varargs formal
-  // parameter, along with a fresh array that holds a fresh object.
+  // `holder.array` might be `a`.  The first call passes only `holder.array` as an element of a
+  // varargs formal parameter.  The second call also passes a fresh array that holds a fresh object,
+  // which has no representation as a JavaExpression.
   void elementOfAliasPassedAsVarargsElement(@Nullable Object[] a, ArrayHolder holder) {
+    if (a[0] != null) {
+      clearFirstArray(holder.array);
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
     if (a[0] != null) {
       clearFirstArray(holder.array, new @Nullable Object[] {new Object()});
       // :: error: (dereference.of.nullable)
       a[0].toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object first(@Nullable Object[] values) {
+    return values[0];
+  }
+
+  // A fresh array is not `b`, and the call cannot change the string that the fresh array holds.
+  void freshArrayInStoredExpression(@Nullable String s, @Nullable String[] b) {
+    if (first(new @Nullable String[] {s}) != null) {
+      clearElement(b);
+      // The comparison does not refine the method call, because each evaluation passes a different
+      // array, and the method's result might depend on the identity of the array.
+      // :: error: (dereference.of.nullable)
+      first(new @Nullable String[] {s}).toString();
+    }
+    if ((new @Nullable String[] {s})[0] != null) {
+      clearElement(b);
+      (new @Nullable String[] {s})[0].toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object getFirstItem(Getter[] getters) {
+    return getters[0].item;
+  }
+
+  // `a` might be `b`, and `getFirstItem` reads `a.item` through the fresh array.
+  void initializerOfFreshArrayArgument(Getter a, Getter b) {
+    if (getFirstItem(new Getter[] {a}) != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      getFirstItem(new Getter[] {a}).toString();
+    }
+  }
+
+  // `a` might be `b`, so the call might change an initializer of the fresh array.
+  void changedInitializerOfFreshArray(Getter a, Getter b) {
+    if ((new @Nullable Object[] {a.item})[0] != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      (new @Nullable Object[] {a.item})[0].toString();
+    }
+    if ((new @Nullable Object[] {a.get()})[0] != null) {
+      clearGetter(b);
+      // :: error: (dereference.of.nullable)
+      (new @Nullable Object[] {a.get()})[0].toString();
     }
   }
 }
