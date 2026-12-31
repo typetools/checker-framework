@@ -297,8 +297,11 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
         }
 
         JavaExpression receiverReceiver = JavaExpression.fromNode(arg);
-        thenStore.insertValue(receiverReceiver, newType);
-        elseStore.insertValue(receiverReceiver, newType);
+        // If the store holds a predicate, then insertOrRefine accumulates into it.  By contrast,
+        // insertValue would conjoin the predicate, which describes the argument before the call,
+        // with newType, which describes the argument after the call.
+        thenStore.insertOrRefine(receiverReceiver, newType);
+        elseStore.insertOrRefine(receiverReceiver, newType);
       }
     }
   }
@@ -380,6 +383,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
 
     // Don't attempt to strengthen @CalledMethodsPredicate annotations, because that would
     // require reasoning about the predicate itself. Instead, start over from top.
+    // AccumulationStore.insertOrRefine accumulates the result into the predicate.
     if (AnnotationUtils.areSameByName(
         type, "org.checkerframework.checker.calledmethods.qual.CalledMethodsPredicate")) {
       type = atypeFactory.top;
