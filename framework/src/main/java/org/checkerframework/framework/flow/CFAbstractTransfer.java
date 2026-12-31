@@ -91,6 +91,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -2877,9 +2878,16 @@ public abstract class CFAbstractTransfer<
   private @Nullable V getCurrentSelectorPartValue(S store, Node selectorPart) {
     JavaExpression partExpr = JavaExpression.fromNode(selectorPart);
     // A store cannot hold a value for some selector expressions, such as a literal or a binary
-    // operation, and CFAbstractStore.getValue throws an exception for them.
+    // operation, and CFAbstractStore.getValue throws an exception for them.  Also, do not use the
+    // store's value for a qualified `this`, such as `Outer.this`, which is a FieldAccessNode whose
+    // expression is a ThisReference.  The store's value for every ThisReference is that of `this`,
+    // which might be a different object.
+    boolean isQualifiedThis =
+        selectorPart instanceof FieldAccessNode && partExpr instanceof ThisReference;
     V partValue =
-        CFAbstractStore.canInsertJavaExpression(partExpr) ? store.getValue(partExpr) : null;
+        !isQualifiedThis && CFAbstractStore.canInsertJavaExpression(partExpr)
+            ? store.getValue(partExpr)
+            : null;
     Tree partTree = selectorPart.getTree();
     if (partTree != null) {
       V declaredValue = getUnrefinedSelectorValue(partTree, selectorPart);
