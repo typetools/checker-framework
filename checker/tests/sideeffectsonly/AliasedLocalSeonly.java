@@ -556,6 +556,41 @@ public class AliasedLocalSeonly {
     modifyFirstElement(new Cell[] {(Cell) (Object) n});
   }
 
+  @SideEffectsOnly("#1[0]")
+  static void modifyFirstArray(Cell[]... a) {
+    a[0][0].val = 1;
+  }
+
+  // In a call to `modifyFirstArray`, `#1[0]` is the first argument.
+  @SideEffectsOnly("this")
+  void arrayCreationAsVarargsElement(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstArray(new Cell[] {n});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstArray(new Cell[] {n}, new Cell[] {new Cell()});
+    modifyFirstArray(new Cell[] {this.cell});
+    modifyFirstArray(new Cell[] {new Cell()});
+    modifyFirstArray(new Cell[] {null});
+    // The callee may modify only the first argument.
+    modifyFirstArray(new Cell[] {new Cell()}, new Cell[] {n});
+  }
+
+  static class FirstArrayModifier {
+    @SideEffectsOnly("#1[0]")
+    FirstArrayModifier(Cell[]... a) {
+      a[0][0].val = 1;
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void arrayCreationAsConstructorVarargsElement(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new FirstArrayModifier(new Cell[] {n});
+    new FirstArrayModifier(new Cell[] {this.cell});
+    new FirstArrayModifier(new Cell[] {new Cell()});
+    new FirstArrayModifier(new Cell[] {null});
+  }
+
   int counter;
 
   class Inner {
