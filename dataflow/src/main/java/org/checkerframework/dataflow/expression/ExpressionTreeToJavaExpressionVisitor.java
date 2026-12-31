@@ -657,11 +657,22 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     List<JavaExpression> arguments =
         CollectionsP.mapList(argument -> argument.accept(this, null), invocation.getArguments());
 
+    // Only an unqualified call can refer to a method of an enclosing class.  Such a call to an
+    // instance method is printed with the receiver `this`, so also permit an explicit `this`.
+    boolean searchEnclosingClasses =
+        receiverExprTmp == null || receiverExprTmp instanceof ThisReference;
+
     // Resolve method
     ExecutableElement methodElement;
     try {
       methodElement =
-          getMethodElement(methodName, receiverType, pathToCompilationUnit, arguments, resolver);
+          getMethodElement(
+              methodName,
+              receiverType,
+              searchEnclosingClasses,
+              pathToCompilationUnit,
+              arguments,
+              resolver);
     } catch (JavaExpressionParseException e) {
       throw new JavaExpressionParseExceptionUnchecked(e);
     }
@@ -762,6 +773,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    *
    * @param methodName the method name
    * @param receiverType the receiver type; if it is a type variable, this method searches its bound
+   * @param searchEnclosingClasses if true, and {@code receiverType} has no such method, search the
+   *     classes that enclose {@code receiverType}
    * @param pathToCompilationUnit the path to the compilation unit
    * @param arguments the arguments
    * @param resolver the resolver
@@ -771,6 +784,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   private ExecutableElement getMethodElement(
       String methodName,
       TypeMirror receiverType,
+      boolean searchEnclosingClasses,
       TreePath pathToCompilationUnit,
       List<JavaExpression> arguments,
       Resolver resolver)
@@ -791,12 +805,15 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       return element;
     }
 
-    // Search for method in each enclosing class.
+    // Search for the method in the receiver type and, if permitted, in each enclosing class.
     while (receiverType.getKind() == TypeKind.DECLARED) {
       ExecutableElement element =
           resolver.findMethod(methodName, receiverType, pathToCompilationUnit, argumentTypes);
       if (element != null) {
         return element;
+      }
+      if (!searchEnclosingClasses) {
+        break;
       }
       receiverType = getTypeOfEnclosingClass((DeclaredType) receiverType);
     }
