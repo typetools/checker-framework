@@ -3711,7 +3711,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // If the lambda is passed to a functional-interface parameter, the body must also have the
     // purity that the callee requires of it; see `checkFunctionalArgument`.  The callee is named
     // with the functional method in a diagnostic.
-    @Nullable FunctionalArgumentRequirements argumentRequirements =
+    FunctionalArgumentRequirements argumentRequirements =
         functionalArgumentRequirements.remove(tree);
     if (argumentRequirements != null) {
       argumentRequirements
@@ -3774,7 +3774,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // `checkFunctionalArguments` records nothing.
       return Collections.emptyList();
     }
-    @Nullable List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
+    List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
     // An ArrayList allocates no storage until an element is added, and most invocations record
     // nothing.
     List<LambdaExpressionTree> recorded = new ArrayList<>();
@@ -3842,7 +3842,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param tree a lambda expression
    */
   private void checkUnconsumedFunctionalArgumentRequirements(LambdaExpressionTree tree) {
-    @Nullable FunctionalArgumentRequirements argumentRequirements =
+    FunctionalArgumentRequirements argumentRequirements =
         functionalArgumentRequirements.remove(tree);
     if (argumentRequirements == null || !checkPurityAnnotations || infer) {
       return;
