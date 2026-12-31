@@ -760,6 +760,36 @@ public abstract class JavaExpression {
     return found.get();
   }
 
+  /**
+   * Returns true if this expression, which is written in a contract of {@code constructor}, refers
+   * to the object under construction, as {@code this} or as {@code super}. No expression at an
+   * invocation {@code new C()} or {@code outer.new C()} denotes that object. In particular, it is
+   * neither the caller's {@code this} nor the enclosing instance {@code outer}.
+   *
+   * <p>A {@code this} whose type is an enclosing class, such as the implicit receiver of a field of
+   * an enclosing class, does not denote the object under construction.
+   *
+   * @param constructor the constructor in whose scope this expression was parsed
+   * @return true if this expression refers to the object under construction
+   */
+  public final boolean containsObjectUnderConstruction(ExecutableElement constructor) {
+    if (containsOfClass(SuperReference.class)) {
+      return true;
+    }
+    Element constructedClass = constructor.getEnclosingElement();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        if (constructedClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+          found[0] = true;
+        }
+        return null;
+      }
+    }.scan(this, null);
+    return found[0];
+  }
+
   //
   // Viewpoint adaptation
   //
@@ -1045,7 +1075,7 @@ public abstract class JavaExpression {
    * @param type the qualifier of a qualified {@code super}
    * @return true if {@code type} is an interface type
    */
-  /*package-private*/ static boolean isInterfaceType(TypeMirror type) {
+  public static boolean isInterfaceType(TypeMirror type) {
     return type.getKind() == TypeKind.DECLARED
         && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
