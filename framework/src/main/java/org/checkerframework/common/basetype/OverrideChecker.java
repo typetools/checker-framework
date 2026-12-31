@@ -469,18 +469,53 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
-    if (parsedPermitted == null) {
-      // An expression of the overridden method's annotation cannot be parsed, so what that
-      // method permits is unknown.  The parse error is reported at its declaration and at every
-      // call of it.
-      return;
+    for (String sideEffect :
+        forbiddenSideEffects(
+            visitor,
+            overriderElement,
+            overriderType.getUnderlyingType(),
+            overriddenExpressionStrings)) {
+      reportSideEffectsOnlyOverride(
+          visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement),
+          overriddenExpressionStrings,
+          sideEffect);
     }
-    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
+  }
+
+  /**
+   * Returns the side effects that {@code method} might have but that the given
+   * {@code @SideEffectsOnly} expressions, which apply to a method that {@code method} implements or
+   * overrides, do not permit.
+   *
+   * @param visitor the visitor to use
+   * @param method a method that is not side-effect-free
+   * @param thisType the type of {@code this} when {@code method} runs: the class that declares or
+   *     inherits {@code method}
+   * @param permittedStrings the permitted {@code @SideEffectsOnly} expressions, indexed by the
+   *     method whose declaration contains them
+   * @return descriptions, for use in a diagnostic message, of the side effects that are not
+   *     permitted; empty if an expression in {@code permittedStrings} cannot be parsed
+   */
+  static List<String> forbiddenSideEffects(
+      BaseTypeVisitor<?> visitor,
+      ExecutableElement method,
+      TypeMirror thisType,
+      Map<ExecutableElement, List<String>> permittedStrings) {
+    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(visitor, permittedStrings);
+    if (parsedPermitted == null) {
+      // What is permitted is unknown.  The parse error is reported at the declaration that writes
+      // the expression and at every call of it.
+      return Collections.emptyList();
+    }
+    Map<ExecutableElement, List<String>> methodExpressionStrings =
+        visitor.atypeFactory.getSideEffectsOnlyExpressionMap(method);
+    if (methodExpressionStrings == null) {
+      // The method promises nothing, so it may side-effect more than is permitted.
+      return Collections.singletonList("arbitrary expressions");
+    }
+    // Canonicalize both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
-    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
-    // instance of the overriding method's class.
-    TypeMirror thisType = overriderType.getUnderlyingType();
+    // method's annotation, even if the overriding method's class overrides `box()`.
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
@@ -488,23 +523,17 @@ public class OverrideChecker {
                 DisallowedSideEffects.canonicalize(
                     e, thisType, visitor.atypeFactory, representatives),
             parsedPermitted);
-    Map<ExecutableElement, List<String>> overriderExpressionStrings =
-        visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
-    if (overriderExpressionStrings == null) {
-      // The overriding method promises nothing, so it may side-effect more than is permitted.
-      reportSideEffectsOnlyOverride(null, overriddenExpressionStrings, null);
-      return;
-    }
 
-    for (Map.Entry<ExecutableElement, List<String>> entry : overriderExpressionStrings.entrySet()) {
-      // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
-      // overriding method, unless that method inherits the annotation.
+    List<String> result = new ArrayList<>();
+    for (Map.Entry<ExecutableElement, List<String>> entry : methodExpressionStrings.entrySet()) {
+      // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is `method`,
+      // unless `method` inherits the annotation.
       ExecutableElement declaringMethod = entry.getKey();
       for (String exprString : entry.getValue()) {
         JavaExpression expr;
         try {
           // An expression is parsed in the scope of the method that declares it, which is not
-          // necessarily the scope of the overriding method.
+          // necessarily the scope of `method`.
           expr = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker);
         } catch (JavaExpressionParseException ex) {
           // The parse error is reported at the declaration that writes the expression.
@@ -513,23 +542,25 @@ public class OverrideChecker {
         expr =
             DisallowedSideEffects.canonicalize(
                 expr, thisType, visitor.atypeFactory, representatives);
-        if (!isPermittedSideEffect(expr, permitted)) {
-          reportSideEffectsOnlyOverride(
-              overriderExpressionStrings, overriddenExpressionStrings, exprString);
+        if (!isPermittedSideEffect(visitor, expr, permitted)) {
+          result.add("\"" + exprString + "\"");
         }
       }
     }
+    return result;
   }
 
   /**
    * Returns true if side-effecting the given expression is permitted by the given
    * {@code @SideEffectsOnly} expressions: it is one of them, or is reached through one of them.
    *
+   * @param visitor the visitor to use
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
    * @return true if side-effecting {@code expr} is permitted
    */
-  private boolean isPermittedSideEffect(JavaExpression expr, List<JavaExpression> permitted) {
+  private static boolean isPermittedSideEffect(
+      BaseTypeVisitor<?> visitor, JavaExpression expr, List<JavaExpression> permitted) {
     for (JavaExpression permittedExpression : permitted) {
       if (expr.containsAsReceiver(visitor.atypeFactory, permittedExpression)) {
         return true;
@@ -546,12 +577,13 @@ public class OverrideChecker {
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
    * index and a field by its element, neither of which depends on the scope.
    *
+   * @param visitor the visitor to use
    * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
    *     declaration contains them
    * @return the parsed expressions, or null if any of them cannot be parsed
    */
-  private @Nullable List<JavaExpression> parseSideEffectsOnly(
-      Map<ExecutableElement, List<String>> expressionStrings) {
+  private static @Nullable List<JavaExpression> parseSideEffectsOnly(
+      BaseTypeVisitor<?> visitor, Map<ExecutableElement, List<String>> expressionStrings) {
     List<JavaExpression> result = new ArrayList<>(expressionStrings.size());
     for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
       ExecutableElement declaringMethod = entry.getKey();
@@ -574,13 +606,12 @@ public class OverrideChecker {
    *     overriding method, or null if none does
    * @param overriddenExpressionStrings the {@code @SideEffectsOnly} expressions that apply to the
    *     overridden method
-   * @param exprString the overriding method's expression that the overridden method does not
-   *     permit, or null if the overriding method has no {@code @SideEffectsOnly} annotation
+   * @param sideEffect a description of the side effect that the overridden method does not permit
    */
   private void reportSideEffectsOnlyOverride(
       @Nullable Map<ExecutableElement, List<String>> overriderExpressionStrings,
       Map<ExecutableElement, List<String>> overriddenExpressionStrings,
-      @Nullable String exprString) {
+      String sideEffect) {
     visitor.checker.reportErrorOnce(
         overriderTree,
         "purity.sideeffectsonly.overriding",
@@ -590,7 +621,7 @@ public class OverrideChecker {
         UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
         sideEffectsOnlyToString(overriddenExpressionStrings),
         UNQUALIFIED_TYPE_FORMATTER.format(overridden),
-        exprString == null ? "arbitrary expressions" : "\"" + exprString + "\"");
+        sideEffect);
   }
 
   /**
@@ -601,7 +632,7 @@ public class OverrideChecker {
    *     declaration contains them; or null if no {@code @SideEffectsOnly} annotation applies
    * @return the annotation corresponding to {@code expressionStrings}
    */
-  private String sideEffectsOnlyToString(
+  static String sideEffectsOnlyToString(
       @Nullable Map<ExecutableElement, List<String>> expressionStrings) {
     if (expressionStrings == null) {
       return "(no side effect annotation)";

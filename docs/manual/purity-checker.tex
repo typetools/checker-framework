@@ -541,6 +541,11 @@ method permits, so the Checker Framework issues a
 permits less than the union.  To fix the errors, write, on the overriding
 method, a \<@SideEffectsOnly> annotation that every overridden method permits,
 or a stronger purity annotation.
+
+If a class implements an interface method with a method that it inherits from
+its superclass, then the class is an error
+(\<purity.sideeffectsonly.inherited>) if the inherited method may side-effect
+more than the interface method's \<@SideEffectsOnly> annotation permits.
 \fi
 
 
