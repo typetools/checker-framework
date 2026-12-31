@@ -40,6 +40,15 @@ public class IntegerComparedToDoubleVal {
     }
   }
 
+  // `-0.0 == 0` is true, so `i` can be 0.
+  void negativeZeroIntComparedToRange(
+      @DoubleVal({-0.0, 5.0}) int i, @IntRange(from = 0, to = 3) int j) {
+    if (i <= j) {
+      // :: error: (assignment)
+      @IntVal(42) int x = i;
+    }
+  }
+
   // 9007199254740992 is 2^53.  Both it and 9007199254740993 convert to 9007199254740992.0.  Each
   // integer from 9007199254740995 to 9007199254740997 converts to 9007199254740996.0.
   void largeDoubleValLongComparedToRange(
