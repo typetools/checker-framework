@@ -6390,6 +6390,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of a fresh object does not: the object's constructor might have stored a pre-existing object
    * there.
    *
+   * <p>An assignment expression that assigns to a local variable in {@code nonFreshContentsLocals},
+   * as in {@code {row = new Node[1]}} where the code also contains {@code row[0] = n}, does not
+   * satisfy this predicate unless modification of the local variable is permitted: the local
+   * variable holds the same object as the value does. Likewise for an assignment to an element or
+   * field that is reached from such a local variable.
+   *
    * @param value an expression tree that is stored into the contents of an object
    * @param freshLocals the local variables that always hold an object that the code being checked
    *     created, or whose every possible value is fresh, immutable, or permitted; see {@link
@@ -6429,6 +6435,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (stripped instanceof ConditionalExpressionTree conditional) {
       parts = List.of(conditional.getTrueExpression(), conditional.getFalseExpression());
     } else if (stripped instanceof AssignmentTree assignment) {
+      // The local variable that is assigned holds the value too, or an object that the local
+      // variable holds does.  So a store elsewhere, as in `row[0] = n` where the value is
+      // `row = new Node[1]`, might change the contents of the value.
+      VariableElement root = LocalAssignmentScanner.rootLocal(assignment.getVariable());
+      if (root != null
+          && nonFreshContentsLocals.contains(root)
+          && !holdsNoObjects(root)
+          && !permitsModificationAsContent(
+              new LocalVariable(root),
+              seOnlyExpressions,
+              sideEffectsOnlyLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives,
+              constructionAliases)) {
+        return false;
+      }
       parts = List.of(assignment.getExpression());
     } else if (stripped instanceof SwitchExpressionTree switchExpression) {
       parts = switchResults(switchExpression);
