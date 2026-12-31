@@ -209,6 +209,32 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  // Each result of the `switch` expression is a new object.
+  @SideEffectsOnly("#1")
+  static void reassignSwitchNewThenWrite(Node p, int kind) {
+    p.next =
+        switch (kind) {
+          case 0 -> new Node();
+          default -> {
+            yield new Node();
+          }
+        };
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignSwitchExistingThenWrite(Node p, int kind) {
+    p.next =
+        switch (kind) {
+          case 0 -> new Node();
+          default -> {
+            yield SHARED;
+          }
+        };
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
   @SideEffectsOnly("#1.next")
   static void reassignNullThenWrite(Node p) {
     p.next = null;
