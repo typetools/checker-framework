@@ -134,9 +134,8 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Given a use of a type variable that is written within a bound of a type parameter, returns a
-   * new type variable that is equal to {@code typeVar} and to which annotations can be added
-   * without affecting any other use of a type parameter.
+   * Given a use of a type variable, returns a new type variable that is equal to {@code typeVar} and
+   * to which annotations can be added without affecting any other use of a type parameter.
    *
    * <p>The result must be a new object because {@code typeVar} can also represent the unannotated
    * uses of its type parameter within the type parameter's own bound. For example, in {@code C
@@ -149,7 +148,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * bound. For example, in {@code T extends Box<@Untainted S>, S extends T}, the annotation on
    * {@code S} must not affect the other uses of {@code T}.
    *
-   * @param typeVar a use of a type variable, within a bound of a type parameter
+   * @param typeVar a use of a type variable
    * @return a type variable to which annotations can be added
    */
   private AnnotatedTypeVariable annotatableUse(AnnotatedTypeVariable typeVar) {
@@ -391,7 +390,13 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       }
       // This works the same as the case above.  Even though `meth` itself is not a
       // type declaration tree, the elements of `meth.getTypeParameters()` still are.
-      return visitTypeParameter(meth.getTypeParameters().get(idx), f).asUse();
+      AnnotatedTypeVariable result =
+          visitTypeParameter(meth.getTypeParameters().get(idx), f).asUse();
+      // While the bounds of a type parameter are being visited, a single object must represent the
+      // type parameter and its unannotated uses.  Otherwise, return a new object, because the
+      // caller might annotate it.  For example, in `<S extends Box<S>> void m(@Untainted S s)`, the
+      // annotation on the type of `s` must not affect the use of `S` in `Box<S>`.
+      return annotatedRecursiveUses.isEmpty() ? annotatableUse(result) : result;
     } else if (TypesUtils.isCapturedTypeVariable(typeVar)) {
       // Captured type variables can have a generic element (owner) that is
       // not an element at all, namely Symtab.noSymbol.
