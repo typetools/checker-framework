@@ -225,16 +225,15 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
    */
   private void lubTypeArgument(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, AnnotatedTypeMirror lub) {
-    if (lub.getKind() != TypeKind.WILDCARD) {
-      type1 = superBoundOrSelf(type1);
-      type2 = superBoundOrSelf(type2);
-    }
+    boolean lubIsWildcard = lub.getKind() == TypeKind.WILDCARD;
 
     // In lub(), asSuper is called on type1 and type2, but asSuper does not recur into type
     // arguments, so call asSuper on the type arguments so that they have the same underlying
     // type.
-    AnnotatedTypeMirror type1AsLub = AnnotatedTypes.asSuper(atypeFactory, type1, lub);
-    AnnotatedTypeMirror type2AsLub = AnnotatedTypes.asSuper(atypeFactory, type2, lub);
+    AnnotatedTypeMirror type1AsLub =
+        AnnotatedTypes.asSuper(atypeFactory, lubIsWildcard ? type1 : superBoundOrSelf(type1), lub);
+    AnnotatedTypeMirror type2AsLub =
+        AnnotatedTypes.asSuper(atypeFactory, lubIsWildcard ? type2 : superBoundOrSelf(type2), lub);
 
     // If the type argument is a wildcard or captured type argument, then the lub computation is
     // slightly different.  The primary annotation on the lower bound is the glb of lower bounds
@@ -243,7 +242,7 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
     // was called instead of the below code, then the lub would be Gen<@A ? extends @A Object>.
     // (Note the lub of Gen<@A ? super @A Object> and Gen<@A ? super @B Object> does not exist,
     // but Gen<@A ? super @B Object> is returned.)
-    if (lub.getKind() == TypeKind.WILDCARD) {
+    if (lubIsWildcard) {
       if (visited(lub)) {
         return;
       }
@@ -270,9 +269,9 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
       AnnotatedTypeVariable lubTypevar = (AnnotatedTypeVariable) lub;
       lubWildcard(
           type1typevar.getLowerBound(),
-          type1typevar.getUpperBound(),
+          capturedUpperBound(type1, type1typevar, lubTypevar),
           type2typevar.getLowerBound(),
-          type2typevar.getUpperBound(),
+          capturedUpperBound(type2, type2typevar, lubTypevar),
           lubTypevar.getLowerBound(),
           lubTypevar.getUpperBound());
     } else {
@@ -300,6 +299,39 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
             && wildcard.getUnderlyingType().getSuperBound() != null
         ? wildcard.getSuperBound()
         : typeArg;
+  }
+
+  /**
+   * Returns the upper bound that {@code typeArg} contributes to {@code lub}. If {@code typeArg} is
+   * a {@code ? super X} wildcard, the qualifiers of the result are those of the {@code extends}
+   * bound of {@code typeArg}, not those of {@code X}, which constrains only the lower bound of
+   * {@code lub}.
+   *
+   * <p>If the {@code extends} bound cannot be converted to the Java type of the upper bound of
+   * {@code lub}, as when the former is {@code Object} and the latter is {@code Number}, then the
+   * result is the upper bound of {@code typeArgAsLub}.
+   *
+   * @param typeArg a type argument of an operand
+   * @param typeArgAsLub {@code typeArg}, or its {@code super} bound, converted to the Java type of
+   *     {@code lub}
+   * @param lub the captured type variable that is the corresponding type argument of the least
+   *     upper bound
+   * @return the upper bound that {@code typeArg} contributes to {@code lub}
+   */
+  private AnnotatedTypeMirror capturedUpperBound(
+      AnnotatedTypeMirror typeArg, AnnotatedTypeVariable typeArgAsLub, AnnotatedTypeVariable lub) {
+    if (typeArg instanceof AnnotatedWildcardType wildcard
+        && wildcard.getUnderlyingType().getSuperBound() != null) {
+      AnnotatedTypeMirror extendsBound = wildcard.getExtendsBound();
+      AnnotatedTypeMirror lubUpperBound = lub.getUpperBound();
+      if (TypesUtils.isErasedSubtype(
+          extendsBound.getUnderlyingType(),
+          lubUpperBound.getUnderlyingType(),
+          atypeFactory.getProcessingEnv().getTypeUtils())) {
+        return AnnotatedTypes.asSuper(atypeFactory, extendsBound, lubUpperBound);
+      }
+    }
+    return typeArgAsLub.getUpperBound();
   }
 
   /**
