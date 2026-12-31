@@ -3738,6 +3738,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * "lookup(x)"} does, because the static type can determine which overloaded method or hidden
    * field the larger expression accesses.
    *
+   * <p>If the substituted type might confuse a member of the current object with a member of the
+   * same name of an enclosing instance (see {@link DependentTypesHelper#substitutionIsAmbiguous}),
+   * then the assignment is an error if the variable's declaration names an enclosing instance
+   * explicitly. Otherwise, the variable's declared type, rather than its type in the store, must be
+   * a subtype of the substituted type, because a refined type might describe the enclosing
+   * instance.
+   *
    * <p>A local variable that is definitely unassigned at the reassignment, as {@code i} is in
    * {@code @IndexFor("a") int i; a = c; i = 0;}, is not checked: it has no value yet, and the
    * assignment that gives it a value is checked against its declared type.
@@ -3835,6 +3842,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (isDefinitelyUnassigned(declTree, varElt, path)) {
         continue;
       }
+      // True if a fact about "this.b" might be about `Outer.this.b`.
+      boolean ambiguous =
+          value != null
+              && dependentTypesHelper.substitutionIsAmbiguous(declaredType, target, value, path);
       AnnotatedTypeMirror currentType = declaredType.deepCopy();
       if (!storeComputed) {
         storeComputed = true;
@@ -3842,7 +3853,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         CFAbstractStore<?, ?> storeBefore = atypeFactory.getStoreBefore(reassignmentTree);
         store = storeBefore;
       }
-      if (store != null) {
+      if (store != null && !ambiguous) {
         @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
         CFAbstractValue<?> currentValue = store.getValue(new LocalVariable(varElt));
         if (currentValue != null) {
@@ -3851,6 +3862,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       AnnotatedTypeMirror requiredType =
           value == null
+                  || (ambiguous
+                      && dependentTypesHelper.declarationMightNameEnclosingInstance(declTree))
               ? null
               : dependentTypesHelper.substitute(declaredType, target, value, path, !sameType);
       if (requiredType == null
