@@ -2325,7 +2325,6 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param options all provided options
    * @return a value for {@link #activeOptions}
    */
-  @SuppressWarnings("LabelledBreakTarget")
   private Map<String, String> createActiveOptions(Map<String, String> options) {
     if (options.isEmpty()) {
       return new HashMap<>();
@@ -2345,20 +2344,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
           activeOpts.put(key, value);
         }
         case 2 -> {
-          Class<?> clazz = this.getClass();
-          boolean found = false;
-          do {
-            if (clazz.getCanonicalName().equals(split[0])
-                || clazz.getSimpleName().equals(split[0])) {
-              // Valid class-option pair.
-              activeOpts.put(split[1], value);
-              found = true;
-              break;
-            }
-            clazz = clazz.getSuperclass();
-          } while (clazz != null
-              && !clazz.getName().equals(AbstractTypeProcessor.class.getCanonicalName()));
-          if (!found) {
+          if (isNamedByOptionPrefix(split[0])) {
+            // Valid class-option pair.
+            activeOpts.put(split[1], value);
+          } else {
             // Didn't find a matching class. Option might be for another processor. Add
             // option anyways. javac will warn if no processor supports the option.
             activeOpts.put(key, value);
@@ -2372,6 +2361,25 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       }
     }
     return activeOpts;
+  }
+
+  /**
+   * Returns true if the given option prefix is the simple or canonical name of this checker's class
+   * or of one of its superclasses.
+   *
+   * @param prefix the part of a command-line option that precedes {@link #OPTION_SEPARATOR}
+   * @return true if an option with the given prefix applies to this checker
+   */
+  private boolean isNamedByOptionPrefix(String prefix) {
+    Class<?> clazz = this.getClass();
+    do {
+      if (clazz.getCanonicalName().equals(prefix) || clazz.getSimpleName().equals(prefix)) {
+        return true;
+      }
+      clazz = clazz.getSuperclass();
+    } while (clazz != null
+        && !clazz.getName().equals(AbstractTypeProcessor.class.getCanonicalName()));
+    return false;
   }
 
   @Override
@@ -2603,17 +2611,14 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     if (!computedSuppressWarningsStringsFromOption) {
       computedSuppressWarningsStringsFromOption = true;
       List<@Nullable String> optionValues = new ArrayList<>();
-      // Read `-AsuppressWarnings` directly because `getOptions()` does not contain its value if
-      // `-ACheckerName_suppressWarnings` or an override of `getOptions()` replaces the value.
       optionValues.add(processingEnv.getOptions().get("suppressWarnings"));
       SourceChecker ultimateParent = getUltimateParentChecker();
-      // Call `getOptions()` because a checker can override it to supply a default value.
-      optionValues.add(ultimateParent.getOptions().get("suppressWarnings"));
+      ultimateParent.addSuppressWarningsOptionValues(optionValues);
       // Do not just follow `parentChecker`.  If multiple checkers share a subchecker, then the
       // subchecker's `parentChecker` is only the one that instantiated the subchecker.
       for (SourceChecker checker : ultimateParent.getSubcheckers()) {
         if (checker.isOrHasSubchecker(this)) {
-          optionValues.add(checker.getOptions().get("suppressWarnings"));
+          checker.addSuppressWarningsOptionValues(optionValues);
         }
       }
 
@@ -2629,6 +2634,27 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     }
 
     return this.suppressWarningsStringsFromOption;
+  }
+
+  /**
+   * Adds, to the given list, the value of each {@code -ACheckerName_suppressWarnings} option whose
+   * prefix names this checker, and the value of {@code suppressWarnings} in {@link #getOptions}.
+   *
+   * @param optionValues the list to add to; is side-effected by this method
+   */
+  private void addSuppressWarningsOptionValues(List<@Nullable String> optionValues) {
+    // Read the command-line options directly because `getOptions()` contains only one value for
+    // "suppressWarnings", even if multiple command-line options supply a value.
+    for (Map.Entry<String, String> opt : processingEnv.getOptions().entrySet()) {
+      String[] split = opt.getKey().split(OPTION_SEPARATOR);
+      if (split.length == 2
+          && split[1].equals("suppressWarnings")
+          && isNamedByOptionPrefix(split[0])) {
+        optionValues.add(opt.getValue());
+      }
+    }
+    // Also call `getOptions()` because a checker can override it to supply a default value.
+    optionValues.add(getOptions().get("suppressWarnings"));
   }
 
   /**
