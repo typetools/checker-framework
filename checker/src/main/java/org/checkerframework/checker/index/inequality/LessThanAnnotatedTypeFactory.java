@@ -92,6 +92,12 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
         JavaExpression result = super.transform(javaExpr);
         return result == null ? null : markFloatingPointArithmetic(result);
       }
+
+      @Override
+      protected boolean permitsUnrepresentableOffset() {
+        // The Less Than Checker compares the text of expressions that it cannot represent.
+        return true;
+      }
     };
   }
 
