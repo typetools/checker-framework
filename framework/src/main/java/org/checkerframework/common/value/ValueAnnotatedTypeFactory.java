@@ -479,6 +479,44 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
+   * Returns an annotation that writes each value that {@code anno} permits as the run-time value,
+   * if {@code anno} is an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code
+   * anno}. An annotation can write a negative value as the unsigned number with the same bits. For
+   * example, an {@code int} that is {@code @IntVal(4000000001L)} has the run-time value -294967295,
+   * so the result is {@code @IntVal(-294967295)}.
+   *
+   * @param anno an annotation of a value of type {@code kind}
+   * @param kind the kind of an integral primitive type
+   * @return an annotation for the run-time values that {@code anno} permits; it is {@code anno}
+   *     itself if {@code anno} already writes them that way
+   */
+  /*package-private*/ AnnotationMirror toRunTimeValues(AnnotationMirror anno, TypeKind kind) {
+    if (isIntRange(anno)) {
+      Range range = getRange(anno);
+      if (range == null || range.isNothing()) {
+        return anno;
+      }
+      // Dataflow can widen a bound to that of `long`, which does not write a value of a narrower
+      // type.  Replace such a bound by that of the type, so that the other bound is not lost.
+      Range everything = Range.create(kind);
+      Range bounded =
+          Range.createOrNothing(
+              range.from == Long.MIN_VALUE ? everything.from : range.from,
+              range.to == Long.MAX_VALUE ? everything.to : range.to);
+      Range result = (bounded.isNothing() ? range : bounded).reinterpretedAs(kind);
+      return result.equals(range) ? anno : createIntRangeAnnotation(result);
+    } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(anno);
+      List<Long> result =
+          CollectionsP.mapList(
+              Number::longValue, NumberUtils.castNumbers(types.getPrimitiveType(kind), values));
+      return result.equals(values) ? anno : createIntValAnnotation(result);
+    } else {
+      return anno;
+    }
+  }
+
+  /**
    * Finds the appropriate value for the {@code from} value of an annotated type mirror containing
    * an {@code IntRange} annotation.
    *

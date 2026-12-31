@@ -10,6 +10,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
@@ -1365,6 +1366,24 @@ public class ValueTransfer extends CFTransfer {
       CFStore elseStore,
       boolean isLoopCondition) {
 
+    // The comparison uses run-time values.  If an annotation writes a negative value as an unsigned
+    // number, then the comparison refines only the other operand, because the greatest lower bound
+    // of a range of run-time values and the stored annotation might be bottom.
+    TypeKind leftKind =
+        TypeKindUtils.primitiveOrBoxedToTypeKind(JavaExpression.fromNode(leftNode).getType());
+    boolean refineLeft = true;
+    if (writesAsUnsigned(leftKind, leftAnno)) {
+      refineLeft = false;
+      leftAnno = atypeFactory.toRunTimeValues(leftAnno, leftKind);
+    }
+    TypeKind rightKind =
+        TypeKindUtils.primitiveOrBoxedToTypeKind(JavaExpression.fromNode(rightNode).getType());
+    boolean refineRight = true;
+    if (writesAsUnsigned(rightKind, rightAnno)) {
+      refineRight = false;
+      rightAnno = atypeFactory.toRunTimeValues(rightAnno, rightKind);
+    }
+
     // Convert @IntVal into a range.
     Range leftRange = getIntRangeFromAnnotation(leftNode, leftAnno);
     Range rightRange = getIntRangeFromAnnotation(rightNode, rightAnno);
@@ -1460,16 +1479,20 @@ public class ValueTransfer extends CFTransfer {
       default -> throw new TypeSystemError("ValueTransfer: unsupported operation: " + op);
     }
 
-    if (rightIsLoopBoundLiteral) {
-      // Replace current annotation in store, don't LUB.
-      AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
-      thenStore.replaceValue(leftJe, thenLeftAnno);
-    } else {
-      createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
+    if (refineLeft) {
+      if (rightIsLoopBoundLiteral) {
+        // Replace current annotation in store, don't LUB.
+        AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
+        thenStore.replaceValue(leftJe, thenLeftAnno);
+      } else {
+        createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
+      }
+      createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode, leftAnno);
     }
-    createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode, rightAnno);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode, leftAnno);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode, rightAnno);
+    if (refineRight) {
+      createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode, rightAnno);
+      createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode, rightAnno);
+    }
 
     // TODO: Refine the type of the comparison.
     return null;
@@ -1489,6 +1512,34 @@ public class ValueTransfer extends CFTransfer {
   private static boolean mightExceedLongRange(Node node, Range range) {
     return (range.contains(Long.MIN_VALUE) || range.contains(Long.MAX_VALUE))
         && TypesUtils.isFloatingPoint(JavaExpression.fromNode(node).getType());
+  }
+
+  /**
+   * Returns true if {@code kind} is integral and {@code anno} contains a value that {@code kind}
+   * cannot represent. Such an annotation writes a negative value as the unsigned number with the
+   * same bits. For example, the annotation of a {@code byte} whose run-time value is -56 might be
+   * {@code @IntVal(200)}.
+   *
+   * @param kind the primitive kind of the type of an expression, or null if that type is neither a
+   *     primitive type nor a boxed type
+   * @param anno the Value Checker annotation of the expression, or null if it is unknown
+   * @return true if {@code kind} is integral and {@code anno} contains a value that {@code kind}
+   *     cannot represent
+   */
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  private boolean writesAsUnsigned(@Nullable TypeKind kind, @Nullable AnnotationMirror anno) {
+    if (anno == null || kind == null || !TypeKindUtils.isIntegral(kind)) {
+      return false;
+    }
+    Range range =
+        atypeFactory.getRange(atypeFactory.convertSpecialIntRangeToStandardIntRange(anno, kind));
+    if (range == null || range.isNothing()) {
+      return false;
+    }
+    // A bound of Long.MIN_VALUE or Long.MAX_VALUE is the absence of a bound, not a value.
+    Range everything = Range.create(kind);
+    return (range.from < everything.from && range.from != Long.MIN_VALUE)
+        || (range.to > everything.to && range.to != Long.MAX_VALUE);
   }
 
   /**
