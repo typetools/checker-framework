@@ -471,30 +471,11 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return superPair;
   }
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Converting an integer to {@code float} or {@code double} might round it, so this method
-   * rounds the values of an {@code IntVal} annotation, or the bounds of an {@code IntRange}
-   * annotation, as the conversion does. For example, if {@code i} is {@code @IntVal(16777217)},
-   * then after {@code float f = i;}, {@code f} is {@code @IntVal(16777216)}. The conversion uses
-   * the run-time value, even if the annotation writes a negative value as an unsigned number.
-   *
-   * <p>This method also rounds the annotation of a {@code float} that is widened to {@code double},
-   * because the annotation might contain a value that no {@code float} has (see {@link
-   * #roundToFloat(AnnotationMirror, TypeMirror)}).
-   */
   @Override
   public AnnotationMirrorSet getWidenedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
-    AnnotationMirror anno = convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind);
-    if (typeKind == TypeKind.FLOAT) {
-      anno = roundToFloat(anno, types.getPrimitiveType(TypeKind.FLOAT));
-    } else if (TypeKindUtils.isIntegral(typeKind)
-        && TypeKindUtils.isFloatingPoint(widenedTypeKind)) {
-      anno = roundIntegers(toRunTimeValues(anno, typeKind), widenedTypeKind);
-    }
-    return AnnotationMirrorSet.singleton(anno);
+    return AnnotationMirrorSet.singleton(
+        convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind));
   }
 
   /**
