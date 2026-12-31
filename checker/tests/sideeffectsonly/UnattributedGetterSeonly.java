@@ -144,6 +144,46 @@ public class UnattributedGetterSeonly {
     h.get().value++;
   }
 
+  // Neither write changes `UnattributedBound.GLOBAL`.
+  @SideEffectsOnly({"#2", "#1.get()"})
+  static void writeThenWriteThroughShadowingTypeParameterGetter(
+      UnattributedShadowing h, UnattributedNode n) {
+    n.value++;
+    h.get().value++;
+  }
+
+  // The bound of the type parameter is an intersection type.
+  @SideEffectsOnly({"#2", "#1.getIntersection()"})
+  static void writeThenWriteThroughIntersectionTypeParameterGetter(
+      UnattributedShadowing h, UnattributedNode n) {
+    n.value++;
+    h.getIntersection().value++;
+  }
+
+  @SideEffectsOnly({"UnattributedBound.class", "UnattributedShadowed.GLOBAL"})
+  static void reassignThenWriteThroughIntersectionTypeParameterGetter(UnattributedShadowing h) {
+    UnattributedBound.GLOBAL = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getIntersection().value++;
+  }
+
+  // The getter returns `h.box.item.next`, where the type of `box` is a type variable whose bound is
+  // an intersection type.
+  @SideEffectsOnly("#1")
+  static <B extends UnattributedGeneric<UnattributedNode> & UnattributedTag>
+      void writeThenWriteThroughIntersectionFieldGetter(UnattributedIntersection<B> h) {
+    h.other = SHARED;
+    h.getBoxItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static <B extends UnattributedGeneric<UnattributedNode> & UnattributedTag>
+      void reassignThenWriteThroughIntersectionFieldGetter(UnattributedIntersection<B> h) {
+    h.box.item = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getBoxItemNext().value++;
+  }
+
   // The getter returns `UnattributedShadowed.GLOBAL`, which `#1` does not cover.
   @SideEffectsOnly({"UnattributedBound.class", "UnattributedShadowed.GLOBAL"})
   static void reassignThenWriteThroughUnshadowedClassGetter(UnattributedShadowing h) {
@@ -224,6 +264,12 @@ class UnattributedBound {
 final class UnattributedShadowing {
   @Pure
   <UnattributedShadowed extends UnattributedBound> UnattributedNode get() {
+    return UnattributedShadowed.GLOBAL;
+  }
+
+  @Pure
+  <UnattributedShadowed extends UnattributedBound & UnattributedTag>
+      UnattributedNode getIntersection() {
     return UnattributedShadowed.GLOBAL;
   }
 
@@ -309,6 +355,19 @@ final class UnattributedBounded<T extends UnattributedNode> {
   @Pure
   UnattributedNode getItemNext() {
     return item.next;
+  }
+}
+
+interface UnattributedTag {}
+
+final class UnattributedIntersection<
+    H extends UnattributedGeneric<UnattributedNode> & UnattributedTag> {
+  H box;
+  UnattributedNode other;
+
+  @Pure
+  UnattributedNode getBoxItemNext() {
+    return box.item.next;
   }
 }
 
