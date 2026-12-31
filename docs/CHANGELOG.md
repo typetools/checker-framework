@@ -15,6 +15,13 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
