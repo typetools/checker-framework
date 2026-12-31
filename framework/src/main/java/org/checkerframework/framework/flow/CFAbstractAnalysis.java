@@ -334,13 +334,17 @@ public abstract class CFAbstractAnalysis<
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod), declaringThisType);
           JavaExpression receiver =
               JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver());
+          // The expression at the call site.
           JavaExpression exprJe;
+          // The location that `exprJe` denotes, for determining which refinements to discard.
+          JavaExpression locationJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
             // superclass's `m` directly.  No expression at the call site denotes its result.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
+            locationJe = exprJe;
           } else if (DisallowedSideEffects.mentionsUnknownEnclosingInstance(
               atDeclaration, declaringThisType, receiver, atypeFactory)) {
             // The expression mentions an enclosing instance of the callee, such as `Outer.this`,
@@ -349,21 +353,27 @@ public abstract class CFAbstractAnalysis<
                 new Unknown(
                     atDeclaration.getType(),
                     "an unknown value (it mentions an enclosing instance of the receiver)");
+            locationJe = exprJe;
           } else {
             // At a call that passes several arguments to a varargs formal parameter, an element of
             // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that
-            // modifies the element modifies the argument.
+            // modifies the element modifies the argument.  But a callee that assigns to the element
+            // changes only the array that the call site creates.  For example, the call
+            // `m(a[0], x)` might modify the object that `a[0]` holds, but it does not assign to
+            // `a[0]`.
             // An enclosing instance that the expression mentions, such as `Outer.this`, denotes the
             // same object at the call site.  Retain it, rather than replacing it by the receiver:
             // its type determines which expressions might be aliases of it.
-            exprJe =
-                DisallowedSideEffects.replaceThisAndParameters(
+            JavaExpression atCall =
+                DisallowedSideEffects.replaceThisAndParametersUnresolved(
                     atDeclaration,
                     declaringThisType,
                     receiver,
                     UnaryOperator.identity(),
                     CollectionsP.mapList(
                         JavaExpression::fromNode, methodInvocationNode.getArguments()));
+            exprJe = ArrayAccess.resolveInitializers(atCall);
+            locationJe = ArrayAccess.resolveInitializersInLocation(atCall);
             if (DisallowedSideEffects.coversUnknownEnclosingInstance(
                 atDeclaration, declaringThisType, method, exprJe)) {
               // For example, `inner.clear()`, where `clear` is annotated
@@ -389,7 +399,7 @@ public abstract class CFAbstractAnalysis<
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             boolean isSuper = exprJe instanceof SuperReference;
             exprJe = JavaExpression.superToThis(exprJe);
-            seOnlyExpressions.add(exprJe);
+            seOnlyExpressions.add(JavaExpression.superToThis(locationJe));
             if (exprJe instanceof ThisReference thisReference) {
               // The callee may also modify the enclosing instances, which are reached through
               // `this`.  They have different types than `this`, so different expressions might be

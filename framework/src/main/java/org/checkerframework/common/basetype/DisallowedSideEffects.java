@@ -1773,25 +1773,46 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression ownThis,
       UnaryOperator<JavaExpression> enclosingInstance,
       List<JavaExpression> arguments) {
-    JavaExpression replaced =
-        new JavaExpressionConverter() {
-          @Override
-          protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
-            return isPossiblyEnclosingInstance(thisExpr.getType(), calleeThisType)
-                ? enclosingInstance.apply(thisExpr)
-                : ownThis;
-          }
-
-          @Override
-          protected JavaExpression visitFormalParameter(
-              FormalParameter parameterExpr, Void unused) {
-            // `FormalParameter.getIndex` is 1-based.
-            int index = parameterExpr.getIndex() - 1;
-            return index < arguments.size() ? arguments.get(index) : parameterExpr;
-          }
-        }.convert(expr);
     // Do this after the replacement, to also resolve array accesses within the replacements.
-    return ArrayAccess.resolveInitializers(replaced);
+    return ArrayAccess.resolveInitializers(
+        replaceThisAndParametersUnresolved(
+            expr, calleeThisType, ownThis, enclosingInstance, arguments));
+  }
+
+  /**
+   * Returns {@code expr} with the callee's {@code this}, its enclosing instances, and its formal
+   * parameters replaced. Unlike {@link #replaceThisAndParameters}, this method does not replace an
+   * access to an element of an array that the call site creates by the element.
+   *
+   * @param expr an expression written at the declaration of a method or constructor
+   * @param calleeThisType the type of {@code this} in {@code expr}
+   * @param ownThis the replacement for the callee's own {@code this}
+   * @param enclosingInstance maps an enclosing instance, such as {@code Outer.this}, to its
+   *     replacement
+   * @param arguments the replacements for the formal parameters
+   * @return the expression, with {@code this}, enclosing instances, and formal parameters replaced
+   */
+  public static JavaExpression replaceThisAndParametersUnresolved(
+      JavaExpression expr,
+      TypeMirror calleeThisType,
+      JavaExpression ownThis,
+      UnaryOperator<JavaExpression> enclosingInstance,
+      List<JavaExpression> arguments) {
+    return new JavaExpressionConverter() {
+      @Override
+      protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+        return isPossiblyEnclosingInstance(thisExpr.getType(), calleeThisType)
+            ? enclosingInstance.apply(thisExpr)
+            : ownThis;
+      }
+
+      @Override
+      protected JavaExpression visitFormalParameter(FormalParameter parameterExpr, Void unused) {
+        // `FormalParameter.getIndex` is 1-based.
+        int index = parameterExpr.getIndex() - 1;
+        return index < arguments.size() ? arguments.get(index) : parameterExpr;
+      }
+    }.convert(expr);
   }
 
   /**
