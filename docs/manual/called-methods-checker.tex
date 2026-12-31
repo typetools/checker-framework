@@ -157,7 +157,9 @@ annotations (Figure~\ref{fig-called-methods-types}):
   method must never be called.  You can do unsound bug-finding for such a
   property by using the \<!> operator.  The Called Methods Checker will
   detect if the method was always called, but will silently approve the code
-  if the method is called on some but not all paths.
+  if the method is called on some but not all paths.  It also silently
+  approves the code if the method is called through an alias, such as
+  another variable that refers to the same object.
 
 \item[\refqualclass{common/returnsreceiver/qual}{This}]
   \<@This> can only be written on a method return type, and means that the method returns its receiver.

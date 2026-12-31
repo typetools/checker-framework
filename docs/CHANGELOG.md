@@ -121,9 +121,22 @@ assigning `other` might change the value of the expression:  that is, if `other`
 might denote a location (a variable, field, or array element) that the
 expression or one of its subexpressions reads.
 
+`CalledMethodsTransfer` calls a new four-argument overload of
+`accumulateInExceptionalStores()`, which takes the value of the target before
+the invocation.  The three-argument overload is deprecated.  A subclass that
+overrides the three-argument overload should override the four-argument one
+instead.  Likewise, `AccumulationTransfer` calls a new four-argument overload of
+`updateValueAndInsertIntoStore()`, and the three-argument overload is
+deprecated.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
+
+`CFAbstractStore.insertValue()` inserts the greatest lower bound of the old and
+new values, rather than the more specific of the two.  New method
+`QualifierHierarchy.combineFacts()` determines the result when a value satisfies
+two qualifiers whose greatest lower bound is the bottom qualifier.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
