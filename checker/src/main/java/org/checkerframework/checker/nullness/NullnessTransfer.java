@@ -996,7 +996,8 @@ public class NullnessTransfer
    * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
    * count; their results are new objects or are not part of the receiver's state. An object of any
    * other type might be an instance of a subclass whose fields refer to any object, and an object
-   * of an inner class, or of a subclass of one, refers to an enclosing instance.
+   * of an inner class, or of a subclass of one, refers to an enclosing instance. If a supertype of
+   * a class is not on the classpath, then the members that the class inherits are not known.
    *
    * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
    * method uses to compare types, is not conservative when an interface type is involved. This
@@ -1039,6 +1040,10 @@ public class NullnessTransfer
         }
         if (!visited.add(typeElement)) {
           continue;
+        }
+        if (hasMissingSupertype(typeElement)) {
+          // The fields and methods that a missing supertype declares are not known.
+          return true;
         }
         for (TypeElement c = typeElement; c != null; ) {
           if (c.getNestingKind() != NestingKind.TOP_LEVEL
@@ -1083,6 +1088,40 @@ public class NullnessTransfer
           return true;
         }
         worklist.add(referencedType);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if some supertype of {@code typeElement} is not on the classpath. javac might not
+   * report an error for such a supertype.
+   *
+   * @param typeElement a class or interface
+   * @return true if some supertype of {@code typeElement} is not on the classpath
+   */
+  private static boolean hasMissingSupertype(TypeElement typeElement) {
+    Deque<TypeElement> worklist = new ArrayDeque<>();
+    worklist.add(typeElement);
+    // Visit each supertype only once, even if it is inherited along many paths.
+    Set<TypeElement> visited = new HashSet<>();
+    visited.add(typeElement);
+    while (!worklist.isEmpty()) {
+      TypeElement current = worklist.remove();
+      List<TypeMirror> directSupertypes = new ArrayList<>(current.getInterfaces());
+      directSupertypes.add(current.getSuperclass());
+      for (TypeMirror supertype : directSupertypes) {
+        if (supertype.getKind() == TypeKind.NONE) {
+          // `current` is Object or an interface, so it has no superclass.
+          continue;
+        }
+        if (supertype.getKind() != TypeKind.DECLARED) {
+          return true;
+        }
+        TypeElement supertypeElement = (TypeElement) ((DeclaredType) supertype).asElement();
+        if (visited.add(supertypeElement)) {
+          worklist.add(supertypeElement);
+        }
       }
     }
     return false;
@@ -1412,8 +1451,18 @@ public class NullnessTransfer
             // rewritten expression still refers to the same field, so `super.f` does not match a
             // listed `this.f` that names a field that hides `f`.
             JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
+            // Also as in CFAbstractStore.isSideEffected, compare the expressions both as written
+            // and with each static field qualified by its declaring class.  For example, a listed
+            // `Base.class` includes `A.f` if `A` inherits the static field `f` from `Base`.
+            JavaExpression receiverExprWithDeclaringClass =
+                JavaExpression.qualifyStaticFieldsByDeclaringClass(
+                    receiverExprWithThis, analysis.getTypes());
             for (JavaExpression seOnlyExpr : seOnlyExprs) {
               if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
+                  || store.mayChangeValue(
+                      receiverExprWithDeclaringClass,
+                      JavaExpression.qualifyStaticFieldsByDeclaringClass(
+                          seOnlyExpr, analysis.getTypes()))
                   || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)
                   || (!isAssignment && mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr))
                   || containsStaticFieldAccess(receiverExpr, seOnlyExpr)) {
@@ -1849,7 +1898,7 @@ public class NullnessTransfer
            * members, the contract of {@code method} makes that of {@code other} irrelevant:  the
            * method that an invocation of either method dispatches to must obey the contract of
            * {@code method}.  Both are non-static no-argument methods with the same name, as every
-           * method that {@link #noArgMethods} considers is.  That is the case in two situations.
+           * method that {@link #noArgMethods} considers is.  That is the case in three situations.
            *
            * <p>First, {@code method} is a concrete public method of a class and {@code other} is
            * a method of an interface.  An object of the intersection type is an instance of a
@@ -1871,6 +1920,13 @@ public class NullnessTransfer
            * @SideEffectsOnly} annotations with different expressions, this method returns false
            * for both orders of the arguments, so both contracts are kept.
            *
+           * <p>Third, both methods are methods of interfaces, and the contract of {@code method}
+           * is more restrictive than that of {@code other}.  The method that an invocation
+           * dispatches to implements both methods, so it must obey both contracts, as in the
+           * second situation.  For example, for {@code T extends AutoCloseable & PureClose},
+           * where the interface {@code PureClose} does not extend {@code AutoCloseable}, every
+           * implementation of {@code close()} is side-effect-free.
+           *
            * @param method a method of a component of an intersection type
            * @param other a method of another component of the intersection type
            * @return true if the method that an invocation of {@code other} dispatches to must
@@ -1880,15 +1936,17 @@ public class NullnessTransfer
               ExecutableElement method, ExecutableElement other) {
             boolean methodIsInterface = method.getEnclosingElement().getKind().isInterface();
             boolean otherIsInterface = other.getEnclosingElement().getKind().isInterface();
-            if (methodIsInterface == otherIsInterface) {
+            if (!methodIsInterface && !otherIsInterface) {
               return false;
             }
-            ExecutableElement classMethod = methodIsInterface ? other : method;
-            if (!classMethod.getModifiers().contains(Modifier.PUBLIC)) {
-              return false;
-            }
-            if (!classMethod.getModifiers().contains(Modifier.ABSTRACT)) {
-              return !methodIsInterface;
+            if (methodIsInterface != otherIsInterface) {
+              ExecutableElement classMethod = methodIsInterface ? other : method;
+              if (!classMethod.getModifiers().contains(Modifier.PUBLIC)) {
+                return false;
+              }
+              if (!classMethod.getModifiers().contains(Modifier.ABSTRACT)) {
+                return !methodIsInterface;
+              }
             }
             int methodRestrictiveness = contractRestrictiveness(method);
             int otherRestrictiveness = contractRestrictiveness(other);
