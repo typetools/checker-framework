@@ -492,6 +492,12 @@ public class InsertAjavaAnnotations {
       InputStream annotationFile, String javaFileContents, @Regex String lineSeparator) {
     CompilationUnit annotationCu = StaticJavaParserUtil.parseCompilationUnit(annotationFile);
     CompilationUnit javaCu = StaticJavaParserUtil.parseCompilationUnit(javaFileContents);
+    // The visitor requires that the two ASTs have the same shape, but whole-program inference
+    // concatenates added string literals before it writes an ajava file.  Changing `javaCu` does
+    // not change the output, because this method uses `javaCu` only to compute positions in
+    // `javaFileContents`.
+    JavaParserUtil.concatenateAddedStringLiterals(annotationCu);
+    JavaParserUtil.concatenateAddedStringLiterals(javaCu);
     BuildInsertionsVisitor insertionVisitor =
         new BuildInsertionsVisitor(javaFileContents, lineSeparator);
     annotationCu.accept(insertionVisitor, javaCu);
