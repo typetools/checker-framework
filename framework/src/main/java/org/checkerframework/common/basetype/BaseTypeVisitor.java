@@ -2258,11 +2258,73 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Checks that {@code inherited} side-effects no more than the {@code @SideEffectsOnly} annotation
+   * of each of {@code declarations} permits, as {@link OverrideChecker} does for an overriding
+   * method. Like that check, this one does nothing unless {@code -AcheckPurityAnnotations} itself
+   * is supplied, and it ignores a declaration whose class is skipped by {@code -AskipUses} or
+   * {@code -AonlyUses}.
+   *
+   * @param classTree the declaration of the class that inherits {@code inherited}
+   * @param inherited a concrete method that the class inherits from a superclass
+   * @param declarations interface methods that {@code inherited} implements in the class
+   */
+  private void checkInheritedImplementationSideEffectsOnly(
+      ClassTree classTree, ExecutableElement inherited, Set<ExecutableElement> declarations) {
+    if (!checkPurityAnnotationsOption
+        || implementationPurityKinds(inherited).contains(PurityKind.SIDE_EFFECT_FREE)) {
+      return;
+    }
+    for (ExecutableElement declaration : declarations) {
+      if (PurityUtils.isSideEffectFree(atypeFactory, declaration)) {
+        // A `purity.inherited` error has been reported.  Making `inherited` side-effect-free, as
+        // that error requires, also satisfies every `@SideEffectsOnly` annotation.
+        return;
+      }
+    }
+    TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
+    assert classElt != null
+        : "@AssumeAssertion(nullness): the caller found the class's inherited methods";
+    // The requirements that have been checked.  An interface method that inherits its annotation
+    // from a method that it overrides imposes the same requirement as that method.
+    Set<Map<ExecutableElement, List<String>>> checked = new HashSet<>();
+    for (ExecutableElement declaration : declarations) {
+      if (checker.shouldSkipUses(declaration)) {
+        continue;
+      }
+      Map<ExecutableElement, List<String>> permitted =
+          atypeFactory.getSideEffectsOnlyExpressionMap(declaration);
+      if (permitted == null || !checked.add(permitted)) {
+        continue;
+      }
+      for (String sideEffect :
+          OverrideChecker.forbiddenSideEffects(this, inherited, classElt.asType(), permitted)) {
+        checker.reportErrorOnce(
+            classTree,
+            "purity.sideeffectsonly.inherited",
+            descriptionWithParameterTypes(inherited),
+            descriptionWithParameterTypes(declaration),
+            sideEffect,
+            OverrideChecker.sideEffectsOnlyToString(
+                atypeFactory.getSideEffectsOnlyExpressionMap(inherited)),
+            OverrideChecker.sideEffectsOnlyToString(permitted));
+      }
+    }
+  }
+
+  /**
    * Checks that {@code inherited} is at least as pure as each of {@code declarations}, through any
    * of which a call can run it. Reports an error for each declaration that requires a purity kind
    * that {@code inherited} lacks, except a declaration whose missing kinds are among those of
    * another reported declaration. Thus, the errors together name every missing kind, and no error
    * is redundant.
+   *
+   * <p>Like the check of an overriding method's body against the purity annotations that it
+   * inherits, this check is performed even if a declaration's class is in {@code -AskipUses}. That
+   * option suppresses checks of uses of a type, but the purity of the code that implements a method
+   * is not a use of the type that declares the method.
+   *
+   * <p>Also checks {@code inherited} against the declarations' {@code @SideEffectsOnly}
+   * annotations; see {@link #checkInheritedImplementationSideEffectsOnly}.
    *
    * @param classTree the declaration of the class that inherits {@code inherited}
    * @param inherited a concrete method that the class inherits from a superclass
@@ -2294,6 +2356,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           purityKindsToString(inheritedPurity),
           purityKindsToString(required));
     }
+    checkInheritedImplementationSideEffectsOnly(classTree, inherited, declarations);
   }
 
   /**
