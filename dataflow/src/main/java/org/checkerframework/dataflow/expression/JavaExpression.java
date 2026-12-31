@@ -19,6 +19,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
@@ -781,7 +782,7 @@ public abstract class JavaExpression {
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitThisReference(ThisReference thisExpr, Void unused) {
-        if (constructedClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+        if (Objects.equals(constructedClass, TypesUtils.getTypeElement(thisExpr.getType()))) {
           found[0] = true;
         }
         return null;
