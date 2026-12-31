@@ -2436,6 +2436,23 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Viewpoint-adapts the annotation of a postcondition to an invocation.
+   *
+   * <p>A subclass can override this method to adapt the Java expressions within the annotation
+   * differently than the expression that the postcondition is about.
+   *
+   * @param postcondition a postcondition of the invoked method or constructor
+   * @param stringToJavaExpr a function that viewpoint-adapts an expression to the invocation
+   * @param invocationNode a method call node or an object creation node
+   * @return the annotation of {@code postcondition}, viewpoint-adapted to the invocation
+   */
+  protected AnnotationMirror viewpointAdaptPostconditionAnnotation(
+      Contract postcondition, StringToJavaExpression stringToJavaExpr, Node invocationNode) {
+    return postcondition.viewpointAdaptDependentTypeAnnotation(
+        analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -2469,11 +2486,22 @@ public abstract class CFAbstractTransfer<
     for (Contract p : postconditions) {
       // Viewpoint-adapt to the method use (the call site).
       AnnotationMirror anno =
-          p.viewpointAdaptDependentTypeAnnotation(
-              analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+          viewpointAdaptPostconditionAnnotation(p, stringToJavaExpr, invocationNode);
 
       String expressionString = p.expressionString;
       try {
+        if (invocationNode instanceof ObjectCreationNode) {
+          // For an anonymous class, the contract is written on the super constructor.
+          ExecutableElement constructor =
+              TreeUtils.getSuperConstructor((NewClassTree) invocationTree);
+          if (StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
+              .containsObjectUnderConstruction(constructor)) {
+            // No expression at the call site denotes the new object.  Viewpoint adaptation would
+            // yield an expression about the caller's `this` or about the enclosing instance.
+            continue;
+          }
+        }
+
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
 
         if (je == null

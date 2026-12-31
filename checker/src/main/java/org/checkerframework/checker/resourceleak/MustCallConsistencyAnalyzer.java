@@ -927,7 +927,7 @@ public class MustCallConsistencyAnalyzer {
         // getCreatesMustCallForExpressionsAtInvocation above issues it.
         continue;
       }
-      if (target instanceof Unknown) {
+      if (target instanceof Unknown || target instanceof SuperReference) {
         // The call to getCreatesMustCallForExpressionsAtInvocation above issues an error.
         continue;
       }
@@ -941,7 +941,14 @@ public class MustCallConsistencyAnalyzer {
         unmatchableTargets.add(target);
         continue;
       }
-      if (!isQualifiedOuterThis) {
+      if (target instanceof ThisReference) {
+        if (!isQualifiedOuterThis) {
+          // The target is the receiver.  Do not use `atMethodInvocation`, which adapts `this` to a
+          // `super` receiver as a `this` whose type is the superclass.  `areSame` would not match
+          // that to the caller's `this`; see `superToThisOfEnclosingClass`.
+          target = receiver;
+        }
+      } else {
         target = target.atMethodInvocation(node);
         if (target instanceof Unknown) {
           // The call to getCreatesMustCallForExpressionsAtInvocation above issues an error.
@@ -2587,6 +2594,10 @@ public class MustCallConsistencyAnalyzer {
         // CreatesMustCallForToJavaExpression issues.
         continue;
       }
+      if (target instanceof SuperReference) {
+        // CreatesMustCallForToJavaExpression issues an error.
+        continue;
+      }
       // A qualified `Outer.this` denotes an enclosing object of the receiver of the invocation, but
       // viewpoint adaptation would replace it by the receiver itself.  So, retain it, and
       // conservatively assume that it is the same object as any `this`, or any other expression
@@ -2782,20 +2793,20 @@ public class MustCallConsistencyAnalyzer {
           checked.add(targetStrWithoutAdaptation);
           continue;
         }
+        if (target instanceof SuperReference
+            && receiverThisClass != null
+            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
+          // `CreatesMustCallForToJavaExpression` rejects a target of `super` at the declaration of
+          // `enclosingMethod`, so matching it to the object that `super` denotes here avoids a
+          // redundant error.
+          return;
+        }
         targetStr = target.toString();
       } catch (JavaExpressionParseException e) {
         // Do not report the error here; that would duplicate the one that
         // `CreatesMustCallForToJavaExpression` issues at the declaration of `enclosingMethod`,
         // which is being compiled.  Compare the unadapted string instead.
         targetStr = targetStrWithoutAdaptation;
-        // The checker rejects a target of "super" at the declaration of `enclosingMethod`, so
-        // matching it to the object that an unqualified `super` denotes here avoids a redundant
-        // error.
-        if (targetStr.equals("super")
-            && receiverThisClass != null
-            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
-          return;
-        }
       }
       if (targetStr.equals(receiverString)) {
         // This @CreatesMustCallFor annotation matches.

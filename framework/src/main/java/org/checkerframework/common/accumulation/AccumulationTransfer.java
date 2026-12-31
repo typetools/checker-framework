@@ -1,5 +1,6 @@
 package org.checkerframework.common.accumulation;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -40,6 +41,7 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.CollectionsP;
 
@@ -767,8 +769,12 @@ public class AccumulationTransfer
    * this} applies to {@code r} in {@code ((C) r).b()}.
    *
    * <p>This implementation also treats {@code super} in {@code expressionString} as {@code this}.
-   * They denote the same object, and viewpoint adaptation replaces only {@code this}, so otherwise
-   * the postcondition would be about the caller's {@code super} rather than about the receiver.
+   * They denote the same object.
+   *
+   * <p>Like {@link JavaExpression#atMethodInvocation(MethodInvocationNode)}, this implementation
+   * adapts the callee's {@code this} to the caller's {@code this} if the receiver is {@code super}.
+   * The type of the resulting {@code this} is the class that encloses the invocation, not its
+   * superclass, because the superclass might also be the class of an enclosing object.
    */
   @Override
   protected JavaExpression postconditionExpressionAtInvocation(
@@ -787,6 +793,12 @@ public class AccumulationTransfer
     }
     JavaExpression receiver =
         JavaExpression.fromNode(withoutReferenceCasts(invocationNode.getTarget().getReceiver()));
+    if (receiver instanceof SuperReference) {
+      ClassTree enclosingClass = TreePathUtil.enclosingClass(invocationNode.getTreePath());
+      receiver =
+          new ThisReference(
+              enclosingClass == null ? receiver.getType() : TreeUtils.typeOf(enclosingClass));
+    }
     List<JavaExpression> arguments =
         CollectionsP.mapList(
             (Node argument) -> JavaExpression.fromNode(withoutReferenceCasts(argument)),
