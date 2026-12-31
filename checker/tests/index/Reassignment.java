@@ -289,6 +289,107 @@ public class Reassignment {
     }
   }
 
+  // The `break` statements exit the inner loop and the switch, so the outer loop ends only when the
+  // pattern matches.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterLoopWithInnerBreak(Object o, int[] a, int[] c, boolean b) {
+    while (!(o instanceof @IndexFor("a") Integer i)) {
+      while (b) {
+        break;
+      }
+      switch (c.length) {
+        case 0:
+          break;
+        default:
+          b = !b;
+      }
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The pattern variable `i` is in scope after a `do` loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterDo(Object o, int[] a, int[] c) {
+    do {
+      o = new Object();
+    } while (!(o instanceof @IndexFor("a") Integer i));
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The pattern variable `i` is in scope after a `for` loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterFor(Object o, int[] a, int[] c) {
+    for (; !(o instanceof @IndexFor("a") Integer i); ) {
+      o = new Object();
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // Neither branch of the nested `if` statement can complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterNestedIf(Object o, int[] a, int[] c, boolean b) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      if (b) {
+        return;
+      } else {
+        throw new Error();
+      }
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The nested loop cannot complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterInfiniteLoop(Object o, int[] a, int[] c, boolean b) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      while (true) {
+        b = !b;
+      }
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The nested `switch` statement cannot complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterSwitch(Object o, int[] a, int[] c, int n) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      switch (n) {
+        case 0:
+          return;
+        default:
+          throw new Error();
+      }
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The nested `try` statement cannot complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterTry(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      try {
+        return;
+      } catch (RuntimeException e) {
+        throw e;
+      }
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
   // A `double` represents every `int` exactly, so the new value of `a` is the value of `b`.
   void exactConversion(@LessThan({"#2", "#3"}) int i, double a, int b) {
     a = b;
@@ -1438,6 +1539,87 @@ public class Reassignment {
   @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
   boolean patternVariableNotInScopeAfterOr(Object o, int[] a, int[] c) {
     return o instanceof @IndexFor("a") Integer i || (a = c).length > 0;
+  }
+
+  // The then branch can complete normally, so the pattern variable is not in scope afterward.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterIf(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      System.out.println();
+    }
+    a = c;
+  }
+
+  // The same, where the then branch contains jumps but can complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterIfWithJumps(Object o, int[] a, int[] c, boolean b) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      if (b) {
+        return;
+      }
+      while (true) {
+        if (c.length == 0) {
+          break;
+        }
+      }
+    }
+    a = c;
+  }
+
+  // The same, where the then branch ends with a `switch` statement that can complete normally.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterIfWithSwitch(Object o, int[] a, int[] c, int n) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      switch (n) {
+        case 0 -> System.out.println();
+        default -> throw new Error();
+      }
+    }
+    a = c;
+  }
+
+  // The else branch can complete normally, so the pattern variable is not in scope afterward.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterIfElse(Object o, int[] a, int[] c) {
+    if (o instanceof @IndexFor("a") Integer i) {
+      a[i] = 0;
+    } else {
+      System.out.println();
+    }
+    a = c;
+  }
+
+  // The `break` exits the loop when the pattern does not match, so the pattern variable is not in
+  // scope after the loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterWhileWithBreak(Object o, int[] a, int[] c) {
+    while (!(o instanceof @IndexFor("a") Integer i)) {
+      break;
+    }
+    a = c;
+  }
+
+  // The same, for a `do` loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterDoWithBreak(Object o, int[] a, int[] c, boolean b) {
+    do {
+      if (b) {
+        break;
+      }
+    } while (!(o instanceof @IndexFor("a") Integer i));
+    a = c;
+  }
+
+  // The same, for a `for` loop and a labeled `break` within a nested loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeAfterForWithLabeledBreak(Object o, int[] a, int[] c, boolean b) {
+    outer:
+    for (; !(o instanceof @IndexFor("a") Integer i); ) {
+      while (b) {
+        break outer;
+      }
+    }
+    a = c;
   }
 
   // A local or anonymous class cannot reassign a local variable of the enclosing method, so its

@@ -43,6 +43,7 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
+import com.sun.source.tree.SynchronizedTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
@@ -3737,6 +3738,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * "lookup(x)"} does, because the static type can determine which overloaded method or hidden
    * field the larger expression accesses.
    *
+   * <p>If the substituted type might confuse a member of the current object with a member of the
+   * same name of an enclosing instance (see {@link DependentTypesHelper#substitutionIsAmbiguous}),
+   * then the assignment is an error if the variable's declaration names an enclosing instance
+   * explicitly. Otherwise, the variable's declared type, rather than its type in the store, must be
+   * a subtype of the substituted type, because a refined type might describe the enclosing
+   * instance.
+   *
    * <p>A local variable that is definitely unassigned at the reassignment, as {@code i} is in
    * {@code @IndexFor("a") int i; a = c; i = 0;}, is not checked: it has no value yet, and the
    * assignment that gives it a value is checked against its declared type.
@@ -3834,6 +3842,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (isDefinitelyUnassigned(declTree, varElt, path)) {
         continue;
       }
+      // True if a fact about "this.b" might be about `Outer.this.b`.
+      boolean ambiguous =
+          value != null
+              && dependentTypesHelper.substitutionIsAmbiguous(declaredType, target, value, path);
       AnnotatedTypeMirror currentType = declaredType.deepCopy();
       if (!storeComputed) {
         storeComputed = true;
@@ -3841,7 +3853,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         CFAbstractStore<?, ?> storeBefore = atypeFactory.getStoreBefore(reassignmentTree);
         store = storeBefore;
       }
-      if (store != null) {
+      if (store != null && !ambiguous) {
         @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
         CFAbstractValue<?> currentValue = store.getValue(new LocalVariable(varElt));
         if (currentValue != null) {
@@ -3850,6 +3862,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       AnnotatedTypeMirror requiredType =
           value == null
+                  || (ambiguous
+                      && dependentTypesHelper.declarationMightNameEnclosingInstance(declTree))
               ? null
               : dependentTypesHelper.substitute(declaredType, target, value, path, !sameType);
       if (requiredType == null
@@ -4480,10 +4494,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * methods that enclose a local or anonymous class that encloses {@code path} are added to {@code
    * suspendedVariables} or {@code capturedVariables}.
    *
-   * <p>The result for pattern variables follows the scope rules of the JLS, except that it is
-   * conservative for the statements that follow a statement such as {@code if (!(o instanceof
-   * String s)) f();}: it contains {@code s}, which is in scope there only if {@code f();} cannot
-   * complete normally. See {@link #addPatternVariablesInScope}.
+   * <p>The result for pattern variables follows the scope rules of the JLS, except that it might
+   * contain a pattern variable that is not in scope if the scope depends on whether a {@code
+   * switch} statement can complete normally. See {@link #addPatternVariablesInScope}.
    *
    * @param path a path to a tree in a method body
    * @param localVariables a list to which to add the declarations of the innermost method
@@ -4675,11 +4688,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Adds to {@code result} the declaration of each pattern variable that a statement in {@code
    * statements} before {@code stop} might introduce into the statements that follow it (JLS section
-   * 6.3.2). For example, {@code if (!(o instanceof String s)) return;} introduces {@code s}.
+   * 6.3.2). For example, {@code if (!(o instanceof String s)) return;} introduces {@code s}, but
+   * {@code if (!(o instanceof String s)) f();} does not, because {@code f();} can complete
+   * normally. Likewise, a loop introduces a pattern variable only if no {@code break} exits the
+   * loop.
    *
-   * <p>This method is conservative: it does not determine whether a statement can complete
-   * normally. For example, it adds {@code s} for {@code if (!(o instanceof String s)) f();}, which
-   * introduces {@code s} only if {@code f();} cannot complete normally.
+   * <p>This method might add a pattern variable that is not in scope, because {@link
+   * #canCompleteNormally(StatementTree)} is conservative.
    *
    * @param statements statements
    * @param stop the tree at which to stop
@@ -4697,20 +4712,201 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         unlabeled = labeledTree.getStatement();
       }
       if (unlabeled instanceof IfTree ifTree) {
-        // The condition is false afterward if the then branch cannot complete normally.
-        addPatternVariablesIntroduced(ifTree.getCondition(), false, result);
-        if (ifTree.getElseStatement() != null) {
-          // The condition is true afterward if the else branch cannot complete normally.
+        if (!canCompleteNormally(ifTree.getThenStatement())) {
+          // The condition is false afterward.
+          addPatternVariablesIntroduced(ifTree.getCondition(), false, result);
+        }
+        StatementTree elseStatement = ifTree.getElseStatement();
+        if (elseStatement != null && !canCompleteNormally(elseStatement)) {
+          // The condition is true afterward.
           addPatternVariablesIntroduced(ifTree.getCondition(), true, result);
         }
       } else if (unlabeled instanceof WhileLoopTree whileTree) {
-        addPatternVariablesIntroduced(whileTree.getCondition(), false, result);
+        if (!containsJumpTo(whileTree.getStatement(), whileTree, false)) {
+          addPatternVariablesIntroduced(whileTree.getCondition(), false, result);
+        }
       } else if (unlabeled instanceof DoWhileLoopTree doWhileTree) {
-        addPatternVariablesIntroduced(doWhileTree.getCondition(), false, result);
+        if (!containsJumpTo(doWhileTree.getStatement(), doWhileTree, false)) {
+          addPatternVariablesIntroduced(doWhileTree.getCondition(), false, result);
+        }
       } else if (unlabeled instanceof ForLoopTree forLoopTree) {
-        addPatternVariablesIntroduced(forLoopTree.getCondition(), false, result);
+        if (!containsJumpTo(forLoopTree.getStatement(), forLoopTree, false)) {
+          addPatternVariablesIntroduced(forLoopTree.getCondition(), false, result);
+        }
       }
     }
+  }
+
+  /**
+   * Returns true if {@code statement} can complete normally, according to the rules of JLS section
+   * 14.22, which determine the scope of a pattern variable. (Those rules do not depend on whether a
+   * called method returns.)
+   *
+   * <p>This method is conservative: it returns false for a {@code switch} statement that might be
+   * unable to complete normally, such as one that has no {@code default} label and whose cases all
+   * return, because such a switch statement might be exhaustive.
+   *
+   * @param statement a statement
+   * @return true if {@code statement} can complete normally; false if it cannot or if that is not
+   *     known
+   */
+  private static boolean canCompleteNormally(StatementTree statement) {
+    if (statement instanceof BreakTree
+        || statement instanceof ContinueTree
+        || statement instanceof ReturnTree
+        || statement instanceof ThrowTree
+        || statement instanceof YieldTree) {
+      return false;
+    } else if (statement instanceof BlockTree blockTree) {
+      return canCompleteNormally(blockTree.getStatements());
+    } else if (statement instanceof LabeledStatementTree labeledTree) {
+      return canCompleteNormally(labeledTree.getStatement())
+          || containsJumpTo(labeledTree.getStatement(), labeledTree, false);
+    } else if (statement instanceof IfTree ifTree) {
+      // The rules for `if` do not depend on whether the condition is a constant.
+      StatementTree elseStatement = ifTree.getElseStatement();
+      return elseStatement == null
+          || canCompleteNormally(ifTree.getThenStatement())
+          || canCompleteNormally(elseStatement);
+    } else if (statement instanceof WhileLoopTree whileTree) {
+      return !TreeUtils.isExprConstTrue(whileTree.getCondition())
+          || containsJumpTo(whileTree.getStatement(), whileTree, false);
+    } else if (statement instanceof DoWhileLoopTree doWhileTree) {
+      StatementTree body = doWhileTree.getStatement();
+      return containsJumpTo(body, doWhileTree, false)
+          || (!TreeUtils.isExprConstTrue(doWhileTree.getCondition())
+              && (canCompleteNormally(body) || containsJumpTo(body, doWhileTree, true)));
+    } else if (statement instanceof ForLoopTree forLoopTree) {
+      ExpressionTree condition = forLoopTree.getCondition();
+      return (condition != null && !TreeUtils.isExprConstTrue(condition))
+          || containsJumpTo(forLoopTree.getStatement(), forLoopTree, false);
+    } else if (statement instanceof SynchronizedTree synchronizedTree) {
+      return canCompleteNormally(synchronizedTree.getBlock());
+    } else if (statement instanceof TryTree tryTree) {
+      BlockTree finallyBlock = tryTree.getFinallyBlock();
+      if (finallyBlock != null && !canCompleteNormally(finallyBlock)) {
+        return false;
+      }
+      if (canCompleteNormally(tryTree.getBlock())) {
+        return true;
+      }
+      for (CatchTree catchTree : tryTree.getCatches()) {
+        if (canCompleteNormally(catchTree.getBlock())) {
+          return true;
+        }
+      }
+      return false;
+    } else if (statement instanceof SwitchTree switchTree) {
+      return canSwitchCompleteNormally(switchTree);
+    } else {
+      // An expression statement, a declaration, an enhanced `for` loop, an `assert` statement, or
+      // an empty statement.
+      return true;
+    }
+  }
+
+  /**
+   * Returns true if a sequence of statements can complete normally. See {@link
+   * #canCompleteNormally(StatementTree)}.
+   *
+   * @param statements a sequence of statements
+   * @return true if {@code statements} can complete normally; false if it cannot or if that is not
+   *     known
+   */
+  private static boolean canCompleteNormally(List<? extends StatementTree> statements) {
+    // If a statement other than the last one cannot complete normally, then the next statement is
+    // unreachable, which is a compile-time error.
+    return statements.isEmpty() || canCompleteNormally(statements.get(statements.size() - 1));
+  }
+
+  /**
+   * Returns true if a {@code switch} statement can complete normally. See {@link
+   * #canCompleteNormally(StatementTree)}.
+   *
+   * @param switchTree a {@code switch} statement
+   * @return true if {@code switchTree} can complete normally; false if it cannot or if that is not
+   *     known
+   */
+  private static boolean canSwitchCompleteNormally(SwitchTree switchTree) {
+    List<? extends CaseTree> cases = switchTree.getCases();
+    if (cases.isEmpty()) {
+      return true;
+    }
+    for (CaseTree caseTree : cases) {
+      if (containsJumpTo(caseTree, switchTree, false)) {
+        return true;
+      }
+      if (caseTree.getCaseKind() == CaseTree.CaseKind.RULE) {
+        // The body of a rule is an expression, a block, or a `throw` statement.
+        Tree body = caseTree.getBody();
+        if (body instanceof ExpressionTree
+            || (body instanceof StatementTree bodyStatement
+                && canCompleteNormally(bodyStatement))) {
+          return true;
+        }
+      }
+    }
+    // Execution can fall out of the last statement group.
+    List<? extends StatementTree> lastStatements = cases.get(cases.size() - 1).getStatements();
+    return lastStatements != null && canCompleteNormally(lastStatements);
+  }
+
+  /**
+   * Returns true if {@code tree} contains a {@code break} or {@code continue} statement whose
+   * target is {@code target}. Every jump in a program that compiles is reachable according to the
+   * JLS, so this method does not check reachability.
+   *
+   * @param tree the body of {@code target}, or a part of it
+   * @param target a loop, a {@code switch} statement, or a labeled statement
+   * @param isContinue true to look for {@code continue} statements; false to look for {@code break}
+   *     statements
+   * @return true if {@code tree} contains a jump to {@code target}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private static boolean containsJumpTo(Tree tree, StatementTree target, boolean isContinue) {
+    // The target of a labeled jump might be represented as the labeled statement or as the
+    // statement within it, so ignore labels.
+    Tree unlabeledTarget = withoutLabels(target);
+    /* Sets {@code found} if the scanned tree contains a jump to {@code target}. */
+    class JumpFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree contains a jump to {@code target}. */
+      boolean found = false;
+
+      @Override
+      public Void visitBreak(BreakTree breakTree, Void p) {
+        Tree jumpTarget = ((JCTree.JCBreak) breakTree).target;
+        if (!isContinue && jumpTarget != null && withoutLabels(jumpTarget) == unlabeledTarget) {
+          found = true;
+        }
+        return null;
+      }
+
+      @Override
+      public Void visitContinue(ContinueTree continueTree, Void p) {
+        Tree jumpTarget = ((JCTree.JCContinue) continueTree).target;
+        if (isContinue && jumpTarget != null && withoutLabels(jumpTarget) == unlabeledTarget) {
+          found = true;
+        }
+        return null;
+      }
+    }
+    JumpFinder finder = new JumpFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns the statement within any labels of {@code tree}.
+   *
+   * @param tree a statement
+   * @return {@code tree}, without its labels
+   */
+  private static Tree withoutLabels(Tree tree) {
+    Tree result = tree;
+    while (result instanceof LabeledStatementTree labeledTree) {
+      result = labeledTree.getStatement();
+    }
+    return result;
   }
 
   /**

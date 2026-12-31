@@ -218,6 +218,72 @@ public class KeyForReassignedMap {
     }
   }
 
+  // `InnerSub` inherits the fields `a` and `b`, so the current object and the enclosing object each
+  // have both fields.
+  static class EnclosingInheritedMaps {
+    static final String ENCLOSING_B = "EnclosingInheritedMaps.this.b";
+
+    Map<String, Object> a = new HashMap<>();
+    Map<String, Object> b = new HashMap<>();
+
+    class InnerSub extends EnclosingInheritedMaps {
+      Map<String, Object> d = new HashMap<>();
+
+      // `k` is a key for the enclosing object's `b`, but might not be one for the current object's.
+      void enclosingKey(@KeyFor({"this.a", "EnclosingInheritedMaps.this.b"}) String k) {
+        // :: error: [reassignment.invalidates.type]
+        this.a = this.b;
+      }
+
+      // The same, where the annotation's argument is a constant.
+      void enclosingKeyConstant(@KeyFor({"this.a", ENCLOSING_B}) String k) {
+        // :: error: [reassignment.invalidates.type]
+        this.a = this.b;
+      }
+
+      // The same, where the reassigned variable is a formal parameter.
+      void enclosingKeyParameter(
+          Map<String, Object> m, @KeyFor({"#1", "EnclosingInheritedMaps.this.b"}) String k) {
+        // :: error: [reassignment.invalidates.type]
+        m = this.b;
+      }
+
+      // The refined type of `k` names the enclosing object's `b`.
+      void enclosingKeyRefined(@KeyFor("this.a") String k) {
+        if (EnclosingInheritedMaps.this.b.containsKey(k)) {
+          // :: error: [reassignment.invalidates.type]
+          this.a = this.b;
+        }
+      }
+
+      // `k` is a key for the current object's `b`, so this must be accepted.
+      void currentKey(@KeyFor({"this.a", "this.b"}) String k) {
+        this.a = this.b;
+        this.a.get(k).toString();
+      }
+
+      // The same, with implicit receivers.
+      void currentKeyImplicitReceiver(@KeyFor({"a", "b"}) String k) {
+        a = b;
+        a.get(k).toString();
+      }
+
+      // The enclosing object has no field `d`, so "this.d" can only be the current object's field.
+      void unambiguousKey(@KeyFor({"this.a", "this.d", "EnclosingInheritedMaps.this.b"}) String k) {
+        this.a = this.d;
+        this.a.get(k).toString();
+      }
+
+      // The same, where the fact about `d` is a refinement.
+      void unambiguousKeyRefined(@KeyFor("this.a") String k) {
+        if (this.d.containsKey(k)) {
+          this.a = this.d;
+          this.a.get(k).toString();
+        }
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
