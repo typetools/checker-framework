@@ -3681,7 +3681,8 @@ public class MustCallConsistencyAnalyzer {
    * @param cmValue a value from a Called Methods store
    * @return the annotation that {@code cmValue} represents, or null if it has none
    */
-  private @Nullable AnnotationMirror calledMethodsAnnotationOf(AccumulationValue cmValue) {
+  /*package-private*/ @Nullable AnnotationMirror calledMethodsAnnotationOf(
+      AccumulationValue cmValue) {
     AnnotationMirror accumulatorAnno = null;
     AnnotationMirror predicateAnno = null;
     for (AnnotationMirror anno : cmValue.getAnnotations()) {
