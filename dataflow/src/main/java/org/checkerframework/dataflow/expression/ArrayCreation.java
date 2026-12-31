@@ -6,6 +6,7 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.StringsP;
@@ -124,6 +125,25 @@ public class ArrayCreation extends JavaExpression {
     return syntacticEquals(other)
         || JavaExpression.listContainsSyntacticEqualJavaExpression(dimensions, other)
         || JavaExpression.listContainsSyntacticEqualJavaExpression(initializers, other);
+  }
+
+  @Override
+  public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
+    if (super.containsModifiableAliasOf(store, other)) {
+      return true;
+    }
+    for (JavaExpression dimension : dimensions) {
+      if (dimension != null && dimension.containsModifiableAliasOf(store, other)) {
+        return true;
+      }
+    }
+    // For example, `(new Object[][] {a})[0][0]` denotes an element of `a`.
+    for (JavaExpression initializer : initializers) {
+      if (initializer.containsModifiableAliasOf(store, other)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
