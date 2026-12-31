@@ -656,10 +656,14 @@ public class OffsetEquation {
   /**
    * Creates an offset equation from the Node.
    *
-   * <p>The equation has a separate term for each operand of a sum or difference, at any depth. For
-   * example, if node is {@code b - (c - 1)} and op is '-', then the returned equation is {@code c -
-   * b - 1}. Each term is the string representation of a {@link JavaExpression}. If an operand
-   * cannot be represented as a {@link JavaExpression}, then the returned equation has an error.
+   * <p>If node is nondeterministic, then the returned equation has an error. An equation cancels
+   * equal terms, but two evaluations of a nondeterministic expression might yield different values.
+   *
+   * <p>Otherwise, the equation has a separate term for each operand of a sum or difference, at any
+   * depth. For example, if node is {@code b - (c - 1)} and op is '-', then the returned equation is
+   * {@code c - b - 1}. Each term is the string representation of a {@link JavaExpression}. If an
+   * operand cannot be represented as a {@link JavaExpression}, then the returned equation has an
+   * error.
    *
    * @param node the Node from which to create an offset equation
    * @param factory an AnnotationProvider
@@ -669,6 +673,11 @@ public class OffsetEquation {
   public static OffsetEquation createOffsetFromNode(
       Node node, AnnotationProvider factory, char op) {
     assert op == '+' || op == '-';
+    if (!JavaExpression.fromNode(node).isDeterministic(factory)) {
+      OffsetEquation errorEquation = new OffsetEquation();
+      errorEquation.error = node.toString();
+      return errorEquation;
+    }
     OffsetEquation eq = new OffsetEquation();
     eq.addJavaExpression(op, JavaExpression.fromNode(node));
     return eq;

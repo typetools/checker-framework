@@ -41,8 +41,7 @@ public class OffsetOutOfRange {
     @LTLengthOf(value = "a", offset = "n + 2147483647 + 1") int i = 5;
   }
 
-  @LTLengthOf(value = "#1", offset = "#2 + 2147483646 + 1")
-  static int inRange(int[] a, int n) {
+  @LTLengthOf(value = "#1", offset = "#2 + 2147483646 + 1") static int inRange(int[] a, int n) {
     // :: error: [return]
     return 5;
   }
