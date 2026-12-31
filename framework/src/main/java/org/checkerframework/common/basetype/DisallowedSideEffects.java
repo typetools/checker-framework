@@ -2072,8 +2072,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
    * method is static, private, or final, its class is final, the receiver's type is a final class
    * or has one as its upper bound, or the receiver is {@code super}), its source code must be
-   * available, and its body must consist of a single statement {@code return e;}, where {@code e} is
-   * a literal, {@code this}, {@code C.this} for the method's class {@code C}, a field, a field
+   * available, and its body must consist of a single statement {@code return e;}, where {@code e}
+   * is a literal, {@code this}, {@code C.this} for the method's class {@code C}, a field, a field
    * access whose receiver is such an expression, or an access of an element of such an expression
    * whose index is a literal, as {@code slots[0]} is. For example, if a final method {@code
    * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
