@@ -30,7 +30,9 @@ import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
@@ -457,6 +459,41 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @return the member class or interface named {@code identifier}, or null
    */
   private @Nullable Element findMemberClass(Element outerClass, String identifier) {
+    return findMemberClass(outerClass, identifier, new HashMap<>());
+  }
+
+  /**
+   * Helper method for {@link #findMemberClass(Element, String)}. The cache ensures that this method
+   * searches each supertype only once, even if {@code outerClass} inherits from it via many paths.
+   *
+   * @param outerClass the class or interface in which to search for {@code identifier}
+   * @param identifier possible simple class name
+   * @param cache maps each class or interface that has been searched for {@code identifier} to the
+   *     result, which is null if there is none; is side-effected by this method
+   * @return the member class or interface named {@code identifier}, or null
+   */
+  private @Nullable Element findMemberClass(
+      Element outerClass, String identifier, Map<Element, @Nullable Element> cache) {
+    if (cache.containsKey(outerClass)) {
+      return cache.get(outerClass);
+    }
+    Element result = findMemberClassUncached(outerClass, identifier, cache);
+    cache.put(outerClass, result);
+    return result;
+  }
+
+  /**
+   * Helper method for {@link #findMemberClass(Element, String, Map)}. Does not look up {@code
+   * outerClass} in the cache, but does use the cache for its supertypes.
+   *
+   * @param outerClass the class or interface in which to search for {@code identifier}
+   * @param identifier possible simple class name
+   * @param cache maps each class or interface that has been searched for {@code identifier} to the
+   *     result, which is null if there is none; is side-effected by this method
+   * @return the member class or interface named {@code identifier}, or null
+   */
+  private @Nullable Element findMemberClassUncached(
+      Element outerClass, String identifier, Map<Element, @Nullable Element> cache) {
     for (Element memberElement : outerClass.getEnclosedElements()) {
       if (!(memberElement.getKind().isClass() || memberElement.getKind().isInterface())) {
         continue;
@@ -469,7 +506,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       if (supertype.getKind() != TypeKind.DECLARED) {
         continue;
       }
-      Element memberClass = findMemberClass(((DeclaredType) supertype).asElement(), identifier);
+      Element memberClass =
+          findMemberClass(((DeclaredType) supertype).asElement(), identifier, cache);
       // For example, a private member class is not inherited.
       if (memberClass != null
           && ((Symbol) memberClass).isInheritedIn((Symbol) outerClass, javacTypes)) {
