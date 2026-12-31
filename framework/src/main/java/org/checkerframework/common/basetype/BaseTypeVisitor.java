@@ -2505,8 +2505,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       args = new Object[] {violation.purityAdjective, requiredBy(violation, requirements)};
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
-    // constructor that runs it.
-    checker.reportErrorOnce(tree, msgKey, args);
+    // constructor that runs it, and an initializer of a local class is also checked as part of the
+    // method or lambda that declares the class.  Those checks can have different requirements, so
+    // ignore the last argument, which names the requiring methods, when testing for a duplicate.
+    checker.reportErrorOnceIgnoringLastArg(tree, msgKey, args);
   }
 
   /**
@@ -2523,7 +2525,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * have the same simple name, then they also qualify the declaring type, as in
    * "a.Callback.run(java.lang.String)". If those descriptions are still the same, because distinct
    * type variables have the same name, then they use the erasures of the parameter types, as in
-   * "a.Callback.run(java.lang.Runnable)" and "a.Callback.run(a.Marker)".
+   * "a.Callback.run(java.lang.Runnable)" and "a.Callback.run(a.Marker)". If those descriptions are
+   * still the same, because distinct local declaring types have the same name, then they use the
+   * binary name of the declaring type, as in "a.Outer$1Callback.run(java.lang.Runnable)".
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -2564,19 +2568,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // Distinct declaring types can have the same simple name, as `a.Callback` and
         // `b.Callback` do.
         ExecutableElement method = requiringMethods.get(i);
-        withQualifiedTypes.set(i, qualifiedDescription(method) + parameterTypes(method, true));
+        withQualifiedTypes.set(
+            i, qualifiedDescription(method, false) + parameterTypes(method, true));
       }
     }
-    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
-    methods.setEmptyValue("");
+    List<String> withErasedParamTypes = new ArrayList<>(withQualifiedTypes);
     for (int i = 0; i < withQualifiedTypes.size(); i++) {
-      String description = withQualifiedTypes.get(i);
       if (!isUnique(withQualifiedTypes, i)) {
         // Distinct type variables can have the same name, as the `T` of a class and the `T` of a
         // generic method do.  The two methods' parameter types have distinct erasures, as
         // `run(Runnable)` and `run(Marker)` do, if both methods are declared by the same type.
         ExecutableElement method = requiringMethods.get(i);
-        description = qualifiedDescription(method) + erasedParameterTypes(method);
+        withErasedParamTypes.set(
+            i, qualifiedDescription(method, false) + erasedParameterTypes(method));
+      }
+    }
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < withErasedParamTypes.size(); i++) {
+      String description = withErasedParamTypes.get(i);
+      if (!isUnique(withErasedParamTypes, i)) {
+        // Distinct local declaring types can have the same qualified name, because it does not
+        // include the enclosing method.  Their binary names are distinct.
+        ExecutableElement method = requiringMethods.get(i);
+        description = qualifiedDescription(method, true) + erasedParameterTypes(method);
       }
       methods.add(description);
     }
@@ -2601,14 +2616,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns a description of {@code method} like {@link ElementUtils#getSimpleDescription}, but
-   * with the qualified name of its declaring class or interface, as in "a.Callback.apply".
+   * with the qualified or binary name of its declaring class or interface, as in "a.Callback.apply"
+   * or "a.Outer$1Callback.apply".
    *
    * @param method a method or constructor
-   * @return a description of {@code method} that uses the qualified name of its declaring type
+   * @param binary if true, use the binary name of the declaring type; otherwise, its qualified name
+   * @return a description of {@code method} that uses the qualified or binary name of its declaring
+   *     type
    */
-  private static String qualifiedDescription(ExecutableElement method) {
+  private static String qualifiedDescription(ExecutableElement method, boolean binary) {
     TypeElement enclosing = (TypeElement) method.getEnclosingElement();
-    Name qualifiedTypeName = enclosing.getQualifiedName();
+    String qualifiedTypeName =
+        binary ? ElementUtils.getBinaryName(enclosing) : enclosing.getQualifiedName().toString();
     if (qualifiedTypeName.isEmpty()) {
       // An anonymous class has no qualified name.
       return ElementUtils.getSimpleDescription(method).toString();
