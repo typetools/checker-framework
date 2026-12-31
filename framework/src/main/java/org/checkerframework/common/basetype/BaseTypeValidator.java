@@ -615,7 +615,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       ClassTree classBody = newClassTree.getClassBody();
       if (classBody != null) {
         TypeElement anonymousClass = TreeUtils.elementFromDeclaration(classBody);
-        if (type.getUnderlyingType().asElement().equals(anonymousClass)) {
+        // `anonymousClass` is null if javac has not yet attributed `classBody`.
+        if (anonymousClass != null && type.getUnderlyingType().asElement().equals(anonymousClass)) {
           return TreeUtils.typeOf(newClassTree.getIdentifier());
         }
       }
