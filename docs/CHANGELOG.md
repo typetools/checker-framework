@@ -153,7 +153,9 @@ return that value, which is usually the result of its call to
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
-`DependentTypesHelper.mightName()`, `DependentTypesHelper.substitute()`, and
+`DependentTypesHelper.mightName()`, `DependentTypesHelper.substitute()`,
+`DependentTypesHelper.substitutionIsAmbiguous()`,
+`DependentTypesHelper.declarationMightNameEnclosingInstance()`, and
 `DependentTypesHelper.refersOnlyToCurrentObject()` support them.
 `DependentTypesHelper.hasDependentType()` is now public.
 The new method `DependentTypesHelper.mightNameVariableAssignedIn()` returns true

@@ -1577,7 +1577,12 @@ Checker Framework handles a reassignment as follows.
   \<Outer.this.b>, is converted in a way that might round it (such as from
   \<long> to \<float>), or has a different static type than the reassigned
   variable when the declared type names the variable within a larger
-  expression, such as \<lookup(x)>.  A self-assignment such as \<a = a> is
+  expression, such as \<lookup(x)>.  So is an assignment such as
+  \<this.a = this.b> within an inner class if an enclosing instance also has
+  a member named \<b>, unless the variable's declared type shows, without
+  relying on type refinement, that the type still holds after the
+  assignment, and the declared type does not mention an enclosing instance,
+  as \<@KeyFor("Outer.this.b")> does.  A self-assignment such as \<a = a> is
   always permitted.
 
   Within a local or anonymous class, assigning a field is an error if the
