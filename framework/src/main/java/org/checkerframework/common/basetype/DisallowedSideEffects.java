@@ -890,8 +890,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (atDeclaration.containsOfClass(SuperReference.class)) {
           return false;
         }
+        TypeMirror type = typeAsMemberOfReceiver(atDeclaration, declaringMethod, receiverType);
         if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
-          if (!isModifiableImplicitCallEffect(atDeclaration, receiverType)) {
+          if (!isModifiableImplicitCallEffect(atDeclaration, type)) {
             // The value is immutable, such as a `String` that `this.token()` returns, regardless of
             // what `this` is.
             continue;
@@ -901,7 +902,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         JavaExpression atCallSite =
             receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
-        if (isModifiableImplicitCallEffect(atCallSite, null)
+        if (isModifiableImplicitCallEffect(atCallSite, type)
             && !isCoveredByAnnotation(atCallSite)) {
           return false;
         }
@@ -983,6 +984,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The error has been reported.
           return;
         }
+        TypeMirror type = typeAsMemberOfReceiver(atDeclaration, declaringMethod, receiverType);
         JavaExpression atCallSite;
         if (receiver == null) {
           if (atDeclaration instanceof ThisReference) {
@@ -991,7 +993,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             continue;
           }
           if (atDeclaration.containedOfClass(ThisReference.class) != null) {
-            if (!isModifiableImplicitCallEffect(atDeclaration, receiverType)) {
+            if (!isModifiableImplicitCallEffect(atDeclaration, type)) {
               // The value is immutable, such as a `String` that `this.token()` returns, regardless
               // of what `this` is.
               continue;
@@ -1011,7 +1013,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isModifiableImplicitCallEffect(atCallSite, null)
+        if (isModifiableImplicitCallEffect(atCallSite, type)
             && !isFreshlyAllocated(atCallSite)
             && !isCoveredByAnnotation(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
@@ -1036,27 +1038,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       static final String} field, is considered unmodifiable.
    * </ul>
    *
-   * <p>The type of a method call or field is its type as a member of its receiver's type; see
-   * {@link #typeAsMemberOfReceiver}. If that is a type variable, such as {@code T} in {@code <T
+   * <p>If the type of a method call or field is a type variable, such as {@code T} in {@code <T
    * extends String> T m()}, then the type variable's bound determines whether it is immutable.
    *
    * @param expr an expression that an implicit call's contract permits the call to modify, written
    *     at the call site; or, if no expression denotes the call's receiver, written at the
    *     declaration
-   * @param thisType the type of {@code this} in {@code expr}, or null to use the type that the
-   *     {@link ThisReference} records. If {@code expr} is written at the declaration, this is the
-   *     type of the call's receiver.
+   * @param type the type of {@code expr}, as computed by {@link #typeAsMemberOfReceiver}
    * @return true if the value of {@code expr} might be modifiable by other code
    */
-  protected boolean isModifiableImplicitCallEffect(
-      JavaExpression expr, @Nullable TypeMirror thisType) {
+  protected boolean isModifiableImplicitCallEffect(JavaExpression expr, TypeMirror type) {
     boolean isMethodCall = expr instanceof MethodCall;
     if (!isMethodCall && !(expr instanceof FieldAccess fieldAccess && fieldAccess.isFinal())) {
       return expr.isModifiableByOtherCode();
     }
     // The erasure of a type variable is the erasure of its leftmost bound.
     Types types = checker.getProcessingEnvironment().getTypeUtils();
-    if (TypesUtils.isImmutableTypeInJdk(types.erasure(typeAsMemberOfReceiver(expr, thisType)))) {
+    if (TypesUtils.isImmutableTypeInJdk(types.erasure(type))) {
       return false;
     }
     return isMethodCall || expr.isModifiableByOtherCode();
@@ -1070,25 +1068,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression#getType} returns {@code T} for an expression that was parsed at a declaration in
    * {@code TokenIterator}, even after viewpoint adaptation.
    *
-   * @param expr an expression
-   * @param thisType the type of {@code this} in {@code expr}, or null to use the type that the
-   *     {@link ThisReference} records
+   * <p>The receiver's type is not the type of an enclosing instance such as {@code Outer.this},
+   * even if the receiver's class extends {@code Outer}. The type of an enclosing instance is the
+   * type that the {@link ThisReference} records, in which the type parameters of {@code Outer} are
+   * not instantiated.
+   *
+   * @param expr an expression, written at the declaration of {@code declaringMethod}
+   * @param declaringMethod the method whose contract contains {@code expr}
+   * @param receiverType the type of the receiver of a call to {@code declaringMethod}, or null to
+   *     use the type that the {@link ThisReference} records
    * @return the type of the given expression
    */
-  private TypeMirror typeAsMemberOfReceiver(JavaExpression expr, @Nullable TypeMirror thisType) {
-    if (expr instanceof ThisReference && thisType != null) {
-      return thisType;
+  private TypeMirror typeAsMemberOfReceiver(
+      JavaExpression expr, ExecutableElement declaringMethod, @Nullable TypeMirror receiverType) {
+    if (expr instanceof ThisReference && receiverType != null) {
+      // Compare to the class that declares the method, not to the receiver's class, which might be
+      // a subclass that is not nested in the enclosing class.
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(declaringMethod);
+      if (declaringClass != null
+          && !isPossiblyEnclosingInstance(expr.getType(), declaringClass.asType())) {
+        return receiverType;
+      }
     }
     if (expr instanceof MethodCall methodCall && !ElementUtils.isStatic(methodCall.getElement())) {
       return TypesUtils.substituteMethodReturnType(
           methodCall.getElement(),
-          typeAsMemberOfReceiver(methodCall.getReceiver(), thisType),
+          typeAsMemberOfReceiver(methodCall.getReceiver(), declaringMethod, receiverType),
           checker.getProcessingEnvironment());
     }
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
       return TypesUtils.substituteFieldType(
           fieldAccess.getField(),
-          typeAsMemberOfReceiver(fieldAccess.getReceiver(), thisType),
+          typeAsMemberOfReceiver(fieldAccess.getReceiver(), declaringMethod, receiverType),
           checker.getProcessingEnvironment());
     }
     return expr.getType();
