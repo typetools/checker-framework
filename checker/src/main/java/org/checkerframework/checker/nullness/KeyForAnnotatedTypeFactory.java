@@ -864,8 +864,10 @@ public class KeyForAnnotatedTypeFactory
     MethodInvocationTree invocation = call.getTree();
     if (mapExpr instanceof ThisReference && invocation != null) {
       ClassTree callerTree = TreePathUtil.enclosingClass(call.getTreePath());
-      if (callerTree != null) {
-        TypeMirror callerType = TreeUtils.elementFromDeclaration(callerTree).asType();
+      TypeElement callerElement =
+          callerTree == null ? null : TreeUtils.elementFromDeclaration(callerTree);
+      if (callerElement != null) {
+        TypeMirror callerType = callerElement.asType();
         TypeMirror mapType = mapGet.getEnclosingElement().asType();
         if (TypesUtils.isErasedSubtype(callerType, mapType, types)
             && !JavaExpression.isCallersOwnReceiver(invocation, callerType, types)) {
