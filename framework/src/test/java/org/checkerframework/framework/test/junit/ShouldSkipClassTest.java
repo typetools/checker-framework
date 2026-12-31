@@ -67,6 +67,21 @@ public class ShouldSkipClassTest {
           "}");
 
   /**
+   * A class that {@link NTDSkipClassChecker} skips. For a postfix operation, {@code -AlspTypeInfo}
+   * reports a type that only dataflow analysis computes, and a checker does not perform dataflow
+   * analysis on a class that it skips.
+   */
+  private static final String POSTFIX =
+      String.join(
+          System.lineSeparator(),
+          "class SkippedPostfix {",
+          "  void m() {",
+          "    int i = 0;",
+          "    i++;",
+          "  }",
+          "}");
+
+  /**
    * Tests that a checker issues no diagnostic in a class that it skips, and that it stores the
    * types of the members of the class, and of a class nested in it, in the class files.
    *
@@ -80,29 +95,45 @@ public class ShouldSkipClassTest {
   }
 
   /**
+   * Tests that, with {@code -AlspTypeInfo}, a checker neither crashes on a class that it skips nor
+   * reports type information about the class.
+   *
+   * @throws IOException if a file cannot be read or written
+   */
+  @Test
+  public void lspTypeInfoIgnoresSkippedClass() throws IOException {
+    File classesDir = tempFolder.newFolder("classes");
+    Assert.assertEquals(
+        Collections.emptyList(), compile("SkippedPostfix", POSTFIX, classesDir, "-AlspTypeInfo"));
+  }
+
+  /**
    * Compiles a class with {@link NTDSkipClassChecker}, using conservative defaults for bytecode.
    *
    * @param className the simple name of the class, which is in the unnamed package
    * @param source the source code of the class
    * @param classesDir the directory for class files, which is also on the classpath
+   * @param extraOptions additional command-line options for javac
    * @return the messages of the errors that the compilation issues
    * @throws IOException if a file cannot be read or written
    */
-  private List<String> compile(String className, String source, File classesDir)
-      throws IOException {
+  private List<String> compile(
+      String className, String source, File classesDir, String... extraOptions) throws IOException {
     File sourceFile = tempFolder.newFile(className + ".java");
     Files.write(sourceFile.toPath(), source.getBytes(StandardCharsets.UTF_8));
 
     List<String> options =
-        Arrays.asList(
-            "-processor",
-            NTDSkipClassChecker.class.getCanonicalName(),
-            "-AuseConservativeDefaultsForUncheckedCode=bytecode",
-            "-ApermitMissingJdk",
-            "-classpath",
-            classesDir + File.pathSeparator + System.getProperty("java.class.path"),
-            "-d",
-            classesDir.toString());
+        new ArrayList<>(
+            Arrays.asList(
+                "-processor",
+                NTDSkipClassChecker.class.getCanonicalName(),
+                "-AuseConservativeDefaultsForUncheckedCode=bytecode",
+                "-ApermitMissingJdk",
+                "-classpath",
+                classesDir + File.pathSeparator + System.getProperty("java.class.path"),
+                "-d",
+                classesDir.toString()));
+    Collections.addAll(options, extraOptions);
 
     StringWriter javacOutput = new StringWriter();
     DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();

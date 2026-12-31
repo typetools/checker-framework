@@ -136,9 +136,11 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
+import org.checkerframework.framework.type.DeclarationsIntoElements;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
+import org.checkerframework.framework.type.TypesIntoElements;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -603,7 +605,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return null;
     }
     if (shouldSkipClass(tree)) {
-      postProcessSkippedClass(tree);
+      storeTypesOfSkippedClass(tree);
       return null;
     }
 
@@ -634,13 +636,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Calls {@link AnnotatedTypeFactory#postProcessClassTree} on the given class and on each class
-   * within it. This stores the types of their members in their class files, so that a client that
-   * is compiled against the class files does not treat them as unchecked code.
+   * Stores the types and declaration annotations of the members of the given class, and of each
+   * class within it, in their class files. Then, a client that is compiled against the class files
+   * does not treat them as unchecked code.
+   *
+   * <p>This method does not call {@link AnnotatedTypeFactory#postProcessClassTree}, because that
+   * method assumes that dataflow analysis has been performed on the class. For example, when {@code
+   * -AlspTypeInfo} is passed, that method would crash on a postfix operation such as {@code i++}.
    *
    * @param tree a class for which {@link #shouldSkipClass} returns true
    */
-  private void postProcessSkippedClass(ClassTree tree) {
+  private void storeTypesOfSkippedClass(ClassTree tree) {
     TreePath preTreePath = atypeFactory.getVisitorTreePath();
     try {
       new TreePathScanner<Void, Void>() {
@@ -651,7 +657,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           super.visitClass(classTree, p);
           atypeFactory.setVisitorTreePath(getCurrentPath());
-          atypeFactory.postProcessClassTree(classTree);
+          TypesIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
+          DeclarationsIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
           return null;
         }
       }.scan(TreePath.getPath(root, tree), null);
