@@ -473,14 +473,15 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      *
      * <p>This implementation returns the qualifier that {@link UBQualifier#combineFacts} computes.
      * For example, for {@code @UpperBoundLiteral(3)} and {@code @LTLengthOf("a")}, it returns
-     * {@code @LTLengthOf("a")}.
+     * {@code @LTLengthOf("a")}. The result does not depend on which argument is preferred.
      */
     @Override
     public AnnotationMirror combineFacts(
-        AnnotationMirror oldQualifier, AnnotationMirror newQualifier) {
-      UBQualifier oldObj = UBQualifier.createUBQualifier(oldQualifier, (IndexChecker) checker);
-      UBQualifier newObj = UBQualifier.createUBQualifier(newQualifier, (IndexChecker) checker);
-      return convertUBQualifierToAnnotation(oldObj.combineFacts(newObj));
+        AnnotationMirror preferredQualifier, AnnotationMirror otherQualifier) {
+      UBQualifier preferredObj =
+          UBQualifier.createUBQualifier(preferredQualifier, (IndexChecker) checker);
+      UBQualifier otherObj = UBQualifier.createUBQualifier(otherQualifier, (IndexChecker) checker);
+      return convertUBQualifierToAnnotation(preferredObj.combineFacts(otherObj));
     }
 
     /**
