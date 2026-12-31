@@ -59,8 +59,11 @@ public class AbstractInvocationType extends AbstractExecutableType {
       annotatedReturnType = typeFactory.getAnnotatedType(e);
       // `e`'s type lacks the annotations on the constructor's declaration (which might come from a
       // stub file) and those written on the `new` expression.  The latter take precedence.
-      for (AnnotationMirror anno :
-          annotatedExecutableType.getReturnType().getPrimaryAnnotations()) {
+      // Do not use the annotations of `annotatedExecutableType`'s return type, because they include
+      // defaults such as `@UnknownInitialization`, which do not describe the new object.
+      AnnotatedTypeMirror constructorReturnType =
+          typeFactory.fromElement(annotatedExecutableType.getElement()).getReturnType();
+      for (AnnotationMirror anno : constructorReturnType.getPrimaryAnnotations()) {
         // An unresolved polymorphic qualifier would be confused with that of the enclosing method.
         if (!typeFactory.getQualifierHierarchy().isPolymorphicQualifier(anno)) {
           annotatedReturnType.replaceAnnotation(anno);
