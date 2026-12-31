@@ -377,4 +377,10 @@ public class OverridingMethodSeonly {
   static <T extends AbstractGenericC<NarrowInner>> void callsClearNarrowInnerOnTypeVariable(T c) {
     clearNarrowInner(c);
   }
+
+  // The bound of `T` is an intersection type, only one of whose components declares `box()`.
+  @SideEffectsOnly("#1.box()")
+  static <T extends Object & I> void clearsBoxOfIntersectionBound(T i) {
+    i.box().content = null;
+  }
 }
