@@ -252,12 +252,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (sideEffectsUnrefineAliases) {
         localVariableValues
             .entrySet()
-            .removeIf(e -> isSideEffected(
-                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
+            .removeIf(e ->
+                isSideEffected(
+                    e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
         iteratedCollectionElements
             .entrySet()
-            .removeIf(e -> isSideEffected(
-                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
+            .removeIf(e ->
+                isSideEffected(
+                    e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
       }
 
       // Update this value.
@@ -282,8 +284,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (sideEffectsUnrefineAliases) {
         fieldValues
             .entrySet()
-            .removeIf(e -> isSideEffected(
-                e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
+            .removeIf(e ->
+                isSideEffected(
+                    e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
       } else {
         // Case 2 (unassignable fields) and case 3 (monotonic fields).
         updateFieldValuesForMethodCall(atypeFactory, unrefinableReceiverJe, seOnlyExpressions);
@@ -292,14 +295,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // Update array values.
       arrayValues
           .entrySet()
-          .removeIf(e -> isSideEffected(
-              e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
+          .removeIf(e ->
+              isSideEffected(
+                  e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
 
       // Update information about method calls.
       methodCallExpressions
           .entrySet()
-          .removeIf(e -> isSideEffected(
-              e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
+          .removeIf(e ->
+              isSideEffected(
+                  e.getKey(), unrefinableReceiverJe, seOnlyExpressions, unrefinedObjects));
     }
 
     // Store information about method calls if possible.

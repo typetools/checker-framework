@@ -361,11 +361,27 @@ public class SideEffectsOnlyWholeObjectAlias {
   // The checker examines each argument only once.  If it examined each argument twice, then its
   // running time would be exponential in the nesting depth, and this test would be very slow.
   void nestedVarargsCalls(@Nullable Getter a, Other o) {
-    if (firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
-            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
-            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
-            firstGetter(firstGetter(firstGetter(firstGetter(firstGetter(
-            a))))))))))))))))))))
+    if (firstGetter(
+            firstGetter(
+                firstGetter(
+                    firstGetter(
+                        firstGetter(
+                            firstGetter(
+                                firstGetter(
+                                    firstGetter(
+                                        firstGetter(
+                                            firstGetter(
+                                                firstGetter(
+                                                    firstGetter(
+                                                        firstGetter(
+                                                            firstGetter(
+                                                                firstGetter(
+                                                                    firstGetter(
+                                                                        firstGetter(
+                                                                            firstGetter(
+                                                                                firstGetter(
+                                                                                    firstGetter(
+                                                                                        a))))))))))))))))))))
         != null) {
       clearOther(o);
     }
