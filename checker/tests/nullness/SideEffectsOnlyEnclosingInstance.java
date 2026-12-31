@@ -2,6 +2,7 @@
 // side-effects the enclosing instance of the receiver, not the receiver.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class SideEffectsOnlyEnclosingInstance {
@@ -21,6 +22,11 @@ public class SideEffectsOnlyEnclosingInstance {
       f = null;
     }
 
+    @SideEffectsOnly("SideEffectsOnlyEnclosingInstance.this.s")
+    void clearStringField() {
+      s = null;
+    }
+
     // `this` covers the enclosing instance, which is reached through `this`.
     @SideEffectsOnly("this")
     void clearThroughThis() {
@@ -34,12 +40,46 @@ public class SideEffectsOnlyEnclosingInstance {
       f.toString();
     }
 
-    // When the receiver is `this`, only the refinements of `this` and its enclosing instances are
-    // discarded.
-    void callOnThisKeepsOther(SideEffectsOnlyEnclosingInstance other) {
+    // `other` might be the enclosing instance of `this`.
+    void callOnThisMightClearOther(SideEffectsOnlyEnclosingInstance other) {
       other.f = new Object();
       clear();
+      // :: error: (dereference.of.nullable)
       other.f.toString();
+    }
+
+    void callOnThisMightClearOtherField(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      clearField();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    void callThroughThisMightClearOther(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      clearThroughThis();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    // When the receiver is `this`, only the refinements of objects that might be `this` or its
+    // enclosing instances are discarded.  `nested` cannot be one of them.
+    void callOnThisKeepsNested(Nested nested) {
+      nested.g = new Object();
+      clear();
+      nested.g.toString();
+      clearStringField();
+      nested.g.toString();
+      clearThroughThis();
+      nested.g.toString();
+    }
+
+    // The field `f`, whose type is Object, might hold `nested`.
+    void callOnThisMightClearFieldValue(Nested nested) {
+      nested.g = new Object();
+      clearField();
+      // :: error: (dereference.of.nullable)
+      nested.g.toString();
     }
   }
 
@@ -172,6 +212,118 @@ public class SideEffectsOnlyEnclosingInstance {
     clearIntersection(values);
     // :: error: (dereference.of.nullable)
     outer.f.toString();
+  }
+
+  static class Box<T> {
+    final T value;
+
+    Box(T value) {
+      this.value = value;
+    }
+
+    @Pure
+    T get() {
+      return value;
+    }
+  }
+
+  static class InnerBox<T extends Inner> {
+    final T value;
+
+    InnerBox(T value) {
+      this.value = value;
+    }
+
+    @Pure
+    T get() {
+      return value;
+    }
+  }
+
+  @SideEffectsOnly("#1.get()")
+  static void clearWildcard(Box<? extends Inner> box) {
+    box.get().clearThroughThis();
+  }
+
+  static void callWithWildcard(SideEffectsOnlyEnclosingInstance outer, Box<? extends Inner> box) {
+    outer.f = new Object();
+    clearWildcard(box);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  // The bound of the wildcard is that of the type parameter of `InnerBox`.
+  @SideEffectsOnly("#1.get()")
+  static void clearUnboundedWildcard(InnerBox<?> box) {
+    box.get().clearThroughThis();
+  }
+
+  static void callWithUnboundedWildcard(SideEffectsOnlyEnclosingInstance outer, InnerBox<?> box) {
+    outer.f = new Object();
+    clearUnboundedWildcard(box);
+    // :: error: (dereference.of.nullable)
+    outer.f.toString();
+  }
+
+  @SideEffectsOnly("#1.get()")
+  static void clearNestedWildcard(Box<? extends Nested> box) {
+    box.get().g = null;
+  }
+
+  // `Nested` has no enclosing instance.
+  static void callWithNestedWildcard(
+      SideEffectsOnlyEnclosingInstance outer, Box<? extends Nested> box) {
+    outer.f = new Object();
+    clearNestedWildcard(box);
+    outer.f.toString();
+  }
+
+  static class TopLevelBase {
+    @SideEffectsOnly("this")
+    void callHook() {
+      hook();
+    }
+
+    @SideEffectsOnly("this")
+    void hook() {}
+  }
+
+  // The superclass has no enclosing instance, but the callee can reach that of `this`.
+  class InnerWithTopLevelBase extends TopLevelBase {
+    @Override
+    @SideEffectsOnly("this")
+    void hook() {
+      f = null;
+    }
+
+    void callSuper(SideEffectsOnlyEnclosingInstance other) {
+      other.f = new Object();
+      super.callHook();
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+
+    void callSuperKeepsNested(Nested nested) {
+      nested.g = new Object();
+      super.callHook();
+      nested.g.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearNested(Nested nested) {
+    nested.g = null;
+  }
+
+  // The second initializer has no representation as a Java expression, but it is irrelevant.
+  static void callWithElementOfNewArray(
+      SideEffectsOnlyEnclosingInstance outer, Nested nested, Object other) {
+    outer.s = "hello";
+    nested.s = "hello";
+    clearNested((new Nested[] {nested, (Nested) other})[0]);
+    outer.s.toString();
+    // :: error: (dereference.of.nullable)
+    nested.s.toString();
   }
 
   interface Marker {}
