@@ -1317,10 +1317,10 @@ public final class ElementUtils {
    * which overrides another, then javac gives the call the intersection of their throws clauses. As
    * {@link #getThrownTypesOfNoArgumentCall} explains, javac drops a type that is not a subtype of
    * some type in each other throws clause, even if the types can denote the same exception class at
-   * run time. For example, suppose that {@code R<E extends Exception, F extends Exception>} inherits
-   * {@code void m() throws E} and {@code void m() throws F}. If {@code r} has type {@code R<?, ?>},
-   * then javac computes an empty throws clause for {@code r.m()}, but the result of this method is
-   * {@code [Exception]}.
+   * run time. For example, suppose that {@code R<E extends Exception, F extends Exception>}
+   * inherits {@code void m() throws E} and {@code void m() throws F}. If {@code r} has type {@code
+   * R<?, ?>}, then javac computes an empty throws clause for {@code r.m()}, but the result of this
+   * method is {@code [Exception]}.
    *
    * <p>Unlike {@link #getThrownTypesOfNoArgumentCall}, this method permits the call to have
    * arguments, and its result reflects method type inference.
@@ -1364,7 +1364,8 @@ public final class ElementUtils {
       com.sun.tools.javac.util.List<Type> clause = mType.getThrownTypes();
       if (!chosenType.getTypeArguments().isEmpty()) {
         // `chosen` is generic, so every method in `methods` is, and so is every implementation.  An
-        // implementation cannot assume that its own type parameter is related to any type other than
+        // implementation cannot assume that its own type parameter is related to any type other
+        // than
         // the parameter's bounds, so javac's intersection is right about the type parameter.  The
         // call-site type contains the type argument, which might be inferred to be
         // RuntimeException, so do not use the type parameter's erasure.
