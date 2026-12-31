@@ -431,7 +431,41 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
-  // The same, for a final field.
+  // `TokenOuter.this` is the enclosing instance, not the receiver.  If the enclosing instance is a
+  // `TokenOuter<List<Object>>`, then the type of `TokenOuter.this.token()` is `List<Object>`, which
+  // is mutable, even though the type of `this.token()` is `String`.
+  abstract static class TokenOuter<T> {
+    @Pure
+    abstract T token();
+
+    abstract class EnclosingTokenIterator extends TokenOuter<String> implements Iterator<Object> {
+      @Override
+      @SideEffectsOnly("TokenOuter.this.token()")
+      public abstract Object next();
+    }
+
+    abstract class EnclosingTokenCloseable extends TokenOuter<String> implements AutoCloseable {
+      @Override
+      @SideEffectsOnly("TokenOuter.this.token()")
+      public abstract void close();
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverEnclosingTokenIterator(
+      Source<TokenOuter<List<Object>>.EnclosingTokenIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnEnclosingTokenCloseable(
+      TokenOuter<List<Object>>.EnclosingTokenCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The same as `GenericTokenIterator`, for a final field.
   abstract static class FinalFieldIterator<T> implements Iterator<Object> {
     final T token;
 
