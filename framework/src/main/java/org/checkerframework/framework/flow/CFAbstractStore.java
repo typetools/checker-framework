@@ -581,6 +581,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * creation stores in the fresh array. A fresh array is not the same object as any existing
    * object, but a call that side-effects it might modify the objects that its initializers supply.
    *
+   * <p>Returns false if {@code object} is an array creation, because each evaluation of it yields a
+   * fresh array. A client that cares about the objects that the initializers of {@code object}
+   * supply must check them itself.
+   *
    * <p>If {@code seOnlyExpr} is an element of an array creation, as in {@code (new Object[]
    * {b})[0]}, then the only existing objects that it might denote are those that the initializers
    * supply, so this method treats {@code seOnlyExpr} like the array creation.
@@ -593,6 +597,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayBeSameObject(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
+    if (object instanceof ArrayCreation) {
+      return false;
+    }
     JavaExpression seOnlyArray =
         seOnlyExpr instanceof ArrayAccess arrayAccess ? arrayAccess.getArray() : seOnlyExpr;
     if (seOnlyArray instanceof ArrayCreation arrayCreation) {
@@ -651,9 +658,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * same object, as {@link CFAbstractAnalysis#canAlias} determines, and the two indices are not
    * different literals.
    *
-   * <p>Returns false if the array of {@code seOnlyExpr} is an array creation, because a fresh array
-   * is not the same object as any existing array. {@link #containsAccessOfAlias} accounts for an
-   * existing object that the element of the fresh array refers to.
+   * <p>An access whose array is an array creation, whether in {@code seOnlyExpr} or in {@code
+   * expr}, matches no other access, because a fresh array is not the same object as any existing
+   * array. {@link #containsAccessOfAlias} accounts for an existing object that the element of a
+   * fresh array in {@code seOnlyExpr} refers to.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -675,7 +683,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
-        if (!areDifferentLiteralIndices(arrayAccess.getIndex(), seOnlyIndex)
+        if (!(arrayAccess.getArray() instanceof ArrayCreation)
+            && !areDifferentLiteralIndices(arrayAccess.getIndex(), seOnlyIndex)
             && analysis.canAlias(arrayAccess.getArray(), seOnlyArray)) {
           found[0] = true;
         }
@@ -771,6 +780,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     } else if (expr instanceof ArrayAccess arrayAccess) {
       return callMayChangeValue(analysis, arrayAccess.getArray(), seOnlyExpr)
           || callMayChangeValue(analysis, arrayAccess.getIndex(), seOnlyExpr);
+    } else if (expr instanceof ArrayCreation arrayCreation) {
+      for (JavaExpression dimension : arrayCreation.getDimensions()) {
+        if (dimension != null && callMayChangeValue(analysis, dimension, seOnlyExpr)) {
+          return true;
+        }
+      }
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        if (callMayChangeValue(analysis, initializer, seOnlyExpr)) {
+          return true;
+        }
+      }
+      return false;
     } else {
       return false;
     }
@@ -786,6 +807,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * discarded because {@code a} might be {@code b}, and {@code get()} might read a field that the
    * call writes.
    *
+   * <p>If {@code input} is an array creation, then the fresh array is not the same object as {@code
+   * seOnlyExpr}, but {@code seOnlyExpr} might be reached through an initializer. For example, after
+   * the same call, the refinement of {@code getFirst(new Getter[] {a})} is discarded.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
@@ -795,11 +820,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
-    return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr)
-        || (denotesModifiableObject(input)
-            && denotesModifiableObject(seOnlyExpr)
-            && mayBeReachedFromAlias(analysis, input, seOnlyExpr));
+    if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
+        || mayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    if (input instanceof ArrayCreation arrayCreation) {
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        if (mayReach(analysis, initializer, seOnlyExpr)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return denotesModifiableObject(input)
+        && denotesModifiableObject(seOnlyExpr)
+        && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
   }
 
   /**
@@ -1692,10 +1727,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // An element of a fresh array, as in `(new int[1])[0] = x` or `(new int[1][1])[0][0] = x`,
     // denotes an element of a different array at each evaluation, so a value for it in the store
     // describes the initial contents of each such array.  The assignment writes the element of only
-    // the array that this evaluation created.
+    // the array that this evaluation created.  By contrast, `(new int[][] {a})[0][0]` denotes an
+    // element of the existing array `a`.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !arrayAccess.getArray().containsOfClass(ArrayCreation.class)) {
+        && !ArrayAccess.resolveInitializers(arrayAccess.getArray())
+            .containsOfClass(ArrayCreation.class)) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {

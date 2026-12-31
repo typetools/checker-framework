@@ -44,6 +44,12 @@ class SideEffectsOnlyAlias {
   void aliasOfVarargsElement(List<String> list) {
     List<String> alias = list;
     if (!alias.isEmpty()) {
+      clearFirst(list);
+      // :: error: [argument]
+      requireNonEmpty(alias);
+    }
+    // `new ArrayList<String>()` has no representation as a JavaExpression.
+    if (!alias.isEmpty()) {
       clearFirst(list, new ArrayList<String>());
       // :: error: [argument]
       requireNonEmpty(alias);

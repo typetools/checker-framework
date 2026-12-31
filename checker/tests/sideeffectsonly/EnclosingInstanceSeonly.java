@@ -687,6 +687,31 @@ public class EnclosingInstanceSeonly {
     }
   }
 
+  // A cast does not change which object the qualifier denotes.
+  class ChildWithCastSameOwner extends Parent {
+    ChildWithCastSameOwner() {
+      ((EnclosingInstanceSeonly) EnclosingInstanceSeonly.this).super();
+    }
+
+    @Override
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void edit() {
+      size++;
+    }
+  }
+
+  class ChildWithCastOtherOwner extends Parent {
+    ChildWithCastOtherOwner(Object other) {
+      ((EnclosingInstanceSeonly) other).super();
+    }
+
+    @Override
+    void edit() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      size++;
+    }
+  }
+
   // `super.edit()` modifies the enclosing instance of the `Parent` part of the object, which is
   // what
   // the inherited annotation names, even though this class's own enclosing instance might differ.

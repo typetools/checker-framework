@@ -86,6 +86,23 @@ public class SideEffectsOnlyArrayElementAlias {
     }
   }
 
+  // The fresh array in the condition is not `b`.
+  void freshArrayInStoredExpression(@Nullable String s, @Nullable String[] b) {
+    if ((new @Nullable String[] {s})[0] != null) {
+      clearFirst(b);
+      (new @Nullable String[] {s})[0].toString();
+    }
+  }
+
+  // `a` might be `b`, so the call might change the initializer of the fresh array.
+  void changedInitializerOfFreshArray(@Nullable String[] a, @Nullable String[] b) {
+    if ((new @Nullable String[] {a[0]})[0] != null) {
+      clearFirst(b);
+      // :: error: (dereference.of.nullable)
+      (new @Nullable String[] {a[0]})[0].toString();
+    }
+  }
+
   @SideEffectsOnly("#1[0]")
   static void clearFirstObject(@Nullable Object[] array) {
     array[0] = null;

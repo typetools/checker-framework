@@ -1,14 +1,18 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -23,11 +27,11 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -43,7 +47,10 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreePathUtil;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.CollectionsP;
 
 /**
  * {@link CFAbstractAnalysis} is an extensible org.checkerframework.dataflow analysis for the
@@ -325,33 +332,48 @@ public abstract class CFAbstractAnalysis<
           JavaExpression atDeclaration =
               DisallowedSideEffects.superToThisExceptCallReceivers(
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod), declaringThisType);
+          JavaExpression receiver =
+              JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver());
+          // The expression at the call site.
           JavaExpression exprJe;
+          // The location that `exprJe` denotes, for determining which refinements to discard.
+          JavaExpression locationJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
             // superclass's `m` directly.  No expression at the call site denotes its result.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
+            locationJe = exprJe;
           } else if (DisallowedSideEffects.mentionsUnknownEnclosingInstance(
-              atDeclaration,
-              declaringThisType,
-              JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
-              atypeFactory)) {
-            // The expression mentions an enclosing instance of the callee, such as `Outer.this`.
-            // Viewpoint adaptation would replace it by the receiver, which is a different object.
-            // (If the receiver is `this`, that is harmless: every `ThisReference` is equal, so a
-            // side effect on `this` also discards the refinements of enclosing instances' fields.)
+              atDeclaration, declaringThisType, receiver, atypeFactory)) {
+            // The expression mentions an enclosing instance of the callee, such as `Outer.this`,
+            // that no expression at the call site is known to denote.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(),
                     "an unknown value (it mentions an enclosing instance of the receiver)");
+            locationJe = exprJe;
           } else {
             // At a call that passes several arguments to a varargs formal parameter, an element of
             // the parameter, such as `#1[0]`, is the corresponding argument.  A callee that
-            // modifies the element modifies the argument.
-            exprJe =
-                ArrayAccess.resolveInitializers(
-                    atDeclaration.atMethodInvocation(methodInvocationNode));
+            // modifies the element modifies the argument.  But a callee that assigns to the element
+            // changes only the array that the call site creates.  For example, the call
+            // `m(a[0], x)` might modify the object that `a[0]` holds, but it does not assign to
+            // `a[0]`.
+            // An enclosing instance that the expression mentions, such as `Outer.this`, denotes the
+            // same object at the call site.  Retain it, rather than replacing it by the receiver:
+            // its type determines which expressions might be aliases of it.
+            JavaExpression atCall =
+                DisallowedSideEffects.replaceThisAndParametersUnresolved(
+                    atDeclaration,
+                    declaringThisType,
+                    receiver,
+                    UnaryOperator.identity(),
+                    CollectionsP.mapList(
+                        JavaExpression::fromNode, methodInvocationNode.getArguments()));
+            exprJe = ArrayAccess.resolveInitializers(atCall);
+            locationJe = ArrayAccess.resolveInitializersInLocation(atCall);
             if (DisallowedSideEffects.coversUnknownEnclosingInstance(
                 atDeclaration, declaringThisType, method, exprJe)) {
               // For example, `inner.clear()`, where `clear` is annotated
@@ -375,8 +397,19 @@ public abstract class CFAbstractAnalysis<
             // receiver or in an argument into `this.get()`, which conflates the two calls.  That
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
+            boolean isSuper = exprJe instanceof SuperReference;
             exprJe = JavaExpression.superToThis(exprJe);
-            seOnlyExpressions.add(exprJe);
+            seOnlyExpressions.add(JavaExpression.superToThis(locationJe));
+            if (exprJe instanceof ThisReference thisReference) {
+              // The callee may also modify the enclosing instances, which are reached through
+              // `this`.  They have different types than `this`, so different expressions might be
+              // aliases of them.
+              seOnlyExpressions.addAll(
+                  DisallowedSideEffects.enclosingInstances(
+                      isSuper
+                          ? thisAtSuperCall(methodInvocationNode, thisReference)
+                          : thisReference));
+            }
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
         } catch (JavaExpressionParseException ex) {
@@ -417,6 +450,25 @@ public abstract class CFAbstractAnalysis<
     }
 
     return seOnlyExpressions;
+  }
+
+  /**
+   * Returns {@code this} at a call of the form {@code super.m()}, with the type of the class that
+   * contains the call. The type of {@code super} is the superclass, which might have no enclosing
+   * instance even though the class that contains the call has one. The callee can reach that
+   * enclosing instance by calling a method that the class overrides.
+   *
+   * @param superCall a call whose receiver is {@code super}
+   * @param superclassThis {@code this}, with the type of the superclass
+   * @return {@code this}, with the type of the class that contains the call, or {@code
+   *     superclassThis} if that class cannot be determined
+   */
+  private static ThisReference thisAtSuperCall(
+      MethodInvocationNode superCall, ThisReference superclassThis) {
+    TreePath path = superCall.getTreePath();
+    ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+    TypeElement classElt = classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+    return classElt == null ? superclassThis : new ThisReference(classElt.asType());
   }
 
   /**
