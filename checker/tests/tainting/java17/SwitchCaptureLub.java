@@ -11,11 +11,10 @@ public class SwitchCaptureLub {
       Comparator<Object> c2,
       List<? super Comparator<? super List<T>>> sink) {
     sink.add(
-        // TODO: This is a false positive.  The lub of the switch arms is a fresh capture of
-        // ? super Comparator<? super List<T>>, rather than the capture that is the parameter type.
-        // :: error: (argument)
         switch (i) {
+          // :: error: [argument]
           case 2 -> c1;
+          // :: error: [argument]
           default -> c2;
         });
   }

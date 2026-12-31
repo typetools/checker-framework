@@ -4864,7 +4864,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       SwitchExpressionScanner<Boolean, Void> scanner =
           new FunctionalSwitchExpressionScanner<>(
               (ExpressionTree resultTree, Void unused) ->
-                  commonAssignmentCheck(varType, resultTree, errorKey, extraArgs),
+                  commonAssignmentCheck(varType.deepCopy(), resultTree, errorKey, extraArgs),
               (r1, r2) -> !Boolean.FALSE.equals(r1) && !Boolean.FALSE.equals(r2));
       return scanner.scanSwitchExpression(switchExprTree, null);
     }

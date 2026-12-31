@@ -6,6 +6,7 @@
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 
 public class SwitchExpressionTarget {
 
@@ -122,6 +123,28 @@ public class SwitchExpressionTarget {
         // :: error: [array.initializer]
         case 0 -> s;
         default -> "";
+      }
+    };
+  }
+
+  // `@PolyNull` in the return type is replaced separately for each result expression.
+
+  @PolyNull String polyNullReturn(int i, @PolyNull String arg, @Nullable String other) {
+    return switch (i) {
+      case 0 -> {
+        if (arg == null) {
+          yield null;
+        } else {
+          yield "";
+        }
+      }
+      default -> {
+        if (arg == null) {
+          yield other;
+        } else {
+          // :: error: [return]
+          yield other;
+        }
       }
     };
   }

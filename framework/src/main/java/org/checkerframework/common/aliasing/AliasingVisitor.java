@@ -209,9 +209,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
       return true;
     }
     boolean result = super.commonAssignmentCheck(varType, valueTree, errorKey, extraArgs);
-    if (TreeUtils.withoutParens(valueTree) instanceof ConditionalExpressionTree
+    ExpressionTree valueWithoutParens = TreeUtils.withoutParens(valueTree);
+    if ((valueWithoutParens instanceof ConditionalExpressionTree
+            || valueWithoutParens instanceof SwitchExpressionTree)
         && TreeUtils.isPolyExpression(valueTree)) {
-      // The superclass method has already called this method on each branch.
+      // The superclass method has already called this method on each branch or result expression.
       return result;
     }
 
