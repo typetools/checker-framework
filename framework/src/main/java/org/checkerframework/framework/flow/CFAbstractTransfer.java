@@ -3653,6 +3653,10 @@ public abstract class CFAbstractTransfer<
    * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
    * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
    *
+   * <p>If the whole selector expression does not denote the tested value, the result also omits a
+   * final right-hand side that names a variable that the selector expression assigns, such as
+   * {@code x.next} in {@code switch (x = (this.saved = x.next))}.
+   *
    * @param n a case node
    * @param selector the switch selector expression of {@code n}
    * @param refineSelectorExpression true if the whole selector expression denotes the tested value
@@ -3667,7 +3671,13 @@ public abstract class CFAbstractTransfer<
       assignments.add(assignment);
       rhs = assignment.getExpression();
     }
-    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
+    // The result might contain only a part of the selector expression, so check here whether an
+    // assignment anywhere in the selector expression might change what `rhs` denotes, as in
+    // `switch (x = (this.saved = x.next))`.
+    boolean refineRhs =
+        refineSelectorExpression
+            || (selectorPartDenotesSwitchValue(n, rhs)
+                && !mightDenoteOtherValueAfter(rhs, JavaExpression.fromNode(rhs), rhs, selector));
     // The assignments at index `firstWhole` and later denote the tested value, together with all
     // their parts.
     int firstWhole = assignments.size();
