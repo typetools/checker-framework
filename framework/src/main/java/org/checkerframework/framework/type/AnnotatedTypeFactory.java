@@ -6424,6 +6424,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             newArg = this.toAnnotatedType(correctArgType, false);
             newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
           }
+          // The bounds check below compares newArg, so newArg needs qualifiers in every place, such
+          // as on `Number` in `Collection<? extends Number>`.
+          addDefaultAnnotations(newArg);
 
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {

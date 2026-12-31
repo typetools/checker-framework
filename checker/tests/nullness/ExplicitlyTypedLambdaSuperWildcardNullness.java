@@ -26,6 +26,7 @@
 import java.io.Serializable;
 import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -862,6 +863,27 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       void incompatibleAnnotatedOccurrenceTypeVariable() {
     // :: error: [lambda.param]
     NullableFirstPair<? super F> p = (@NonNull E a, E b) -> {};
+  }
+
+  // Another type argument is `?`, whose ground type argument comes from the declared bound of its
+  // type parameter or from the type of the other lambda parameter.
+
+  interface OtherWildcardOp<T extends @Nullable Object, R extends List<? extends @NonNull Object>> {
+    T apply(T t, R r);
+  }
+
+  void otherWildcard() {
+    OtherWildcardOp<? super String, ?> o = (@Nullable Object x, List<String> r) -> x;
+  }
+
+  interface ToCollection<K, V extends Collection<? extends Number>> {
+    V apply(K key);
+  }
+
+  void otherWildcardResult(List<Integer> list, @Nullable List<Integer> nullableList) {
+    ToCollection<? super String, ?> f1 = (Object key) -> list;
+    // :: error: [return]
+    ToCollection<? super String, ?> f2 = (Object key) -> nullableList;
   }
 
   static <F, T> Iterable<T> transform(
