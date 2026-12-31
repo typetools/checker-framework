@@ -564,7 +564,7 @@ public abstract class DoubleJavaParserVisitor extends VoidVisitorAdapter<Node> {
     MemberValuePair node2 = (MemberValuePair) other;
     defaultAction(node1, node2);
     node1.getName().accept(this, node2.getName());
-    node1.getValue().accept(this, node2.getName());
+    node1.getValue().accept(this, node2.getValue());
   }
 
   @Override
