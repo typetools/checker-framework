@@ -155,6 +155,11 @@ class ResetFieldInRhs {
     }
 
     @CreatesMustCallFor("this")
+    void finishCastArgumentInRhs() {
+      this.f = finishArgumentAndReturn((Foo) this.f);
+    }
+
+    @CreatesMustCallFor("this")
     void finishOtherArgumentInRhs(Foo other) {
       this.f.a();
       // :: error: (required.method.not.called)
