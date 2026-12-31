@@ -113,7 +113,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       }
     }
 
-    // Do this before the call to super, so that it discards the facts from before the invocation but
+    // Do this before the call to super, so that it discards the facts from before the invocation
+    // but
     // retains the invoked method's postconditions.
     List<JavaExpression> resetTargets =
         rlTypeFactory.canCreateObligations()
