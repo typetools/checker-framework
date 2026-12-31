@@ -5852,8 +5852,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 .getLowerBound()
                 .replaceAnnotations(wildcardType.getSuperBound().getPrimaryAnnotations());
           } else {
-            newArg = this.toAnnotatedType(correctArgType, false);
-            newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
+            // The ground type argument is the greatest lower bound of the declared bound of the
+            // type parameter and the wildcard's bound (JLS 9.9), nested qualifiers included.
+            AnnotatedTypeVariable typeParameter =
+                (AnnotatedTypeVariable) getAnnotatedType(typeVariable.asElement());
+            AnnotatedTypeMirror glb =
+                AnnotatedTypes.annotatedGLB(
+                    this, typeParameter.getUpperBound(), wildcardType.getExtendsBound());
+            if (types.isSameType(glb.getUnderlyingType(), correctArgType)) {
+              newArg = glb;
+            } else {
+              // For example, javac inferred correctArgType from the parameter types of an
+              // explicitly typed lambda (JLS 18.5.3).
+              newArg = this.toAnnotatedType(correctArgType, false);
+              newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
+            }
           }
 
           typeVarToTypeArg.put(typeVariable, newArg);
