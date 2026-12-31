@@ -2497,7 +2497,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param exprThisType the type of {@code this} in {@code expr}
    * @return true if {@code expr} contains a reference to an enclosing instance
    */
-  private static boolean mentionsEnclosingInstance(JavaExpression expr, TypeMirror exprThisType) {
+  public static boolean mentionsEnclosingInstance(JavaExpression expr, TypeMirror exprThisType) {
     for (ThisReference thisReference : thisReferences(expr)) {
       if (isPossiblyEnclosingInstance(thisReference.getType(), exprThisType)) {
         return true;
