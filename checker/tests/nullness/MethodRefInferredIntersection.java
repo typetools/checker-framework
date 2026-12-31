@@ -34,6 +34,32 @@ public class MethodRefInferredIntersection {
     Object o2 = (Supplier<String> & Serializable) MethodRefInferredIntersection::nonNull;
   }
 
+  // The functional interface has a wildcard type argument, so its function type is that of its
+  // ground target type.
+
+  static <T extends Supplier<? extends @Nullable String> & Serializable> void takesNullableWildcard(
+      T t) {}
+
+  static <T extends Serializable & Supplier<? extends @Nullable String>>
+      void takesNullableWildcardSecond(T t) {}
+
+  static <T extends Supplier<? extends String> & Serializable> void takesNonNullWildcard(T t) {}
+
+  void wildcardIntersection() {
+    takesNullableWildcard(MethodRefInferredIntersection::nullable);
+    takesNullableWildcardSecond(MethodRefInferredIntersection::nullable);
+    takesNullableWildcard(MethodRefInferredIntersection::nonNull);
+    // :: error: (methodref.return)
+    takesNonNullWildcard(MethodRefInferredIntersection::nullable);
+    takesNonNullWildcard(MethodRefInferredIntersection::nonNull);
+    Object o1 =
+        (Supplier<? extends @Nullable String> & Serializable)
+            MethodRefInferredIntersection::nullable;
+    Object o2 =
+        // :: error: (methodref.return)
+        (Supplier<? extends String> & Serializable) MethodRefInferredIntersection::nullable;
+  }
+
   // Parameters are checked too, including for a reference to a varargs method.
 
   interface NullableArrayFunc {
