@@ -22,7 +22,6 @@ import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -2366,7 +2365,8 @@ public abstract class CFAbstractTransfer<
    * as in {@code switch (b ? xs : ys)}, then each branch might denote the tested value, and this
    * method unrefines the switch temporary variable if the call might change a branch. If the call
    * might change the tested value through one of its aliases, such as a binding variable, then this
-   * method also unrefines each stable branch.
+   * method also unrefines each stable branch. If a branch is an assignment, as in {@code switch (b
+   * ? xs : (ys = xs))}, then a call that might change {@code xs} also unrefines {@code ys}.
    *
    * @param n a method call
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
@@ -2491,12 +2491,14 @@ public abstract class CFAbstractTransfer<
         break;
       }
       List<JavaExpression> parts = new ArrayList<>();
-      // The expressions that might, but need not, evaluate to the tested value, such as `xs` and
-      // `ys` in `switch (b ? xs : ys)`.  A call that might change one of them might change the
-      // tested value.  But they are not aliases of one another, so they are not parts:  the
-      // refinements of one are not shared with the others, and this method unrefines them only if
-      // the call might change the tested value through one of the parts.
-      List<JavaExpression> possibleAliases = new ArrayList<>();
+      // For each branch of a conditional selector expression, the expressions that denote the
+      // tested value if the selector expression evaluates to that branch, such as `xs` and `ys` in
+      // `switch (b ? xs : ys)`.  A call that might change one of them might change the tested
+      // value.  But they need not denote the tested value, so they are not parts:  their
+      // refinements are not shared with other expressions, and this method unrefines those of a
+      // branch only if the call might change the tested value when it is the value of that branch.
+      // A selector expression that is not conditional has one branch, whose aliases are all parts.
+      List<List<JavaExpression>> branches = Collections.singletonList(Collections.emptyList());
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
       boolean selectorHasStablePart = selectorHasStablePart(selector);
       while (true) {
@@ -2507,11 +2509,10 @@ public abstract class CFAbstractTransfer<
         } else if (isReferenceCast(selector)) {
           // A reference cast does not change the value, so its operand is another alias of it.
           selector = ((TypeCastTree) selector).getExpression();
-        } else if (selector instanceof ConditionalExpressionTree conditional) {
-          // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
+        } else if (selector instanceof ConditionalExpressionTree) {
+          // Do not add `selector` itself to `parts`:  its JavaExpression is Unknown, which would be
           // regarded as an alias of every object.  Its branches represent it.
-          collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
-          collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
+          branches = getBranchAliases(selector);
           break;
         } else {
           parts.add(JavaExpression.fromTree(selector));
@@ -2525,8 +2526,7 @@ public abstract class CFAbstractTransfer<
           parts.add(bindingVar);
         }
       }
-      groups.add(
-          new SelectorAliasGroup(caseTree, inBody, parts, possibleAliases, selectorHasStablePart));
+      groups.add(new SelectorAliasGroup(caseTree, inBody, parts, branches, selectorHasStablePart));
     }
     if (groups.stream().allMatch(SelectorAliasGroup::inBody)) {
       // No case's labels or guard run after a case body.
@@ -2543,22 +2543,27 @@ public abstract class CFAbstractTransfer<
 
     for (int i = 0; i <= outermostGuardIndex; i++) {
       SelectorAliasGroup group = groups.get(i);
-      GroupEffect effect = effectOnGroup(groups, i, mightChange);
-      if (effect == GroupEffect.NONE) {
-        continue;
-      }
       // If the call might change the tested value through one of the parts, such as the binding
-      // variable, then it might change whichever possible alias denotes the tested value.  But if
-      // the call changes only a possible alias, such as `xs` in `switch (b ? xs : ys)`, then the
-      // store has already unrefined it, and the other possible aliases do not alias it.
-      if (effect == GroupEffect.PART && !group.inBody()) {
-        // Do not add the possible aliases to `stableParts`, because they do not all denote the same
-        // object, so they must not share refinements.
-        for (JavaExpression possibleAlias : group.possibleAliases()) {
-          if (isStableSelectorPart(possibleAlias)) {
-            store.clearValue(possibleAlias);
+      // variable, then it might change every branch.  But if the call changes only one branch, such
+      // as `xs` in `switch (b ? xs : ys)`, then the other branches do not alias it.
+      boolean affected = false;
+      for (List<JavaExpression> branch : group.branches()) {
+        if (!mightChangeBranch(groups, i, branch, mightChange, new boolean[groups.size()])) {
+          continue;
+        }
+        affected = true;
+        if (!group.inBody()) {
+          // Do not add the branch's aliases to `stableParts`, because they might not denote the
+          // tested value, so they must not share refinements with the parts.
+          for (JavaExpression alias : branch) {
+            if (isStableSelectorPart(alias)) {
+              store.clearValue(alias);
+            }
           }
         }
+      }
+      if (!affected) {
+        continue;
       }
       List<JavaExpression> stableParts = new ArrayList<>(group.parts().size());
       for (JavaExpression part : group.parts()) {
@@ -2617,114 +2622,70 @@ public abstract class CFAbstractTransfer<
     return result;
   }
 
-  /** How a call might change the value that a switch tests. */
-  private enum GroupEffect {
-    /** The call does not change the tested value. */
-    NONE,
-    /**
-     * The call might change a possible alias of the tested value, such as {@code xs} in {@code
-     * switch (b ? xs : ys)}. If that possible alias denotes the tested value, then the call changes
-     * the tested value and every part, but no other possible alias.
-     */
-    POSSIBLE_ALIAS,
-    /**
-     * The call might change a part, which denotes the tested value. So the call might change every
-     * part and every possible alias.
-     */
-    PART
-  }
-
   /**
-   * Returns how a call might change the value that the switch of the group at {@code index} tests.
-   * The call might affect a group that contains an expression that the call might change, and,
-   * transitively, a group that shares an expression with an affected group. For example, in {@code
-   * switch (xs) { case List<String> outer when switch (outer) { case List<String> inner when
-   * clearOnly(inner) -> ...}}}, the call changes {@code inner}, which is the same object as {@code
-   * outer} and thus as {@code xs}.
+   * Returns true if a call might change the value that the switch of the group at {@code index}
+   * tests, supposing that the selector expression evaluates to {@code branch}. Then the parts of
+   * the group and the expressions in {@code branch} are all aliases of one another.
    *
-   * <p>The result disregards an effect on another group that exists only by way of the group at
-   * {@code index}. For example, in {@code switch (b ? xs : ys) { case List<String> outer when
-   * switch (outer) { case List<String> inner when clearOnly(xs) -> ...}}}, the call might change
-   * {@code inner} only because {@code outer} might be {@code xs}, which is no evidence that the
-   * call changes {@code ys}. So the result for the enclosing switch is {@link
-   * GroupEffect#POSSIBLE_ALIAS}.
+   * <p>The call might change an alias directly, or it might change an expression that another
+   * switch makes an alias of it. For example, in {@code switch (xs) { case List<String> outer when
+   * switch (outer) { case List<String> inner when clearOnly(inner) -> ...}}}, the call changes
+   * {@code inner}, which is the same object as {@code outer} and thus as {@code xs}. This method
+   * follows such chains of aliases through any number of switches.
    *
-   * <p>The result is conservative if the call is in the body of a case. If the body reassigned the
-   * binding variable before the call, then a call that changes the binding variable does not change
-   * the tested value, but this method assumes that it does.
-   *
-   * @param groups the alias groups of the switches in whose cases the call is, innermost first
-   * @param index the index of a group in {@code groups}
-   * @param mightChange returns true if the call might change the value of an expression
-   * @return how the call might change the value that the switch of the group at {@code index} tests
-   */
-  private static GroupEffect effectOnGroup(
-      List<SelectorAliasGroup> groups, int index, Predicate<JavaExpression> mightChange) {
-    // The effects on the other groups, disregarding the group at `index`, whose effect stays NONE.
-    GroupEffect[] effects = new GroupEffect[groups.size()];
-    Arrays.fill(effects, GroupEffect.NONE);
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (int i = 0; i < groups.size(); i++) {
-        if (i == index) {
-          continue;
-        }
-        GroupEffect effect = effectOnGroup(groups, i, mightChange, effects);
-        if (effect.compareTo(effects[i]) > 0) {
-          effects[i] = effect;
-          changed = true;
-        }
-      }
-    }
-    return effectOnGroup(groups, index, mightChange, effects);
-  }
-
-  /**
-   * Returns how a call might change the value that the switch of the group at {@code index} tests,
-   * given how the call might change the values that the other switches test. This is a helper
-   * method for {@link #effectOnGroup(List, int, Predicate)}.
+   * <p>A selector expression evaluates to just one of its branches, so a chain must not use two
+   * branches of the same switch. For example, in {@code switch (b ? xs : ys) { case List<String>
+   * outer when switch (outer) { case List<String> inner when clearOnly(xs) -> ...}}}, the call
+   * changes {@code outer} only if {@code outer} is {@code xs}, which is no evidence that the call
+   * changes {@code ys}. This method enforces that by using each group at most once in a chain. That
+   * loses no alias, because one use of a branch relates all of its aliases to one another.
    *
    * <p>The groups' switches are nested. If two switches share an unstable expression, such as a
    * non-final field, then the expression might have evaluated to the same object in both. The store
    * cannot tell whether it did, because code between the two evaluations might have reassigned the
    * field, so this method conservatively assumes that it did.
    *
+   * <p>The result is also conservative if the call is in the body of a case. If the body reassigned
+   * the binding variable before the call, then a call that changes the binding variable does not
+   * change the tested value, but this method assumes that it does.
+   *
    * @param groups the alias groups of the switches in whose cases the call is, innermost first
    * @param index the index of a group in {@code groups}
+   * @param branch an element of the group's {@link SelectorAliasGroup#branches}
    * @param mightChange returns true if the call might change the value of an expression
-   * @param effects the known effects of the call on the groups, parallel to {@code groups}
-   * @return how the call might change the value that the switch of the group at {@code index} tests
+   * @param used which groups the current chain uses, parallel to {@code groups}; its value when
+   *     this method returns is the same as when this method was called
+   * @return true if the call might change the tested value, if it is the value of {@code branch}
    */
-  private static GroupEffect effectOnGroup(
+  private static boolean mightChangeBranch(
       List<SelectorAliasGroup> groups,
       int index,
+      List<JavaExpression> branch,
       Predicate<JavaExpression> mightChange,
-      GroupEffect[] effects) {
-    Predicate<JavaExpression> isChanged =
-        expr -> {
-          if (mightChange.test(expr)) {
-            return true;
-          }
-          for (int j = 0; j < effects.length; j++) {
-            if (j == index) {
-              continue;
-            }
-            SelectorAliasGroup other = groups.get(j);
-            if ((effects[j] != GroupEffect.NONE && other.parts().contains(expr))
-                || (effects[j] == GroupEffect.PART && other.possibleAliases().contains(expr))) {
-              return true;
-            }
-          }
-          return false;
-        };
-    SelectorAliasGroup group = groups.get(index);
-    if (group.parts().stream().anyMatch(isChanged)) {
-      return GroupEffect.PART;
+      boolean[] used) {
+    List<JavaExpression> aliases = new ArrayList<>(groups.get(index).parts());
+    aliases.addAll(branch);
+    if (aliases.stream().anyMatch(mightChange)) {
+      return true;
     }
-    return group.possibleAliases().stream().anyMatch(isChanged)
-        ? GroupEffect.POSSIBLE_ALIAS
-        : GroupEffect.NONE;
+    used[index] = true;
+    boolean result = false;
+    for (int j = 0; j < used.length && !result; j++) {
+      if (used[j]) {
+        continue;
+      }
+      SelectorAliasGroup other = groups.get(j);
+      boolean sharesPart = !Collections.disjoint(other.parts(), aliases);
+      for (List<JavaExpression> otherBranch : other.branches()) {
+        if ((sharesPart || !Collections.disjoint(otherBranch, aliases))
+            && mightChangeBranch(groups, j, otherBranch, mightChange, used)) {
+          result = true;
+          break;
+        }
+      }
+    }
+    used[index] = false;
+    return result;
   }
 
   /**
@@ -2753,27 +2714,37 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Adds to {@code result} each expression that might denote the value of {@code tree}. This method
-   * decomposes assignments, reference casts, and conditional expressions. For example, for {@code b
-   * ? (s = xs) : ys}, it adds {@code s}, {@code xs}, and {@code ys}. It adds any other expression
-   * itself, which is {@link Unknown} if {@link JavaExpression} cannot represent it.
+   * Returns, for each branch to which {@code tree} might evaluate, the expressions that denote the
+   * value of {@code tree} if it evaluates to that branch. This method decomposes assignments,
+   * reference casts, and conditional expressions. For example, for {@code b ? (s = xs) : ys}, it
+   * returns {@code [[xs, s], [ys]]}, and for {@code s = (b ? xs : ys)}, it returns {@code [[xs, s],
+   * [ys, s]]}. It represents any other expression by itself, which is {@link Unknown} if {@link
+   * JavaExpression} cannot represent it.
    *
    * @param tree an expression
-   * @param result the list to which to add the expressions; side-effected by this method
+   * @return the aliases of the value of {@code tree}, for each branch of {@code tree}
    */
-  private static void collectPossibleSelectorAliases(
-      ExpressionTree tree, List<JavaExpression> result) {
+  private static List<List<JavaExpression>> getBranchAliases(ExpressionTree tree) {
     ExpressionTree expr = TreeUtils.withoutParens(tree);
     if (expr instanceof AssignmentTree assignment) {
-      result.add(JavaExpression.fromTree(assignment.getVariable()));
-      collectPossibleSelectorAliases(assignment.getExpression(), result);
+      List<List<JavaExpression>> result = getBranchAliases(assignment.getExpression());
+      JavaExpression variable = JavaExpression.fromTree(assignment.getVariable());
+      for (List<JavaExpression> branch : result) {
+        branch.add(variable);
+      }
+      return result;
     } else if (isReferenceCast(expr)) {
-      collectPossibleSelectorAliases(((TypeCastTree) expr).getExpression(), result);
+      return getBranchAliases(((TypeCastTree) expr).getExpression());
     } else if (expr instanceof ConditionalExpressionTree conditional) {
-      collectPossibleSelectorAliases(conditional.getTrueExpression(), result);
-      collectPossibleSelectorAliases(conditional.getFalseExpression(), result);
+      List<List<JavaExpression>> result = getBranchAliases(conditional.getTrueExpression());
+      result.addAll(getBranchAliases(conditional.getFalseExpression()));
+      return result;
     } else {
-      result.add(JavaExpression.fromTree(expr));
+      List<JavaExpression> branch = new ArrayList<>(2);
+      branch.add(JavaExpression.fromTree(expr));
+      List<List<JavaExpression>> result = new ArrayList<>(2);
+      result.add(branch);
+      return result;
     }
   }
 
@@ -2785,8 +2756,11 @@ public abstract class CFAbstractTransfer<
    *     is in a label or the guard
    * @param parts the expressions that denote the value that the switch tests: the parts of the
    *     selector expression and the binding variables of the type patterns of {@code caseTree}
-   * @param possibleAliases the expressions that might denote the value that the switch tests, such
-   *     as {@code xs} and {@code ys} in {@code switch (b ? xs : ys)}
+   * @param branches for each branch of the selector expression, the expressions, other than {@code
+   *     parts}, that denote the value that the switch tests if the selector expression evaluates to
+   *     that branch. For example, for {@code switch (b ? xs : (ys = xs))}, it is {@code [[xs], [xs,
+   *     ys]]}. It is never empty: if the selector expression is not a conditional expression, it
+   *     contains one empty list.
    * @param selectorHasStablePart true if some part of the selector expression itself, other than
    *     one within a cast, is stable, so it can carry a refinement to a later case; see {@link
    *     CFAbstractTransfer#selectorHasStablePart}
@@ -2795,7 +2769,7 @@ public abstract class CFAbstractTransfer<
       CaseTree caseTree,
       boolean inBody,
       List<JavaExpression> parts,
-      List<JavaExpression> possibleAliases,
+      List<List<JavaExpression>> branches,
       boolean selectorHasStablePart) {}
 
   /**
