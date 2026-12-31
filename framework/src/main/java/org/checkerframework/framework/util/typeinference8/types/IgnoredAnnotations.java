@@ -1936,7 +1936,8 @@ final class IgnoredAnnotations {
         Set<AnnotatedTypeMirror> covariant2,
         Types types) {
       // Maps the lower bound of each covariant wildcard to its upper bound.
-      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> covariantLowerToUpper = new IdentityHashMap<>();
+      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> covariantLowerToUpper =
+          new IdentityHashMap<>();
       // The positions nested in those lower bounds.
       Set<AnnotatedTypeMirror> withinCovariantLower =
           Collections.newSetFromMap(new IdentityHashMap<>());
