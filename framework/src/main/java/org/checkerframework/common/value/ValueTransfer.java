@@ -1,11 +1,6 @@
 package org.checkerframework.common.value;
 
-import com.sun.source.tree.AssignmentTree;
-import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
-import com.sun.source.tree.Tree;
-import com.sun.source.tree.UnaryTree;
-import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1328,12 +1323,6 @@ public class ValueTransfer extends CFTransfer {
       return null;
     }
 
-    // The left operand is evaluated before the right one, so `leftAnno` describes the value of the
-    // left operand's expression before the right operand is evaluated.  If the right operand
-    // assigns to that expression, as in `i <= ((i = 16777216) + 0f)`, then the values of the left
-    // operand that the comparison permits are not values of the expression after the comparison.
-    boolean refineLeft = !mightAssignTo(rightNode, JavaExpression.fromNode(leftNode));
-
     // The annotation of a floating-point operand might have a value that its type cannot represent.
     TypeMirror leftType = numericType(JavaExpression.fromNode(leftNode).getType());
     TypeMirror rightType = numericType(JavaExpression.fromNode(rightNode).getType());
@@ -1353,15 +1342,7 @@ public class ValueTransfer extends CFTransfer {
       // @IntVal to a range.  This is less precise in some cases, but avoids the complexity of
       // comparing a list of values to a range. (This could be implemented in the future.)
       return refineIntRanges(
-          leftNode,
-          leftAnno,
-          rightNode,
-          rightAnno,
-          op,
-          thenStore,
-          elseStore,
-          isLoopCondition,
-          refineLeft);
+          leftNode, leftAnno, rightNode, rightAnno, op, thenStore, elseStore, isLoopCondition);
     }
 
     // `lefts` and `rights` are the possible values of the operands, as values of each operand's
@@ -1426,10 +1407,8 @@ public class ValueTransfer extends CFTransfer {
       }
     }
 
-    if (refineLeft) {
-      createAnnotationFromResultsAndAddToStore(thenStore, thenLeftVals, leftNode);
-      createAnnotationFromResultsAndAddToStore(elseStore, elseLeftVals, leftNode);
-    }
+    createAnnotationFromResultsAndAddToStore(thenStore, thenLeftVals, leftNode);
+    createAnnotationFromResultsAndAddToStore(elseStore, elseLeftVals, leftNode);
     createAnnotationFromResultsAndAddToStore(thenStore, thenRightVals, rightNode);
     createAnnotationFromResultsAndAddToStore(elseStore, elseRightVals, rightNode);
 
@@ -1524,82 +1503,8 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if evaluating {@code node} might assign to {@code je} or to a subexpression of it,
-   * as evaluating {@code (i = 16777216) + 0f} assigns to {@code i}, and evaluating {@code j++}
-   * assigns to a subexpression of {@code a[j]}. This method finds assignments that are written in
-   * {@code node}, not an assignment in a method that {@code node} calls nor an assignment to an
-   * alias of {@code je}.
-   *
-   * @param node a node
-   * @param je an expression
-   * @return true if evaluating {@code node} might assign to {@code je} or to a subexpression of it
-   */
-  private static boolean mightAssignTo(Node node, JavaExpression je) {
-    Tree nodeTree = node.getTree();
-    if (nodeTree == null) {
-      for (Node operand : node.getOperands()) {
-        if (mightAssignTo(operand, je)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    TreeScanner<Boolean, Void> scanner =
-        new TreeScanner<Boolean, Void>() {
-          @Override
-          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
-            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
-          }
-
-          @Override
-          public Boolean visitAssignment(AssignmentTree tree, Void p) {
-            return isAssignedTo(tree.getVariable())
-                || reduce(super.visitAssignment(tree, p), false);
-          }
-
-          @Override
-          public Boolean visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
-            return isAssignedTo(tree.getVariable())
-                || reduce(super.visitCompoundAssignment(tree, p), false);
-          }
-
-          @Override
-          public Boolean visitUnary(UnaryTree tree, Void p) {
-            boolean isIncrementOrDecrement =
-                switch (tree.getKind()) {
-                  case PREFIX_INCREMENT, POSTFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_DECREMENT ->
-                      true;
-                  default -> false;
-                };
-            return (isIncrementOrDecrement && isAssignedTo(tree.getExpression()))
-                || reduce(super.visitUnary(tree, p), false);
-          }
-
-          // Returns true if an assignment to `variable` might assign to `je` or to a subexpression
-          // of
-          // it.  This is not a Javadoc comment because the method is inside a local class.
-          private boolean isAssignedTo(ExpressionTree variable) {
-            return je.containsSyntacticEqualJavaExpression(JavaExpression.fromTree(variable));
-          }
-        };
-    return Boolean.TRUE.equals(scanner.scan(nodeTree, null));
-  }
-
-  /**
    * Calculates the result of a binary comparison on a pair of intRange annotations, and refines
    * annotations appropriately.
-   *
-   * @param leftNode the left operand
-   * @param leftAnno the annotation of the left operand
-   * @param rightNode the right operand
-   * @param rightAnno the annotation of the right operand
-   * @param op the comparison operator
-   * @param thenStore the store to refine for the case that the comparison is true
-   * @param elseStore the store to refine for the case that the comparison is false
-   * @param isLoopCondition true if the comparison is a loop condition
-   * @param refineLeft true if the left operand may be refined; false if the right operand might
-   *     assign to the left operand's expression
-   * @return the possible results of the comparison, or null if they are not computed
    */
   private @Nullable List<Boolean> refineIntRanges(
       Node leftNode,
@@ -1609,8 +1514,7 @@ public class ValueTransfer extends CFTransfer {
       ComparisonOperators op,
       CFStore thenStore,
       CFStore elseStore,
-      boolean isLoopCondition,
-      boolean refineLeft) {
+      boolean isLoopCondition) {
 
     // The comparison uses run-time values.  If an annotation writes a negative value as an unsigned
     // number, then the comparison refines only the other operand, because the greatest lower bound
@@ -1618,14 +1522,15 @@ public class ValueTransfer extends CFTransfer {
     TypeKind leftKind =
         TypeKindUtils.primitiveOrBoxedToTypeKind(
             numericType(JavaExpression.fromNode(leftNode).getType()));
+    boolean refineLeft = true;
     if (writesAsUnsigned(leftKind, leftAnno)) {
       refineLeft = false;
       leftAnno = atypeFactory.toRunTimeValues(leftAnno, leftKind);
     }
-    boolean refineRight = true;
     TypeKind rightKind =
         TypeKindUtils.primitiveOrBoxedToTypeKind(
             numericType(JavaExpression.fromNode(rightNode).getType()));
+    boolean refineRight = true;
     if (writesAsUnsigned(rightKind, rightAnno)) {
       refineRight = false;
       rightAnno = atypeFactory.toRunTimeValues(rightAnno, rightKind);
