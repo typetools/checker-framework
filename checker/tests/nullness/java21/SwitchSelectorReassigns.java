@@ -90,4 +90,54 @@ public class SwitchSelectorReassigns {
       x.next.toString();
     }
   }
+
+  void caseNull(Link link) {
+    @Nullable Link x = link;
+    switch (x = x.next) {
+      case null -> {}
+      default -> {
+        x.toString();
+        // :: error: [dereference.of.nullable]
+        x.next.toString();
+      }
+    }
+  }
+
+  void caseNullDoesNotReassign(Link x) {
+    @Nullable Link y;
+    switch (y = x.next) {
+      case null -> {}
+      default -> {
+        y.toString();
+        x.next.toString();
+      }
+    }
+  }
+
+  void notEqualToNull(Link link) {
+    @Nullable Link x = link;
+    if ((x = x.next) != null) {
+      x.toString();
+      // :: error: [dereference.of.nullable]
+      x.next.toString();
+    }
+  }
+
+  void equalToNull(Link link) {
+    @Nullable Link x = link;
+    if (null == (x = x.next)) {
+      return;
+    }
+    x.toString();
+    // :: error: [dereference.of.nullable]
+    x.next.toString();
+  }
+
+  void notEqualToNullDoesNotReassign(Link x) {
+    @Nullable Link y;
+    if ((y = x.next) != null) {
+      y.toString();
+      x.next.toString();
+    }
+  }
 }
