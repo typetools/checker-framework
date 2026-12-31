@@ -511,6 +511,20 @@ public class Issue3028 {
     LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
   }
 
+  // The checker permits this assignment, because structural equality does not compare the lower
+  // bounds of wildcards.
+  void upcastThroughWildcardLowerBound(LowerBoundChild<@Nullable String> l) {
+    Shared<List<? super @NonNull String>> s = l;
+  }
+
+  // The type of `s` is identical to the supertype of the cast type, but the cast is unsafe:  as
+  // upcastThroughWildcardLowerBound shows, the value of `s` can be a
+  // `LowerBoundChild<@Nullable String>`.
+  void unsafeDowncastThroughIdenticalWildcardLowerBound(Shared<List<? super @NonNull String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
   interface SharedPair<A, B> {}
 
   interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
