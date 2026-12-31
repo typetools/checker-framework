@@ -2324,6 +2324,29 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A superclass that is its own superclass is unreadable, not absent, so a search for an inherited
+   * member type does not skip it. The classpath class {@code Bad} extends {@code Y}, which extends
+   * {@code Bad}. The stub class {@code C} extends {@code Bad} and implements the stub interface
+   * {@code I}, which declares {@code Target}. The converter cannot tell whether {@code Bad}
+   * declares a {@code Target} too, so it must not resolve {@code Target} to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtCircularSuperclass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.circularsuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Bad extends Y {} class Y {}", "Bad");
+      writeClassFiles(packageDir, pkg, "class Bad {} class Y extends Bad {}", "Y");
+      String jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      // The converter emits `C.m`, with the unresolved name.
+      assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A malformed class file whose binary name is a guess does not abort the conversion. The stub
    * class {@code C} inherits the classpath member type {@code Holder.Owner}, which declares no
    * member type {@code Bad}, so the binary name of {@code Owner.Bad}, the superclass of the stub
