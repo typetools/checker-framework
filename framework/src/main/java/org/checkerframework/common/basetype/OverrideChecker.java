@@ -1061,7 +1061,8 @@ public class OverrideChecker {
   /**
    * Checks that {@code mustSubset} is a subset of {@code set} in the following sense: For every
    * expression in {@code mustSubset} there must be the same expression in {@code set}, with the
-   * same (or a stronger) annotation.
+   * same (or a stronger) annotation. A contract in {@code mustSubset} whose annotation is the top
+   * qualifier is ignored, because every expression satisfies it.
    *
    * <p>This uses field {@link BaseTypeVisitor#methodTree} to determine where to issue an error
    * message.
@@ -1080,6 +1081,11 @@ public class OverrideChecker {
       @CompilerMessageKey String messageKey) {
 
     for (LocalizedContract weak : mustSubset) {
+      if (visitor.atypeFactory.isTop(weak.annotation())) {
+        // Every expression has the top type, so the contract is vacuously satisfied.
+        continue;
+      }
+
       JavaExpression jexpr = weak.expression();
       TypeMirror jexprTM = jexpr.getType();
 
