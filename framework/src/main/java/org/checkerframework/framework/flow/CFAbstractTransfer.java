@@ -97,6 +97,8 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -2485,21 +2487,36 @@ public abstract class CFAbstractTransfer<
       outermostGuardIndex--;
     }
 
+    // For each element of `groups`, the aliases for each of its branches.
+    List<List<BranchAliases>> aliasesByGroup = new ArrayList<>(groups.size());
+    for (SelectorAliasGroup group : groups) {
+      List<BranchAliases> groupAliases = new ArrayList<>(group.branches().size());
+      for (List<JavaExpression> branch : group.branches()) {
+        List<JavaExpression> aliases = new ArrayList<>(group.parts());
+        aliases.addAll(branch);
+        groupAliases.add(new BranchAliases(aliases, aliases.stream().anyMatch(mightChange)));
+      }
+      aliasesByGroup.add(groupAliases);
+    }
+    List<TypeElement> instanceClasses = getClassesOfCurrentAndEnclosingInstances(path);
+
     for (int i = 0; i <= outermostGuardIndex; i++) {
       SelectorAliasGroup group = groups.get(i);
+      List<List<BranchAliases>> otherGroups = new ArrayList<>(aliasesByGroup);
+      otherGroups.remove(i);
       // If the call might change the tested value through one of the parts, such as the binding
       // variable, then it might change every branch.  But if the call changes only one branch, such
       // as `xs` in `switch (b ? xs : ys)`, then the other branches do not alias it.
       boolean affected = false;
-      for (List<JavaExpression> branch : group.branches()) {
-        if (!mightChangeBranch(groups, i, branch, mightChange, new boolean[groups.size()])) {
+      for (int j = 0; j < group.branches().size(); j++) {
+        if (!mightChangeBranch(aliasesByGroup.get(i).get(j), otherGroups)) {
           continue;
         }
         affected = true;
         if (!group.inBody()) {
           // Do not add the branch's aliases to `stableParts`, because they might not denote the
           // tested value, so they must not share refinements with the parts.
-          for (JavaExpression alias : branch) {
+          for (JavaExpression alias : group.branches().get(j)) {
             if (isStableSelectorPart(alias)) {
               store.clearValue(alias);
             }
@@ -2518,7 +2535,10 @@ public abstract class CFAbstractTransfer<
           store.clearValue(part);
           // A part such as `x.next` in `switch (x = (saved = x.next))` might denote a different
           // value than the tested one, so it must not share refinements with the other parts.
-          if (!part.equals(group.reassignedPart())) {
+          // Neither must a part such as `this` or `Outer.this`, if JavaExpression.equals and the
+          // store do not distinguish it from a reference to a different object.
+          if (!part.equals(group.reassignedPart())
+              && !isAmbiguousInstanceReference(part, instanceClasses)) {
             stableParts.add(part);
           }
         }
@@ -2571,9 +2591,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if a call might change the value that the switch of the group at {@code index}
-   * tests, supposing that the selector expression evaluates to {@code branch}. Then the parts of
-   * the group and the expressions in {@code branch} are all aliases of one another.
+   * Returns true if a call might change the value that a switch tests, supposing that the switch's
+   * selector expression evaluates to the branch that {@code start} describes.
    *
    * <p>The call might change an alias directly, or it might change an expression that another
    * switch makes an alias of it. For example, in {@code switch (xs) { case List<String> outer when
@@ -2585,8 +2604,9 @@ public abstract class CFAbstractTransfer<
    * branches of the same switch. For example, in {@code switch (b ? xs : ys) { case List<String>
    * outer when switch (outer) { case List<String> inner when clearOnly(xs) -> ...}}}, the call
    * changes {@code outer} only if {@code outer} is {@code xs}, which is no evidence that the call
-   * changes {@code ys}. This method enforces that by using each group at most once in a chain. That
-   * loses no alias, because one use of a branch relates all of its aliases to one another.
+   * changes {@code ys}. This method enforces that by choosing one branch of each conditional
+   * selector expression that a chain reaches, and trying each choice. Its running time is
+   * exponential only in the number of such selector expressions, not in the number of switches.
    *
    * <p>The groups' switches are nested. If two switches share an unstable expression, such as a
    * non-final field, then the expression might have evaluated to the same object in both. The store
@@ -2597,43 +2617,134 @@ public abstract class CFAbstractTransfer<
    * the binding variable before the call, then a call that changes the binding variable does not
    * change the tested value, but this method assumes that it does.
    *
-   * @param groups the alias groups of the switches in whose cases the call is, innermost first
-   * @param index the index of a group in {@code groups}
-   * @param branch an element of the group's {@link SelectorAliasGroup#branches}
-   * @param mightChange returns true if the call might change the value of an expression
-   * @param used which groups the current chain uses, parallel to {@code groups}; its value when
-   *     this method returns is the same as when this method was called
-   * @return true if the call might change the tested value, if it is the value of {@code branch}
+   * @param start a branch of a switch's selector expression
+   * @param otherGroups for each other switch in whose cases the call is, the branches to which its
+   *     selector expression might evaluate; this method does not side-effect it
+   * @return true if the call might change the tested value, if it is the value of {@code start}
    */
   private static boolean mightChangeBranch(
-      List<SelectorAliasGroup> groups,
-      int index,
-      List<JavaExpression> branch,
-      Predicate<JavaExpression> mightChange,
-      boolean[] used) {
-    List<JavaExpression> aliases = new ArrayList<>(groups.get(index).parts());
-    aliases.addAll(branch);
-    if (aliases.stream().anyMatch(mightChange)) {
+      BranchAliases start, List<List<BranchAliases>> otherGroups) {
+    if (start.mightChange()) {
       return true;
     }
-    used[index] = true;
-    boolean result = false;
-    for (int j = 0; j < used.length && !result; j++) {
-      if (used[j]) {
+    if (otherGroups.stream().flatMap(List::stream).noneMatch(BranchAliases::mightChange)) {
+      return false;
+    }
+
+    // Add the aliases from every connected group that has just one branch.
+    List<JavaExpression> aliases = new ArrayList<>(start.aliases());
+    List<List<BranchAliases>> remaining = new ArrayList<>(otherGroups);
+    boolean addedAliases;
+    do {
+      addedAliases = false;
+      for (Iterator<List<BranchAliases>> itor = remaining.iterator(); itor.hasNext(); ) {
+        List<BranchAliases> branches = itor.next();
+        if (branches.size() != 1 || Collections.disjoint(branches.get(0).aliases(), aliases)) {
+          continue;
+        }
+        if (branches.get(0).mightChange()) {
+          return true;
+        }
+        aliases.addAll(branches.get(0).aliases());
+        itor.remove();
+        addedAliases = true;
+      }
+    } while (addedAliases);
+
+    // Try each branch of a connected group that has multiple branches.  A branch that is not yet
+    // connected remains in `remaining`, because another group might connect it.
+    for (int i = 0; i < remaining.size(); i++) {
+      List<BranchAliases> branches = remaining.get(i);
+      if (branches.stream().allMatch(b -> Collections.disjoint(b.aliases(), aliases))) {
         continue;
       }
-      SelectorAliasGroup other = groups.get(j);
-      boolean sharesPart = !Collections.disjoint(other.parts(), aliases);
-      for (List<JavaExpression> otherBranch : other.branches()) {
-        if ((sharesPart || !Collections.disjoint(otherBranch, aliases))
-            && mightChangeBranch(groups, j, otherBranch, mightChange, used)) {
-          result = true;
-          break;
+      BranchAliases current = new BranchAliases(aliases, false);
+      for (BranchAliases branch : branches) {
+        remaining.set(i, Collections.singletonList(branch));
+        if (mightChangeBranch(current, remaining)) {
+          return true;
         }
       }
+      // The recursive calls tried every choice for the other groups.
+      return false;
     }
-    used[index] = false;
+    return false;
+  }
+
+  /**
+   * The expressions that denote the value that a switch tests, if its selector expression evaluates
+   * to a given branch.
+   *
+   * @param aliases the {@link SelectorAliasGroup#parts} of the switch and the expressions in one
+   *     element of its {@link SelectorAliasGroup#branches}
+   * @param mightChange true if the call being analyzed might directly change one of {@code aliases}
+   */
+  private record BranchAliases(List<JavaExpression> aliases, boolean mightChange) {}
+
+  /**
+   * Returns the class of {@code this} at {@code path}, followed by the classes of its enclosing
+   * instances, innermost first.
+   *
+   * @param path a path to a tree within a class
+   * @return the classes of the current instance and of its enclosing instances; empty if {@code
+   *     path} is not within a class
+   */
+  private static List<TypeElement> getClassesOfCurrentAndEnclosingInstances(TreePath path) {
+    List<TypeElement> result = new ArrayList<>();
+    ClassTree classTree = TreePathUtil.enclosingClass(path);
+    Element element = classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+    while (element != null) {
+      if (element instanceof TypeElement typeElement) {
+        result.add(typeElement);
+      }
+      if (ElementUtils.isStatic(element)) {
+        // Nothing within a static declaration has an instance of an enclosing class.
+        break;
+      }
+      element = element.getEnclosingElement();
+    }
     return result;
+  }
+
+  /**
+   * Returns true if {@code expr} refers to the current instance or an enclosing instance, and an
+   * equal {@link JavaExpression} might denote a different object. All {@link ThisReference}s are
+   * equal, and the store has one value for all of them. So, within an inner class, {@code this} and
+   * {@code Outer.this} are ambiguous. If {@code Inner} extends its enclosing class {@code Outer},
+   * which declares a field {@code f}, then {@code this.f} and {@code Outer.this.f} are ambiguous.
+   * If only one of the classes has the field, then an access of the field is not ambiguous.
+   *
+   * @param expr an expression
+   * @param instanceClasses the classes of the current instance and of its enclosing instances
+   * @return true if an expression that equals {@code expr} might denote a different object
+   */
+  private boolean isAmbiguousInstanceReference(
+      JavaExpression expr, List<TypeElement> instanceClasses) {
+    if (instanceClasses.size() < 2) {
+      return false;
+    }
+    if (expr instanceof FieldAccess fieldAccess) {
+      if (fieldAccess.isStatic()) {
+        return false;
+      }
+      JavaExpression receiver = fieldAccess.getReceiver();
+      if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+        return isAmbiguousInstanceReference(receiver, instanceClasses);
+      }
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(fieldAccess.getField());
+      if (declaringClass == null) {
+        return true;
+      }
+      int classesWithField = 0;
+      for (TypeElement instanceClass : instanceClasses) {
+        if (TypesUtils.isErasedSubtype(
+            instanceClass.asType(), declaringClass.asType(), analysis.getTypes())) {
+          classesWithField++;
+        }
+      }
+      return classesWithField > 1;
+    }
+    return expr.containsOfClass(ThisReference.class) || expr.containsOfClass(SuperReference.class);
   }
 
   /**

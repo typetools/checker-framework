@@ -1214,4 +1214,87 @@ public class SwitchGuardEmptiesSelector {
       }
     }
   }
+
+  // `this` and `Outer.this` denote different lists, so the postcondition about `inner` refines
+  // neither `saved` nor `last`.
+  static class Outer extends ArrayList<String> {
+    class Inner extends ArrayList<String> {
+      void sideEffectsOnlyPostconditionInnerInstance() {
+        Outer saved;
+        switch (saved = Outer.this) {
+          case Outer outer
+              when switch (this) {
+                case Inner inner when ensureOnly(inner) -> false;
+                case Inner ignored -> false;
+              } -> {}
+          case Outer last -> {
+            // :: error: (argument)
+            requireNonEmpty(saved);
+            // :: error: (argument)
+            requireNonEmpty(last);
+          }
+        }
+      }
+    }
+  }
+
+  // Every switch tests `xs`.  The innermost guard changes only `zs`, which is an alias of `inner`
+  // only if `inner` is not `xs`.  The analysis must not visit the switches in every order.
+  void sideEffectsOnlyDeeplyNestedSwitches(@NonEmpty List<String> xs, List<String> zs, boolean b) {
+    switch (xs) {
+      case List<String> l1
+          when switch (xs) {
+            case List<String> l2
+                when switch (xs) {
+                  case List<String> l3
+                      when switch (xs) {
+                        case List<String> l4
+                            when switch (xs) {
+                              case List<String> l5
+                                  when switch (xs) {
+                                    case List<String> l6
+                                        when switch (xs) {
+                                          case List<String> l7
+                                              when switch (xs) {
+                                                case List<String> l8
+                                                    when switch (xs) {
+                                                      case List<String> l9
+                                                          when switch (xs) {
+                                                            case List<String> l10
+                                                                when switch (b ? xs : zs) {
+                                                                  case List<String> inner
+                                                                      when clearOnly(zs) ->
+                                                                      false;
+                                                                  case List<String> o -> false;
+                                                                } ->
+                                                                false;
+                                                            case List<String> o -> false;
+                                                          } ->
+                                                          false;
+                                                      case List<String> o -> false;
+                                                    } ->
+                                                    false;
+                                                case List<String> o -> false;
+                                              } ->
+                                              false;
+                                          case List<String> o -> false;
+                                        } ->
+                                        false;
+                                    case List<String> o -> false;
+                                  } ->
+                                  false;
+                              case List<String> o -> false;
+                            } ->
+                            false;
+                        case List<String> o -> false;
+                      } ->
+                      false;
+                  case List<String> o -> false;
+                } ->
+                false;
+            case List<String> o -> false;
+          } -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
 }
