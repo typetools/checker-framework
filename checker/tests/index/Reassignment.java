@@ -2499,7 +2499,7 @@ public class Reassignment {
   void comparisonRightOperandReassignsLeftOperand(
       int[] a, @NonNegative int i, @NonNegative int start) {
     if (i < bound(a, i = start)) {
-      // :: error: [array.access.unsafe.high.range]
+      // :: error: [array.access.unsafe.high]
       a[i] = 0;
     }
   }
@@ -3034,7 +3034,7 @@ public class Reassignment {
   void comparisonBoxedRightOperandReassignsLeftOperand(
       int[] a, @NonNegative int i, @NonNegative int start) {
     if (i < boxedBound(a, i = start)) {
-      // :: error: [array.access.unsafe.high.range]
+      // :: error: [array.access.unsafe.high]
       a[i] = 0;
     }
   }
