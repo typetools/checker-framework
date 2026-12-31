@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,6 +40,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.PrimitiveType;
@@ -438,6 +440,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param type the type in which to search for {@code identifier}
    * @param identifier possible simple class name
    * @return the {@code ClassName} for {@code identifier}, or null if it is not a simple class name
+   * @throws JavaExpressionParseExceptionUnchecked if {@code type} inherits multiple classes named
+   *     {@code identifier}, so the name is ambiguous
    */
   /*package-private*/ @Nullable ClassName getIdentifierAsInnerClassName(
       TypeMirror type, String identifier) {
@@ -445,108 +449,155 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       return null;
     }
 
-    Element memberClass = findMemberClass(((DeclaredType) type).asElement(), identifier);
-    return memberClass == null ? null : new ClassName(ElementUtils.getType(memberClass));
+    Set<Element> memberClasses =
+        findMemberClasses(((DeclaredType) type).asElement(), identifier, new HashMap<>());
+    if (memberClasses.isEmpty()) {
+      return null;
+    }
+    if (memberClasses.size() > 1) {
+      // JLS 8.5:  it is an error to refer to an ambiguously inherited class by its simple name.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              identifier,
+              String.format(
+                  "%s is ambiguous in %s, which inherits multiple classes of that name: %s",
+                  identifier, type, memberClasses)));
+    }
+    return new ClassName(ElementUtils.getType(memberClasses.iterator().next()));
   }
 
   /**
-   * Returns the member class or interface of {@code outerClass} whose simple name is {@code
-   * identifier}, or null if there is none. A member is either declared in {@code outerClass} or
-   * inherited from a supertype. A declared member hides an inherited one (JLS 8.5).
-   *
-   * @param outerClass the class or interface in which to search for {@code identifier}
-   * @param identifier possible simple class name
-   * @return the member class or interface named {@code identifier}, or null
-   */
-  private @Nullable Element findMemberClass(Element outerClass, String identifier) {
-    return findMemberClass(outerClass, identifier, new HashMap<>());
-  }
-
-  /**
-   * Helper method for {@link #findMemberClass(Element, String)}. The cache ensures that this method
-   * searches each supertype only once, even if {@code outerClass} inherits from it via many paths.
+   * Returns the member classes and interfaces of {@code outerClass} whose simple name is {@code
+   * identifier}. A member is either declared in {@code outerClass} or inherited from a supertype. A
+   * declared member hides all inherited ones (JLS 8.5). The result has multiple elements if {@code
+   * outerClass} inherits different classes of the same name, in which case the name is ambiguous. A
+   * class that is inherited via multiple paths appears only once in the result.
    *
    * @param outerClass the class or interface in which to search for {@code identifier}
    * @param identifier possible simple class name
    * @param cache maps each class or interface that has been searched for {@code identifier} to the
-   *     result, which is null if there is none; is side-effected by this method
-   * @return the member class or interface named {@code identifier}, or null
+   *     result; is side-effected by this method. It ensures that this method searches each
+   *     supertype only once, even if {@code outerClass} inherits from it via many paths.
+   * @return the member classes and interfaces named {@code identifier}
    */
-  private @Nullable Element findMemberClass(
-      Element outerClass, String identifier, Map<Element, @Nullable Element> cache) {
-    if (cache.containsKey(outerClass)) {
-      return cache.get(outerClass);
+  private Set<Element> findMemberClasses(
+      Element outerClass, String identifier, Map<Element, Set<Element>> cache) {
+    Set<Element> cached = cache.get(outerClass);
+    if (cached != null) {
+      return cached;
     }
-    Element result = findMemberClassUncached(outerClass, identifier, cache);
+    Set<Element> result = new LinkedHashSet<>();
+    Element declaredClass = findDeclaredMemberClass(outerClass, identifier);
+    if (declaredClass != null) {
+      result.add(declaredClass);
+    } else {
+      for (TypeMirror supertype : types.directSupertypes(outerClass.asType())) {
+        if (supertype.getKind() != TypeKind.DECLARED) {
+          continue;
+        }
+        Element superElement = ((DeclaredType) supertype).asElement();
+        for (Element memberClass : findMemberClasses(superElement, identifier, cache)) {
+          // For example, a private member class is not inherited.
+          if (((Symbol) memberClass).isInheritedIn((Symbol) outerClass, javacTypes)) {
+            result.add(memberClass);
+          }
+        }
+      }
+    }
     cache.put(outerClass, result);
     return result;
   }
 
   /**
-   * Helper method for {@link #findMemberClass(Element, String, Map)}. Does not look up {@code
-   * outerClass} in the cache, but does use the cache for its supertypes.
+   * Returns the class or interface named {@code identifier} that is declared in, not inherited by,
+   * {@code outerClass}. Returns null if there is none.
    *
    * @param outerClass the class or interface in which to search for {@code identifier}
    * @param identifier possible simple class name
-   * @param cache maps each class or interface that has been searched for {@code identifier} to the
-   *     result, which is null if there is none; is side-effected by this method
-   * @return the member class or interface named {@code identifier}, or null
+   * @return the class or interface named {@code identifier} that is declared in {@code outerClass},
+   *     or null
    */
-  private @Nullable Element findMemberClassUncached(
-      Element outerClass, String identifier, Map<Element, @Nullable Element> cache) {
+  private static @Nullable Element findDeclaredMemberClass(Element outerClass, String identifier) {
     for (Element memberElement : outerClass.getEnclosedElements()) {
-      if (!(memberElement.getKind().isClass() || memberElement.getKind().isInterface())) {
-        continue;
-      }
-      if (memberElement.getSimpleName().contentEquals(identifier)) {
+      if ((memberElement.getKind().isClass() || memberElement.getKind().isInterface())
+          && memberElement.getSimpleName().contentEquals(identifier)) {
         return memberElement;
-      }
-    }
-    for (TypeMirror supertype : types.directSupertypes(outerClass.asType())) {
-      if (supertype.getKind() != TypeKind.DECLARED) {
-        continue;
-      }
-      Element memberClass =
-          findMemberClass(((DeclaredType) supertype).asElement(), identifier, cache);
-      // For example, a private member class is not inherited.
-      if (memberClass != null
-          && ((Symbol) memberClass).isInheritedIn((Symbol) outerClass, javacTypes)) {
-        return memberClass;
       }
     }
     return null;
   }
 
   /**
-   * If {@code identifier} is a class name that can be referenced using only its simple name within
-   * {@code enclosingType}, returns the {@link ClassName} for the class. If not, returns null.
+   * Returns the type parameter of {@code typeElement} named {@code identifier}, or null if there is
+   * none.
+   *
+   * @param typeElement a class or interface
+   * @param identifier possible type parameter name
+   * @return the type parameter of {@code typeElement} named {@code identifier}, or null
+   */
+  private static @Nullable TypeParameterElement findTypeParameter(
+      TypeElement typeElement, String identifier) {
+    for (TypeParameterElement typeParameter : typeElement.getTypeParameters()) {
+      if (typeParameter.getSimpleName().contentEquals(identifier)) {
+        return typeParameter;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * If {@code identifier} is a class name or type parameter that can be referenced using only its
+   * simple name within {@code enclosingType}, returns the {@link ClassName} for it. If not, returns
+   * null.
    *
    * <p>{@code identifier} might be
    *
    * <ol>
-   *   <li>the simple name of {@code type}.
-   *   <li>the simple name of a class that is declared in or inherited by {@code type} or an
-   *       enclosing type of {@code type}.
+   *   <li>the name of a type parameter of {@code enclosingType} or of an enclosing type of {@code
+   *       enclosingType}. (This method does not look for type parameters of methods.)
+   *   <li>the simple name of {@code enclosingType}.
+   *   <li>the simple name of a class that is declared in or inherited by {@code enclosingType} or
+   *       an enclosing type of {@code enclosingType}.
    *   <li>the simple name of a class in the java.lang package.
    *   <li>the simple name of a class in the unnamed package.
    * </ol>
    *
    * @param identifier possible class name
    * @return the {@code ClassName} for {@code identifier}, or null if it is not a class name
+   * @throws JavaExpressionParseExceptionUnchecked if {@code identifier} is ambiguous, or is a type
+   *     parameter that is used in a static context
    */
   /*package-private*/ @Nullable ClassName getIdentifierAsUnqualifiedClassName(String identifier) {
-    // Is identifier an inner class of enclosingType or of any enclosing class of
-    // enclosingType?
+    // Is identifier a type parameter or an inner class of enclosingType or of any enclosing class
+    // of enclosingType?
     TypeMirror searchType = enclosingType;
+    // True if the expression is in a static context with respect to `searchType`.
+    boolean isStaticContext = thisReference == null;
     while (searchType.getKind() == TypeKind.DECLARED) {
       DeclaredType searchDeclaredType = (DeclaredType) searchType;
-      if (searchDeclaredType.asElement().getSimpleName().contentEquals(identifier)) {
+      TypeElement searchElement = (TypeElement) searchDeclaredType.asElement();
+      // A type parameter shadows an inherited member class, but a declared member class shadows a
+      // type parameter.
+      TypeParameterElement typeParameter = findTypeParameter(searchElement, identifier);
+      if (typeParameter != null && findDeclaredMemberClass(searchElement, identifier) == null) {
+        if (isStaticContext) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  identifier,
+                  String.format(
+                      "type parameter %s of %s cannot be referenced from a static context",
+                      identifier, searchElement)));
+        }
+        return new ClassName(typeParameter.asType());
+      }
+      if (searchElement.getSimpleName().contentEquals(identifier)) {
         return new ClassName(searchType);
       }
       ClassName className = getIdentifierAsInnerClassName(searchType, identifier);
       if (className != null) {
         return className;
       }
+      isStaticContext = isStaticContext || ElementUtils.isStatic(searchElement);
       searchType = getTypeOfEnclosingClass(searchDeclaredType);
     }
 
