@@ -2774,6 +2774,9 @@ public abstract class CFAbstractTransfer<
    * still holds a value for the switch temporary variable, this method combines those parts by
    * least upper bound, because a side effect might have unrefined one of them but not another;
    * otherwise, it uses the most specific of their values, which reflects a guard's postcondition.
+   * This method ignores a part that names a variable that the selector expression assigns, such as
+   * {@code x.next} in {@code switch (x = (saved = x.next))}, because afterward the part denotes a
+   * different value than the one that the switch tests.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
@@ -2818,8 +2821,14 @@ public abstract class CFAbstractTransfer<
     // guard `ensureNonEmpty(xs) || clearOnly(saved)`, because the refinement of `xs` is then stale.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
-    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
-      if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
+    Node switchTemporary = n.getSwitchOperand().getTarget();
+    Node selector = n.getSwitchOperand().getExpression();
+    for (Node selectorPart : splitAssignments(selector)) {
+      // Skip a part that denotes a different value once the selector expression has been evaluated,
+      // such as `x.next` in `switch (x = (saved = x.next))`.
+      if ((selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart))
+          && !mightDenoteOtherValueAfter(
+              selectorPart, JavaExpression.fromNode(selectorPart), switchTemporary, selector)) {
         V partValue = getCurrentSelectorPartValue(store, selectorPart);
         if (partValue != null) {
           if (selectorValue == null) {
