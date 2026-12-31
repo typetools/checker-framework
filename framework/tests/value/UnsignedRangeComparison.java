@@ -45,4 +45,22 @@ public class UnsignedRangeComparison {
       @IntVal(42) byte wrongB = b;
     }
   }
+
+  void unsignedByteRangeWithoutUpperBound(
+      @Unsigned @IntRange(from = 200, to = Long.MAX_VALUE) byte b) {
+    if (b < 5) {
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void charValueRefinesInt(int j) {
+    char c = 0;
+    c--;
+    if (c == j) {
+      @IntVal(65535) int refined = j;
+      // :: error: (assignment)
+      @IntVal(-1) int wrong = j;
+    }
+  }
 }
