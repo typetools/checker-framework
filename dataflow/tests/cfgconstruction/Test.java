@@ -332,6 +332,61 @@ public class Test {
     }
   }
 
+  // The same as closeOfTwoCapturedTypeVariables, but the call is explicit.
+  public void explicitCloseOfTwoCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<? extends IOException, ?> resource) {
+    try {
+      resource.close();
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same as closeOfTypeVariablesWithDisjointBounds, but the call is explicit.
+  public <E extends CloseException1, F extends CloseException2>
+      void explicitCloseOfTypeVariablesWithDisjointBounds(
+          CloseThrowsBothTypeVariables<E, F> resource) {
+    resource.close();
+  }
+
+  interface ReadThrowsTypeVariable1<T, E extends Exception> {
+    void read(T arg) throws E;
+  }
+
+  interface ReadThrowsTypeVariable2<F extends Exception> {
+    void read(String arg) throws F;
+  }
+
+  interface ReadThrowsBothTypeVariables<E extends Exception, F extends Exception>
+      extends ReadThrowsTypeVariable1<String, E>, ReadThrowsTypeVariable2<F> {}
+
+  // The type variables might denote the same subclass of IOException.  The called method has a
+  // formal parameter.
+  public <E extends IOException, F extends Exception> void callWithArgumentOfTwoTypeVariables(
+      ReadThrowsBothTypeVariables<E, F> reader) {
+    try {
+      reader.read("");
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  interface InferredThrows1 {
+    <X extends Exception> void inferred() throws X;
+  }
+
+  interface InferredThrows2 {
+    <Y extends Exception> void inferred() throws Y;
+  }
+
+  interface InferredThrowsBoth extends InferredThrows1, InferredThrows2 {}
+
+  // Both declarations throw their type parameter, for which javac infers RuntimeException, so the
+  // call throws no checked exception.
+  public void callOfMergedMethodThrowingInferredTypeVariable(InferredThrowsBoth i) {
+    i.inferred();
+  }
+
   static <X extends Exception> void throwsTypeVariable() throws X {}
 
   // javac infers RuntimeException for X (JLS 18.1.3, 18.4), so the call throws no checked

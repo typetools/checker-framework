@@ -3675,6 +3675,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // For example, if `r` has type `R<IOException>` and `R<E extends Exception>` declares `void m()
     // throws E`, then `r.m()` throws IOException, not every subtype of Exception.
     List<? extends TypeMirror> thrownTypes = methodType.getThrownTypes();
+    // If the receiver's type inherits several declarations of the method, then the type of the
+    // method might lack a checked exception that the call can throw.
     // A call whose receiver is `super` does not dispatch virtually, so it runs `method` itself.
     if (!(receiver instanceof SuperNode)) {
       TypeMirror receiverType =

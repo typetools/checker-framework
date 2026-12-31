@@ -205,6 +205,8 @@ public class CFGConstruction {
     Map<String, String> calleeNames =
         Map.of(
             "explicitCloseOfParameterizedType", "close",
+            "explicitCloseOfTypeVariablesWithDisjointBounds", "close",
+            "callOfMergedMethodThrowingInferredTypeVariable", "inferred",
             "callOfMethodThrowingInferredTypeVariable", "throwsTypeVariable",
             "constructorOfParameterizedType", "<init>");
     for (Map.Entry<String, String> entry : calleeNames.entrySet()) {
@@ -218,6 +220,20 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkCallThrowsCheckedExceptionTo(
         cfg, "close", "java.io.IOException", "java.io.IOException", explicitCloseMethodName);
+    // If the receiver's type inherits several declarations of the method that throw unrelated type
+    // variables, then the call throws the more specific of their erasures, even though javac's type
+    // for the method has no checked exception.
+    Map<String, String> mergedCalleeNames =
+        Map.of(
+            "explicitCloseOfTwoCapturedTypeVariables", "close",
+            "callWithArgumentOfTwoTypeVariables", "read");
+    for (Map.Entry<String, String> entry : mergedCalleeNames.entrySet()) {
+      String methodName = entry.getKey();
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCallThrowsCheckedExceptionTo(
+          cfg, entry.getValue(), "java.io.IOException", "java.lang.Exception", methodName);
+    }
 
     // The creation of an instance of an anonymous class also throws the checked exceptions of the
     // class's instance initializers.

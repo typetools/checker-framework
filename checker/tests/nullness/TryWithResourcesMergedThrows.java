@@ -138,6 +138,18 @@ public class TryWithResourcesMergedThrows {
     }
   }
 
+  // The same, for an explicit call.
+  void capturedTypeParametersThrowExplicitCall(ThrowsTwoTypeParameters<?, ?> t) {
+    @Nullable Object o = null;
+    try {
+      t.close();
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
   interface ThrowsFileNotFoundException extends AutoCloseable {
     @Override
     void close() throws FileNotFoundException;

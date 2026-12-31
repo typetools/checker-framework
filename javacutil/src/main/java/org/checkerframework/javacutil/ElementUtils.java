@@ -1161,6 +1161,102 @@ public final class ElementUtils {
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
+    MergedThrowsClauses merged = mergeThrowsClauses(methods, site, javacTypes);
+    if (methods.size() == 1) {
+      return new ArrayList<>(merged.intersection());
+    }
+    // Java requires an overriding method to throw only the checked exceptions that the overridden
+    // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
+    // retain every unchecked exception type that some merged method declares, even if a type in
+    // the result is a supertype of it.  Take the unchecked types only from `merged.clauses()`, not
+    // from the intersection, which might contain the erasure of a type variable of the receiver's
+    // class, such as `RuntimeException` for `F extends RuntimeException`.
+    Symtab symtab = Symtab.instance(ctx);
+    List<Type> result = new ArrayList<>();
+    for (Type t : merged.intersection()) {
+      if (!isUncheckedException(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
+    result.addAll(uncoveredCheckedTypes(merged.clauses(), result, symtab, javacTypes));
+    for (com.sun.tools.javac.util.List<Type> clause : merged.clauses()) {
+      for (Type t : clause) {
+        if (isUncheckedException(t, symtab, javacTypes)) {
+          addIfAbsent(t, result, javacTypes);
+        }
+      }
+    }
+    return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns the abstract and default methods that javac merges when it resolves a call to {@code
+   * method}: among {@code method} itself and each other method that {@code site} inherits and that
+   * has the same signature, those that no other such method overrides.
+   *
+   * @param method the abstract or default method that a call invokes
+   * @param site the captured upper bound of the type of the call's receiver
+   * @param javacTypes the javac type utilities
+   * @return the methods that javac merges; the first element is {@code method}, unless another
+   *     method overrides it
+   */
+  private static List<MethodSymbol> mergedAbstractMethods(
+      MethodSymbol method, Type site, com.sun.tools.javac.code.Types javacTypes) {
+    Type methodType = javacTypes.memberType(site, method);
+    List<MethodSymbol> candidates = new ArrayList<>();
+    candidates.add(method);
+    Set<Symbol.TypeSymbol> visited = new HashSet<>();
+    Deque<Type> worklist = new ArrayDeque<>();
+    worklist.add(site);
+    while (!worklist.isEmpty()) {
+      Type type = worklist.remove();
+      if (!visited.add(type.tsym)) {
+        continue;
+      }
+      for (Symbol member : type.tsym.members().getSymbolsByName(method.name)) {
+        if (member instanceof MethodSymbol m
+            && !m.equals(method)
+            && isAbstract(m)
+            && (m.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
+            && m.isInheritedIn(site.tsym, javacTypes)
+            && javacTypes.isSubSignature(methodType, javacTypes.memberType(site, m))) {
+          candidates.add(m);
+        }
+      }
+      worklist.addAll(javacTypes.directSupertypes(type));
+    }
+    List<MethodSymbol> result = new ArrayList<>(candidates.size());
+    for (MethodSymbol m : candidates) {
+      if (!isOverriddenByAny(m, candidates, javacTypes)) {
+        result.add(m);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The throws clauses of methods that javac merges, as members of the receiver's type.
+   *
+   * @param intersection the intersection of the throws clauses, as javac computes it, except that
+   *     it contains a type even if it is a subtype of another type in it
+   * @param clauses the throws clause of each method, expressed in terms of the type parameters of
+   *     the first method
+   */
+  private record MergedThrowsClauses(
+      com.sun.tools.javac.util.List<Type> intersection,
+      List<com.sun.tools.javac.util.List<Type>> clauses) {}
+
+  /**
+   * Intersects the throws clauses of methods that javac merges.
+   *
+   * @param methods a non-empty list of methods with the same signature; the first is the one that
+   *     javac chooses
+   * @param site the captured upper bound of the receiver's type, which inherits the methods
+   * @param javacTypes the javac type utilities
+   * @return the throws clauses of the methods, and their intersection
+   */
+  private static MergedThrowsClauses mergeThrowsClauses(
+      List<MethodSymbol> methods, Type site, com.sun.tools.javac.code.Types javacTypes) {
     MethodSymbol method = methods.get(0);
     Type methodType = javacTypes.memberType(site, method);
     com.sun.tools.javac.util.List<Type> thrownTypes = methodType.getThrownTypes();
@@ -1181,7 +1277,7 @@ public final class ElementUtils {
     // `void close() throws F`, then the two captured type variables are unrelated, and
     // `thrownTypes` contains no checked exception.  javac permits such a call where no handler for
     // `IOException` exists, but an implementation of `R<IOException, IOException>` can throw
-    // `IOException`.  The code after the loop adds the types that javac drops for that reason.
+    // `IOException`.  uncoveredCheckedTypes returns the types that javac drops for that reason.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
@@ -1210,31 +1306,7 @@ public final class ElementUtils {
       }
       thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
     }
-    if (allThrownTypes.size() == 1) {
-      return new ArrayList<>(thrownTypes);
-    }
-    // Java requires an overriding method to throw only the checked exceptions that the overridden
-    // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
-    // retain every unchecked exception type that some merged method declares, even if a type in
-    // the result is a supertype of it.  Take the unchecked types only from `allThrownTypes`, not
-    // from the intersection, which might contain the erasure of a type variable of the receiver's
-    // class, such as `RuntimeException` for `F extends RuntimeException`.
-    Symtab symtab = Symtab.instance(ctx);
-    List<Type> result = new ArrayList<>();
-    for (Type t : thrownTypes) {
-      if (!isUncheckedException(t, symtab, javacTypes)) {
-        result.add(t);
-      }
-    }
-    result.addAll(uncoveredCheckedTypes(allThrownTypes, result, symtab, javacTypes));
-    for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
-      for (Type t : clause) {
-        if (isUncheckedException(t, symtab, javacTypes)) {
-          addIfAbsent(t, result, javacTypes);
-        }
-      }
-    }
-    return new ArrayList<>(result);
+    return new MergedThrowsClauses(thrownTypes, allThrownTypes);
   }
 
   /**
@@ -1279,34 +1351,15 @@ public final class ElementUtils {
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
-    Symbol.TypeSymbol origin = ((Type) upperBound).tsym;
     Type site = javacTypes.capture((Type) upperBound);
-    Type chosenType = javacTypes.memberType(site, chosen);
-
-    // The abstract and default methods that the call might invoke, including `chosen`.
-    List<MethodSymbol> methods = new ArrayList<>();
-    methods.add(chosen);
-    for (Type supertype : javacTypes.closure((Type) upperBound)) {
-      for (Symbol member : supertype.tsym.members().getSymbolsByName(chosen.name)) {
-        if (member instanceof MethodSymbol m
-            && !m.equals(chosen)
-            && isAbstract(m)
-            && (m.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
-            && m.isInheritedIn(origin, javacTypes)
-            && javacTypes.isSubSignature(chosenType, javacTypes.memberType(site, m))) {
-          methods.add(m);
-        }
-      }
-    }
-    if (methods.size() == 1) {
+    List<MethodSymbol> methods = mergedAbstractMethods(chosen, site, javacTypes);
+    if (methods.size() <= 1) {
       return callSiteThrownTypes;
     }
 
+    Type chosenType = javacTypes.memberType(site, chosen);
     List<com.sun.tools.javac.util.List<Type>> clauses = new ArrayList<>(methods.size());
     for (MethodSymbol m : methods) {
-      if (isOverriddenByAny(m, methods, javacTypes)) {
-        continue;
-      }
       Type mType = javacTypes.memberType(site, m);
       com.sun.tools.javac.util.List<Type> clause = mType.getThrownTypes();
       if (!chosenType.getTypeArguments().isEmpty()) {
@@ -1324,9 +1377,6 @@ public final class ElementUtils {
         clause = com.sun.tools.javac.util.List.from(withoutTypeParameters);
       }
       clauses.add(clause);
-    }
-    if (clauses.size() <= 1) {
-      return callSiteThrownTypes;
     }
 
     List<Type> covered = new ArrayList<>(callSiteThrownTypes.size());
