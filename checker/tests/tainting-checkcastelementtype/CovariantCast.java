@@ -1,6 +1,7 @@
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.framework.qual.Covariant;
@@ -126,6 +127,35 @@ public class CovariantCast {
   void unsafeInvariantClassMismatch(View2<@Tainted String, Class<@Untainted String>> v) {
     // :: warning: [cast.unsafe]
     WithInvariantClass<@Tainted String> w = (WithInvariantClass<@Tainted String>) v;
+  }
+
+  interface WithClassOfMap<T> extends View2<T, Class<Map<T, InvOuter<T>.Parent>>> {
+    void set(T value);
+  }
+
+  // Structural equality compares the first type argument of Map, which determines T, even though
+  // the cast check does not compare the type argument of InvOuter within a type argument of Class.
+  void classWithEnclosingTypeDetermines(
+      View2<@Tainted String, Class<Map<@Tainted String, InvOuter<@Tainted String>.Parent>>> v) {
+    WithClassOfMap<@Tainted String> w = (WithClassOfMap<@Tainted String>) v;
+  }
+
+  void unsafeClassWithEnclosingTypeMismatch(
+      View2<@Tainted String, Class<Map<@Untainted String, InvOuter<@Untainted String>.Parent>>> v) {
+    // :: warning: [cast.unsafe]
+    WithClassOfMap<@Tainted String> w = (WithClassOfMap<@Tainted String>) v;
+  }
+
+  interface WithClassOfEnclosing<T> extends View2<T, Class<InvOuter<T>.Parent>> {
+    void set(T value);
+  }
+
+  // The only invariant occurrence of T is in an enclosing type within a type argument of Class,
+  // which the cast check does not compare, so nothing determines T.
+  void unsafeClassWithOnlyEnclosingType(
+      View2<@Tainted String, Class<InvOuter<@Untainted String>.Parent>> v) {
+    // :: warning: [cast.unsafe]
+    WithClassOfEnclosing<@Tainted String> w = (WithClassOfEnclosing<@Tainted String>) v;
   }
 
   @Covariant(0)
