@@ -254,6 +254,19 @@ public class AssignmentChangesLocations {
     }
   }
 
+  interface I {}
+
+  interface J {}
+
+  // One array of a class that implements both `I` and `J` can be both `is` and `js`.
+  static void arraysWithUnrelatedInterfaceElementTypes(@Nullable I[] is, @Nullable J[] js) {
+    if (js[0] != null) {
+      is[0] = null;
+      // :: error: [dereference.of.nullable]
+      js[0].toString();
+    }
+  }
+
   // No array is both an `Integer[]` and a `String[]`.
   static void arraysWithUnrelatedClassElementTypes(@Nullable Integer[] xs, @Nullable String[] ys) {
     if (xs[0] != null) {

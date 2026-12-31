@@ -373,12 +373,13 @@ public abstract class CFAbstractAnalysis<
           if (overApproximatedCall != null && !overApproximatedCall.containsUnknown()) {
             seOnlyExpressions.add(overApproximatedCall);
           }
-          // Test `atDeclaration` rather than `parsed`.  `superToThisForCallSite` has rewritten a
-          // `super` that is not the receiver of an overridable call, as in `boxes[super.index]`
-          // for a field `index`, to `this`; such an index is the caller's `this.index`.  The test
-          // precedes `superToThisIncludingOverridableCalls` below, which would rewrite the
-          // remaining `super`s too.
-          if (atDeclaration != null && hasArrayIndexContainingSuper(atDeclaration)) {
+          // Do not test `parsed` itself.  `superToThis` rewrites to `this` a `super` that is not
+          // the receiver of an overridable call, as in `boxes[super.index]` for a field `index`;
+          // such an index is `this.index` of the receiver, which the call site can express.
+          // Do not test `atDeclaration`, which is just `this` if `superToThisForCallSite`
+          // over-approximated an expression such as `this.boxes[super.index()]` by the receiver.
+          if (atDeclaration != null
+              && hasArrayIndexContainingSuper(JavaExpression.superToThis(parsed))) {
             // The store does not discard the refinement of an array element that might be the
             // same element as a side-effected one without being syntactically equal to it, such
             // as `this.boxes[0]` for `this.boxes[this.index()]`; see

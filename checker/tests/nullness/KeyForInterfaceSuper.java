@@ -60,4 +60,30 @@ public class KeyForInterfaceSuper {
       }
     }
   }
+
+  interface PickInterface {
+    Map<String, Object> PICK_MAP = new HashMap<>();
+
+    @Pure
+    default Map<String, Object> pick(String selector) {
+      return PICK_MAP;
+    }
+  }
+
+  static class PickParent {
+    Map<String, Object> parentMap = new HashMap<>();
+
+    @Pure
+    public Map<String, Object> pick(Object selector) {
+      return parentMap;
+    }
+  }
+
+  // `PickInterface.super.pick("s")` invokes `PickInterface.pick(String)`, even though the
+  // superclass declares an applicable method `pick(Object)`.
+  static class PickChild extends PickParent implements PickInterface {
+    void keyForSameInterfaceMap() {
+      PickInterface.super.pick("s").get(C.keyOf(PickInterface.super.pick("s"))).toString();
+    }
+  }
 }
