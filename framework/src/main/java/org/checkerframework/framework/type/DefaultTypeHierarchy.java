@@ -4,7 +4,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
@@ -1262,27 +1261,6 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       subtypeUpperBound =
           subtype.atypeFactory.getUnboxedType((AnnotatedDeclaredType) subtypeUpperBound);
     }
-    if (supertype.getKind() == TypeKind.DECLARED
-        && TypesUtils.getTypeElement(supertype.getUnderlyingType()).getKind()
-            == ElementKind.INTERFACE) {
-      // The supertype is an interface.
-      subtypeUpperBound = getNonWildcardOrTypeVarUpperBound(subtypeUpperBound);
-      if (subtypeUpperBound.getKind() == TypeKind.INTERSECTION) {
-        // Only compare the primary annotations.
-        Types types = checker.getTypeUtils();
-        for (AnnotatedTypeMirror bound :
-            ((AnnotatedIntersectionType) subtypeUpperBound).getBounds()) {
-          // Make sure the upper bound is no wildcard or type variable.
-          bound = getNonWildcardOrTypeVarUpperBound(bound);
-          if (TypesUtils.isErasedSubtype(
-                  bound.getUnderlyingType(), supertype.getUnderlyingType(), types)
-              && isPrimarySubtype(bound, supertype)) {
-            return true;
-          }
-        }
-        return false;
-      }
-    }
     try {
       return isSubtypeCaching(subtypeUpperBound, supertype);
     } catch (BugInCF e) {
@@ -1299,27 +1277,6 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       }
       throw e;
     }
-  }
-
-  /**
-   * If {@code type} is a type variable or wildcard, recurs on its upper bound until an upper bound
-   * is found that is neither a type variable nor a wildcard.
-   *
-   * @param type the type
-   * @return if {@code type} is a type variable or wildcard, recur on its upper bound until an upper
-   *     bound is found that is neither a type variable nor a wildcard. Otherwise, return {@code
-   *     type} itself.
-   */
-  private AnnotatedTypeMirror getNonWildcardOrTypeVarUpperBound(AnnotatedTypeMirror type) {
-    while (type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD) {
-      if (type.getKind() == TypeKind.TYPEVAR) {
-        type = ((AnnotatedTypeVariable) type).getUpperBound();
-      }
-      if (type.getKind() == TypeKind.WILDCARD) {
-        type = ((AnnotatedWildcardType) type).getExtendsBound();
-      }
-    }
-    return type;
   }
 
   /**
