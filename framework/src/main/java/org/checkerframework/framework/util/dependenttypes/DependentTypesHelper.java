@@ -2812,7 +2812,8 @@ public class DependentTypesHelper {
    * is so if the outermost method, initializer, or field declaration that encloses {@code path}
    * (see {@link #outermostMember}), within which the facts of the store at {@code path} and of the
    * variables that the code at {@code path} captures are written, declares another local variable
-   * with the same name as {@code local}. It is also so if that code cannot be determined.
+   * with the same name as {@code local}. It is also so if that code cannot be determined, or if it
+   * declares a variable with the same name that has not been attributed.
    *
    * @param local a local variable, as parsed at {@code path}
    * @param path a location
@@ -2824,15 +2825,18 @@ public class DependentTypesHelper {
     if (member == null) {
       return true;
     }
-    VariableElement element = local.getElement();
-    Name name = element.getSimpleName();
+    Name name = local.getElement().getSimpleName();
     boolean[] found = {false};
     new TreeScanner<Void, Void>() {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
-        if (variableTree.getName().contentEquals(name)
-            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
-          found[0] = true;
+        if (variableTree.getName().contentEquals(name)) {
+          VariableElement declared = TreeUtils.elementFromDeclaration(variableTree);
+          // Compare LocalVariables rather than elements, because parsing an expression creates a
+          // copy of the element of a local variable that is declared in a method body.
+          if (declared == null || !local.equals(new LocalVariable(declared))) {
+            found[0] = true;
+          }
         }
         return super.visitVariable(variableTree, p);
       }
