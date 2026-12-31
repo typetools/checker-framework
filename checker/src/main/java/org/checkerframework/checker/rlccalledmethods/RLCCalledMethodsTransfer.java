@@ -6,6 +6,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,11 +38,14 @@ import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
+import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.CollectionsP;
 
 /** The transfer function for the resource-leak extension to the called-methods type system. */
 public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
@@ -97,8 +101,11 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
     // store.  If a postcondition about the receiver were merged into an entry for the same field of
     // a different enclosing object, then `accumulate` would discard the postcondition too.
     // `accumulate` and the processing of postconditions ignore a cast of the receiver.
+    // As in `accumulate`, retain the entry if an argument might have reassigned the receiver,
+    // because then nothing about the receiver is added to the store.
     Node receiverNode = withoutReferenceCasts(node.getTarget().getReceiver());
-    if (JavaExpression.fromNode(receiverNode) instanceof FieldAccess target) {
+    if (JavaExpression.fromNode(receiverNode) instanceof FieldAccess target
+        && !mightHaveBeenReassigned(receiverNode, target, 0)) {
       if (input.containsTwoStores()) {
         discardOtherEnclosingObject(input.getThenStore(), target, receiverNode);
         discardOtherEnclosingObject(input.getElseStore(), target, receiverNode);
@@ -107,10 +114,27 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       }
     }
 
+    // Do this before the call to super, so that it discards the facts from before the invocation
+    // but
+    // retains the invoked method's postconditions.
+    List<JavaExpression> resetTargets =
+        rlTypeFactory.canCreateObligations()
+            ? CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
+                node, rlTypeFactory, rlTypeFactory)
+            : Collections.emptyList();
+    for (JavaExpression resetTarget : resetTargets) {
+      if (input.containsTwoStores()) {
+        discardFieldsOf(input.getThenStore(), resetTarget, node.getTreePath());
+        discardFieldsOf(input.getElseStore(), resetTarget, node.getTreePath());
+      } else {
+        discardFieldsOf(input.getRegularStore(), resetTarget, node.getTreePath());
+      }
+    }
+
     TransferResult<AccumulationValue, AccumulationStore> result =
         super.visitMethodInvocation(node, input);
 
-    handleCreatesMustCallFor(node, result);
+    handleCreatesMustCallFor(node, resetTargets, result);
     updateStoreWithTempVar(result, node);
 
     // If there is a temporary variable for the receiver, update its type.
@@ -171,8 +195,25 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
    * @param node the node for {@code target}
    */
   private void discardOtherEnclosingObject(AccumulationStore store, FieldAccess target, Node node) {
+    if (hasValueForOtherEnclosingObject(store, target, node)) {
+      store.clearValue(target);
+    }
+  }
+
+  /**
+   * Returns true if the store's entry for {@code target} was recorded for the same field of a
+   * different enclosing object. See {@link #discardOtherEnclosingObject}.
+   *
+   * @param store a store
+   * @param target a field access
+   * @param node a node in the code that is being analyzed
+   * @return true if the store's entry for {@code target} is about a different enclosing object;
+   *     false if it is not, or if there is no such entry
+   */
+  private boolean hasValueForOtherEnclosingObject(
+      AccumulationStore store, FieldAccess target, Node node) {
     if (store.getFieldValue(target) == null) {
-      return;
+      return false;
     }
     for (FieldAccess key : store.getFieldValues().keySet()) {
       if (key.equals(target)) {
@@ -180,12 +221,10 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
         TypeElement keyClass = thisClass(key, node);
         // The type of a `this` in a store might be a supertype of the class whose `this` it is, so
         // a difference in type matters only if one class encloses the other.
-        if (isNestedIn(keyClass, targetClass) || isNestedIn(targetClass, keyClass)) {
-          store.clearValue(target);
-        }
-        return;
+        return isNestedIn(keyClass, targetClass) || isNestedIn(targetClass, keyClass);
       }
     }
+    return false;
   }
 
   /**
@@ -282,11 +321,113 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       // The parse at the call site succeeded, so this should not happen.  Be conservative.
       return true;
     }
+    return refersToEnclosingObject(declaredExpr, method);
+  }
+
+  /**
+   * Returns true if {@code declaredExpr} contains a {@code this}, such as {@code Outer.this}, that
+   * denotes an enclosing object of the receiver of {@code method}.
+   *
+   * @param declaredExpr an expression, parsed at the declaration of {@code method}
+   * @param method a method
+   * @return true if {@code declaredExpr} refers to an enclosing object of the receiver of {@code
+   *     method}
+   */
+  private static boolean refersToEnclosingObject(
+      JavaExpression declaredExpr, ExecutableElement method) {
     ThisReference declaredThis = declaredExpr.containedOfClass(ThisReference.class);
     return declaredThis != null
         && !Objects.equals(
             TypesUtils.getTypeElement(declaredThis.getType()),
             ElementUtils.enclosingTypeElement(method));
+  }
+
+  @Override
+  protected void processPostconditions(
+      Node invocationNode,
+      AccumulationStore store,
+      ExecutableElement executableElement,
+      ExpressionTree invocationTree) {
+    super.processPostconditions(invocationNode, store, executableElement, invocationTree);
+    if (invocationNode instanceof MethodInvocationNode invocation) {
+      for (Contract postcondition :
+          rlTypeFactory.getContractsFromMethod().getPostconditions(executableElement)) {
+        insertPostconditionAboutEnclosingObject(invocation, postcondition, store);
+      }
+    }
+  }
+
+  @Override
+  protected void processConditionalPostconditions(
+      MethodInvocationNode invocationNode,
+      ExecutableElement methodElement,
+      ExpressionTree invocationTree,
+      AccumulationStore thenStore,
+      AccumulationStore elseStore) {
+    super.processConditionalPostconditions(
+        invocationNode, methodElement, invocationTree, thenStore, elseStore);
+    for (Contract.ConditionalPostcondition postcondition :
+        rlTypeFactory.getContractsFromMethod().getConditionalPostconditions(methodElement)) {
+      insertPostconditionAboutEnclosingObject(
+          invocationNode, postcondition, postcondition.resultValue ? thenStore : elseStore);
+    }
+  }
+
+  /**
+   * If {@code postcondition} is about a field of an enclosing object of the receiver, as in
+   * {@code @EnsuresCalledMethods(value = "Outer.this.f", methods = "close")}, and the enclosing
+   * object is known, adds the postcondition to {@code store}. Otherwise, does nothing. {@link
+   * #postconditionExpressionMightHaveBeenReassigned} prevents the superclass from adding such a
+   * postcondition.
+   *
+   * <p>The enclosing object is known if the receiver is a {@code this} whose class declares the
+   * invoked method. Then {@code Outer.this} denotes the same object at the invocation as in the
+   * invoked method. If the receiver's class inherits the method, then {@code Outer.this} might
+   * denote different objects in the two places.
+   *
+   * <p>A store has a single entry for {@code this.f} and {@code Outer.this.f}. This method does
+   * nothing if that entry is about a different object than the postcondition is, because replacing
+   * the entry would lose facts, and merging the postcondition into it would be unsound.
+   *
+   * @param invocation a method invocation
+   * @param postcondition a postcondition of the invoked method
+   * @param store a store, which this method side-effects
+   */
+  private void insertPostconditionAboutEnclosingObject(
+      MethodInvocationNode invocation, Contract postcondition, AccumulationStore store) {
+    ExecutableElement method = invocation.getTarget().getMethod();
+    TypeElement receiverClass =
+        MustCallConsistencyAnalyzer.thisClassOfReceiver(
+            invocation.getTarget().getReceiver(), invocation.getTreePath());
+    if (!Objects.equals(receiverClass, ElementUtils.enclosingTypeElement(method))) {
+      return;
+    }
+    String expressionString = postcondition.expressionString;
+    JavaExpression declaredExpr;
+    try {
+      declaredExpr =
+          StringToJavaExpression.atMethodDecl(expressionString, method, rlTypeFactory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      // The call to super issued an error.
+      return;
+    }
+    if (!(declaredExpr instanceof FieldAccess) || !refersToEnclosingObject(declaredExpr, method)) {
+      return;
+    }
+    // Do not adapt `Outer.this`, because it denotes the same object at the invocation.
+    // Like `postconditionExpressionAtInvocation`, ignore a cast of an argument.
+    List<JavaExpression> arguments =
+        CollectionsP.mapList(
+            (Node argument) -> JavaExpression.fromNode(withoutReferenceCasts(argument)),
+            invocation.getArguments());
+    if (!(ViewpointAdaptJavaExpression.viewpointAdapt(declaredExpr, arguments)
+            instanceof FieldAccess expr)
+        || super.postconditionExpressionMightHaveBeenReassigned(
+            expr, expressionString, invocation.getTree())
+        || hasValueForOtherEnclosingObject(store, expr, invocation)) {
+      return;
+    }
+    store.insertOrRefinePermitNondeterministic(expr, postcondition.annotation);
   }
 
   /**
@@ -314,21 +455,17 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
 
   /**
    * Clears the called-methods stores, including the exceptional stores, of all information about
-   * the target if an @CreatesMustCallFor method is invoked and the type factory can create
-   * obligations. Otherwise, does nothing.
+   * each target of the invoked method's {@code @CreatesMustCallFor} annotations.
    *
    * @param n a method invocation
+   * @param targetExprs the targets of the invoked method's {@code @CreatesMustCallFor} annotations,
+   *     viewpoint-adapted to {@code n}; empty if the type factory cannot create obligations
    * @param result the transfer result whose stores should be cleared of information
    */
   private void handleCreatesMustCallFor(
-      MethodInvocationNode n, TransferResult<AccumulationValue, AccumulationStore> result) {
-    if (!rlTypeFactory.canCreateObligations()) {
-      return;
-    }
-
-    List<JavaExpression> targetExprs =
-        CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
-            n, rlTypeFactory, rlTypeFactory);
+      MethodInvocationNode n,
+      List<JavaExpression> targetExprs,
+      TransferResult<AccumulationValue, AccumulationStore> result) {
     AnnotationMirror defaultType = rlTypeFactory.top;
     TreePath path = n.getTreePath();
     for (JavaExpression targetExpr : targetExprs) {
@@ -372,11 +509,81 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
     store.replaceValue(normalizedTarget, value);
     // Copy the keys because the loop body side-effects the store.
     for (FieldAccess key : new ArrayList<>(store.getFieldValues().keySet())) {
-      if (!key.equals(normalizedTarget)
-          && qualifiedSuperToThis(key, path).equals(normalizedTarget)) {
+      if (!key.equals(normalizedTarget) && mightDenoteSameObject(key, target, path)) {
         store.replaceValue(key, value);
       }
     }
+  }
+
+  /**
+   * Removes the store's facts about every field that is accessed through {@code object}, such as
+   * {@code this.f} and {@code this.f.g} if {@code object} is {@code this}. A method that resets
+   * {@code object} might assign a new value to such a field, even if the method is annotated as
+   * {@code @SideEffectFree}. Retains the facts about a field access that cannot be assigned.
+   *
+   * <p>The method might instead not assign the field. Therefore, if the store's value contradicts a
+   * predicate that is the field's declared type, this method replaces the value by the result of
+   * {@link AccumulationStore#newValueAfterPossibleAssignment} rather than removing it.
+   *
+   * @param store a store, which this method side-effects
+   * @param object an expression that a method invocation resets
+   * @param path the path to the invocation
+   */
+  private static void discardFieldsOf(
+      AccumulationStore store, JavaExpression object, TreePath path) {
+    // Copy the keys because the loop body side-effects the store.
+    for (FieldAccess key : new ArrayList<>(store.getFieldValues().keySet())) {
+      if (!key.isAssignableByOtherCode()) {
+        continue;
+      }
+      JavaExpression accessed = key;
+      while (accessed instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+        accessed = fieldAccess.getReceiver();
+        if (mightDenoteSameObject(accessed, object, path)) {
+          AccumulationValue oldValue = store.getFieldValue(key);
+          AccumulationValue newValue =
+              oldValue == null ? null : store.newValueAfterPossibleAssignment(key, oldValue);
+          store.clearValue(key);
+          store.insertValuePermitNondeterministic(key, newValue);
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns true if the two expressions are the same, ignoring whether each uses {@code this} or a
+   * (possibly qualified) {@code super}.
+   *
+   * <p>This method distinguishes the {@code this} objects of different classes only if both
+   * expressions use a qualified {@code super}, as in {@code Inner.super.f} and {@code
+   * Outer.super.f}. The type of any other {@code this} might not be the class whose {@code this} it
+   * is, so this method conservatively assumes that it might be the same object.
+   *
+   * @param expr1 an expression
+   * @param expr2 an expression
+   * @param path the path to the code that contains the expressions
+   * @return true if the two expressions might denote the same object
+   */
+  private static boolean mightDenoteSameObject(
+      JavaExpression expr1, JavaExpression expr2, TreePath path) {
+    JavaExpression normalized1 = qualifiedSuperToThis(expr1, path);
+    JavaExpression normalized2 = qualifiedSuperToThis(expr2, path);
+    if (!JavaExpression.superToThis(normalized1).equals(JavaExpression.superToThis(normalized2))) {
+      return false;
+    }
+    if (normalized1.equals(expr1) || normalized2.equals(expr2)) {
+      // At least one of the expressions does not use a qualified `super`.
+      return true;
+    }
+    ThisReference this1 = normalized1.containedOfClass(ThisReference.class);
+    ThisReference this2 = normalized2.containedOfClass(ThisReference.class);
+    if (this1 == null || this2 == null) {
+      return true;
+    }
+    TypeElement class1 = TypesUtils.getTypeElement(this1.getType());
+    TypeElement class2 = TypesUtils.getTypeElement(this2.getType());
+    return !isNestedIn(class1, class2) && !isNestedIn(class2, class1);
   }
 
   /**

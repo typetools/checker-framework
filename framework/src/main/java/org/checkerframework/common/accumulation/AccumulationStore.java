@@ -247,7 +247,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * {@code T} is annotated as {@code "c && !a"}.
    */
   @Override
-  protected @Nullable AccumulationValue newValueAfterPossibleAssignment(
+  public @Nullable AccumulationValue newValueAfterPossibleAssignment(
       JavaExpression expr, AccumulationValue value) {
     AccumulationAnnotatedTypeFactory accumulationAtf =
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
