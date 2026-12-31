@@ -1101,16 +1101,27 @@ public class NullnessTransfer
    * @return true if some supertype of {@code typeElement} is not on the classpath
    */
   private static boolean hasMissingSupertype(TypeElement typeElement) {
-    List<TypeMirror> directSupertypes = new ArrayList<>(typeElement.getInterfaces());
-    directSupertypes.add(typeElement.getSuperclass());
-    for (TypeMirror supertype : directSupertypes) {
-      if (supertype.getKind() == TypeKind.NONE) {
-        // `typeElement` is Object or an interface, so it has no superclass.
-        continue;
-      }
-      if (supertype.getKind() != TypeKind.DECLARED
-          || hasMissingSupertype((TypeElement) ((DeclaredType) supertype).asElement())) {
-        return true;
+    Deque<TypeElement> worklist = new ArrayDeque<>();
+    worklist.add(typeElement);
+    // Visit each supertype only once, even if it is inherited along many paths.
+    Set<TypeElement> visited = new HashSet<>();
+    visited.add(typeElement);
+    while (!worklist.isEmpty()) {
+      TypeElement current = worklist.remove();
+      List<TypeMirror> directSupertypes = new ArrayList<>(current.getInterfaces());
+      directSupertypes.add(current.getSuperclass());
+      for (TypeMirror supertype : directSupertypes) {
+        if (supertype.getKind() == TypeKind.NONE) {
+          // `current` is Object or an interface, so it has no superclass.
+          continue;
+        }
+        if (supertype.getKind() != TypeKind.DECLARED) {
+          return true;
+        }
+        TypeElement supertypeElement = (TypeElement) ((DeclaredType) supertype).asElement();
+        if (visited.add(supertypeElement)) {
+          worklist.add(supertypeElement);
+        }
       }
     }
     return false;
