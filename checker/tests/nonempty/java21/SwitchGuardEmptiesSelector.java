@@ -749,6 +749,46 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard empties `xs`.  If `b` is false, then the selector expression makes `ys` an alias of
+  // `xs`.
+  void sideEffectsOnlyAssignmentInConditionalSelector(List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : (ys = xs)) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the other branch is `zs`.  The switch does not make `zs` an alias of `xs`, so
+  // `zs` remains non-empty.
+  void sideEffectsOnlyAssignmentInConditionalSelectorOtherBranch(
+      List<String> xs, List<String> ys, List<String> zs, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty() || zs.isEmpty()) {
+      return;
+    }
+    switch (b ? zs : (ys = xs)) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+        requireNonEmpty(zs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard of the inner switch empties `inner`, which is the same object as `outer` and thus
   // might be `xs` or `ys`.
   void sideEffectsOnlyNestedSwitchConditionalSelectorLastCase(
@@ -810,6 +850,58 @@ public class SwitchGuardEmptiesSelector {
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(ys);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the guard that empties `zs` is in a third switch, which tests `inner`.
+  void sideEffectsOnlyThreeNestedSwitchesOtherBranch(
+      List<String> xs, List<String> ys, List<String> zs, boolean b, boolean c) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (c ? outer : zs) {
+            case List<String> inner
+                when switch (inner) {
+                  case List<String> innermost when clearOnly(zs) -> false;
+                  case List<String> other -> false;
+                } -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(ys);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the guard of the third switch empties `innermost`, which might be the same object
+  // as `outer` and thus might be `xs` or `ys`.
+  void sideEffectsOnlyThreeNestedSwitchesBindingVariable(
+      List<String> xs, List<String> ys, List<String> zs, boolean b, boolean c) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (c ? outer : zs) {
+            case List<String> inner
+                when switch (inner) {
+                  case List<String> innermost when clearOnly(innermost) -> false;
+                  case List<String> other -> false;
+                } -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
