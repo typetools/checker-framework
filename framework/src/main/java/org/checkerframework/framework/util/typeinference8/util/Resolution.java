@@ -791,7 +791,6 @@ public final class Resolution {
    * @param upperBounds {@code variable}'s nonempty set of proper upper bounds
    */
   private void resolveWithUpperBounds(Variable variable, Set<ProperType> upperBounds) {
-    ProperType ti = null;
     // Per JLS 18.4, use RuntimeException only if the bound set contains "throws `variable`" and
     // *each* proper upper bound of `variable` is a supertype of RuntimeException.
     boolean useRuntimeException = variable.getBounds().hasThrowsBound();
@@ -800,15 +799,14 @@ public final class Resolution {
       if (useRuntimeException) {
         useRuntimeException = context.env.getTypeUtils().isSubtype(context.runtimeException, li);
       }
-      if (ti == null) {
-        ti = liProperType;
-      } else {
-        ti = (ProperType) context.inferenceTypeFactory.glb(ti, liProperType);
-      }
     }
-    if (useRuntimeException) {
-      ti = context.inferenceTypeFactory.getRuntimeException();
-    }
+    // Pass all the bounds to `glb` at once, rather than combining them two at a time here, because
+    // `glb` replaces ignored annotations using all of its inputs.  The greatest lower bound of
+    // proper types is a proper type.
+    ProperType ti =
+        useRuntimeException
+            ? context.inferenceTypeFactory.getRuntimeException()
+            : (ProperType) context.inferenceTypeFactory.glb(upperBounds);
     assert ti != null : "@AssumeAssertion(nullness): upperBounds is nonempty";
     variable.getBounds().addBound(null, BoundKind.EQUAL, ti);
   }
