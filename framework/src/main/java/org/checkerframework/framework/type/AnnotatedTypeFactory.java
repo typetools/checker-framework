@@ -1179,7 +1179,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // The user can disambiguate by supplying a root directory, instead of specific
         // files.
         // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
-        if (ajavaLocation.endsWith(File.separator + ajavaEnding.replace('/', File.separatorChar))) {
+        // ajavaLocation might be a relative path with no leading separator, such as
+        // "p/Foo-Checker.ajava".
+        String ajavaEndingInFileSystem = ajavaEnding.replace('/', File.separatorChar);
+        if (ajavaLocation.equals(ajavaEndingInFileSystem)
+            || ajavaLocation.endsWith(File.separator + ajavaEndingInFileSystem)) {
           // This is a candidate ajava file. If it is the only candidate, then it
           // might be unambiguous. If not, setRoot issues a warning. Use the real path, so
           // that a file named twice (say, as "p/Foo-Checker.ajava" and
