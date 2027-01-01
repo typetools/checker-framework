@@ -1,5 +1,6 @@
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.checkerframework.common.delegation.qual.*;
 
 // :: warning: [delegator.must.override]
@@ -49,6 +50,11 @@ public class DelegatedCallThrowsException<K, V> extends IdentityHashMap<K, V> {
     throw (new UnsupportedOperationException("clear")); // OK
   }
 
+  @Override
+  public Set<K> keySet(DelegatedCallThrowsException<K, V> this) {
+    throw new UnsupportedOperationSubclass(); // OK
+  }
+
   // This method throws a NullPointerException, not an UnsupportedOperationException.
   @Override
   // :: warning: [invalid.delegate]
@@ -60,5 +66,10 @@ public class DelegatedCallThrowsException<K, V> extends IdentityHashMap<K, V> {
   // :: warning: [invalid.delegate]
   public V put(DelegatedCallThrowsException<K, V> this, K key, V value) {
     throw new IllegalStateException();
+  }
+
+  /** A subclass of UnsupportedOperationException. */
+  static class UnsupportedOperationSubclass extends UnsupportedOperationException {
+    private static final long serialVersionUID = 1L;
   }
 }

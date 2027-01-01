@@ -100,7 +100,8 @@ Checker enforces the following rules.
     a call to the same method on the delegate field, passing the
     overriding method's formal parameters, in order, as the arguments; or
   \item
-    \<throw new UnsupportedOperationException(...)>.  A delegator can
+    \<throw new UnsupportedOperationException(...)>, or the same for a
+    subclass of \<UnsupportedOperationException>.  A delegator can
     refuse to support an operation rather than delegating it.
   \end{itemize}
   Otherwise, the checker issues an \<invalid.delegate> warning.
