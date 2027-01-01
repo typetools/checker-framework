@@ -12,15 +12,11 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeMirror;
-import org.checkerframework.checker.calledmethods.CalledMethodsTransfer;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.ResourceLeakChecker;
-import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
-import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -140,24 +136,14 @@ public class MustCallTransfer extends CFTransfer {
           CFStore store = result.getRegularStore();
           lubWithStoreValue(store, targetExpr, defaultType);
         }
-      }
 
-      if (n.getBlock() instanceof ExceptionBlock) {
-        Map<TypeMirror, CFStore> exceptionalStores =
-            CalledMethodsTransfer.makeExceptionalStores(n, in.getRegularStore());
-        // Update stores for the exceptional paths to handle cases like:
-        // https://github.com/typetools/checker-framework/issues/6050
-        if (result.containsTwoStores()) {
-          result =
-              new ConditionalTransferResult<>(
-                  result.getResultValue(),
-                  result.getThenStore().copy(),
-                  result.getElseStore().copy(),
-                  exceptionalStores);
-        } else {
-          result =
-              new RegularTransferResult<>(
-                  result.getResultValue(), result.getRegularStore().copy(), exceptionalStores);
+        // The invoked method might have created the obligation before throwing an exception.
+        // See https://github.com/typetools/checker-framework/issues/6050 .
+        Map<TypeMirror, CFStore> exceptionalStores = result.getExceptionalStores();
+        if (exceptionalStores != null) {
+          for (CFStore exceptionalStore : exceptionalStores.values()) {
+            lubWithStoreValue(exceptionalStore, targetExpr, defaultType);
+          }
         }
       }
     }
