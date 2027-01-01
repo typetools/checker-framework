@@ -2217,6 +2217,54 @@ public class Reassignment {
     }
   }
 
+  // The test refines the captured variable `j` after its initialization, so its refined type is in
+  // the store where the local class is declared, not in its initial value.  The method writes the
+  // field `h.arr` that the refined type names before it calls the method of the local class.
+  void localClassCapturesRefinementOfLaterReassignedField(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      class L {
+        void go() {
+          // :: error: [array.access.unsafe.high.range]
+          h.arr[j] = 1;
+        }
+      }
+      h.arr = new int[0];
+      new L().go();
+    }
+  }
+
+  // The same, for an anonymous class.
+  void anonymousClassCapturesRefinementOfLaterReassignedField(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      Runnable r =
+          new Runnable() {
+            @Override
+            public void run() {
+              // :: error: [array.access.unsafe.high.range]
+              h.arr[j] = 1;
+            }
+          };
+      h.arr = new int[0];
+      r.run();
+    }
+  }
+
+  // A local class keeps the refined type of a captured variable if the method does not reassign a
+  // variable that the type names.
+  void localClassKeepsRefinementOfCapturedVariable(Holder h, int i) {
+    final int j = i;
+    if (j >= 0 && j < h.arr.length) {
+      class L {
+        void go() {
+          h.arr[j] = 1;
+        }
+      }
+      new L().go();
+    }
+  }
+
   static class StaticArrayField {
     static int[] a = new int[1];
   }
