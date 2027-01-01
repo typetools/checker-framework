@@ -295,10 +295,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * #resolve}, cyclic inheritance cut a search short because {@link #inheritanceVisiting} already
    * contained a type. {@link #resolve} does not cache such a result. {@link #inheritedMemberType}
    * does not store such a result in {@link #inheritedMemberTypesCache}; it stores the result in
-   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. Each of those
-   * methods, when it computes a result that it might cache, saves the value of this field, clears
-   * it, and on exit combines the saved value into it, so the value outside every such computation
-   * does not matter.
+   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. As an exception,
+   * {@link #inheritedMemberType} stores in {@link #inheritedMemberTypesCache} the result of an
+   * outermost call that reached {@link #MAX_CYCLE_CUT_RESULTS}. Each of those methods, when it
+   * computes a result that it might cache, saves the value of this field, clears it, and on exit
+   * combines the saved value into it, so the value outside every such computation does not matter.
    */
   private boolean inheritanceCycleCut = false;
 
@@ -433,7 +434,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
-   * from the other arguments of {@link #inheritedMemberType} to its result.
+   * from the other arguments of {@link #inheritedMemberType} to its result. It contains a result
+   * that cyclic inheritance cut short only if the search was an outermost one that reached {@link
+   * #MAX_CYCLE_CUT_RESULTS}; then the cache prevents the converter from repeating the expensive
+   * search, and its warning, for each use of a name.
    */
   private final IdentityHashMap<
           TypeDeclaration<?>, Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
@@ -478,9 +482,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * reused only when the same types are in progress (see {@link #isReusable(CycleCutResult)}), and
    * many paths through a cyclic hierarchy can reach a type, each with different types in progress,
    * so the number of such results can be exponential in the size of the hierarchy. Once this many
-   * have been computed, the search gives up, reports that on the standard error stream, and the
-   * member type that it seeks is undetermined. Cyclic inheritance is illegal, so a well-formed stub
-   * file never reaches this limit.
+   * have been computed, {@link #inheritedMemberType} reports that on the standard error stream and
+   * cuts short every further search of a supertype, as if the supertype's search were already in
+   * progress. The outermost call might therefore miss an inherited member type, but a name that
+   * denotes no inherited member type, such as {@code String}, still resolves correctly. Cyclic
+   * inheritance is illegal, so a well-formed stub file never reaches this limit.
    */
   private static final int MAX_CYCLE_CUT_RESULTS = 1000;
 
@@ -1387,17 +1393,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the type declaration of the stub file that {@code fqName} names. The first identifiers
-   * of {@code fqName} are found as for {@link #declaredInStubFile}, and each later identifier names
-   * a member type that the stub file declares, or that a type inherits from a supertype that the
-   * stub file declares. Unlike {@link #declaredInStubFile}, this method never guesses: it returns
-   * null if an identifier names no such member type.
+   * of {@code fqName} are found as for {@link #declaredInStubFile}. Each later identifier names a
+   * member type that the stub file declares in the type that the preceding identifiers name. Unlike
+   * {@link #declaredInStubFile}, this method ignores an inherited member type, and it never
+   * guesses: it returns null if the stub file does not declare a type whose canonical name is
+   * {@code fqName}.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param fqName a fully qualified type name
-   * @return the type declaration of the stub file that {@code fqName} names, or null if there is
-   *     none
-   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
-   *     determined
+   * @return the type declaration of the stub file whose canonical name is {@code fqName}, or null
+   *     if there is none
    */
   @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
   private @Nullable TypeDeclaration<?> stubDeclarationOfName(
@@ -1422,67 +1427,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
-   * topLevel} is the type that its first element names. Each later identifier names a member type,
-   * declared or inherited, as for {@link #memberType}. If an identifier names a class on the
-   * classpath that the stub file also declares, this method uses the stub file's declaration.
+   * topLevel} is the type that its first element names. Each later identifier names a member type
+   * that the stub file declares in the type that the preceding identifiers name.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @return the type declaration that {@code identifiers} names, or null if an identifier names no
-   *     member type or if the stub file does not declare the type that {@code identifiers} names
-   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
-   *     determined
+   * @return the type declaration that {@code identifiers} names, or null if the stub file does not
+   *     declare one of the member types
    */
   private @Nullable TypeDeclaration<?> stubMemberDeclaration(
       TypeDeclaration<?> topLevel, @Identifier String[] identifiers) {
-    // The type that the identifiers so far name:  a TypeDeclaration, or a Class that the stub file
-    // does not declare.
-    Object type = topLevel;
+    TypeDeclaration<?> result = topLevel;
     for (int i = 1; i < identifiers.length; i++) {
-      Object nestedType;
-      if (type instanceof TypeDeclaration<?> declaration) {
-        // A member type that only the classpath counterpart of `declaration` declares hides the
-        // inherited ones, so do not search only the stub file's declarations.
-        nestedType = memberType(declaration, identifiers[i]);
-      } else {
-        nestedType = classMemberType((Class<?>) type, identifiers[i], null);
-      }
-      if (nestedType instanceof UndeterminedMemberType) {
-        if (type instanceof TypeDeclaration<?> declaration
-            && isMemberTypeOfUnlinkableClass(declaration, identifiers[i])) {
-          // As in `memberBinaryName`, the name denotes a class that the stub file does not declare.
-          return null;
-        }
-        throw new UndeterminedNameException();
-      } else if (nestedType instanceof Class<?> nestedClass) {
-        // The stub file might declare the member type, even though the search reached it via a type
-        // that is only on the classpath.
-        TypeDeclaration<?> stubDecl = stubDeclarationOfClass(topLevel, nestedClass);
-        type = stubDecl != null ? stubDecl : nestedClass;
-      } else if (nestedType instanceof TypeDeclaration<?>) {
-        type = nestedType;
-      } else {
-        // There is no such member type, or neither the stub file nor a loadable class declares it.
+      result = memberTypeDeclaration(result, identifiers[i]);
+      if (result == null) {
         return null;
       }
     }
-    return type instanceof TypeDeclaration<?> result ? result : null;
-  }
-
-  /**
-   * Returns the stub file's declaration of the given class on the classpath. A stub declaration
-   * that merely has the class's binary name, such as a top-level type {@code p.I$M} for a member
-   * type {@code p.I.M}, is not a declaration of the class.
-   *
-   * @param node a node in the stub file's AST
-   * @param clazz a class on the classpath that is not an array
-   * @return the stub file's declaration of {@code clazz}, or null if there is none
-   */
-  private @Nullable TypeDeclaration<?> stubDeclarationOfClass(Node node, Class<?> clazz) {
-    @SuppressWarnings("signature") // the name of a non-array class
-    @BinaryName String binaryName = clazz.getName();
-    TypeDeclaration<?> result = stubDeclarationOfBinaryName(node, binaryName);
-    return result != null && classpathClass(result) == clazz ? result : null;
+    return result;
   }
 
   /**
@@ -2148,8 +2110,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param cu the stub file's compilation unit in which the import is written
    * @return the type that the first element of {@code identifiers} names via the import, or null if
    *     it names no type that the stub file declares in {@code prefix}
-   * @throws UndeterminedNameException if whether an identifier of {@code prefix} names a member
-   *     type cannot be determined
    */
   private @Nullable OnDemandStubType onDemandImportStubType(
       @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
@@ -2161,9 +2121,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
     TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
     if (first == null) {
-      // Walk the stub declarations that `prefix` names, rather than reading back the binary name
-      // that `declaredInStubFile` yields.  That binary name might be a guess, which might be the
-      // name of an unrelated top-level type whose name contains `$`.
+      // `prefix` must be a canonical name (JLS 7.5.2), so it cannot name an inherited member type.
+      // Do not read back the binary name that `declaredInStubFile` yields, because it might be that
+      // of an inherited member type, or it might be a guess, which might be the name of an
+      // unrelated top-level type whose name contains `$`.
       TypeDeclaration<?> prefixDecl = stubDeclarationOfName(cu, prefix);
       first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }
@@ -3251,19 +3212,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       inheritanceCycleCutCount = 0;
       inheritanceCycleCutLimitReported = false;
     } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
-      // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
-      // and treat the result as cut short, so that no cache outlives the outermost call with it.
+      // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Cut this
+      // search short too.  The result is null rather than undetermined, because an undetermined
+      // result would prevent every name in the body of a type that inherits from this hierarchy,
+      // even `String`, from being resolved in an outer scope.
       if (!inheritanceCycleCutLimitReported) {
         // Report the limit once per outermost call, even if searches that were in progress when
         // the count reached the limit have since taken it past the limit.
         inheritanceCycleCutLimitReported = true;
         System.err.printf(
             "ToIndexFileConverter: cyclic inheritance in the stub file cut short more than %d"
-                + " searches for member type %s inherited by %s; treating it as undetermined%n",
+                + " searches for member type %s inherited by %s; the converter might miss an"
+                + " inherited member type%n",
             MAX_CYCLE_CUT_RESULTS, identifier, declaration.getNameAsString());
       }
       inheritanceCycleCut = true;
-      return UndeterminedMemberType.INSTANCE;
+      return null;
     }
     Map<InheritedMemberTypeKey, List<CycleCutResult>> cycleCache =
         inheritedMemberTypesCycleCache.get(declaration);
@@ -3294,11 +3258,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
       // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
-      // this method does not store it in the cache.  This method leaves `inheritanceCycleCut` set
-      // for its caller, so that `resolve` does not cache a resolution that the incomplete result
-      // affected.
+      // this method does not store it in the cache, unless this is an outermost call that reached
+      // the limit, which is too expensive to repeat for each use of `identifier`.  This method
+      // leaves `inheritanceCycleCut` set for its caller, so that `resolve` does not cache a
+      // resolution that the incomplete result affected.
       node = Visited.of(declaration, visited);
-      if (!inheritanceCycleCut) {
+      if (!inheritanceCycleCut || (outermost && inheritanceCycleCutLimitReported)) {
         cache.put(key, new Cached<>(result, node));
       } else if (!outermost) {
         // Keep the results for other sets of types whose search is in progress, rather than
