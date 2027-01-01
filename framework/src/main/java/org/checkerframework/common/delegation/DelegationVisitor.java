@@ -685,7 +685,8 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
      */
     private boolean innermostClassIsReceiverClass() {
       ClassTree enclosing = TreePathUtil.enclosingClass(getCurrentPath());
-      return enclosing != null && receiverClass.equals(TreeUtils.elementFromDeclaration(enclosing));
+      return enclosing != null
+          && Objects.equals(receiverClass, TreeUtils.elementFromDeclaration(enclosing));
     }
 
     /**
