@@ -26,6 +26,9 @@ import org.checkerframework.afu.scenelib.el.ElementVisitor;
 import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.checkerframework.afu.scenelib.io.IndexFileWriter;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.nullness.qual.NonNull;
 
 /**
  * Algebraic operations on scenes.
@@ -304,7 +307,9 @@ class DiffVisitor implements ElementVisitor<Void, Pair<AElement, AElement>> {
    * @param <V> the type of values
    */
   private <K, V extends AElement> void visitElements(
-      VivifyingMap<K, V> minuend, VivifyingMap<K, V> subtrahend, VivifyingMap<K, V> difference) {
+      VivifyingMap<K, V> minuend,
+      VivifyingMap<K, V> subtrahend,
+      @Growable @Replaceable VivifyingMap<K, V> difference) {
     if (minuend != null) {
       for (Map.Entry<K, V> e : minuend.entrySet()) {
         K key = e.getKey();
@@ -322,8 +327,14 @@ class DiffVisitor implements ElementVisitor<Void, Pair<AElement, AElement>> {
   /**
    * Calculates difference between {@code minuend} and {@code subtrahend}, adding the result to
    * {@code difference}.
+   *
+   * @param <T> the type of the sets' elements
+   * @param minuend the set to subtract from, or null
+   * @param subtrahend the set to subtract
+   * @param difference the set to which this method adds the elements of {@code minuend} that are
+   *     not in {@code subtrahend}
    */
-  private static <T> void diff(Set<T> minuend, Set<T> subtrahend, Set<T> difference) {
+  private static <T> void diff(Set<T> minuend, Set<T> subtrahend, @Growable Set<T> difference) {
     if (minuend != null) {
       for (T t : minuend) {
         if (!subtrahend.contains(t)) {
@@ -336,19 +347,30 @@ class DiffVisitor implements ElementVisitor<Void, Pair<AElement, AElement>> {
   /**
    * Calculates difference between {@code minuend} and {@code subtrahend}, adding the results to
    * {@code difference}.
+   *
+   * @param <K> the type of the maps' keys
+   * @param <V> the type of the elements of the maps' values
+   * @param minuend the map to subtract from, or null
+   * @param subtrahend the map to subtract
+   * @param difference the map to which this method adds the difference
    */
-  private static <K, V> void diff(
-      Map<K, Set<V>> minuend, Map<K, Set<V>> subtrahend, Map<K, Set<V>> difference) {
+  private static <K extends @NonNull Object, V> void diff(
+      Map<K, @Growable Set<V>> minuend,
+      Map<K, @Growable Set<V>> subtrahend,
+      @Growable @Replaceable Map<K, @Growable Set<V>> difference) {
     if (minuend != null) {
       for (K key : minuend.keySet()) {
-        Set<V> mval = minuend.get(key);
-        Set<V> sval = subtrahend.get(key);
+        @Growable Set<V> mval = minuend.get(key);
+        @Growable Set<V> sval = subtrahend.get(key);
         if (sval == null) {
           difference.put(key, mval);
         } else if (!sval.equals(mval)) {
           try {
-            @SuppressWarnings("unchecked")
-            Set<V> set = (Set<V>) sval.getClass().getDeclaredConstructor().newInstance();
+            @SuppressWarnings({
+              "unchecked",
+              "modifiability:assignment" // a new instance of sval's class, which is @Growable
+            })
+            @Growable Set<V> set = (Set<V>) sval.getClass().getDeclaredConstructor().newInstance();
             diff(mval, sval, set);
             if (!set.isEmpty()) {
               difference.put(key, set);
