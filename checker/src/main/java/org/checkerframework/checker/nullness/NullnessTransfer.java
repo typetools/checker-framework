@@ -443,6 +443,9 @@ public class NullnessTransfer
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
    * receiver made non-null. Similar logic is applied to the arguments of the invocation.
    *
+   * <p>Regardless of the flag, an argument is not made non-null if evaluating a later argument
+   * might change its value, as in {@code m(x, x = null)}.
+   *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
    *
@@ -484,13 +487,20 @@ public class NullnessTransfer
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
     // case FlowNullness.java.
     AnnotatedExecutableType methodType = nullnessTypeFactory.getAnnotatedType(method);
-    List<AnnotatedTypeMirror> methodParams = methodType.getParameterTypes();
     List<? extends ExpressionTree> methodArgs = tree.getArguments();
+    List<AnnotatedTypeMirror> methodParams =
+        AnnotatedTypes.parameterTypesForCfgArguments(methodType, n.getArguments().size());
     for (int i = 0; i < methodParams.size() && i < methodArgs.size(); ++i) {
       if (methodParams.get(i).hasPrimaryAnnotation(NONNULL)
           && (nonNullAssumptionAfterInvocation
               || isMethodSideEffectFree
-              || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
+              || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())
+          // A later argument might reassign a variable in the argument expression, as in
+          // `m(x, x = null)`.  Afterward, the expression denotes a different value than the one
+          // that was passed.
+          && !mightAssignTo(
+              JavaExpression.fromNode(n.getArgument(i)),
+              methodArgs.subList(i + 1, methodArgs.size()))) {
         makeNonNull(result, n.getArgument(i));
       }
     }

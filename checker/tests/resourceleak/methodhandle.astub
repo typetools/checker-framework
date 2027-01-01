@@ -1,0 +1,7 @@
+package java.lang.invoke;
+
+import org.checkerframework.checker.mustcall.qual.MustCallAlias;
+
+public abstract class MethodHandle {
+  public final native @MustCallAlias Object invoke(@MustCallAlias Object... args) throws Throwable;
+}

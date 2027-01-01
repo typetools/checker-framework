@@ -9,7 +9,14 @@ import org.junit.runners.Parameterized.Parameters;
 /** Basic tests for the Called Methods Checker. */
 public class CalledMethodsTest extends CheckerFrameworkPerDirectoryTest {
   public CalledMethodsTest(List<File> testFiles) {
-    super(testFiles, CalledMethodsChecker.class, "calledmethods", "-nowarn", "-encoding", "UTF-8");
+    super(
+        testFiles,
+        CalledMethodsChecker.class,
+        "calledmethods",
+        "-Astubs=tests/calledmethods/methodhandle.astub",
+        "-nowarn",
+        "-encoding",
+        "UTF-8");
   }
 
   @Parameters

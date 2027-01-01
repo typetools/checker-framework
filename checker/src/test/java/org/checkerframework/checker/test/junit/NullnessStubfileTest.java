@@ -25,7 +25,8 @@ public class NullnessStubfileTest extends CheckerFrameworkPerDirectoryTest {
                 ":",
                 "tests/nullness-stubfile/stubfile1.astub",
                 "tests/nullness-stubfile/stubfile2.astub",
-                "tests/nullness-stubfile/requireNonNull.astub"));
+                "tests/nullness-stubfile/requireNonNull.astub",
+                "tests/nullness-stubfile/methodhandle.astub"));
   }
 
   @Parameters

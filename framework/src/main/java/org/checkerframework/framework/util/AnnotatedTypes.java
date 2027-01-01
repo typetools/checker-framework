@@ -1094,17 +1094,64 @@ public final class AnnotatedTypes {
   }
 
   /**
+   * Returns the parameter types of {@code methodType}, the declared type of a method or
+   * constructor, that correspond to the arguments that the CFG passes in a call to it.
+   *
+   * <p>Usually, the result is the parameter types of {@code methodType}, because the CFG passes the
+   * trailing arguments of a call in variable-arity mode as a single array. For a signature
+   * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, each argument
+   * corresponds to its own parameter, and the result consists of {@code numArgs} distinct copies of
+   * the component type of the declared varargs parameter.
+   *
+   * @param methodType the declared type of a method or constructor
+   * @param numArgs the number of arguments that the CFG passes in a call to the method or
+   *     constructor
+   * @return the parameter types of {@code methodType} that correspond to the arguments that the CFG
+   *     passes in a call to it
+   */
+  public static List<AnnotatedTypeMirror> parameterTypesForCfgArguments(
+      AnnotatedExecutableType methodType, int numArgs) {
+    List<AnnotatedTypeMirror> paramTypes = methodType.getParameterTypes();
+    if (ElementUtils.isSignaturePolymorphic(methodType.getElement())) {
+      return expandVarargsParameters(paramTypes, numArgs);
+    }
+    return paramTypes;
+  }
+
+  /**
    * Returns the method parameters for the invoked method (or constructor), with the same number of
    * arguments as passed to the invocation tree.
    *
-   * <p>This expands the parameters if the call uses varargs, and it omits the enclosing-instance
-   * parameter if the call creates an anonymous class with an explicit enclosing expression, as in
-   * {@code outer.new Inner(...) {...}} (see {@link TreeUtils#parametersForArguments}). If the call
-   * is neither of these, then the parameters are returned unchanged. For example, String.format is
-   * declared to take {@code (String, Object...)}. Given {@code String.format(a, b, c, d)}, this
-   * returns (String, Object, Object, Object).
+   * @param atypeFactory the type factory; unused
+   * @param method the method or constructor's type
+   * @param args the arguments to the method or constructor invocation
+   * @param invok the method or constructor invocation
+   * @return a list of the types that the invocation arguments need to be subtypes of; has the same
+   *     length as {@code args}
+   * @deprecated use {@link #adaptParameters(AnnotatedExecutableType, List, Tree)}
+   */
+  @Deprecated // 2026-12-05
+  public static List<AnnotatedTypeMirror> adaptParameters(
+      AnnotatedTypeFactory atypeFactory,
+      AnnotatedExecutableType method,
+      List<? extends ExpressionTree> args,
+      Tree invok) {
+    return adaptParameters(method, args, invok);
+  }
+
+  /**
+   * Returns the method parameters for the invoked method (or constructor), with the same number of
+   * arguments as passed to the invocation tree.
    *
-   * @param atypeFactory the type factory to use for fetching annotated types
+   * <p>This expands the parameters if javac applies the method in variable-arity mode, and it omits
+   * the enclosing-instance parameter if the call creates an anonymous class with an explicit
+   * enclosing expression, as in {@code outer.new Inner(...) {...}} (see {@link
+   * TreeUtils#parametersForArguments}). If the call is neither of these, then the parameters are
+   * returned unchanged. For example, String.format is declared to take {@code (String, Object...)}.
+   * Given {@code String.format(a, b, c, d)}, this returns (String, Object, Object, Object). Given
+   * {@code String.format(a, new int[0])}, this returns (String, Object), because {@code int[]} is
+   * not a subtype of {@code Object[]}.
+   *
    * @param method the method or constructor's type
    * @param args the arguments to the method or constructor invocation
    * @param invok the method or constructor invocation
@@ -1112,39 +1159,15 @@ public final class AnnotatedTypes {
    *     length as {@code args}
    */
   public static List<AnnotatedTypeMirror> adaptParameters(
-      AnnotatedTypeFactory atypeFactory,
-      AnnotatedExecutableType method,
-      List<? extends ExpressionTree> args,
-      Tree invok) {
-
+      AnnotatedExecutableType method, List<? extends ExpressionTree> args, Tree invok) {
     List<AnnotatedTypeMirror> parameters =
         TreeUtils.parametersForArguments(method.getElement(), invok, method.getParameterTypes());
-
-    // Handle vararg methods.
     if (!TreeUtils.isVarargsCall(invok)) {
       return parameters;
     }
-    if (parameters.isEmpty()) {
-      throw new BugInCF("isVarargsCall but parameters is empty: %s", invok);
-    }
-
-    AnnotatedTypeMirror lastParam = parameters.get(parameters.size() - 1);
-    if (!(lastParam instanceof AnnotatedArrayType varargs)) {
-      throw new BugInCF(
-          String.format(
-              "for varargs call %s, last parameter %s is not an array", invok, lastParam));
-    }
-
-    if (parameters.size() == args.size()) {
-      // Check if one sent an element or an array
-      AnnotatedTypeMirror lastArg = atypeFactory.getAnnotatedType(args.get(args.size() - 1));
-      if (lastArg.getKind() == TypeKind.NULL
-          || (lastArg.getKind() == TypeKind.ARRAY
-              && getArrayDepth(varargs) == getArrayDepth((AnnotatedArrayType) lastArg))) {
-        return parameters;
-      }
-    }
-
+    // In variable-arity mode, each argument at or after the position of the varargs parameter
+    // corresponds to the component type of the varargs parameter, even an argument that is an
+    // array.
     return expandVarargsParameters(parameters, args.size());
   }
 
@@ -1154,10 +1177,13 @@ public final class AnnotatedTypes {
    * numArgs} arguments beyond the fixed ones. There might be no such argument. This method does not
    * modify {@code params}.
    *
-   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
-   *     its last element is the varargs parameter
+   * @param params the declared parameter types of a varargs method that is applied in
+   *     variable-arity mode or that is signature polymorphic; its last element is the varargs
+   *     parameter
    * @param numArgs the number of arguments to which the method is applied
    * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
    */
   public static List<AnnotatedTypeMirror> expandVarargsParameters(
       List<AnnotatedTypeMirror> params, int numArgs) {

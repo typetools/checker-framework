@@ -13,6 +13,7 @@ public class ResourceLeakTest extends CheckerFrameworkPerDirectoryTest {
         testFiles,
         ResourceLeakChecker.class,
         "resourceleak",
+        "-Astubs=tests/resourceleak/methodhandle.astub",
         "-AwarnUnneededSuppressions",
         "-encoding",
         "UTF-8");
