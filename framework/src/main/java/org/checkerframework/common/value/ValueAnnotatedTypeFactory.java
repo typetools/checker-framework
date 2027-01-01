@@ -381,6 +381,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       @Override
       public StructuralEqualityComparer createEqualityComparer() {
         return new StructuralEqualityComparer(areEqualVisitHistory) {
+          @SuppressWarnings("nullness:argument") // neither type is a type variable or wildcard
           @Override
           protected boolean arePrimaryAnnosEqual(
               AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
