@@ -2656,17 +2656,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * purity error message's last argument is this text. A message whose key a checker defines (see
    * {@link #customPurityMessageKey}) can omit it.
    *
-   * <p>If two of the named methods have the same description, as overloads of a method do, then the
-   * description of each of them includes its parameter types, as in " (required by
-   * Callback.run(String), Callback.run(Plain))". If those descriptions are still the same, because
-   * distinct parameter types have the same simple name, then they use qualified names, as in
-   * "Callback.run(a.X)". If those descriptions are still the same, because distinct declaring types
-   * have the same simple name, then they also qualify the declaring type, as in
-   * "a.Callback.run(java.lang.String)". If those descriptions are still the same, because distinct
-   * type variables have the same name, then they use the erasures of the parameter types, as in
-   * "a.Callback.run(java.lang.Runnable)" and "a.Callback.run(a.Marker)". If those descriptions are
-   * still the same, because distinct local declaring types have the same name, then they use the
-   * binary name of the declaring type, as in "a.Outer$1Callback.run(java.lang.Runnable)".
+   * <p>If two of the named methods have the same simple description, as overloads of a method do,
+   * then the text describes each of them as {@link #unambiguousDescription} does.
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -2686,140 +2677,49 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<String> descriptions =
         CollectionsP.mapList(
             m -> ElementUtils.getSimpleDescription(m).toString(), requiringMethods);
-    List<String> withSimpleParamTypes = new ArrayList<>(descriptions);
-    for (int i = 0; i < descriptions.size(); i++) {
-      if (!isUnique(descriptions, i)) {
-        withSimpleParamTypes.set(
-            i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), false));
-      }
-    }
-    List<String> withQualifiedParamTypes = new ArrayList<>(withSimpleParamTypes);
-    for (int i = 0; i < withSimpleParamTypes.size(); i++) {
-      if (!isUnique(withSimpleParamTypes, i)) {
-        // Distinct types can have the same simple name, as `a.X` and `b.X` do.
-        withQualifiedParamTypes.set(
-            i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), true));
-      }
-    }
-    List<String> withQualifiedTypes = new ArrayList<>(withQualifiedParamTypes);
-    for (int i = 0; i < withQualifiedParamTypes.size(); i++) {
-      if (!isUnique(withQualifiedParamTypes, i)) {
-        // Distinct declaring types can have the same simple name, as `a.Callback` and
-        // `b.Callback` do.
-        ExecutableElement method = requiringMethods.get(i);
-        withQualifiedTypes.set(
-            i, qualifiedDescription(method, false) + parameterTypes(method, true));
-      }
-    }
-    List<String> withErasedParamTypes = new ArrayList<>(withQualifiedTypes);
-    for (int i = 0; i < withQualifiedTypes.size(); i++) {
-      if (!isUnique(withQualifiedTypes, i)) {
-        // Distinct type variables can have the same name, as the `T` of a class and the `T` of a
-        // generic method do.  The two methods' parameter types have distinct erasures, as
-        // `run(Runnable)` and `run(Marker)` do, if both methods are declared by the same type.
-        ExecutableElement method = requiringMethods.get(i);
-        withErasedParamTypes.set(
-            i, qualifiedDescription(method, false) + erasedParameterTypes(method));
-      }
-    }
     StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
     methods.setEmptyValue("");
-    for (int i = 0; i < withErasedParamTypes.size(); i++) {
-      String description = withErasedParamTypes.get(i);
-      if (!isUnique(withErasedParamTypes, i)) {
-        // Distinct local declaring types can have the same qualified name, because it does not
-        // include the enclosing method.  Their binary names are distinct.
-        ExecutableElement method = requiringMethods.get(i);
-        description = qualifiedDescription(method, true) + erasedParameterTypes(method);
-      }
-      methods.add(description);
+    for (int i = 0; i < descriptions.size(); i++) {
+      String description = descriptions.get(i);
+      boolean isUnique = Collections.frequency(descriptions, description) == 1;
+      methods.add(isUnique ? description : unambiguousDescription(requiringMethods.get(i)));
     }
     return methods.toString();
   }
 
   /**
-   * Returns the erasures of the parameter types of {@code method}, parenthesized and
-   * comma-separated, with the qualified name of each class or interface, as in
-   * "(java.lang.Runnable, a.Marker)".
+   * Returns a description of {@code method} that differs from the description of every other
+   * method: the binary name of its declaring type, its name, and the erasures of its parameter
+   * types, as in "a.Outer$Callback.run(java.lang.Runnable)" or "a.Outer$Task
+   * constructor(java.lang.Runnable)".
    *
    * @param method a method or constructor
-   * @return the erasures of the parameter types of {@code method}
+   * @return a description of {@code method} that differs from that of every other method
    */
-  private String erasedParameterTypes(ExecutableElement method) {
-    StringJoiner result = new StringJoiner(", ", "(", ")");
+  private String unambiguousDescription(ExecutableElement method) {
+    // A binary name distinguishes local types, unlike a qualified name.  A type cannot declare two
+    // methods that have the same name and the same erased parameter types.
+    String declaringType = ElementUtils.getBinaryName((TypeElement) method.getEnclosingElement());
+    String methodName =
+        method.getKind() == ElementKind.CONSTRUCTOR ? " constructor" : "." + method.getSimpleName();
+    StringJoiner result = new StringJoiner(", ", declaringType + methodName + "(", ")");
     for (VariableElement param : method.getParameters()) {
-      result.add(qualifiedTypeName(types.erasure(param.asType())));
+      result.add(binaryTypeName(types.erasure(param.asType())));
     }
     return result.toString();
   }
 
   /**
-   * Returns a description of {@code method} like {@link ElementUtils#getSimpleDescription}, but
-   * with the qualified or binary name of its declaring class or interface, as in "a.Callback.apply"
-   * or "a.Outer$1Callback.apply".
+   * Returns the name of an erased type, like {@link TypesUtils#simpleTypeName}, but with the binary
+   * name of a class or interface, as in "a.Outer$X[]".
    *
-   * @param method a method or constructor
-   * @param binary if true, use the binary name of the declaring type; otherwise, its qualified name
-   * @return a description of {@code method} that uses the qualified or binary name of its declaring
-   *     type
+   * @param type an erased type
+   * @return the name of {@code type}, without annotations
    */
-  private static String qualifiedDescription(ExecutableElement method, boolean binary) {
-    TypeElement enclosing = (TypeElement) method.getEnclosingElement();
-    String qualifiedTypeName =
-        binary ? ElementUtils.getBinaryName(enclosing) : enclosing.getQualifiedName().toString();
-    if (qualifiedTypeName.isEmpty()) {
-      // An anonymous class has no qualified name.
-      return ElementUtils.getSimpleDescription(method).toString();
-    }
-    Name methodName = method.getSimpleName();
-    return switch (methodName.toString()) {
-      case "<init>" -> qualifiedTypeName + " constructor";
-      case "<clinit>" -> "class initializer for " + qualifiedTypeName;
-      default -> qualifiedTypeName + "." + methodName;
-    };
-  }
-
-  /**
-   * Returns true if the element of {@code strings} at {@code index} occurs nowhere else in it.
-   *
-   * @param strings a list of strings
-   * @param index an index into {@code strings}
-   * @return true if {@code strings.get(index)} occurs in {@code strings} only at {@code index}
-   */
-  private static boolean isUnique(List<String> strings, int index) {
-    String s = strings.get(index);
-    return strings.indexOf(s) == index && strings.lastIndexOf(s) == index;
-  }
-
-  /**
-   * Returns the parameter types of {@code method}, parenthesized and comma-separated, as in
-   * "(String, Plain)".
-   *
-   * @param method a method or constructor
-   * @param qualified if true, use the qualified name of each class or interface; otherwise, its
-   *     simple name
-   * @return the parameter types of {@code method}
-   */
-  private static String parameterTypes(ExecutableElement method, boolean qualified) {
-    StringJoiner result = new StringJoiner(", ", "(", ")");
-    for (VariableElement param : method.getParameters()) {
-      TypeMirror type = param.asType();
-      result.add(qualified ? qualifiedTypeName(type) : TypesUtils.simpleTypeName(type));
-    }
-    return result.toString();
-  }
-
-  /**
-   * Returns the name of a type, like {@link TypesUtils#simpleTypeName}, but with the qualified name
-   * of a class or interface, as in "a.X[]".
-   *
-   * @param type a type
-   * @return the name of {@code type}, without annotations or type arguments
-   */
-  private static String qualifiedTypeName(TypeMirror type) {
+  private static String binaryTypeName(TypeMirror type) {
     return switch (type.getKind()) {
-      case ARRAY -> qualifiedTypeName(((ArrayType) type).getComponentType()) + "[]";
-      case DECLARED -> TypesUtils.getQualifiedName((DeclaredType) type);
+      case ARRAY -> binaryTypeName(((ArrayType) type).getComponentType()) + "[]";
+      case DECLARED -> TypesUtils.binaryName(type);
       default -> TypesUtils.simpleTypeName(type);
     };
   }
@@ -6107,8 +6007,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (shouldSkipUses(valueExpTree)) {
       return true;
     }
-    if (valueExpTree instanceof MemberReferenceTree
-        || valueExpTree instanceof LambdaExpressionTree) {
+    ExpressionTree valueWithoutParens = TreeUtils.withoutParens(valueExpTree);
+    if (valueWithoutParens instanceof ConditionalExpressionTree condExprTree
+        && TreeUtils.isPolyExpression(condExprTree)) {
+      // A poly conditional expression is compatible with a target type if each of its second and
+      // third operands is.  Do not compare the type of the conditional expression with `varType`:
+      // the type of an operand that is a lambda or method reference has only default qualifiers.
+      // Pass a copy of `varType` because an overriding method can side-effect it, as when the
+      // Nullness Checker replaces `@PolyNull` based on the operand.
+      boolean trueResult =
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getTrueExpression(), errorKey, extraArgs);
+      boolean falseResult =
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getFalseExpression(), errorKey, extraArgs);
+      return trueResult && falseResult;
+    }
+    if (valueWithoutParens instanceof MemberReferenceTree
+        || valueWithoutParens instanceof LambdaExpressionTree) {
       // Member references and lambda expressions are type checked separately
       // and do not need to be checked again as arguments.
       if (showchecks) {
