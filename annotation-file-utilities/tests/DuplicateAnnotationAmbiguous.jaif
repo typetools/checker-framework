@@ -1,0 +1,20 @@
+package:
+annotation @Deprecated:
+annotation @DuplicateAnnotationAmbiguous$Member:
+
+package java.lang:
+annotation @Deprecated:
+
+package org.checkerframework.afu.annotator.tests.Literal:
+annotation @Dollar:
+
+package org.checkerframework.afu.annotator.tests:
+annotation @DuplicateAnnotationAmbiguous$Member:
+
+class DuplicateAnnotationAmbiguous:
+    method m1()V: @java.lang.Deprecated
+    method m2()V: @java.lang.Deprecated
+    method m3()V: @java.lang.Deprecated
+    method m4()V: @org.checkerframework.afu.annotator.tests.DuplicateAnnotationAmbiguous$Member
+    method m5()V: @java.lang.Deprecated
+    method m6()V: @org.checkerframework.afu.annotator.tests.Literal.Dollar
