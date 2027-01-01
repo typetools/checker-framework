@@ -1,3 +1,7 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.common.value.qual.IntRange;
@@ -137,6 +141,18 @@ public class TypeVariableAssignment {
     Object object = boxed;
     C same = c;
     return c;
+  }
+
+  // Checking the type argument `Character` against its bound does not change the type argument.
+  Map<Character, String> characterTypeArgumentField = new HashMap<>();
+
+  void characterTypeArgument(char c) {
+    List<Character> diamond = new ArrayList<>();
+    diamond.add(c);
+    List<Character> explicit = new ArrayList<Character>();
+    List<Character> copy = diamond;
+    // :: error: [assignment]
+    List<@IntRange(from = 0, to = 65535) Character> wrong = diamond;
   }
 
   <E extends Enum<E>> E enumValueOf(Class<E> c, String s, boolean b) {

@@ -102,6 +102,10 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     if ((valueType.getKind().isPrimitive() || varType.getKind() != TypeKind.TYPEVAR)
         && TypeKindUtils.primitiveOrBoxedToTypeKind(valueType.getUnderlyingType()) == TypeKind.CHAR
         && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL)) {
+      // Copy `valueType` because it might be part of another type.  For example, when this method
+      // checks a type argument against its bound, `valueType` is the type argument `Character`
+      // within a type such as `List<Character>`.
+      valueType = valueType.deepCopy();
       valueType.replaceAnnotation(atypeFactory.createIntRangeAnnotation(Range.CHAR_EVERYTHING));
     }
 
