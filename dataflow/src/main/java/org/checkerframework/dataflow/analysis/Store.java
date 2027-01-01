@@ -99,6 +99,22 @@ public interface Store<S extends Store<S>> {
   boolean canAlias(JavaExpression a, JavaExpression b);
 
   /**
+   * Returns true if the objects {@code a} and {@code b} can be aliases. The answer is always
+   * conservative, even for an implementation whose {@link #canAlias} trades soundness for precision
+   * in some cases.
+   *
+   * <p>The default implementation returns the result of {@link #canAlias}, which is correct for an
+   * implementation whose {@link #canAlias} is conservative, as its specification requires.
+   *
+   * @param a a Java expression
+   * @param b a Java expression
+   * @return true if {@code a} and {@code b} can be aliases
+   */
+  default boolean canAliasConservatively(JavaExpression a, JavaExpression b) {
+    return canAlias(a, b);
+  }
+
+  /**
    * Delegates visualization responsibility to a visualizer.
    *
    * @param viz the visualizer to visualize this store
