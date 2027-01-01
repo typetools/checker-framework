@@ -1,0 +1,4 @@
+InternedObjectCreationOnce.java:26:16: compiler.warn.proc.messager: [interned.object.creation]
+InternedObjectCreationOnce.java:30:17: compiler.warn.proc.messager: [interned.object.creation]
+InternedObjectCreationOnce.java:39:8: compiler.warn.proc.messager: [interned.object.creation]
+3 warnings
