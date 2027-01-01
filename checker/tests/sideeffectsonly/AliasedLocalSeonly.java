@@ -868,6 +868,68 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // `choice` might hold the array that contains `n`, but that array is not the one that `a` holds.
+  @SideEffectsOnly("this")
+  void distinctArraysJoinedByConditional(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {n};
+    Cell[] choice = flag ? a : b;
+    modifyFirstElement(a);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(choice);
+  }
+
+  // The store through `choice` might store `n` in either array, even though `choice` might hold an
+  // array that contains `n` anyway.
+  @SideEffectsOnly("this")
+  void storeThroughConditionalAlias(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {n};
+    Cell[] choice = flag ? a : b;
+    choice[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void storeThroughCopyOfConditionalAlias(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {n};
+    Cell[] choice = flag ? a : b;
+    Cell[] copy = choice;
+    copy[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // The store through `row` might store `n` in the array that `a` holds, which `box` contains.
+  // (The checker reports the store itself, because `row` is not known to hold a fresh array.)
+  @SideEffectsOnly("this")
+  void storeThroughConditionalRow(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {n};
+    Cell[][] box = {a};
+    Cell[] row = flag ? box[0] : b;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // After `choice` escapes, the store might store `n` in either array.
+  @SideEffectsOnly("this")
+  void storeThroughEscapedConditionalAlias(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {n};
+    Cell[] choice = flag ? a : b;
+    this.arrayHolder.saved = choice;
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
   static class ArrayHolder {
     Cell[] saved;
 
