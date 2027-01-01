@@ -12,6 +12,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
@@ -1550,7 +1551,7 @@ public class ValueTransfer extends CFTransfer {
 
   /**
    * Returns {@code anno}, without the values that {@code type} cannot represent, if {@code anno} is
-   * an {@link IntRange} annotation and {@code type} is integral; otherwise returns {@code anno}.
+   * an {@code @IntRange} annotation and {@code type} is integral; otherwise returns {@code anno}.
    *
    * <p>A comparison promotes its operands, so it can refine a {@code char} to a range such as
    * [48..2147483647]. If the store contained that range, then {@link #writesAsUnsigned} would treat
@@ -1638,7 +1639,8 @@ public class ValueTransfer extends CFTransfer {
               : getValueAnnotation(currentValueFromStore));
       // Combine the new annotations based on the results of the comparison with the existing
       // type.
-      AnnotationMirror newAnno =
+      @SuppressWarnings("nullness:assignment") // both annotations are in the same hierarchy
+      @NonNull AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(
               clampToType(anno, je.getType()), je.getType(), currentAnno, je.getType());
       store.insertValue(je, newAnno);
