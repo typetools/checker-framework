@@ -81,6 +81,16 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to return true if either
+`CFAbstractAnalysis.canAlias()` or the new method
+`TypesUtils.classBoundsAreRelated()` does.  It determines which refinements an
+assignment to a field or array element discards.  Therefore, a checker that
+overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
+also override `CFAbstractStore.canAliasConservatively()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
