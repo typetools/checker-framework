@@ -3,6 +3,7 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -382,8 +384,26 @@ public class NullnessTransfer
   protected void refineCaseLabelBindingVariable(
       NullnessStore store, VariableTree varTree, ExpressionTree selector) {
     super.refineCaseLabelBindingVariable(store, varTree, selector);
-    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    // A type pattern that is a case label does not match null (JLS 14.11.1.2).
     store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+  }
+
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitDeconstructorPattern(
+      DeconstructorPatternNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitDeconstructorPattern(n, p);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      // A type pattern that is not unconditional for the type of its record component does not
+      // match null (JLS 14.30.2).
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar
+          && !nullnessTypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        makeNonNull(result, bindingVar);
+      }
+    }
+    return result;
   }
 
   @Override
@@ -584,8 +604,9 @@ public class NullnessTransfer
       makeNonNull(result, receiver);
     }
 
-    // The rest of this method uses the tree.  A call in a custom CFG, such as an unboxing call,
-    // might have no tree.  An unboxing call has no arguments and is not a call to Map.get.
+    // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
+    // unboxing call, might have no tree.  An unboxing call has no arguments and is not a call to
+    // Map.get.
     if (tree == null) {
       return result;
     }
