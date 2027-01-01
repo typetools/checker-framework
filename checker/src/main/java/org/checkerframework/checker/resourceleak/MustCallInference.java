@@ -54,7 +54,6 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.javacutil.AnnotationBuilder;
-import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
@@ -864,29 +863,8 @@ public class MustCallInference {
       MethodInvocationNode invocation, JavaExpression varJe) {
     AccumulationStore cmStoreAfter = resourceLeakAtf.getStoreAfter(invocation);
     AccumulationValue cmValue = cmStoreAfter == null ? null : cmStoreAfter.getValue(varJe);
-
-    AnnotationMirror cmAnno = null;
-
-    if (cmValue != null) {
-      // The store contains the lhs.
-      Set<String> accumulatedValues = cmValue.getAccumulatedValues();
-      if (accumulatedValues != null) { // type variable or wildcard type
-        cmAnno = resourceLeakAtf.createCalledMethods(accumulatedValues.toArray(new String[0]));
-      } else {
-        for (AnnotationMirror anno : cmValue.getAnnotations()) {
-          if (AnnotationUtils.areSameByName(
-              anno, "org.checkerframework.checker.calledmethods.qual.CalledMethods")) {
-            cmAnno = anno;
-          }
-        }
-      }
-    }
-
-    if (cmAnno == null) {
-      cmAnno = resourceLeakAtf.top;
-    }
-
-    return cmAnno;
+    AnnotationMirror cmAnno = cmValue == null ? null : mcca.calledMethodsAnnotationOf(cmValue);
+    return cmAnno == null ? resourceLeakAtf.top : cmAnno;
   }
 
   /**
