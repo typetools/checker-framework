@@ -10108,10 +10108,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given assignment expression might evaluate to an object into which the code
-   * being checked stores, through the assignment's target, a pre-existing object whose
-   * modification is not permitted. An example is {@code this.saved = new Node[1]} in code that also
-   * contains {@code this.saved[0] = n}. Like {@link #localsWithNonFreshContents}, this is
-   * flow-insensitive, and it does not determine which published object a store changes.
+   * being checked stores, through the assignment's target, a pre-existing object whose modification
+   * is not permitted. An example is {@code this.saved = new Node[1]} in code that also contains
+   * {@code this.saved[0] = n}. Like {@link #localsWithNonFreshContents}, this is flow-insensitive,
+   * and it does not determine which published object a store changes.
    *
    * <p>Returns false if the assigned value is an array whose elements are of primitive type or of
    * an immutable JDK type, such as an {@code int[]}, because it cannot hold a modifiable object.
