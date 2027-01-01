@@ -32,6 +32,17 @@ public class ReassignedParameterSeonly {
     p.value++;
   }
 
+  interface Editor {
+    @SideEffectsOnly("#1")
+    void apply(Node n);
+  }
+
+  void references() {
+    Editor e1 = ReassignedParameterSeonly::editArgument;
+    // The error about `edit` is reported at its declaration.
+    Editor e2 = ReassignedParameterSeonly::edit;
+  }
+
   @SideEffectsOnly("#1.next")
   // :: error: (purity.reassigned.sideeffectsonly)
   static void editNext(Node p) {

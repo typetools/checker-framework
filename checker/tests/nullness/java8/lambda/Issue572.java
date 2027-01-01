@@ -10,7 +10,6 @@ public class Issue572 {
   }
 
   public <A, B> A konst(@NonNull A a, @Nullable B b) {
-    // :: error: [argument]
     return biApply(((first, second) -> first), a, b);
   }
 }
