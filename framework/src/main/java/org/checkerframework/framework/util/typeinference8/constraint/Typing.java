@@ -11,6 +11,7 @@ import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.TypeHierarchy;
+import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.types.AbstractQualifier;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
 import org.checkerframework.framework.util.typeinference8.types.InferenceType;
@@ -225,10 +226,15 @@ public class Typing extends TypeConstraint {
   private ReductionResult reduceSubtyping(Java8InferenceContext context) {
     if (S.isProper() && T.isProper()) {
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
-      if (isSubtype == ConstraintSet.TRUE) {
-        return ConstraintSet.TRUE;
-      } else if (((ProperType) S).isSubTypeUnchecked((ProperType) T) == ConstraintSet.TRUE) {
-        return ReductionResult.UNCHECKED_CONVERSION;
+      if (isSubtype != ConstraintSet.FALSE
+          && ((ProperType) S).needsUncheckedConversionTo((ProperType) T)) {
+        // JLS 18.2.3 reduces this constraint to false, but javac permits unchecked conversion when
+        // it incorporates the bounds of an inference variable.  Whether unchecked conversion is
+        // necessary determines whether the return type of an invocation type is erased (JLS
+        // 15.12.2.6), even if the qualifiers are not in the correct relationship.
+        BoundSet uncheckedConversion = new BoundSet(context);
+        uncheckedConversion.setPendingUncheckedConversion(true);
+        return ReductionResultPair.of((ConstraintSet) isSubtype, uncheckedConversion);
       }
       return isSubtype;
     } else if (S.getTypeKind() == TypeKind.NULL) {

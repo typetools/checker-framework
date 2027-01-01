@@ -652,7 +652,9 @@ public class ProperType extends AbstractType {
   }
 
   /**
-   * Determines whether {@code this} is a subtype of {@code superType}.
+   * Determines whether {@code this} is a subtype of {@code superType}. This method permits
+   * unchecked conversion: it treats the raw type {@code List} as a subtype of {@code List<String>}.
+   * Use {@link #needsUncheckedConversionTo} to determine whether unchecked conversion is necessary.
    *
    * @param superType super type
    * @return if {@code this} is a subtype of {@code superType}, then return {@link
