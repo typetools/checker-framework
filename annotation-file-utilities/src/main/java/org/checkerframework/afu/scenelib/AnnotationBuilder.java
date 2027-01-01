@@ -11,6 +11,9 @@ import org.checkerframework.afu.scenelib.el.AnnotationDef;
 import org.checkerframework.afu.scenelib.field.AnnotationFieldType;
 import org.checkerframework.afu.scenelib.field.ArrayAFT;
 import org.checkerframework.afu.scenelib.field.ScalarAFT;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -56,10 +59,10 @@ public class AnnotationBuilder {
    * The types of the annotation fields/elements. Generally, don't use this. Use method {@link
    * #fieldTypes()} instead.
    */
-  private Map<String, AnnotationFieldType> fieldTypes = new LinkedHashMap<>();
+  private @Modifiable Map<String, AnnotationFieldType> fieldTypes = new LinkedHashMap<>();
 
   /** The values of the annotation fields/elements. */
-  Map<String, Object> fieldValues = new LinkedHashMap<>();
+  @Modifiable Map<String, Object> fieldValues = new LinkedHashMap<>();
 
   /**
    * Creates a new AnnotationBuilder.
@@ -126,14 +129,26 @@ public class AnnotationBuilder {
     }
   }
 
+  /** Builds an array that will serve as a field of the annotation that this builder builds. */
   class SimpleArrayBuilder implements ArrayBuilder {
+    /** True until {@link #finish} is called. */
     boolean abActive = true;
 
+    /** The name of the annotation field whose value this builds. */
     String fieldName;
-    AnnotationFieldType aft; // the type for the elements
 
-    List<Object> arrayElements = new ArrayList<>();
+    /** The type of the array's elements. */
+    AnnotationFieldType aft;
 
+    /** The elements of the array, which {@link #appendElement} adds to. */
+    @Growable @IteratorPolyMod List<Object> arrayElements = new ArrayList<>();
+
+    /**
+     * Creates a SimpleArrayBuilder.
+     *
+     * @param fieldName the name of the annotation field whose value this builds
+     * @param aft the type of the array's elements
+     */
     SimpleArrayBuilder(String fieldName, AnnotationFieldType aft) {
       assert aft != null;
       assert fieldName != null;

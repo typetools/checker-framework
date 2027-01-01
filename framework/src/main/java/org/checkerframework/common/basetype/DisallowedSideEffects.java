@@ -601,7 +601,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
       List<ExecutableElement> iteratorMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               iterableType, "iterator", checker.getProcessingEnvironment());
       if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
@@ -643,7 +643,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // `Iterator<Object>.next()` and an unrelated interface's `String next()`, then the method
         // that runs overrides each of them, so the check uses the contract of each of them.
         List<ExecutableElement> iteratorElems =
-            ElementUtils.resolveNoArgumentCallDeclarations(
+            ElementUtils.mostSpecificNoArgumentMethods(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
         if (!anyHasSideEffectContract(iteratorElems)) {
           // The methods that resolution found might have no side-effect contract even though a
@@ -654,7 +654,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // specific than `Iterator`'s, which is the contract of the call that javac's translation
           // makes.
           List<ExecutableElement> declaredElems =
-              ElementUtils.resolveNoArgumentCallDeclarations(
+              ElementUtils.mostSpecificNoArgumentMethods(
                   iteratorMethod.getReturnType(),
                   iteratorMethodName,
                   checker.getProcessingEnvironment());
@@ -742,7 +742,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
       List<ExecutableElement> closeMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
       if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
@@ -775,7 +775,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
-   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   *     ElementUtils#mostSpecificNoArgumentMethods}; non-empty
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
    *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
    *     code being checked created
