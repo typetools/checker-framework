@@ -1,11 +1,18 @@
-PurityErrorCount.java:31:49: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
 PurityErrorCount.java:31:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
   found:    (no side effect annotation)
   required: @SideEffectFree
-PurityErrorCount.java:48:54: compiler.err.proc.messager: [purity.call] call to non-deterministic PurityErrorCount::impure not allowed in deterministic method (required by DetFunction.apply)
-PurityErrorCount.java:48:54: compiler.err.proc.messager: [purity.call] call to side-effecting PurityErrorCount::impure not allowed in side-effect-free method (required by PurityErrorCount.callee)
-PurityErrorCount.java:48:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
+PurityErrorCount.java:31:49: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply, PurityErrorCount.callee)
+PurityErrorCount.java:43:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
+  found:    (no side effect annotation)
+  required: @SideEffectFree @Deterministic
+PurityErrorCount.java:43:53: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in deterministic side-effect-free method (required by PureFunction.apply, PurityErrorCount.pureCallee)
+PurityErrorCount.java:55:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
+  found:    @Deterministic
+  required: @SideEffectFree @Deterministic
+PurityErrorCount.java:55:72: compiler.err.proc.messager: [purity.call] call to side-effecting PurityErrorCount::deterministicLength not allowed in side-effect-free method (required by PureFunction.apply, PurityErrorCount.pureCallee)
+PurityErrorCount.java:72:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
   found:    (no side effect annotation)
   required: @SideEffectFree
-PurityErrorCount.java:57:21: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
-6 errors
+PurityErrorCount.java:72:54: compiler.err.proc.messager: [purity.call] call to non-deterministic side-effecting PurityErrorCount::impure not allowed in deterministic side-effect-free method (required by DetFunction.apply, PurityErrorCount.callee)
+PurityErrorCount.java:81:21: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
+9 errors

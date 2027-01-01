@@ -1,5 +1,6 @@
 import java.util.function.Function;
 import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 /**
@@ -23,12 +24,35 @@ public class PurityErrorCount {
   int count = 0;
 
   void lambdaArgument(String s) {
-    // The checker checks the body both against `PureFunction.apply` and as an argument to
-    // `callee`, but it reports the body's field assignment (`purity.assign.field`) once, naming
-    // the method that it checks first.  The checker also reports that the argument is less pure
-    // than
+    // The checker checks the body both as an argument to `callee` and against
+    // `PureFunction.apply`, but it reports the body's field assignment (`purity.assign.field`)
+    // once, naming both methods.  The checker also reports that the argument is less pure than
     // `callee` requires (`purity.functional.argument`).
     callee((PureFunction<String, Integer>) t -> count++, s);
+  }
+
+  @Pure
+  static int pureCallee(Function<String, Integer> f, String s) {
+    return 0;
+  }
+
+  void lambdaArgumentToPureCallee(String s) {
+    // `pureCallee` requires determinism and side-effect-freedom, and `PureFunction.apply` requires
+    // side-effect-freedom.  The checker reports the body's field assignment once, with a message
+    // that names both purity kinds and both methods.
+    pureCallee((PureFunction<String, Integer>) t -> count++, s);
+  }
+
+  @Deterministic
+  static int deterministicLength(String t) {
+    return t.length();
+  }
+
+  void sideEffectingCallInArgumentToPureCallee(String s) {
+    // The call is deterministic but not side-effect-free.  Both `PureFunction.apply` and
+    // `pureCallee` require side-effect-freedom, so the checker reports the call (`purity.call`)
+    // once, naming both methods.
+    pureCallee((PureFunction<String, Integer>) t -> deterministicLength(t), s);
   }
 
   interface DetFunction<T, R> extends Function<T, R> {
@@ -43,8 +67,8 @@ public class PurityErrorCount {
 
   void lambdaWithItsOwnRequirement(String s) {
     // `DetFunction.apply` requires determinism and `callee` requires side-effect-freedom.  The
-    // checker reports the body's call once for each requirement, naming the method that imposes
-    // the requirement.
+    // checker reports the body's call once, with a message that names both purity kinds and both
+    // methods.
     callee((DetFunction<String, Integer>) t -> impure(t), s);
   }
 
