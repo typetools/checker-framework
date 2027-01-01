@@ -22,6 +22,11 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.
@@ -83,6 +88,11 @@ must override it.  `CFAbstractStore` overrides it to return true if either
 assignment to a field or array element discards.  Therefore, a checker that
 overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
 also override `CFAbstractStore.canAliasConservatively()`.
+
+New method `CFAbstractTransfer.viewpointAdaptPostconditionAnnotation()`
+viewpoint-adapts the annotation of a postcondition to a method or constructor
+invocation.  Override it to adapt the Java expressions in the annotation
+differently than the expression that the postcondition is about.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
@@ -193,8 +203,36 @@ New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
   receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
-  `super` as the receiver of a method call.
+* `superToThisIncludingOverridableCalls()` replaces every use of `super` by
+  `this`; it does not replace `C.super` for a class `C`, which might denote an
+  enclosing instance.  `superToThis()` now retains `super` as the receiver of a
+  call to a method that is neither final nor private; to replace every use of
+  `super`, as `superToThis()` formerly did, call
+  `superToThisIncludingOverridableCalls()`.
+* `superToThisForCallSite()` rewrites an expression from a method's annotation
+  so that it can be viewpoint-adapted to a call site.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
+* `containsCastNull()` returns true if an expression contains a cast of `null`,
+  such as `(Box) null`.  Some such casts, such as `(List<?>) null`, cannot be
+  parsed in an annotation.
+
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
+
+Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
+JavaExpression)`; override or call the new four-argument overload, which
+indicates whether the receiver is the caller's own `this` or `super`.
+Deprecated `DisallowedSideEffects.normalizeCalleeSideEffectsOnlyExpression(
+JavaExpression, Tree, ExecutableElement)`; override or call the new six-argument
+overload, which takes the call site's receiver.
+
+`JavaExpression.fromTree()` and `JavaExpression.fromNode()` convert `I.super`,
+for an interface `I`, to a `SuperReference`, as they convert `super`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
