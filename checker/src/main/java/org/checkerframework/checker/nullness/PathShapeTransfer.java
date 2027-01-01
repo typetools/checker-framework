@@ -82,13 +82,14 @@ public class PathShapeTransfer extends CFTransfer {
       List<? extends ExpressionTree> laterArgs = args.subList(1, args.size());
       Node tested = n.getArgument(0);
       JavaExpression testedExpr = JavaExpression.fromNode(tested);
-      // Only an assignment within a later argument can change a local variable.  A method that a
-      // later argument calls can change any other expression, such as a field, and `mightAssignTo`
-      // ignores method calls.
+      // Only an assignment within a later argument can change a local variable.  Any other
+      // expression, such as a field, can also be changed by a method that a later argument calls
+      // (which `mightAssignTo` ignores) or by a class initializer that runs because a later
+      // argument reads a static field.
       boolean mightChange =
           testedExpr instanceof LocalVariable
               ? mightAssignTo(testedExpr, laterArgs)
-              : !laterArgs.stream().allMatch(PathShapeTransfer::isSideEffectFree);
+              : !laterArgs.stream().allMatch(this::isSideEffectFree);
       return mightChange ? null : tested;
     } else if (method.equals(factory.fileIsFile)) {
       return n.getTarget().getReceiver();
@@ -98,17 +99,20 @@ public class PathShapeTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if the given expression is syntactically free of side effects: it is a literal, a
-   * variable, or a field access, possibly parenthesized. This is conservative; it returns false for
-   * many expressions that have no side effects.
+   * Returns true if evaluating the given expression has no side effects: it is a literal, a
+   * variable, or a field access, possibly parenthesized, and evaluating it does not run a class
+   * initializer that might have side effects. This is conservative; it returns false for many
+   * expressions that have no side effects.
    *
    * @param tree an expression
-   * @return true if {@code tree} is syntactically free of side effects
+   * @return true if evaluating {@code tree} has no side effects
    */
-  private static boolean isSideEffectFree(ExpressionTree tree) {
+  private boolean isSideEffectFree(ExpressionTree tree) {
     ExpressionTree expr = TreeUtils.withoutParens(tree);
-    return expr instanceof LiteralTree
-        || expr instanceof IdentifierTree
-        || (expr instanceof MemberSelectTree mst && isSideEffectFree(mst.getExpression()));
+    while (expr instanceof MemberSelectTree mst) {
+      expr = TreeUtils.withoutParens(mst.getExpression());
+    }
+    return (expr instanceof LiteralTree || expr instanceof IdentifierTree)
+        && !factory.getDependentTypesHelper().mightInitializeClass(tree);
   }
 }
