@@ -5705,7 +5705,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (result == null) {
       return null;
     }
-    result = result.deepCopy();
+    // Adding a primary qualifier to a type variable changes its bounds, and removing the qualifier
+    // does not restore them.  So if the result is a type variable, start from an unannotated use
+    // of it, because the result might have no primary qualifier in some hierarchy.
+    result =
+        result.getKind() == TypeKind.TYPEVAR
+            ? unannotatedUse((TypeVariable) result.getUnderlyingType())
+            : result.deepCopy();
     boolean declaredOrArray =
         result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
     // The effective qualifiers of lowerBound, computed only if needed.
@@ -5734,6 +5740,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns a use of {@code typeVariable} that has no primary qualifiers. The declaration of {@code
+   * typeVariable} supplies the qualifiers of its bounds.
+   *
+   * @param typeVariable a type variable
+   * @return a use of {@code typeVariable} that has no primary qualifiers
+   */
+  private AnnotatedTypeMirror unannotatedUse(TypeVariable typeVariable) {
+    return getAnnotatedType(typeVariable.asElement()).asUse();
   }
 
   /**
@@ -6615,28 +6632,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return methodExe.getReturnType();
       }
       case CONDITIONAL_EXPRESSION -> {
-        ConditionalExpressionTree conditionalExpressionTree =
-            (ConditionalExpressionTree) parentTree;
-        AnnotatedTypeMirror trueType =
-            getAnnotatedType(conditionalExpressionTree.getTrueExpression());
-        AnnotatedTypeMirror falseType =
-            getAnnotatedType(conditionalExpressionTree.getFalseExpression());
-        // Known cases where we must use LUB because falseType/trueType will not be equal:
-        // a) when one of the types is a type variable that extends a functional interface
-        //    or extends a type variable that extends a functional interface
-        // b) When one of the two sides of the expression is a reference to a sub-interface.
-        //   e.g.   interface ConsumeStr {
-        //              public void consume(String s)
-        //          }
-        //          interface SubConsumer extends ConsumeStr {
-        //              default void someOtherMethod() { ... }
-        //          }
-        //   SubConsumer s = ...;
-        //   ConsumeStr stringConsumer = (someCondition) ? s : System.out::println;
-        AnnotatedTypeMirror conditionalType =
-            AnnotatedTypes.leastUpperBound(this, trueType, falseType);
-        assertIsFunctionalInterface(conditionalType.getUnderlyingType(), parentTree, tree);
-        return conditionalType;
+        // The target type of an operand of a poly conditional expression is the target type of the
+        // conditional expression.  It is not the least upper bound of the types of the operands:
+        // the type of an operand that is a lambda or method reference has only default qualifiers.
+        return getFunctionalInterfaceType(parentTree);
       }
       case CASE -> {
         // Get the functional interface type of the whole switch expression.
@@ -6776,6 +6775,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             newArg = this.toAnnotatedType(correctArgType, false);
             newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
           }
+          // The bounds check below compares newArg, so newArg needs qualifiers in every place, such
+          // as on `Number` in `Collection<? extends Number>`.
+          addDefaultAnnotations(newArg);
 
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {
@@ -7099,9 +7101,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotationMirrorSet superBoundAnnos =
         AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound);
     if (correctArgType.getKind() == TypeKind.TYPEVAR) {
-      // The declaration supplies the qualifiers of the type variable's bounds.
-      AnnotatedTypeMirror typeVarUse =
-          getAnnotatedType(((TypeVariable) correctArgType).asElement()).asUse();
+      AnnotatedTypeMirror typeVarUse = unannotatedUse((TypeVariable) correctArgType);
       AnnotatedTypeMirror result = restrictToUpperBound(typeVarUse, wildcardType.getExtendsBound());
       if (getTypeHierarchy().isSubtype(superBound, result)) {
         return result;
@@ -7183,8 +7183,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * source} is an array type and {@code shape} is a declared type, such as {@code Serializable},
    * then {@code shape} gets the primary qualifiers of {@code source}. If {@code source} is a type
    * variable and {@code shape} is not, then {@code shape} is adapted to the upper bound of {@code
-   * source}, except that its primary qualifiers are the effective qualifiers of {@code source}.
-   * Other positions keep the qualifiers of {@code shape}, if any.
+   * source}, except that its primary qualifiers are the effective qualifiers of {@code source}. If
+   * {@code source} is an intersection type, then {@code shape} is adapted to the first bound of
+   * {@code source} whose Java type is a subtype of that of {@code shape}, except that its primary
+   * qualifiers are those of {@code source}. Other positions keep the qualifiers of {@code shape},
+   * if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -7207,6 +7210,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           adaptQualifiersToShape(shape, ((AnnotatedTypeVariable) source).getUpperBound());
       result.replaceAnnotations(sourceAnnos);
       return result;
+    }
+    if (source instanceof AnnotatedIntersectionType sourceIntersection) {
+      for (AnnotatedTypeMirror bound : sourceIntersection.getBounds()) {
+        if (types.isSubtype(bound.getUnderlyingType(), shape.getUnderlyingType())) {
+          AnnotatedTypeMirror result = adaptQualifiersToShape(shape, bound);
+          result.replaceAnnotations(source.getPrimaryAnnotations());
+          return result;
+        }
+      }
+      return shape;
     }
     if (shape.getKind() == TypeKind.ARRAY && source.getKind() == TypeKind.ARRAY) {
       AnnotatedArrayType shapeArray = (AnnotatedArrayType) shape;
@@ -7292,8 +7305,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Java type is a proper subtype of that of {@code source}, as when the {@code super} bound is
    * {@code String} and {@code source} is {@code @Nullable Object}, and it gets the effective
    * lower-bound qualifiers of {@code source} as its primary qualifiers. A {@code super} bound that
-   * is a type variable keeps its qualifiers, because a primary qualifier on a type variable would
-   * also change its upper bound.
+   * is a type variable, such as {@code E}, instead gets only the primary qualifiers of {@code
+   * source}. For example, it becomes {@code @Nullable E} if {@code source} is {@code @Nullable
+   * Object}, and it becomes {@code E} if {@code source} is an unannotated type variable that is the
+   * upper bound of {@code E}.
    *
    * @param shapeWildcard a {@code ? super} wildcard; is side-effected
    * @param source a type whose Java type is a supertype of that of the {@code super} bound of
@@ -7308,6 +7323,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         || shapeSuperBound.getKind() == TypeKind.ARRAY) {
       shapeSuperBound.replaceAnnotations(
           AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, source));
+    } else if (shapeSuperBound.getKind() == TypeKind.TYPEVAR) {
+      AnnotatedTypeMirror typeVarUse =
+          unannotatedUse((TypeVariable) shapeSuperBound.getUnderlyingType());
+      typeVarUse.replaceAnnotations(source.getPrimaryAnnotations());
+      shapeWildcard.setSuperBound(typeVarUse);
     }
   }
 
