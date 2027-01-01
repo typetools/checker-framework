@@ -418,9 +418,9 @@ public class Typing extends TypeConstraint {
    *       as an upper qualifier bound.
    * </ul>
    *
-   * This method adds a qualifier bound only if the use has no primary annotation (see {@link
-   * UseOfVariable#addQualifierBound}). This method adds nothing if {@code sub} or {@code sup}
-   * ignores annotations.
+   * This method adds a qualifier bound only in the hierarchies in which the use has no primary
+   * annotation (see {@link UseOfVariable#addQualifierBound}). This method adds nothing if {@code
+   * sub} or {@code sup} ignores annotations.
    *
    * @param sub a type whose Java type is a subtype of that of {@code sup}
    * @param sup a type whose Java type is a supertype of that of {@code sub}
