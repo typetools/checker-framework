@@ -53,11 +53,10 @@ that no CFG node represents.  `CFAbstractTransfer.visitInstanceOf()` calls it
 for an `instanceof` whose record pattern invokes a record accessor that is not
 side-effect-free.  A subclass of `CFAbstractStore` that overrides
 `updateForMethodCall()` to remove or keep additional information should
-override `updateForUnknownSideEffect()` in the same way, as
-`InitializationStore` and `LockStore` do.  New method
-`CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns true if such
-an accessor might change the operand of an `instanceof`; then a transfer
-function should not refine the operand from a successful match.
+override `updateForUnknownSideEffect()` in the same way, as `LockStore` does.
+New method `CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns
+true if such an accessor might change the operand of an `instanceof`; then a
+transfer function should not refine the operand from a successful match.
 
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a

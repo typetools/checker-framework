@@ -9,6 +9,7 @@
 // Test that matching a record pattern in an instanceof applies all side effects of an impure record
 // accessor.
 
+import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class RecordAccessorSideEffects {
@@ -46,6 +47,29 @@ public class RecordAccessorSideEffects {
   void accessorCannotClearLocalOperandInInstanceof(@Nullable Object o) {
     if (o instanceof Clearing(int x)) {
       o.hashCode();
+    }
+  }
+
+  static class Node {
+    Object g = new Object();
+  }
+
+  // Running an accessor does not establish that a field is non-null, even if the field's declared
+  // type is @NonNull, because the receiver of the field access might not be initialized.
+  void accessorDoesNotInitializeField(@UnknownInitialization Node n, Object o) {
+    if (n.g == null) {
+      if (o instanceof Clearing(int x)) {
+        // :: error: [dereference.of.nullable]
+        n.g.hashCode();
+      }
+    }
+  }
+
+  void accessorRetainsNonNullField(@UnknownInitialization Node n, Object o) {
+    if (n.g != null) {
+      if (o instanceof Clearing(int x)) {
+        n.g.hashCode();
+      }
     }
   }
 }

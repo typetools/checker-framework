@@ -121,25 +121,6 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
   /**
    * {@inheritDoc}
    *
-   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
-   * the 'invariant' annotation.
-   */
-  @Override
-  public void updateForUnknownSideEffect() {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
-    }
-
-    super.updateForUnknownSideEffect();
-
-    // Add invariant annotation again.
-    fieldValues.putAll(invariantFields);
-  }
-
-  /**
-   * {@inheritDoc}
-   *
    * <p>If the side effect might change a field that has the 'invariant' annotation, and the field's
    * value before the call satisfies the invariant, then the field's new value is the invariant. If
    * the value does not satisfy the invariant, then the receiver might not be initialized, and the
