@@ -419,7 +419,8 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
-  // A raw type does not guarantee the type arguments that erasure discards.  A class that implements
+  // A raw type does not guarantee the type arguments that erasure discards.  A class that
+  // implements
   // the raw type `TokenIterable` may return a `GenericTokenIterator<List<Object>>`, so the value of
   // `this.token()` might be mutable.
   interface TokenIterable<I extends GenericTokenIterator<String>> extends Iterable<Object> {
