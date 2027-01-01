@@ -27,7 +27,10 @@ if [ "${JAVA_VER}" != "8" ] && [ "${JAVA_VER}" != "11" ]; then
   # ./gradlew spotlessCheck --warning-mode=all -x spotlessGroovy -x spotlessGroovyGradle
   gradle_retry spotlessCheck --warning-mode=all
 fi
-if grep -n -r --exclude-dir=build --exclude-dir=examples --exclude-dir=jtreg --exclude-dir=tests --exclude="*.astub" --exclude="*.tex" '^\(import static \|import .*\*;$\)'; then
+# `git grep` skips ignored files, such as docs/manual/manual.html, which contains example code.
+if git grep -n --untracked '^\(import static \|import .*\*;$\)' -- \
+  ':(exclude,glob)**/examples/**' ':(exclude,glob)**/jtreg/**' ':(exclude,glob)**/tests/**' \
+  ':(exclude)*.astub' ':(exclude)*.tex'; then
   echo "Don't use static import or wildcard import"
   exit 1
 fi
