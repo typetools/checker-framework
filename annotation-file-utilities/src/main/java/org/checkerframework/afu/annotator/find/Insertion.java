@@ -256,7 +256,7 @@ public abstract class Insertion {
   public abstract Kind getKind();
 
   /**
-   * The result of {@link #removePackage}.
+   * An annotation, split into its package name and the rest of it.
    *
    * @param packageName the annotation's fully-qualified name, such as {@code com.foo.bar}, or null
    *     if {@link #removePackage} did not remove a package name
