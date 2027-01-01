@@ -2606,8 +2606,8 @@ public abstract class CFAbstractTransfer<
    * @param invocationTree the tree for the method call or for the object creation, or null for a
    *     method call that has no tree. It is passed to {@link
    *     #postconditionExpressionMightHaveBeenReassigned}, which rejects a postcondition whose
-   *     expression an argument reassigns, but which skips that check if the tree is null. It is also
-   *     the location of diagnostics; if it is null, diagnostics are reported at {@code
+   *     expression an argument reassigns, but which skips that check if the tree is null. It is
+   *     also the location of diagnostics; if it is null, diagnostics are reported at {@code
    *     executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
