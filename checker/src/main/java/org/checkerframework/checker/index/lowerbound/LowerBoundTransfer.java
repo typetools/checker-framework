@@ -310,6 +310,12 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (!isNonNegative(leftAnno) || !isNonNegative(otherAnno)) {
       return;
     }
+    Tree leftTree = leftNode.getTree();
+    if (leftTree == null) {
+      // A node that a CFG builder inserted might have no tree, and then its @LessThan type is
+      // unknown.
+      return;
+    }
     JavaExpression otherJe = JavaExpression.fromNode(otherNode);
     String other = otherJe.toString();
     LessThanAnnotatedTypeFactory lessThanFactory = atypeFactory.getLessThanAnnotatedTypeFactory();
@@ -317,8 +323,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     // true of a floating-point value:  if `other` is 0, then `left` might be 0.5.
     boolean otherIsGreater =
         TypesUtils.isFloatingPoint(leftNode.getType())
-            ? lessThanFactory.isLessThan(leftNode.getTree(), other)
-            : lessThanFactory.isLessThanOrEqual(leftNode.getTree(), other);
+            ? lessThanFactory.isLessThan(leftTree, other)
+            : lessThanFactory.isLessThanOrEqual(leftTree, other);
     if (otherIsGreater) {
       store.insertValue(otherJe, POS);
     }
