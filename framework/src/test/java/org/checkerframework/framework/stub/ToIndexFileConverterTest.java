@@ -8,6 +8,7 @@ import com.github.javaparser.ast.type.Type;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -673,7 +674,9 @@ public class ToIndexFileConverterTest {
    * types whose search is in progress, takes time that is not exponential in the depth of the
    * hierarchy. Each interface of a layer extends both interfaces of the next layer, the interfaces
    * of the last layer extend {@code T}, and {@code T} extends every interface. Such cyclic
-   * inheritance is illegal, so the converter may give up and leave the name unresolved.
+   * inheritance is illegal, so the converter gives up the search. It nonetheless resolves a name,
+   * such as {@code String}, that denotes no inherited member type, and it issues only one warning
+   * about the name no matter how many times the stub file uses the name.
    */
   @Test(timeout = 60_000)
   public void testInheritedMemberTypeInCyclicLayeredHierarchy() throws Exception {
@@ -682,6 +685,9 @@ public class ToIndexFileConverterTest {
     lines.add("package p;");
     lines.add("class MyClass implements A0 {");
     lines.add("  void myMethod(MyClass.Missing s) {}");
+    lines.add("  void useString1(String s) {}");
+    lines.add("  void useString2(String s) {}");
+    lines.add("  void useString3(String s) {}");
     lines.add("}");
     StringBuilder everyInterface = new StringBuilder("A0");
     for (int i = 0; i < depth; i++) {
@@ -693,10 +699,24 @@ public class ToIndexFileConverterTest {
     lines.add("interface A" + depth + " extends T {}");
     lines.add("interface B" + depth + " extends T {}");
     lines.add("interface T extends " + everyInterface + " {}");
-    String jaif = convert(lines.toArray(new String[0]));
-    if (!hasMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V")) {
-      assertMethod(jaif, "MyClass", "myMethod(LMyClass/Missing;)V");
+    PrintStream originalErr = System.err;
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    String jaif;
+    System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8.name()));
+    try {
+      jaif = convert(lines.toArray(new String[0]));
+    } finally {
+      System.setErr(originalErr);
     }
+    assertMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V");
+    assertMethod(jaif, "MyClass", "useString1(Ljava/lang/String;)V");
+    assertMethod(jaif, "MyClass", "useString2(Ljava/lang/String;)V");
+    assertMethod(jaif, "MyClass", "useString3(Ljava/lang/String;)V");
+    String warnings = err.toString(StandardCharsets.UTF_8.name());
+    Assert.assertEquals(
+        "warnings about String in: " + warnings,
+        1,
+        warnings.split("searches for member type String ", -1).length - 1);
   }
 
   /**
@@ -1617,12 +1637,37 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * An import on demand of a member type that is inherited via a type that is only on the classpath
-   * imports from the stub file's declaration of the member type. Here, the stub file does not
-   * declare {@code HashMap}, and the classpath's {@code Map.Entry} does not declare {@code N}.
+   * An import on demand of a member type of a member type makes available the member types that the
+   * stub file declares in the imported type.
    */
   @Test
-  public void testOnDemandImportOfStubMemberTypeInheritedViaClasspath() throws Exception {
+  public void testOnDemandImportOfNestedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {",
+            "  public static class Base {",
+            "    public static class Entry {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lp/Outer$Base$Entry;)V");
+  }
+
+  /**
+   * An import on demand must use the canonical name of a type (JLS 7.5.2), so an import whose name
+   * passes through an inherited member type makes no type available. Here, {@code Sub} inherits
+   * {@code Entry} from {@code Base}, so {@code p.Sub.Entry} is not a canonical name.
+   */
+  @Test
+  public void testOnDemandImportOfInheritedMemberType() throws Exception {
     String jaif =
         convert(
             "package q;",
@@ -1632,50 +1677,23 @@ public class ToIndexFileConverterTest {
             "  void m(N n) {}",
             "}",
             "package p;",
-            "public class Sub extends java.util.HashMap {}",
-            "package java.util;",
-            "public interface Map {",
-            "  interface Entry {",
-            "    interface N {}",
-            "  }",
-            "}",
-            "package r;",
-            "public class N {}");
-    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry$N;)V");
-  }
-
-  /**
-   * The name in an import on demand can pass through a member type that is only on the classpath,
-   * here {@code Line2D.Float}, to one that the stub file declares, here {@code Line2D.Double}.
-   */
-  @Test
-  public void testOnDemandImportOfStubMemberTypeOfClasspathMemberType() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import p.Sub.Float.Double.*;",
-            "import r.*;",
-            "class C {",
-            "  void m(N n) {}",
-            "}",
-            "package p;",
-            "public class Sub extends java.awt.geom.Line2D.Float {}",
-            "package java.awt.geom;",
-            "public class Line2D {",
-            "  public static class Double {",
+            "public class Base {",
+            "  public static class Entry {",
             "    public static class N {}",
             "  }",
             "}",
+            "public class Sub extends Base {}",
             "package r;",
             "public class N {}");
-    assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
   }
 
   /**
-   * The name in an import on demand can pass through a member type whose partial stub declaration
-   * omits its superclass. Here, the class {@code Bridge}, which is only on the classpath, inherits
-   * {@code Line2D.Float}. The stub declaration of {@code Line2D.Float} does not name its superclass
-   * {@code Line2D}, from which it inherits {@code Line2D.Double}.
+   * A qualified name can pass through a member type whose partial stub declaration omits its
+   * superclass. Here, the class {@code Bridge}, which is only on the classpath, inherits {@code
+   * Line2D.Float}. The stub declaration of {@code Line2D.Float} does not name its superclass {@code
+   * Line2D}, from which it inherits {@code Line2D.Double}. An import on demand must use the
+   * canonical name of a type (JLS 7.5.2), so one that uses such a name makes no type available.
    */
   @Test
   public void testOnDemandImportOfMemberTypeInheritedByPartialStubMemberType() throws Exception {
@@ -1691,6 +1709,7 @@ public class ToIndexFileConverterTest {
               "import r.*;",
               "class C {",
               "  void m(N n) {}",
+              "  void o(" + pkg + ".Sub.Float.Double.N n) {}",
               "}",
               "package " + pkg + ";",
               "public class Sub extends Bridge {}",
@@ -1703,7 +1722,8 @@ public class ToIndexFileConverterTest {
               "}",
               "package r;",
               "public class N {}");
-      assertMethod(jaif, "C", "m(Ljava/awt/geom/Line2D$Double$N;)V");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "o(Ljava/awt/geom/Line2D$Double$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -8528,11 +8548,12 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * The name of the owner of an import on demand can denote a member type that a stub type inherits
-   * through a classpath class that the stub file does not declare. If the stub file declares that
-   * member type, then the import makes available the member types that only the stub file declares
-   * in it. The stub class {@code Holder} extends {@code HashMap}, which the stub file does not
-   * declare, and which inherits {@code SimpleEntry} from {@code AbstractMap}.
+   * A qualified name can pass through a member type that a stub type inherits through a classpath
+   * class that the stub file does not declare. If the stub file declares that member type, then the
+   * name can denote a member type that only the stub file declares in it. The stub class {@code
+   * Holder} extends {@code HashMap}, which the stub file does not declare, and which inherits
+   * {@code SimpleEntry} from {@code AbstractMap}. An import on demand must use the canonical name
+   * of a type (JLS 7.5.2), so {@code import p.Holder.SimpleEntry.*;} makes no type available.
    */
   @Test
   public void testOnDemandImportOwnerInheritedThroughClasspathOnlySupertype() throws Exception {
@@ -8540,8 +8561,10 @@ public class ToIndexFileConverterTest {
         convert(
             "package q;",
             "import p.Holder.SimpleEntry.*;",
+            "import r.*;",
             "class C {",
             "  void m(X x) {}",
+            "  void o(p.Holder.SimpleEntry.X x) {}",
             "}",
             "package p;",
             "public class Holder extends java.util.HashMap {}",
@@ -8550,8 +8573,11 @@ public class ToIndexFileConverterTest {
             "  public static class SimpleEntry<K, V> {",
             "    public static class X {}",
             "  }",
-            "}");
-    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry$X;)V");
+            "}",
+            "package r;",
+            "public class X {}");
+    assertMethod(jaif, "C", "m(Lr/X;)V");
+    assertMethod(jaif, "C", "o(Ljava/util/AbstractMap$SimpleEntry$X;)V");
   }
 
   /**
