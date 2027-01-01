@@ -347,7 +347,7 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
       Node invocationNode,
       AccumulationStore store,
       ExecutableElement executableElement,
-      ExpressionTree invocationTree) {
+      @Nullable ExpressionTree invocationTree) {
     super.processPostconditions(invocationNode, store, executableElement, invocationTree);
     if (invocationNode instanceof MethodInvocationNode invocation) {
       for (Contract postcondition :
@@ -361,7 +361,7 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   protected void processConditionalPostconditions(
       MethodInvocationNode invocationNode,
       ExecutableElement methodElement,
-      ExpressionTree invocationTree,
+      @Nullable ExpressionTree invocationTree,
       AccumulationStore thenStore,
       AccumulationStore elseStore) {
     super.processConditionalPostconditions(
