@@ -39,4 +39,16 @@ PurityErrorCount.java:152:22: compiler.err.proc.messager: [purity.functional.arg
   found:    (no side effect annotation)
   required: @SideEffectFree
 PurityErrorCount.java:152:38: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PurityErrorCount$1Nested$1Callback.apply(java.util.function.Function), PurityErrorCount$1Callback.apply(java.util.function.Function))
-15 errors
+PurityErrorCount.java:170:22: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of Overloaded.apply
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityErrorCount.java:170:40: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PurityErrorCount$Overloaded.apply(java.lang.String), PurityErrorCount$Overloaded.apply(java.util.function.Function))
+PurityErrorCount.java:193:28: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of Callback.apply
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityErrorCount.java:193:52: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PurityErrorCount$Nested1$Callback.apply(java.lang.String), PurityErrorCount$Nested2$Callback.apply(java.util.function.Function))
+PurityErrorCount.java:209:20: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of Callback.apply
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityErrorCount.java:209:38: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PurityErrorCount$2Callback.apply(PurityErrorCount$1Arg), PurityErrorCount$2Callback.apply(java.util.function.Function))
+21 errors
