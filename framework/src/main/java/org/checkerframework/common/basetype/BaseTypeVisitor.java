@@ -62,6 +62,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -293,6 +294,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /** True if "-AassumePureGetters" was passed on the command line. */
   public final boolean assumePureGetters;
+
+  /**
+   * For each lambda that is passed to a functional-interface parameter, the purity that the callee
+   * requires of it. {@link #checkFunctionalArgument} records the requirement and {@link
+   * #checkLambdaPurity} consumes it, so that each operation in the lambda's body is reported once,
+   * against both the callee's requirement and that of the method that the lambda implements. If an
+   * override of {@link #checkLambdaPurity} or of {@link #visitLambdaExpression} does not consume
+   * it, then {@link #checkUnconsumedFunctionalArgumentRequirements} does.
+   */
+  private final Map<LambdaExpressionTree, FunctionalArgumentRequirements>
+      functionalArgumentRequirements = new HashMap<>();
+
+  /**
+   * The lambdas that {@link #checkFunctionalArgument} has added to {@link
+   * #functionalArgumentRequirements} for the invocation whose arguments {@link
+   * #recordFunctionalArguments} is checking, or null if it is checking none. This permits an
+   * invocation to finish only its own requirements, without traversing those of the enclosing
+   * invocations.
+   */
+  private @Nullable List<LambdaExpressionTree> lambdasRecordedByInvocation = null;
+
+  /**
+   * The purity that callees require of a lambda that is passed to a functional-interface parameter,
+   * together with the purity of the lambda's body.
+   *
+   * @param bodyPurity the result of checking the purity of the lambda's body
+   * @param requirements each callee that requires purity of the lambda, with the purity kinds that
+   *     it requires; used to check the body and to name the callee in a diagnostic
+   */
+  private record FunctionalArgumentRequirements(
+      PurityResult bodyPurity, Map<ExecutableElement, EnumSet<PurityKind>> requirements) {}
 
   /** True if "-AcheckCastElementType" was passed on the command line. */
   private final boolean checkCastElementType;
@@ -1859,6 +1891,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       this.purityAdjective = purityAdjective;
       this.calleeAdjective = calleeAdjective;
     }
+
+    /**
+     * Returns true if the given purity kinds include a purity property that this violation lacks.
+     *
+     * @param kinds the purity kinds of a method
+     * @return true if {@code kinds} includes a purity property that this violation lacks
+     */
+    private boolean isRequiredBy(EnumSet<PurityKind> kinds) {
+      return switch (this) {
+        case DETERMINISTIC -> kinds.contains(PurityKind.DETERMINISTIC);
+        case SIDE_EFFECT_FREE -> kinds.contains(PurityKind.SIDE_EFFECT_FREE);
+        case BOTH ->
+            kinds.contains(PurityKind.DETERMINISTIC) || kinds.contains(PurityKind.SIDE_EFFECT_FREE);
+      };
+    }
   }
 
   /**
@@ -1886,6 +1933,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * of {@code callee} can assume anything about an argument to any other parameter, such as one
    * whose type is a type variable or a varargs array; see {@link
    * PurityChecker#functionalParameterPurity}.
+   *
+   * <p>This method must be called before {@code args} are scanned, because {@link
+   * #checkLambdaPurity}, which runs when a lambda argument is visited, reports the errors in the
+   * lambda's body against the requirement that this method records. {@link #visitMethodInvocation}
+   * and {@link #visitNewClass} call this method and then scan {@code args}. A subclass that calls
+   * this method from elsewhere must do the same; otherwise, only the error at the argument is
+   * reported, not the errors in the lambda's body.
    *
    * @param callee the invoked method or constructor
    * @param args the arguments to {@code callee}
@@ -2094,10 +2148,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumeSideEffectFree,
               assumeDeterministic,
               assumePureGetters);
+      // The errors in the body say what violates the requirement, and the error at the argument
+      // says which callee and parameter impose it.  `checkLambdaPurity`, which runs when the
+      // lambda is visited after this method, reports the errors in the body.  It checks the body
+      // against this requirement together with the requirement of the method that the lambda
+      // implements, so that each operation in the body is reported once, with a single message
+      // that names `callee` among the methods that require the purity.  It reuses `r` rather than
+      // checking the body again.
+      FunctionalArgumentRequirements lambdaRequirements =
+          functionalArgumentRequirements.get(lambda);
+      if (lambdaRequirements == null) {
+        lambdaRequirements = new FunctionalArgumentRequirements(r, new LinkedHashMap<>());
+        functionalArgumentRequirements.put(lambda, lambdaRequirements);
+        if (lambdasRecordedByInvocation != null) {
+          lambdasRecordedByInvocation.add(lambda);
+        }
+      }
+      lambdaRequirements
+          .requirements()
+          .merge(callee, EnumSet.copyOf(required), BaseTypeVisitor::unionOfPurityKinds);
       if (!r.isPure(required)) {
-        // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.
-        reportPurityErrors(r, required);
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
@@ -2352,12 +2422,56 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Reports errors found during purity checking.
+   * The methods that require the purity of the lambda body whose purity errors are being reported,
+   * each with its purity kinds; or an empty map if no lambda body's errors are being reported. Set
+   * by {@link #reportLambdaPurityErrors} for the duration of its call to {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, so that the latter can pass them to {@link
+   * #reportPurityErrors(PurityResult, EnumSet, Map)}.
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> lambdaPurityRequirements =
+      Collections.emptyMap();
+
+  /**
+   * Reports errors found during purity checking of a method body or a lambda body.
+   *
+   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}. For a lambda
+   * body, it passes the methods that require the lambda's purity, so that each error message names
+   * them. Overriding either method customizes the reporting of every purity error.
    *
    * @param result the result of the purity analysis
-   * @param expectedKinds the expected purity for the method
+   * @param expectedKinds the expected purity for the checked code
    */
   protected void reportPurityErrors(PurityResult result, EnumSet<PurityKind> expectedKinds) {
+    reportPurityErrors(result, expectedKinds, lambdaPurityRequirements);
+  }
+
+  /**
+   * Reports errors found during purity checking of a method body or a lambda body. Each error
+   * message names the methods in {@code requirements} that require a purity kind that the reported
+   * operation violates.
+   *
+   * <p>For a lambda body, {@code requirements} holds all the purity requirements collected for the
+   * lambda, not only those that the body violates: an entry might require no purity kind, or only
+   * kinds that the body has. An overriding method should not assume that every entry caused an
+   * error.
+   *
+   * <p>An overriding method that delegates to the superclass for default reporting must call this
+   * method, not {@link #reportPurityErrors(PurityResult, EnumSet)}, which calls this method.
+   *
+   * @param result the result of the purity analysis
+   * @param expectedKinds the expected purity for the checked code
+   * @param requirements the functional interface method that the lambda whose body is checked
+   *     implements, and each callee that requires purity of the lambda, with the purity kinds that
+   *     it requires; or an empty map to name no method. Together the methods require {@code
+   *     expectedKinds}, but an individual method might not require a given kind, and its set might
+   *     even be empty, as for an unannotated functional method such as {@code Function.apply}. An
+   *     error message for a kind names only the methods whose set contains that kind. Used for
+   *     diagnostics.
+   */
+  protected void reportPurityErrors(
+      PurityResult result,
+      EnumSet<PurityKind> expectedKinds,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
     assert !result.isPure(expectedKinds);
     EnumSet<PurityKind> violations = EnumSet.copyOf(expectedKinds);
     violations.removeAll(result.getKinds());
@@ -2372,16 +2486,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         violation = PurityViolation.BOTH;
       }
       for (ImpurityReason r : result.getNotBothReasons()) {
-        reportPurityError(violation, r);
+        reportPurityError(violation, r, requirements);
       }
       if (violations.contains(PurityKind.SIDE_EFFECT_FREE)) {
         for (ImpurityReason r : result.getNotSEFreeReasons()) {
-          reportPurityError(PurityViolation.SIDE_EFFECT_FREE, r);
+          reportPurityError(PurityViolation.SIDE_EFFECT_FREE, r, requirements);
         }
       }
       if (violations.contains(PurityKind.DETERMINISTIC)) {
         for (ImpurityReason r : result.getNotDetReasons()) {
-          reportPurityError(PurityViolation.DETERMINISTIC, r);
+          reportPurityError(PurityViolation.DETERMINISTIC, r, requirements);
         }
       }
     }
@@ -2392,8 +2506,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param violation the purity property that the method was required to have, but does not have
    * @param r the result to report
+   * @param requirements methods whose purity annotations require the purity property, each with its
+   *     purity kinds, or an empty map to name no method; used for diagnostics
    */
-  private void reportPurityError(PurityViolation violation, ImpurityReason r) {
+  private void reportPurityError(
+      PurityViolation violation,
+      ImpurityReason r,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
     String reason = r.msgId();
     Tree tree = r.tree();
     @CompilerMessageKey String msgKey =
@@ -2426,14 +2545,91 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             violation.calleeAdjective,
             calleeElement.getEnclosingElement(),
             calleeElement.getSimpleName(),
-            violation.purityAdjective
+            violation.purityAdjective,
+            requiredBy(violation, requirements)
           };
     } else {
-      args = new Object[] {violation.purityAdjective};
+      args = new Object[] {violation.purityAdjective, requiredBy(violation, requirements)};
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
-    // constructor that runs it.
-    checker.reportErrorOnce(tree, msgKey, args);
+    // constructor that runs it, and an initializer of a local class is also checked as part of the
+    // method or lambda that declares the class.  Those checks can have different requirements, so
+    // ignore the last argument, which names the requiring methods, when testing for a duplicate.
+    checker.reportErrorOnceIgnoringLastArg(tree, msgKey, args);
+  }
+
+  /**
+   * Returns the text that ends a purity error message, naming the methods in {@code requirements}
+   * that require a purity kind of {@code violation}, as in " (required by SefFunc.doNothing)". A
+   * purity error message's last argument is this text. A message whose key a checker defines (see
+   * {@link #customPurityMessageKey}) can omit it.
+   *
+   * <p>If two of the named methods have the same simple description, as overloads of a method do,
+   * then the text describes each of them as {@link #unambiguousDescription} does.
+   *
+   * @param violation a purity property that the checked code was required to have, but does not
+   * @param requirements methods whose purity annotations require purity properties, each with its
+   *     purity kinds, or an empty map to name no method
+   * @return the text that names the methods that require a purity kind of {@code violation}, or the
+   *     empty string if there are none
+   */
+  private String requiredBy(
+      PurityViolation violation, Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
+    List<ExecutableElement> requiringMethods = new ArrayList<>();
+    for (Map.Entry<ExecutableElement, EnumSet<PurityKind>> entry : requirements.entrySet()) {
+      if (violation.isRequiredBy(entry.getValue())) {
+        requiringMethods.add(entry.getKey());
+      }
+    }
+    // The method might be a constructor that a lambda is passed to.
+    List<String> descriptions =
+        CollectionsP.mapList(
+            m -> ElementUtils.getSimpleDescription(m).toString(), requiringMethods);
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < descriptions.size(); i++) {
+      String description = descriptions.get(i);
+      boolean isUnique = Collections.frequency(descriptions, description) == 1;
+      methods.add(isUnique ? description : unambiguousDescription(requiringMethods.get(i)));
+    }
+    return methods.toString();
+  }
+
+  /**
+   * Returns a description of {@code method} that differs from the description of every other
+   * method: the binary name of its declaring type, its name, and the erasures of its parameter
+   * types, as in "a.Outer$Callback.run(java.lang.Runnable)" or "a.Outer$Task
+   * constructor(java.lang.Runnable)".
+   *
+   * @param method a method or constructor
+   * @return a description of {@code method} that differs from that of every other method
+   */
+  private String unambiguousDescription(ExecutableElement method) {
+    // A binary name distinguishes local types, unlike a qualified name.  A type cannot declare two
+    // methods that have the same name and the same erased parameter types.
+    String declaringType = ElementUtils.getBinaryName((TypeElement) method.getEnclosingElement());
+    String methodName =
+        method.getKind() == ElementKind.CONSTRUCTOR ? " constructor" : "." + method.getSimpleName();
+    StringJoiner result = new StringJoiner(", ", declaringType + methodName + "(", ")");
+    for (VariableElement param : method.getParameters()) {
+      result.add(binaryTypeName(types.erasure(param.asType())));
+    }
+    return result.toString();
+  }
+
+  /**
+   * Returns the name of an erased type, like {@link TypesUtils#simpleTypeName}, but with the binary
+   * name of a class or interface, as in "a.Outer$X[]".
+   *
+   * @param type an erased type
+   * @return the name of {@code type}, without annotations
+   */
+  private static String binaryTypeName(TypeMirror type) {
+    return switch (type.getKind()) {
+      case ARRAY -> binaryTypeName(((ArrayType) type).getComponentType()) + "[]";
+      case DECLARED -> TypesUtils.binaryName(type);
+      default -> TypesUtils.simpleTypeName(type);
+    };
   }
 
   /**
@@ -2995,11 +3191,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         tree.getTypeArguments(),
         methodName,
         invokedMethod.getTypeVariables());
-    List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
-    checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+    // Before checkArguments, which scans the arguments.
+    List<LambdaExpressionTree> recorded = recordFunctionalArguments(method, tree.getArguments());
+    List<AnnotatedTypeMirror> params;
+    boolean argumentsChecked = false;
+    try {
+      params =
+          AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
+      checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
+    }
+    finishFunctionalArgumentRequirements(recorded);
     checkVarargs(invokedMethod, tree);
-    checkFunctionalArguments(method, tree.getArguments());
 
     if (ElementUtils.isMethod(
         invokedMethod.getElement(), vectorCopyInto, atypeFactory.getProcessingEnv())) {
@@ -3345,12 +3552,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     ExecutableElement superConstructor = TreeUtils.getSuperConstructor(tree);
     CharSequence constructorName = ElementUtils.getSimpleDescription(superConstructor);
 
-    checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
-    checkVarargs(constructorType, tree);
-    if (checkPurityAnnotations && !infer) {
-      // An anonymous class's arguments are passed to its super constructor.
-      checkFunctionalArguments(TreeUtils.getSuperConstructor(tree), passedArguments);
+    // An anonymous class's arguments are passed to its super constructor.  This is called before
+    // checkArguments, which scans the arguments.
+    List<LambdaExpressionTree> recorded =
+        recordFunctionalArguments(superConstructor, passedArguments);
+    boolean argumentsChecked = false;
+    try {
+      checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
     }
+    finishFunctionalArgumentRequirements(recorded);
+    checkVarargs(constructorType, tree);
 
     List<AnnotatedTypeParameterBounds> paramBounds =
         CollectionsP.mapList(AnnotatedTypeVariable::getBounds, constructorType.getTypeVariables());
@@ -3409,6 +3625,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     checkLambdaSideEffectsOnly(tree);
     checkLambdaPurity(tree, functionType);
+    checkUnconsumedFunctionalArgumentRequirements(tree);
 
     return super.visitLambdaExpression(tree, p);
   }
@@ -3513,7 +3730,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * If the functional interface method that the given lambda implements is annotated
    * {@code @SideEffectFree}, {@code @Deterministic}, or {@code @Pure}, checks the lambda's body
-   * against that annotation.
+   * against that annotation. If the lambda is passed to a functional-interface parameter, also
+   * checks the body against the purity that the callee requires of it, which {@link
+   * #checkFunctionalArgument} recorded.
+   *
+   * <p>Each error message, such as {@code purity.call}, names the functional interface method, the
+   * callee, or both, according to which of them requires the purity kind that the body lacks.
    *
    * <p>Under {@code -Ainfer}, reports no error, but instead infers the purity of the functional
    * interface method from the lambda's body.
@@ -3526,31 +3748,50 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   protected void checkLambdaPurity(
       LambdaExpressionTree tree, AnnotatedExecutableType functionType) {
+    if (!checkPurityAnnotations && !infer) {
+      // There is no work to do.
+      return;
+    }
     ExecutableElement functionalMethod = functionType.getElement();
-    EnumSet<PurityKind> purityKinds = PurityUtils.getPurityKinds(atypeFactory, functionalMethod);
+    Map<ExecutableElement, EnumSet<PurityKind>> requirements = new LinkedHashMap<>();
+    requirements.put(functionalMethod, PurityUtils.getPurityKinds(atypeFactory, functionalMethod));
+    // If the lambda is passed to a functional-interface parameter, the body must also have the
+    // purity that the callee requires of it; see `checkFunctionalArgument`.  The callee is named
+    // with the functional method in a diagnostic.
+    FunctionalArgumentRequirements argumentRequirements =
+        functionalArgumentRequirements.remove(tree);
+    if (argumentRequirements != null) {
+      argumentRequirements
+          .requirements()
+          .forEach((callee, kinds) ->
+              requirements.merge(callee, kinds, BaseTypeVisitor::unionOfPurityKinds));
+    }
+    EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
+    for (EnumSet<PurityKind> kinds : requirements.values()) {
+      purityKinds.addAll(kinds);
+    }
     // Do not report errors while inferring.  The purity annotations on `functionalMethod` may
     // have been written by inference, which has not yet taken this lambda into account; the
     // code below does that.  The annotations are checked when the inference output is
     // type-checked.
     boolean needToCheck = checkPurityAnnotations && !infer && !purityKinds.isEmpty();
-    if (!needToCheck && !infer) {
-      // There is no work to do.
-      return;
-    }
 
     TreePath body = new TreePath(getCurrentPath(), tree.getBody());
     if (needToCheck) {
+      // `checkFunctionalArgument` checked the body with the same enclosing method and assumptions.
       PurityResult r =
-          PurityChecker.checkPurity(
-              body,
-              atypeFactory,
-              TreePathUtil.enclosingMethod(getCurrentPath()),
-              atypeFactory.getProcessingEnv(),
-              assumeSideEffectFree,
-              assumeDeterministic,
-              assumePureGetters);
+          argumentRequirements != null
+              ? argumentRequirements.bodyPurity()
+              : PurityChecker.checkPurity(
+                  body,
+                  atypeFactory,
+                  TreePathUtil.enclosingMethod(getCurrentPath()),
+                  atypeFactory.getProcessingEnv(),
+                  assumeSideEffectFree,
+                  assumeDeterministic,
+                  assumePureGetters);
       if (!r.isPure(purityKinds)) {
-        reportPurityErrors(r, purityKinds);
+        reportLambdaPurityErrors(r, purityKinds, requirements);
       }
     }
 
@@ -3562,6 +3803,145 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               .clone();
       inferFunctionalMethodPurity(functionalMethod, lambdaKinds, tree);
     }
+  }
+
+  /**
+   * Calls {@link #checkFunctionalArguments}, and returns the lambdas for which it recorded
+   * requirements. Call this before the arguments are scanned, and pass the result to {@link
+   * #finishFunctionalArgumentRequirements} after they are scanned, or to {@link
+   * #discardFunctionalArgumentRequirements} if scanning them throws an exception.
+   *
+   * @param callee the invoked method or constructor
+   * @param args the arguments to {@code callee}
+   * @return the lambdas for which {@link #checkFunctionalArguments} recorded requirements
+   */
+  private List<LambdaExpressionTree> recordFunctionalArguments(
+      ExecutableElement callee, List<? extends ExpressionTree> args) {
+    if (!checkPurityAnnotations || infer) {
+      // `checkFunctionalArguments` records nothing.
+      return Collections.emptyList();
+    }
+    List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
+    // An ArrayList allocates no storage until an element is added, and most invocations record
+    // nothing.
+    List<LambdaExpressionTree> recorded = new ArrayList<>();
+    lambdasRecordedByInvocation = recorded;
+    boolean succeeded = false;
+    try {
+      checkFunctionalArguments(callee, args);
+      succeeded = true;
+    } finally {
+      lambdasRecordedByInvocation = oldRecorded;
+      if (!succeeded) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
+    }
+    return recorded;
+  }
+
+  /**
+   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement,
+   * during the current invocation, that the visit of the lambda did not consume, and discards the
+   * requirement. That happens only if a subclass overrides {@link #visitLambdaExpression} without
+   * calling {@code super}. A requirement that the visit of the lambda consumed is not checked
+   * again. If the arguments were not completely checked, because checking them threw an exception,
+   * call {@link #discardFunctionalArgumentRequirements} instead.
+   *
+   * <p>Requirements that an enclosing invocation recorded are not affected.
+   *
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
+   */
+  private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
+    try {
+      for (LambdaExpressionTree lambda : recorded) {
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      discardFunctionalArgumentRequirements(recorded);
+    }
+  }
+
+  /**
+   * Discards, without checking them, the requirements that {@link #checkFunctionalArguments}
+   * recorded for the current invocation. Call this instead of {@link
+   * #finishFunctionalArgumentRequirements} if checking the invocation's arguments threw an
+   * exception, so that no requirement outlives the invocation.
+   *
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
+   */
+  private void discardFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
+    for (LambdaExpressionTree lambda : recorded) {
+      functionalArgumentRequirements.remove(lambda);
+    }
+  }
+
+  /**
+   * Checks the body of {@code tree} against the purity that callees require of it, if {@link
+   * #checkLambdaPurity} did not do so. That happens only if a subclass overrides {@link
+   * #checkLambdaPurity} or {@link #visitLambdaExpression} without calling {@code super}. Each
+   * callee that requires purity of the lambda, which {@link #checkFunctionalArgument} recorded, is
+   * named in the diagnostic. In any case, discards what {@link #checkFunctionalArgument} recorded
+   * for {@code tree}.
+   *
+   * @param tree a lambda expression
+   */
+  private void checkUnconsumedFunctionalArgumentRequirements(LambdaExpressionTree tree) {
+    FunctionalArgumentRequirements argumentRequirements =
+        functionalArgumentRequirements.remove(tree);
+    if (argumentRequirements == null || !checkPurityAnnotations || infer) {
+      return;
+    }
+    EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
+    for (EnumSet<PurityKind> kinds : argumentRequirements.requirements().values()) {
+      purityKinds.addAll(kinds);
+    }
+    PurityResult r = argumentRequirements.bodyPurity();
+    if (!purityKinds.isEmpty() && !r.isPure(purityKinds)) {
+      reportLambdaPurityErrors(r, purityKinds, argumentRequirements.requirements());
+    }
+  }
+
+  /**
+   * Reports errors found during purity checking of a lambda body, by calling {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, as for a method body. Thus, a visitor that
+   * overrides that method also customizes the reporting of purity errors in a lambda body. By
+   * default, that method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)} with {@code
+   * requirements}, so that each error message names the methods that require the missing purity.
+   *
+   * @param result the result of the purity analysis
+   * @param expectedKinds the expected purity for the lambda body
+   * @param requirements the functional method that the lambda implements and the callees that
+   *     require purity of it, each with the purity kinds that it requires, which might not include
+   *     every kind in {@code expectedKinds}; used for diagnostics
+   */
+  private void reportLambdaPurityErrors(
+      PurityResult result,
+      EnumSet<PurityKind> expectedKinds,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
+    Map<ExecutableElement, EnumSet<PurityKind>> oldRequirements = lambdaPurityRequirements;
+    lambdaPurityRequirements = requirements;
+    try {
+      reportPurityErrors(result, expectedKinds);
+    } finally {
+      lambdaPurityRequirements = oldRequirements;
+    }
+  }
+
+  /**
+   * Returns the union of two sets of purity kinds, without side-effecting either of them.
+   *
+   * @param kinds1 a set of purity kinds
+   * @param kinds2 a set of purity kinds
+   * @return the union of {@code kinds1} and {@code kinds2}
+   */
+  private static EnumSet<PurityKind> unionOfPurityKinds(
+      EnumSet<PurityKind> kinds1, EnumSet<PurityKind> kinds2) {
+    EnumSet<PurityKind> result = EnumSet.copyOf(kinds1);
+    result.addAll(kinds2);
+    return result;
   }
 
   /**

@@ -15,6 +15,8 @@
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class PurityFunctionalArgument {
@@ -26,6 +28,14 @@ public class PurityFunctionalArgument {
   interface PureFunction<T, R> extends Function<T, R> {
     @Override
     @SideEffectFree
+    R apply(T t);
+  }
+
+  /** A functional interface whose functional method is annotated as {@code @Pure}. */
+  @FunctionalInterface
+  interface DetSefFunction<T, R> extends Function<T, R> {
+    @Override
+    @Pure
     R apply(T t);
   }
 
@@ -156,6 +166,14 @@ public class PurityFunctionalArgument {
     callee((Function<String, Integer>) t -> t.length(), s);
     // :: error: [purity.assign.field] :: error: [purity.functional.argument]
     callee((Function<String, Integer>) t -> count++, s);
+    // The body is checked both as an argument and against `PureFunction.apply`; its error is
+    // reported once.
+    // :: error: [purity.assign.field] :: error: [purity.functional.argument]
+    callee((PureFunction<String, Integer>) t -> count++, s);
+    // `DetSefFunction.apply` requires more purity than `callee` does.  The checker reports the
+    // body's call once, naming both methods.
+    // :: error: [purity.call] :: error: [purity.functional.argument]
+    callee((DetSefFunction<String, Integer>) t -> impureLength(t), s);
     callee((Function<String, Integer>) this::pureLength, s);
     // :: error: [purity.functional.argument]
     callee((Function<String, Integer>) this::impureLength, s);
@@ -340,5 +358,28 @@ public class PurityFunctionalArgument {
     PureFunction<String, Integer> ok = this::pureLength;
     // :: error: [purity.methodref]
     PureFunction<String, Integer> bad = this::impureLength;
+  }
+
+  /** A functional interface whose functional method is annotated as {@code @Deterministic}. */
+  @FunctionalInterface
+  interface DetFunction extends Function<String, Integer> {
+    @Override
+    @Deterministic
+    Integer apply(String s);
+  }
+
+  // The impure call in the body violates both the determinism that DetFunction.apply requires and
+  // the side-effect-freedom that callee requires.  The checker reports the call once, with a
+  // message that names both purity kinds and both methods.
+
+  void lambdaCastToDeterministicSubinterface(String s) {
+    callee(
+        // :: error: [purity.functional.argument]
+        (DetFunction)
+            t -> {
+              // :: error: [purity.call]
+              return impureLength(t);
+            },
+        s);
   }
 }
