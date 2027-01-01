@@ -223,6 +223,20 @@ public abstract class JavaExpression {
   }
 
   /**
+   * Returns true if some element of the list {@link #containsModifiableAliasOf contains a
+   * modifiable alias of} {@code other}.
+   *
+   * @param list a list of expressions, each of which might be {@code null}
+   * @param store the store, which determines whether two expressions might alias
+   * @param other a local variable, field access, or array access that is assigned
+   * @return true if assigning {@code other} might change the value of some element of {@code list}
+   */
+  public static boolean listContainsModifiableAliasOf(
+      List<? extends @Nullable JavaExpression> list, Store<?> store, JavaExpression other) {
+    return list.stream().anyMatch(je -> je != null && je.containsModifiableAliasOf(store, other));
+  }
+
+  /**
    * Returns true if the given expression is equal to this or equal to the receiver of this,
    * recursively. For example, {@code a.f.g} contains {@code a.f} and {@code a} as receivers.
    *
@@ -740,11 +754,14 @@ public abstract class JavaExpression {
       result = new ArrayCreation(an.getType(), dimensions, initializers);
     } else if (receiverNode instanceof MethodInvocationNode mn) {
       MethodInvocationTree t = mn.getTree();
+      ExecutableElement invokedMethod;
       if (t == null) {
-        throw new BugInCF("Unexpected null tree for node: " + mn);
+        // The method invocation node has no tree.
+        invokedMethod = mn.getTarget().getMethod();
+      } else {
+        assert TreeUtils.isUseOfElement(t) : "@AssumeAssertion(nullness): tree kind";
+        invokedMethod = TreeUtils.elementFromUse(t);
       }
-      assert TreeUtils.isUseOfElement(t) : "@AssumeAssertion(nullness): tree kind";
-      ExecutableElement invokedMethod = TreeUtils.elementFromUse(t);
 
       // Note that the method might be nondeterministic.
       List<JavaExpression> parameters =

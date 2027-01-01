@@ -739,7 +739,7 @@ public class AccumulationTransfer
       Node invocationNode,
       AccumulationStore store,
       ExecutableElement executableElement,
-      ExpressionTree invocationTree) {
+      @Nullable ExpressionTree invocationTree) {
     store.startPostconditions();
     super.processPostconditions(invocationNode, store, executableElement, invocationTree);
     if (!(invocationNode instanceof MethodInvocationNode)) {
@@ -752,7 +752,7 @@ public class AccumulationTransfer
   protected void processConditionalPostconditions(
       MethodInvocationNode invocationNode,
       ExecutableElement methodElement,
-      ExpressionTree invocationTree,
+      @Nullable ExpressionTree invocationTree,
       AccumulationStore thenStore,
       AccumulationStore elseStore) {
     super.processConditionalPostconditions(
@@ -784,7 +784,7 @@ public class AccumulationTransfer
         JavaExpression.superToThisExceptCallReceivers(
             StringToJavaExpression.atMethodDecl(
                 expressionString,
-                TreeUtils.elementFromUse(invocationNode.getTree()),
+                invocationNode.getTarget().getMethod(),
                 atypeFactory.getChecker()));
     if (declaredExpr.containsOfClass(SuperReference.class)) {
       // The expression contains a call such as `super.m()`, which invokes the superclass's `m`
