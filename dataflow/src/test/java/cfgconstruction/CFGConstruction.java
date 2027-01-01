@@ -9,11 +9,15 @@ import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.analysis.BackwardAnalysisImpl;
+import org.checkerframework.dataflow.analysis.UnusedAbstractValue;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.block.RegularBlock;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
@@ -22,6 +26,8 @@ import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.dataflow.livevariable.LiveVarStore;
+import org.checkerframework.dataflow.livevariable.LiveVarTransfer;
 
 public class CFGConstruction {
 
@@ -76,6 +82,8 @@ public class CFGConstruction {
       throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    checkBackwardStoreAlongSeveralLabels(inputFile, clazz);
 
     // When a union type is thrown, each of its alternatives goes through the try frames on its
     // own, so an alternative that a catch block catches does not reach an enclosing finally block.
@@ -413,5 +421,132 @@ public class CFGConstruction {
         throw new Error("Expected rethrows to catch blocks, found " + handler);
       }
     }
+  }
+
+  /**
+   * Throws an Error unless a backward analysis propagates a store along the exceptional edges from
+   * a call to a catch block when it ignores some, but not all, of the labels of those edges, and
+   * does not propagate it when it ignores all of them.
+   *
+   * <p>The analysis is a live-variable analysis of method {@code backwardStoreAlongSeveralLabels},
+   * which ignores each label of an edge from the call of {@code mightThrow()} to the catch block
+   * except one. Each label is retained in turn. Variable {@code y}, which the catch block reads,
+   * must be live before the call. A final analysis ignores every label of those edges; then no
+   * variable is live before the call.
+   *
+   * @param inputFile the file that contains class {@code clazz}
+   * @param clazz the name of the class that declares {@code backwardStoreAlongSeveralLabels}
+   */
+  private static void checkBackwardStoreAlongSeveralLabels(String inputFile, String clazz) {
+    String methodName = "backwardStoreAlongSeveralLabels";
+    ControlFlowGraph cfg =
+        CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    List<String> labels = new ArrayList<>();
+    for (Map.Entry<TypeMirror, Set<Block>> entry :
+        callBlock(cfg, "mightThrow").getExceptionalSuccessors().entrySet()) {
+      for (Block successor : entry.getValue()) {
+        if ("java.lang.Exception".equals(catchTypeName(successor))) {
+          labels.add(entry.getKey().toString());
+        }
+      }
+    }
+    if (labels.size() < 2) {
+      throw new Error("Expected at least 2 edges from mightThrow() to the catch block: " + labels);
+    }
+    // Retain each label in turn, so that the test fails if the analysis examines only some of the
+    // labels, such as the last one.
+    for (String retainedLabel : labels) {
+      Set<String> ignoredLabels = new HashSet<>(labels);
+      ignoredLabels.remove(retainedLabel);
+      LiveVarStore store =
+          liveVariablesBeforeMightThrow(inputFile, clazz, methodName, ignoredLabels);
+      if (store == null || !store.toString().equals("[y]")) {
+        throw new Error(
+            "Expected y to be live before the call of mightThrow(), when the analysis ignores "
+                + ignoredLabels
+                + ", found "
+                + store);
+      }
+    }
+
+    // If the analysis ignores every label, then it does not propagate the store along the edges,
+    // and y is not live before the call.
+    Set<String> allLabels = new HashSet<>(labels);
+    LiveVarStore store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, allLabels);
+    if (store == null || !store.toString().equals("[]")) {
+      throw new Error(
+          "Expected no variable to be live before the call of mightThrow(), when the analysis"
+              + " ignores "
+              + allLabels
+              + ", found "
+              + store);
+    }
+  }
+
+  /**
+   * Runs a live-variable analysis of the given method, which ignores the exceptional edges with the
+   * given labels, and returns the store before the call of {@code mightThrow()}.
+   *
+   * @param inputFile the file that contains class {@code clazz}
+   * @param clazz the name of the class that declares the method
+   * @param methodName the name of the method to analyze
+   * @param ignoredLabels the labels of the exceptional edges that the analysis ignores
+   * @return the store before the call of {@code mightThrow()}
+   */
+  private static @Nullable LiveVarStore liveVariablesBeforeMightThrow(
+      String inputFile, String clazz, String methodName, Set<String> ignoredLabels) {
+    BackwardAnalysisImpl<UnusedAbstractValue, LiveVarStore, LiveVarTransfer> analysis =
+        new BackwardAnalysisImpl<>(new LiveVarTransfer()) {
+          @Override
+          protected boolean isIgnoredExceptionType(TypeMirror exceptionType) {
+            return ignoredLabels.contains(exceptionType.toString());
+          }
+        };
+    ControlFlowGraph cfg =
+        CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, analysis);
+    return analysis.getResult().getStoreBefore(callBlock(cfg, "mightThrow").getNode());
+  }
+
+  /**
+   * Returns the block of the call of the method named {@code methodName} in {@code cfg}.
+   *
+   * @param cfg a control flow graph that contains exactly one call of the method
+   * @param methodName the simple name of a method, such as "mightThrow"
+   * @return the block of the call of the method named {@code methodName} in {@code cfg}
+   */
+  private static ExceptionBlock callBlock(ControlFlowGraph cfg, String methodName) {
+    @Nullable ExceptionBlock result = null;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals(methodName)) {
+        if (result != null) {
+          throw new Error("Expected 1 call of " + methodName + ", found more");
+        }
+        result = exceptionBlock;
+      }
+    }
+    if (result == null) {
+      throw new Error("Expected a call of " + methodName);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the name of the type caught by the catch block that starts with the given block.
+   *
+   * @param handler a block
+   * @return the name of the type caught by the catch block that starts with {@code handler}, or
+   *     null if {@code handler} does not start a catch block
+   */
+  private static @Nullable String catchTypeName(Block handler) {
+    List<Node> nodes = handler.getNodes();
+    if (!nodes.isEmpty()
+        && nodes.get(0) instanceof CatchMarkerNode marker
+        && marker.getMessage().startsWith("start of catch block for ")) {
+      return marker.getCatchType().toString();
+    }
+    return null;
   }
 }

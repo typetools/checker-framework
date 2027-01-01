@@ -7,6 +7,8 @@ import org.checkerframework.afu.scenelib.field.AnnotationAFT;
 import org.checkerframework.afu.scenelib.field.AnnotationFieldType;
 import org.checkerframework.afu.scenelib.io.IndexFileWriter;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 /**
  * A DefCollector supplies a visitor for the annotation definitions in an AScene. First, call the
@@ -19,7 +21,7 @@ public abstract class DefCollector {
    * The set of all definitions in the Scene. {@link #collect(AScene)} populates it. {@link
    * #visit()} iterates over it.
    */
-  private final Set<AnnotationDef> defs;
+  private final @Growable @Shrinkable Set<AnnotationDef> defs;
 
   /**
    * Constructs a new {@link DefCollector}, which immediately collects all the definitions from

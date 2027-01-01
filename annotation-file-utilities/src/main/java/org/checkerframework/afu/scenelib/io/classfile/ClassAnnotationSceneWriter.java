@@ -27,6 +27,8 @@ import org.checkerframework.afu.scenelib.field.AnnotationFieldType;
 import org.checkerframework.afu.scenelib.field.ArrayAFT;
 import org.checkerframework.afu.scenelib.field.ClassTokenAFT;
 import org.checkerframework.afu.scenelib.field.EnumAFT;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.signature.qual.ClassGetName;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.Attribute;
@@ -94,7 +96,7 @@ public class ClassAnnotationSceneWriter extends CodeOffsetAdapter {
   private AClass aClass;
 
   /** A list of annotations on this class that this has already visited in the class file. */
-  private final List<String> existingClassAnnotations;
+  private final @Growable @IteratorPolyMod List<String> existingClassAnnotations;
 
   /** True if this has visited the corresponding annotations in scene. */
   private boolean hasVisitedClassAnnotationsInScene;
@@ -106,10 +108,10 @@ public class ClassAnnotationSceneWriter extends CodeOffsetAdapter {
   private final boolean overwrite;
 
   /** Map from a method signature to a set of bytecode offsets to constructor invocations. */
-  private final Map<String, Set<Integer>> dynamicConstructors;
+  private final @Growable Map<String, @Growable Set<Integer>> dynamicConstructors;
 
   /** Map from a method signature to a set of bytecode offsets to lambda invocations. */
-  private final Map<String, Set<Integer>> lambdaExpressions;
+  private final @Growable Map<String, @Growable Set<Integer>> lambdaExpressions;
 
   /** ClassReader for reading the class file. */
   @SuppressWarnings("HidingField") // TODO!!
@@ -417,7 +419,7 @@ public class ClassAnnotationSceneWriter extends CodeOffsetAdapter {
     // After being constructed, none of these fields should be null.
 
     /** List of all annotations this has already visited. */
-    private final List<String> existingFieldAnnotations;
+    private final @Growable @IteratorPolyMod List<String> existingFieldAnnotations;
 
     /** The AElement that represents this field in the AScene the class is visiting. */
     private final AElement aField;
@@ -547,7 +549,7 @@ public class ClassAnnotationSceneWriter extends CodeOffsetAdapter {
     private boolean hasVisitedMethodAnnotations;
 
     /** The existing annotations this method has visited. */
-    private final List<String> existingMethodAnnotations;
+    private final @Growable @IteratorPolyMod List<String> existingMethodAnnotations;
 
     /**
      * Constructs a new MethodAnnotationSceneWriter with the given name and description that wraps
@@ -1203,10 +1205,10 @@ public class ClassAnnotationSceneWriter extends CodeOffsetAdapter {
     private int codeStart;
 
     /** A set of bytecode offsets to constructor invocations. */
-    Set<Integer> constrs;
+    @Growable Set<Integer> constrs;
 
     /** A set of bytecode offsets to lambda invocations. */
-    Set<Integer> lambdas;
+    @Growable Set<Integer> lambdas;
 
     /**
      * Constructs a new MethodCodeIndexer.
