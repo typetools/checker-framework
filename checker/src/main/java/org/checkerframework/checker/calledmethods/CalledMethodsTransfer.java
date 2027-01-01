@@ -373,11 +373,10 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    */
   private @Nullable AnnotationMirror getUpdatedCalledMethodsType(
       AnnotatedTypeMirror currentType, List<String> methodNames) {
-    AnnotationMirror type;
-    if (currentType == null || !currentType.hasPrimaryAnnotationInHierarchy(atypeFactory.top)) {
+    AnnotationMirror type =
+        currentType == null ? null : currentType.getPrimaryAnnotationInHierarchy(atypeFactory.top);
+    if (type == null) {
       type = atypeFactory.top;
-    } else {
-      type = currentType.getPrimaryAnnotationInHierarchy(atypeFactory.top);
     }
 
     // Don't attempt to strengthen @CalledMethodsPredicate annotations, because that would
