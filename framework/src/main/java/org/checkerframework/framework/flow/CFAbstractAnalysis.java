@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -538,7 +539,8 @@ public abstract class CFAbstractAnalysis<
                     ? thisAtSuperCall(call, receiverThis)
                     : receiverThis)
                 .getType());
-    return receiverClass != null && receiverClass.equals(TypesUtils.getTypeElement(expr.getType()));
+    return receiverClass != null
+        && Objects.equals(receiverClass, TypesUtils.getTypeElement(expr.getType()));
   }
 
   /**

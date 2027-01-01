@@ -5727,13 +5727,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * initializes is a constructor's usual job, and that object is the value that the local variable
    * is assigned.
    *
-   * <p>The stores are recorded per variable, not per object, so an object that two local variables
-   * share must be treated alike for both. For example, after {@code Node[] a = new Node[1]; Node[]
-   * b = a; b[0] = n;}, the array that {@code a} holds contains the pre-existing {@code n}. So if
-   * one local variable is assigned the value of another, then either both are in the result or
-   * neither is. The same holds if one local variable is assigned a value, such as a method call as
-   * in {@code Node[] view = identity(a);}, that might yield an object that another local variable
-   * that the value mentions holds or reaches, and for a pattern binding and the local variables
+   * <p>The stores are recorded per variable, not per object, so a store through one local variable
+   * must affect every local variable that might hold the same object. For example, after {@code
+   * Node[] a = new Node[1]; Node[] b = a; b[0] = n;}, the array that {@code a} holds contains the
+   * pre-existing {@code n}. So if one local variable is assigned the value of another, then the
+   * first is in the result if the second is. The second is in the result if the first is, unless
+   * the first is in the result only because of another value that it is assigned. For example,
+   * after {@code Node[] b = {n}; Node[] c = flag ? a : b;}, {@code c} is in the result because
+   * {@code b} is, but that implies nothing about {@code a}. By contrast, a store such as {@code
+   * c[0] = n} puts both {@code a} and {@code b} in the result. If one local variable is assigned a
+   * value, such as a method call as in {@code Node[] view = identity(a);}, that might yield an
+   * object that another local variable that the value mentions holds or reaches, then either both
+   * are in the result or neither is. The same holds for a pattern binding and the local variables
    * that the tested expression mentions; see {@link LocalAssignmentScanner#opaqueAliasPairs}. If a
    * local variable that is read from another's object, as in {@code Node[] row = box[0];}, is in
    * the result, then so is every local variable whose object it might hold. If one local variable's
@@ -5912,7 +5917,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     // Pairs of local variables that might hold the same object, because the first is assigned the
     // value of the second.
-    List<IPair<VariableElement, VariableElement>> identityPairs = new ArrayList<>(2);
+    List<IPair<VariableElement, VariableElement>> assignedPairs = new ArrayList<>(2);
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       Set<VariableElement> aliased = new HashSet<>(1);
@@ -5920,11 +5925,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         addPossibleLocals(value, aliased);
       }
       for (VariableElement other : aliased) {
-        identityPairs.add(IPair.of(entry.getKey(), other));
+        assignedPairs.add(IPair.of(entry.getKey(), other));
       }
     }
     // A local variable that might hold the result of a method call, a pattern binding, and so on,
     // is treated as if it were assigned each local variable that the value mentions.
+    List<IPair<VariableElement, VariableElement>> identityPairs = new ArrayList<>(assignedPairs);
     identityPairs.addAll(localAssignments.opaqueAliasPairs);
 
     // Pairs of a local variable and an abstract object that the object that the local variable
@@ -5968,7 +5974,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           localAssignments.contentAssignedValues.entrySet()) {
         VariableElement local = entry.getKey();
         for (ExpressionTree value : entry.getValue()) {
-          if (!sets.unpermitted.contains(local)
+          if (!sets.everyObjectUnpermitted.contains(local)
               && !isFreshOrPermittedContent(
                   value,
                   freshOrPermittedLocals,
@@ -6016,7 +6022,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         }
       }
-      for (IPair<VariableElement, VariableElement> pair : identityPairs) {
+      for (IPair<VariableElement, VariableElement> pair : assignedPairs) {
+        changed |= sets.addAssignment(pair.first, pair.second);
+      }
+      for (IPair<VariableElement, VariableElement> pair : localAssignments.opaqueAliasPairs) {
         changed |= sets.addLike(pair.first, pair.second);
         changed |= sets.addLike(pair.second, pair.first);
       }
@@ -6035,7 +6044,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         VariableElement local = entry.getKey();
         for (VariableElement object : entry.getValue()) {
           if (!object.equals(local)) {
-            changed |= sets.addLike(object, local);
+            changed |= sets.addHeldObject(object, local);
           }
         }
       }
@@ -6056,8 +6065,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The sets of local variables that {@link DisallowedSideEffects#localsWithNonFreshContents}
-   * computes. The add methods maintain this subset relation: {@link #deepUnpermitted} is a subset
-   * of {@link #unpermitted}.
+   * computes. The add methods maintain these subset relations: {@link #deepUnpermitted} is a subset
+   * of {@link #everyObjectUnpermitted}, which is a subset of {@link #unpermitted}.
    */
   private static class NonFreshContents {
 
@@ -6067,6 +6076,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * result of {@link DisallowedSideEffects#localsWithNonFreshContents}.
      */
     final Set<VariableElement> unpermitted = new HashSet<>(2);
+
+    /**
+     * The local variables in {@link #unpermitted} such that every object that the local variable
+     * might hold, rather than only some of them, might hold or reach an object whose modification
+     * is not permitted. For example, a store such as {@code c[0] = n} affects every array that
+     * {@code c} might hold. By contrast, after {@code Node[] a = new Node[1]; Node[] b = {n};
+     * Node[] c = flag ? a : b;}, {@code c} is in {@link #unpermitted} but not in this set, because
+     * the array that {@code a} holds does not contain {@code n}.
+     */
+    final Set<VariableElement> everyObjectUnpermitted = new HashSet<>(2);
 
     /**
      * The local variables in {@link #unpermitted} such that every object that is reached from their
@@ -6080,13 +6099,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     NonFreshContents() {}
 
     /**
-     * Adds the given local variable to {@link #unpermitted}.
+     * Adds the given local variable to {@link #unpermitted} and {@link #everyObjectUnpermitted}.
      *
      * @param local a local variable
-     * @return true if the set changed
+     * @return true if a set changed
      */
     boolean addUnpermitted(VariableElement local) {
-      return unpermitted.add(local);
+      boolean changed = everyObjectUnpermitted.add(local);
+      changed |= unpermitted.add(local);
+      return changed;
     }
 
     /**
@@ -6102,8 +6123,51 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Adds {@code to} to every set that contains {@code from}, because they might hold the same
-     * object.
+     * Updates the sets for a local variable that is assigned the value of another, and possibly
+     * other values too, as {@code target} is in {@code target = flag ? source : other}. Whatever
+     * {@code source}'s object reaches, {@code target}'s object might reach. But {@code target}
+     * affects {@code source} only if every object that {@code target} might hold is affected.
+     *
+     * @param target a local variable
+     * @param source a local variable whose value is assigned to {@code target}
+     * @return true if a set changed
+     */
+    boolean addAssignment(VariableElement target, VariableElement source) {
+      boolean changed = false;
+      if (deepUnpermitted.contains(source)) {
+        changed |= addDeepUnpermitted(target);
+      }
+      if (unpermitted.contains(source)) {
+        // Do not add `target` to `everyObjectUnpermitted`, because it might hold other objects.
+        changed |= unpermitted.add(target);
+      }
+      changed |= addHeldObject(source, target);
+      return changed;
+    }
+
+    /**
+     * Updates the sets for a local variable whose object {@code holder} might hold. If every object
+     * that {@code holder} might hold is affected, then so is {@code object}'s.
+     *
+     * @param object a local variable whose object {@code holder} might hold
+     * @param holder a local variable
+     * @return true if a set changed
+     */
+    boolean addHeldObject(VariableElement object, VariableElement holder) {
+      boolean changed = false;
+      if (deepUnpermitted.contains(holder)) {
+        changed |= addDeepUnpermitted(object);
+      }
+      if (everyObjectUnpermitted.contains(holder)) {
+        changed |= addUnpermitted(object);
+      }
+      return changed;
+    }
+
+    /**
+     * Adds {@code to} to {@link #deepUnpermitted} if that set contains {@code from}, and to {@link
+     * #unpermitted} and {@link #everyObjectUnpermitted} if {@link #unpermitted} contains {@code
+     * from}, because they might hold the same object or one might reach the other's.
      *
      * @param to a local variable
      * @param from a local variable
