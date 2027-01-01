@@ -16,6 +16,7 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
@@ -75,7 +76,9 @@ public class PathShapeTransfer extends CFTransfer {
 
   /**
    * If the given method invocation is {@code Files.isRegularFile(p, ...)} or {@code f.isFile()},
-   * returns {@code p} or {@code f}. Otherwise, returns null.
+   * returns {@code p} or {@code f}. Otherwise, returns null. Also returns null if evaluating a
+   * later argument might change the value of {@code p}, as in {@code Files.isRegularFile(p, m(p =
+   * q))}.
    *
    * @param n a method invocation
    * @return the path that the invocation tests, or null
@@ -83,19 +86,24 @@ public class PathShapeTransfer extends CFTransfer {
   private @Nullable Node regularFileTestSubject(MethodInvocationNode n) {
     ExecutableElement method = n.getTarget().getMethod();
     if (method.equals(factory.filesIsRegularFile)) {
-      // A later argument might reassign the tested variable, in which case the refinement would
-      // apply to a value that was not tested.  Refine only if no later argument has side effects.
+      // A later argument might change the value of the tested expression, in which case the
+      // refinement would apply to a value that was not tested.
       MethodInvocationTree tree = n.getTree();
       if (tree == null) {
         return null;
       }
       List<? extends ExpressionTree> args = tree.getArguments();
-      for (ExpressionTree arg : args.subList(1, args.size())) {
-        if (!isSideEffectFree(arg)) {
-          return null;
-        }
-      }
-      return n.getArgument(0);
+      List<? extends ExpressionTree> laterArgs = args.subList(1, args.size());
+      Node tested = n.getArgument(0);
+      JavaExpression testedExpr = JavaExpression.fromNode(tested);
+      // Only an assignment within a later argument can change a local variable.  A method that a
+      // later argument calls can change any other expression, such as a field, and `mightAssignTo`
+      // ignores method calls.
+      boolean mightChange =
+          testedExpr instanceof LocalVariable
+              ? mightAssignTo(testedExpr, laterArgs)
+              : !laterArgs.stream().allMatch(PathShapeTransfer::isSideEffectFree);
+      return mightChange ? null : tested;
     } else if (method.equals(factory.fileIsFile)) {
       return n.getTarget().getReceiver();
     } else {
@@ -109,7 +117,7 @@ public class PathShapeTransfer extends CFTransfer {
    * many expressions that have no side effects.
    *
    * @param tree an expression
-   * @return true if evaluating {@code tree} cannot reassign a variable
+   * @return true if {@code tree} is syntactically free of side effects
    */
   private static boolean isSideEffectFree(ExpressionTree tree) {
     ExpressionTree expr = TreeUtils.withoutParens(tree);
