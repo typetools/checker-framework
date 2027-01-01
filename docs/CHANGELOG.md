@@ -11,6 +11,11 @@ The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+Purity checking and purity inference account for the implicit call to `close()`
+at the end of a try-with-resources statement.  In a method or lambda that must
+be side-effect-free or deterministic, there is a `purity.call` error if a
+resource's `close()` method is not.
+
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
@@ -20,6 +25,11 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
+
+New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
+specific declaration of the method that a no-argument call invokes, whereas
+`ElementUtils.resolveNoArgumentCall()` returns just one.  They differ when the
+receiver's type inherits the method from unrelated interfaces.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
