@@ -3133,14 +3133,14 @@ final class IgnoredAnnotations {
    * <p>Where {@code pattern} is a declared type or an array type that uses a type parameter of
    * {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull String>}, its
    * primary annotations are its own, and its type arguments or component type are matched in the
-   * same way. The type hierarchy compares that declared type or array type with
-   * {@code part}, or with the bound of {@code part} if it is a wildcard, in direction {@code
-   * intoPart}; so its primary annotations are matched in that direction, and so is the component
-   * type of an array if array component types are covariant. The type arguments of a declared type
-   * are matched as by {@link #fixedArgumentsMatch}. If the type hierarchy compares a declared type
-   * with one of a superclass of its class, such as the bound of a wildcard, then it views the
-   * declared type as that superclass, so {@code pattern} and {@code projected} are viewed the same
-   * way. No positions of types of unrelated classes correspond (see {@link #areUnrelatedClasses}).
+   * same way. The type hierarchy compares that declared type or array type with {@code part}, or
+   * with the bound of {@code part} if it is a wildcard, in direction {@code intoPart}; so its
+   * primary annotations are matched in that direction, and so is the component type of an array if
+   * array component types are covariant. The type arguments of a declared type are matched as by
+   * {@link #fixedArgumentsMatch}. If the type hierarchy compares a declared type with one of a
+   * superclass of its class, such as the bound of a wildcard, then it views the declared type as
+   * that superclass, so {@code pattern} and {@code projected} are viewed the same way. No positions
+   * of types of unrelated classes correspond (see {@link #areUnrelatedClasses}).
    *
    * <p>TODO: If the type hierarchy compares a declared type with one of a subclass of its class, as
    * for the lower bound of a wildcard, then it views the type of the subclass as the class of
