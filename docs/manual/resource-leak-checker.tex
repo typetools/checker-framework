@@ -733,8 +733,8 @@ feature that it is unable to reason about.
 The Resource Leak Checker can verify correct use of collections
 (including \<java.lang.Iterable>). The checker determines the must-call methods
 of the elements from the declared element type of the collection, such as
-\<Socket> in \codeid{List<Socket>}.
-The checker ensures that a \emhp{disposal loop} calls the required methods on all
+\<Socket> in \code{List<Socket>}.
+The checker ensures that a \emph{disposal loop} calls the required methods on all
 elements of the collection; see
 Section~\ref{resource-leak-collections-fulfillment}.
 
@@ -743,7 +743,10 @@ The Resource Leak Checker tracks every allocated resource collection in two ways
 \begin{itemize}
   \item An ownership type system ensures that at most one \emph{owning}
     reference exists for each resource collection. Only this owning reference is
-    permitted to mutate the collection.  Before it discards elements from
+    permitted to mutate the collection without restriction; a non-owning
+    reference can mutate it only in limited ways
+    (Section~\ref{resource-leak-collections-ownership-types}).  Before the
+    owning reference discards elements from
     the collection, it must fulfill their obligations.  For example, an
     owning reference can call \<clear()> on a collection after a disposal loop that
     closes every element.
