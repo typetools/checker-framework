@@ -553,7 +553,8 @@ public class InferenceFactory {
 
   /**
    * Returns the type of the receiver of {@code tree}, or null if {@code tree} does not have a
-   * receiver.
+   * receiver. If the type of the receiver is a type variable, returns the type variable's
+   * non-variable upper bound.
    *
    * @param tree an expression tree
    * @return the type of the receiver of {@code tree}, or null if {@code tree} does not have a
@@ -577,11 +578,13 @@ public class InferenceFactory {
     if (receiverTree == null) {
       return null;
     }
-    TypeMirror type = TreeUtils.typeOf(receiverTree);
-    if (type.getKind() == TypeKind.TYPEVAR) {
-      return (DeclaredType) ((TypeVariable) type).getUpperBound();
-    }
-    return type.getKind() == TypeKind.DECLARED ? (DeclaredType) type : null;
+    TypeMirror type = TypesUtils.upperBound(TreeUtils.typeOf(receiverTree));
+    return switch (type.getKind()) {
+      // javac represents an intersection type or a union type as a subclass of `Type.ClassType`,
+      // which implements `DeclaredType`.
+      case DECLARED, INTERSECTION, UNION -> (DeclaredType) type;
+      default -> null;
+    };
   }
 
   /**
