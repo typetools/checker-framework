@@ -20,6 +20,9 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+The Constant Value Checker treats `androidx.annotation.IntRange` as an alias
+for `@IntRange`, as it already did for `android.support.annotation.IntRange`.
+
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is

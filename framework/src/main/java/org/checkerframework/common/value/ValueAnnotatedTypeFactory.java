@@ -246,6 +246,9 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     evaluator = new ReflectiveEvaluator(checker, this, reportEvalWarnings);
 
     addAliasedTypeAnnotation("android.support.annotation.IntRange", IntRange.class, true);
+    // AndroidX replaced the Android Support Library.  Its IntRange has the same elements, `long
+    // from()` and `long to()`, as the Checker Framework's IntRange, so they can be copied.
+    addAliasedTypeAnnotation("androidx.annotation.IntRange", IntRange.class, true);
 
     // The actual ArrayLenRange is created by
     // {@link ValueAnnotatedTypeFactory#canonicalAnnotation(AnnotationMirror)};
