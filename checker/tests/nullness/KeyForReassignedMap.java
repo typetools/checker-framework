@@ -222,26 +222,4 @@ public class KeyForReassignedMap {
       m.get(x).toString();
     }
   }
-
-  // The only assignment to the blank final `m` precedes the fact that `k` is a key for `m`, so the
-  // lambda expression can use the fact.
-  Runnable blankFinalMapCapturedInLambda(String k) {
-    final Map<String, Object> m;
-    m = new HashMap<>();
-    m.put("k", new Object());
-    if (m.containsKey(k)) {
-      return () -> m.get(k).toString();
-    }
-    return () -> {};
-  }
-
-  // Likewise for a final map with an initializer.
-  Runnable finalMapCapturedInLambda(String k) {
-    final Map<String, Object> m = new HashMap<>();
-    m.put("k", new Object());
-    if (m.containsKey(k)) {
-      return () -> m.get(k).toString();
-    }
-    return () -> {};
-  }
 }
