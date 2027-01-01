@@ -4,6 +4,8 @@ import java.util.Map;
 import org.checkerframework.afu.scenelib.el.AnnotationDef;
 import org.checkerframework.afu.scenelib.io.IndexFileWriter;
 import org.checkerframework.afu.scenelib.util.EqualByStringRepresentation;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 
 /**
  * An {@link AnnotationFieldType} represents a type that can be the type of an annotation field.
@@ -32,7 +34,16 @@ public abstract class AnnotationFieldType extends EqualByStringRepresentation {
   public abstract boolean isValidValue(Object o);
 
   // TODO: add a cache?
-  public static AnnotationFieldType fromClass(Class<?> c, Map<String, AnnotationDef> adefs) {
+  /**
+   * Returns the annotation field type that corresponds to {@code c}.
+   *
+   * @param c the class of an annotation field's values, such as {@code int.class} or an annotation
+   *     class
+   * @param adefs a cache of known AnnotationDef objects; this method might add to it
+   * @return the annotation field type that corresponds to {@code c}
+   */
+  public static AnnotationFieldType fromClass(
+      Class<?> c, @Growable @Replaceable Map<String, AnnotationDef> adefs) {
     if (c.isAnnotation()) {
       @SuppressWarnings("unchecked")
       Class<? extends java.lang.annotation.Annotation> cAnno =
