@@ -4062,7 +4062,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       downcast) is a subtype of the supertype of {@code castType} that has the same erasure as
    *       the expression bound. For example, a cast from {@code Collection<@Nullable String>} to
    *       {@code List<@NonNull String>} is unsafe, because {@code Collection<@Nullable String>} is
-   *       not a subtype of {@code Collection<@NonNull String>}.
+   *       not a subtype of {@code Collection<@NonNull String>}. This comparison permits a type
+   *       argument that the declaration of a class fixes to correspond to a type variable or a
+   *       wildcard; see {@link #isSubtypeWithFixedTypeArguments}.
    *   <li>Every unchecked type argument of {@code castType} contains every type that its type
    *       parameter permits; see {@link #uncheckedTypeArgumentsContainAllPermittedTypes}.
    * </ul>
@@ -4261,7 +4263,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // that has the same erasure as exprBound.
       AnnotatedTypeMirror castTypeAsExprBound =
           AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
-      if (!typeHierarchy.isSubtype(
+      if (!isSubtypeWithFixedTypeArguments(
           exprBound,
           withDeterminedCovariantTypeArgumentsOf(
               exprBound, castTypeAsExprBound, castType, determinedByOtherBounds))) {
@@ -4455,7 +4457,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // compare the component qualifiers of the bounds here.
       AnnotatedTypeMirror castSuperCopy = castSuper.shallowCopy();
       castSuperCopy.replaceAnnotations(exprSuper.getPrimaryAnnotations());
-      return typeHierarchy.isSubtype(
+      return isSubtypeWithFixedTypeArguments(
               exprSuper,
               withDeterminedCovariantTypeArgumentsOf(
                   exprSuper, castSuperCopy, castType, determinedByOtherBounds))
@@ -4645,9 +4647,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         castTypeParameterDeclarations((AnnotatedDeclaredType) castType);
     List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(genericCastSuper);
     List<AnnotatedTypeMirror> genericArgs = genericCastSuper.getTypeArguments();
+    // The cast check compares only the qualifiers of a fixed type argument itself, not those within
+    // it, so a fixed type argument determines no type parameter.
+    Set<Integer> fixedIndexes = fixedCastTypeArgumentIndexes(castType, exprSuper);
     Set<Element> result = new HashSet<>();
     for (int i = 0; i < genericArgs.size(); i++) {
-      if (!covariantIndexes.contains(i)) {
+      if (!covariantIndexes.contains(i) && !fixedIndexes.contains(i)) {
         collectDeterminedTypeVariables(genericArgs.get(i), true, typeParameters, result);
       }
     }
@@ -4862,7 +4867,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     Map<Element, AnnotatedTypeVariable> typeParameters =
         castTypeParameterDeclarations((AnnotatedDeclaredType) castType);
     Set<Element> result = new HashSet<>();
-    collectDeterminedTypeVariables(genericCastSuper, false, typeParameters, result);
+    Set<Integer> fixedIndexes = fixedCastTypeArgumentIndexes(castType, exprSuper);
+    if (fixedIndexes.isEmpty()) {
+      collectDeterminedTypeVariables(genericCastSuper, false, typeParameters, result);
+    } else if (!genericCastSuper.isUnderlyingTypeRaw()
+        && !TypesUtils.isClass(genericCastSuper.getUnderlyingType())) {
+      // As in invariantlyDeterminedCastTypeParameters, a fixed type argument determines no type
+      // parameter.
+      List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(genericCastSuper);
+      List<AnnotatedTypeMirror> genericArgs = genericCastSuper.getTypeArguments();
+      for (int i = 0; i < genericArgs.size(); i++) {
+        if (!fixedIndexes.contains(i)) {
+          collectDeterminedTypeVariables(
+              genericArgs.get(i), !covariantIndexes.contains(i), typeParameters, result);
+        }
+      }
+    }
     removeIncompletelyComparedTypeParameters(
         result, (AnnotatedDeclaredType) castType, genericCastSuper, true, typeParameters);
     return result;
@@ -5376,7 +5396,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * TypeHierarchy#isSubtype}. See {@link #partContainsEverySubtype}. Likewise, this method does not
    * compare the primary qualifier of a covariant type argument in a hierarchy in which the
    * declaration fixes it, as for the first type argument of {@code interface W<E> extends
-   * V<@NonNull E, E>}; see {@link #declarationFixedHierarchies}.
+   * V<@NonNull E, E>}; see {@link #declarationFixedHierarchies}. This method compares a fixed type
+   * argument by its qualifiers only; see {@link #isSubtypeWithFixedTypeArguments}.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
@@ -5402,7 +5423,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     Map<Integer, AnnotationMirrorSet> fixedHierarchies =
         declarationFixedHierarchies(exprSuper, castSuperCopy, castType, determinedIndexes);
     adoptDeclarationFixedQualifiers(exprSuper, castSuperCopy, fixedHierarchies);
-    if (!typeHierarchy.isSubtype(exprSuper, castSuperCopy)) {
+    if (!isSubtypeWithFixedTypeArguments(exprSuper, castSuperCopy)) {
       return false;
     }
     if (exprSuper.isUnderlyingTypeRaw() || castSuper.isUnderlyingTypeRaw()) {
@@ -5436,12 +5457,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     determinedCastTypeParameters.addAll(
         coveringCovariantCastTypeParameters(castType, covariantCastTypeParameters));
+    // isSubtypeWithFixedTypeArguments compared the qualifiers of these type arguments.  Their Java
+    // types are unrelated to those of exprArgs, so containsEverySubtype cannot compare them.
+    Set<Integer> fixedIndexes = fixedTypeArgumentIndexes(exprSuper, castSuper);
     // A negative index refers to no type argument, so TypeHierarchy#isSubtype compared none
     // covariantly.
     for (int i : covariantIndexes) {
       if (0 <= i
           && i < castArgs.size()
           && !determinedIndexes.contains(i)
+          && !fixedIndexes.contains(i)
           && !containsEverySubtype(
               exprArgs.get(i),
               castArgs.get(i),
@@ -6587,6 +6612,137 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code exprBound} is a subtype of {@code castTypeAsExprBound}, except that this
+   * method compares a fixed type argument by its qualifiers only.
+   *
+   * <p>A type argument of {@code castTypeAsExprBound} is <em>fixed</em> if it is neither a type
+   * variable nor a wildcard, but the corresponding type argument of {@code exprBound} is one. In a
+   * checked cast, the declaration of the class of the cast type determines a fixed type argument.
+   * For example, in a cast from {@code Comparable<T>} to {@code Integer}, the type argument of
+   * {@code Comparable<Integer>} is fixed, because {@code Integer} implements {@code
+   * Comparable<Integer>}. Because the run-time check of the cast verifies the class of the value,
+   * it verifies each fixed type argument. So, this method returns false for a fixed type argument
+   * only if its qualifiers are not within the bounds of the type variable or wildcard, as in a cast
+   * from {@code Collection<@Nullable E>} to a class that implements {@code Collection<@NonNull
+   * String>}.
+   *
+   * <p>{@link TypeHierarchy#isSubtype} cannot compare a fixed type argument, because it requires
+   * the Java type of its first argument to be a subtype of the Java type of its second argument. A
+   * type argument that is declared {@link org.checkerframework.framework.qual.Covariant} is
+   * compared by subtyping, so it is not treated as fixed if the upper bound of the type variable or
+   * wildcard is a subtype of its erasure, as for {@code View<? extends List<String>>} and {@code
+   * View<List<String>>}.
+   *
+   * @param exprBound the type of a casted expression, or a bound of it if it is an intersection
+   * @param castTypeAsExprBound the supertype of the cast type that has the same erasure as {@code
+   *     exprBound}
+   * @return true if {@code exprBound} is a subtype of {@code castTypeAsExprBound}, comparing each
+   *     fixed type argument by its qualifiers only
+   */
+  private boolean isSubtypeWithFixedTypeArguments(
+      AnnotatedTypeMirror exprBound, AnnotatedTypeMirror castTypeAsExprBound) {
+    AnnotatedTypeMirror castSupertype = castTypeAsExprBound.deepCopy();
+    AnnotatedTypeMirror exprComponent = exprBound;
+    AnnotatedTypeMirror castComponent = castSupertype;
+    while (exprComponent.getKind() == TypeKind.ARRAY && castComponent.getKind() == TypeKind.ARRAY) {
+      exprComponent = ((AnnotatedArrayType) exprComponent).getComponentType();
+      castComponent = ((AnnotatedArrayType) castComponent).getComponentType();
+    }
+    if (exprComponent.getKind() == TypeKind.DECLARED
+        && castComponent.getKind() == TypeKind.DECLARED) {
+      AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprComponent;
+      AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castComponent;
+      Set<Integer> fixedIndexes = fixedTypeArgumentIndexes(exprDeclared, castDeclared);
+      if (!fixedIndexes.isEmpty()) {
+        List<AnnotatedTypeMirror> exprArgs = exprDeclared.getTypeArguments();
+        List<AnnotatedTypeMirror> castArgs = new ArrayList<>(castDeclared.getTypeArguments());
+        for (int i : fixedIndexes) {
+          AnnotatedTypeMirror exprArg = exprArgs.get(i);
+          AnnotatedTypeMirror castArg = castArgs.get(i);
+          if (!typeHierarchy.isSubtypeShallowEffective(castArg, exprArg)
+              || !typeHierarchy.isSubtypeShallowEffective(
+                  AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, exprArg),
+                  castArg)) {
+            return false;
+          }
+          // The call to `isSubtype` below compares exprArg with itself.
+          castArgs.set(i, exprArg);
+        }
+        castDeclared.setTypeArguments(castArgs);
+      }
+    }
+    return typeHierarchy.isSubtype(exprBound, castSupertype);
+  }
+
+  /**
+   * Returns the indexes of the fixed type arguments of {@code castSuper}; see {@link
+   * #isSubtypeWithFixedTypeArguments}. Returns the empty set if the two types have different
+   * numbers of type arguments, as when one of them is raw.
+   *
+   * @param exprSuper the type of the casted expression, viewed as an instance of the class of
+   *     {@code castSuper}
+   * @param castSuper a supertype of the type of the cast, or that type itself
+   * @return the indexes of the fixed type arguments of {@code castSuper}
+   */
+  private Set<Integer> fixedTypeArgumentIndexes(
+      AnnotatedDeclaredType exprSuper, AnnotatedDeclaredType castSuper) {
+    List<AnnotatedTypeMirror> exprArgs = exprSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> castArgs = castSuper.getTypeArguments();
+    if (exprArgs.size() != castArgs.size()) {
+      return Collections.emptySet();
+    }
+    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castSuper);
+    Set<Integer> result = new HashSet<>();
+    for (int i = 0; i < castArgs.size(); i++) {
+      AnnotatedTypeMirror exprArg = exprArgs.get(i);
+      AnnotatedTypeMirror castArg = castArgs.get(i);
+      if (!isTypeVariableOrWildcard(exprArg) || isTypeVariableOrWildcard(castArg)) {
+        continue;
+      }
+      if (covariantIndexes.contains(i)) {
+        AnnotatedTypeMirror exprUpper = exprArg;
+        while (exprUpper.getKind() == TypeKind.WILDCARD) {
+          exprUpper = ((AnnotatedWildcardType) exprUpper).getExtendsBound();
+        }
+        if (types.isSubtype(
+            exprUpper.getUnderlyingType(), types.erasure(castArg.getUnderlyingType()))) {
+          // TypeHierarchy#isSubtype can compare the covariant type arguments.
+          continue;
+        }
+      }
+      result.add(i);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the indexes of the fixed type arguments (see {@link #fixedTypeArgumentIndexes}) of
+   * {@code castType} viewed as an instance of the class of {@code exprSuper}.
+   *
+   * @param castType the innermost component type of the type of a cast
+   * @param exprSuper the innermost component type of the casted expression, viewed as an instance
+   *     of a supertype of the class of {@code castType}; a declared type
+   * @return the indexes of the fixed type arguments of {@code castType} viewed as an instance of
+   *     the class of {@code exprSuper}
+   */
+  private Set<Integer> fixedCastTypeArgumentIndexes(
+      AnnotatedTypeMirror castType, AnnotatedTypeMirror exprSuper) {
+    AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprSuper;
+    return fixedTypeArgumentIndexes(
+        exprDeclared, AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprDeclared));
+  }
+
+  /**
+   * Returns true if {@code type} is a type variable or a wildcard.
+   *
+   * @param type a type
+   * @return true if {@code type} is a type variable or a wildcard
+   */
+  private static boolean isTypeVariableOrWildcard(AnnotatedTypeMirror type) {
+    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD;
   }
 
   /**
