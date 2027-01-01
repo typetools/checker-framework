@@ -68,6 +68,9 @@ import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
 import org.checkerframework.afu.scenelib.util.CommandLineUtils;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.objectweb.asm.TypePath;
 import org.plumelib.options.Option;
@@ -248,7 +251,8 @@ public final class Main {
   @SuppressWarnings("PMD.UseDiamondOperator")
   private static ElementVisitor<Void, AElement> classFilter =
       new ElementVisitor<Void, AElement>() {
-        <K, V extends AElement> Void filter(VivifyingMap<K, V> vm0, VivifyingMap<K, V> vm1) {
+        <K, V extends AElement> Void filter(
+            VivifyingMap<K, V> vm0, @Growable @Replaceable VivifyingMap<K, V> vm1) {
           for (Map.Entry<K, V> entry : vm0.entrySet()) {
             entry.getValue().accept(this, vm1.getVivify(entry.getKey()));
           }
@@ -1136,7 +1140,7 @@ public final class Main {
       };
 
   /** Maps from binary class name to whether the class has any explicit constructor. */
-  public static Map<String, Boolean> hasExplicitConstructor = new HashMap<>();
+  public static @Modifiable Map<String, Boolean> hasExplicitConstructor = new HashMap<>();
 
   /**
    * Fills in the {@link #hasExplicitConstructor} map.
