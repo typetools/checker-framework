@@ -1488,20 +1488,6 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The selector expression reads `x.next` before it assigns `x`.  In the guard, `x.next` denotes a
-  // different list than the one that the switch tests, so the postcondition about `x.next` does not
-  // refine the binding variable.
-  void postconditionReassignedSelectorPartLastCase(LinkedStrings x) {
-    LinkedStrings saved;
-    switch (x = (saved = x.next)) {
-      case LinkedStrings first when ensure(x.next) -> {}
-      case LinkedStrings last -> {
-        // :: error: (argument)
-        requireNonEmpty(last);
-      }
-    }
-  }
-
   // The selector expression does not assign `x`, so `x.next` still denotes the tested list.
   void postconditionFinalFieldSelectorPartLastCase(LinkedStrings x) {
     LinkedStrings saved;
@@ -1511,12 +1497,16 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The assignment to `x` does not prevent a postcondition about `x` from refining the binding
-  // variable.
-  void postconditionAssignedVariableLastCase(LinkedStrings x) {
+  // The assignment to `x` does not prevent a postcondition about its alias `first` from refining
+  // `x` and the binding variable of the next case.  (A guard cannot name `x`, which is not
+  // effectively final.)
+  void sideEffectsOnlyPostconditionAssignedVariableLastCase(LinkedStrings x) {
     switch (x = x.next) {
-      case LinkedStrings first when ensure(x) -> {}
-      case LinkedStrings last -> requireNonEmpty(last);
+      case LinkedStrings first when ensureOnly(first) -> {}
+      case LinkedStrings last -> {
+        requireNonEmpty(x);
+        requireNonEmpty(last);
+      }
     }
   }
 
