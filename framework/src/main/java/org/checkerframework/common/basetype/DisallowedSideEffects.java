@@ -611,7 +611,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
       List<ExecutableElement> iteratorMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               iterableType, "iterator", checker.getProcessingEnvironment());
       if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
@@ -692,7 +692,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the guaranteed type and the unerased bounds.
    *
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
-   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   *     ElementUtils#mostSpecificNoArgumentMethods}; non-empty
    * @param receiverType the type of the receiver of the call
    * @return the guaranteed type of the call's result, followed by more specific types that the
    *     result might have
@@ -1101,7 +1101,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       TypeMirror resourceType = TreeUtils.typeOf(resource);
       List<ExecutableElement> closeMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               resourceType, "close", checker.getProcessingEnvironment());
       if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");

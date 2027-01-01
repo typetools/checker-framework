@@ -46,6 +46,17 @@ public class Test {
 
   void log() {}
 
+  // The call of mightThrow() has two exceptional edges to the catch block, labeled IOException and
+  // RuntimeException.  A backward live-variable analysis finds y live before the call, because the
+  // catch block reads y.
+  public void backwardStoreAlongSeveralLabels(Object y) {
+    try {
+      mightThrow();
+    } catch (Exception e) {
+      Object copy = y;
+    }
+  }
+
   // The finally block that assigns `finished` has one exceptional copy, which rethrows
   // IOException, RuntimeException, and Error to three different catch blocks.  The nested finally
   // blocks before it use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET.  If the
