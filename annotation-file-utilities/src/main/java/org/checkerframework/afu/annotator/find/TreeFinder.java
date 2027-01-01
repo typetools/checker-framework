@@ -1629,7 +1629,17 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
     }
   }
 
-  private Integer implicitClassBoundPosition(JCClassDecl cd, Insertion i) {
+  /**
+   * Returns the position at which to insert an extends clause into a class that has none. If the
+   * result is non-null, sets {@code i} to generate the extends clause.
+   *
+   * @param cd a class declaration that has no extends clause
+   * @param i the insertion of an annotation on the extends clause
+   * @return the position after the class's name and type parameters, or null if {@code cd} is
+   *     anonymous, if {@code i} is not the insertion of an annotation, or if {@code cd} has no type
+   *     parameters and is not declared by the keyword {@code class}
+   */
+  private @Nullable Integer implicitClassBoundPosition(JCClassDecl cd, Insertion i) {
     Integer pos;
     if (cd.sym == null || cd.sym.isAnonymous() || i.getKind() != Insertion.Kind.ANNOTATION) {
       return null;
