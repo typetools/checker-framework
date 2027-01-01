@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.DoesNotUnrefineReceiver;
 
@@ -21,6 +22,8 @@ class SideEffectsOnlyAlias {
     lists[0].clear();
   }
 
+  // This is side-effect-free so that calling it does not discard any refinement.
+  @SideEffectFree
   static void requireNonEmpty(@NonEmpty List<String> list) {}
 
   static void requireNonEmptySet(@NonEmpty Set<String> set) {}
