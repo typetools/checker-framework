@@ -158,11 +158,20 @@ public class IntersectionViewNestedQualifiers {
     class PlainInner {}
   }
 
+  // In this interface and in SubInnerHolder and PairOuterHolder below, a type parameter supplies
+  // the
+  // type argument of the enclosing type.  So these tests do not depend on whether the Checker
+  // Framework keeps a qualifier that is written directly in an enclosing type, as in
+  // Outer<@Nullable String>.Inner<U>; see
+  // https://github.com/typetools/checker-framework/issues/8170 .
+  interface InnerHolder<O extends @Nullable Object, I extends @Nullable Object>
+      extends IHolder<Outer<O>.Inner<I>> {}
+
   interface NullableOuter<U extends @Nullable Object>
-      extends IHolder<Outer<@Nullable String>.Inner<@Nullable U>> {}
+      extends InnerHolder<@Nullable String, @Nullable U> {}
 
   interface NonNullOuter<U extends @Nullable Object>
-      extends IHolder<Outer<@NonNull String>.Inner<@NonNull U>> {}
+      extends InnerHolder<@NonNull String, @NonNull U> {}
 
   static <B extends @Nullable Object> B getInner(IHolder<Outer<@NonNull String>.Inner<B>> h) {
     throw new Error();
@@ -208,11 +217,14 @@ public class IntersectionViewNestedQualifiers {
     class SubInner<I extends @Nullable Object> extends Inner<I> {}
   }
 
+  interface SubInnerHolder<O extends @Nullable Object, I extends @Nullable Object>
+      extends IHolder<SubInnerOuter<O>.SubInner<I>> {}
+
   interface NullableSubInner<U extends @Nullable Object>
-      extends IHolder<SubInnerOuter<@Nullable String>.SubInner<@Nullable U>> {}
+      extends SubInnerHolder<@Nullable String, @Nullable U> {}
 
   interface NonNullSubInner<U extends @Nullable Object>
-      extends IHolder<SubInnerOuter<@NonNull String>.SubInner<@NonNull U>> {}
+      extends SubInnerHolder<@NonNull String, @NonNull U> {}
 
   static <B extends @Nullable Object> B getSubInnerExtends(
       IHolder<? extends Outer<? extends @NonNull Object>.Inner<B>> h) {
@@ -246,11 +258,14 @@ public class IntersectionViewNestedQualifiers {
 
   interface Pair<P1 extends @Nullable Object, P2 extends @Nullable Object> {}
 
+  interface PairOuterHolder<P1 extends @Nullable Object, P2 extends @Nullable Object>
+      extends IHolder<Outer<Pair<P1, P2>>.PlainInner> {}
+
   interface NullablePairOuter<U extends @Nullable Object>
-      extends IHolder<Outer<Pair<@Nullable U, @Nullable String>>.PlainInner> {}
+      extends PairOuterHolder<@Nullable U, @Nullable String> {}
 
   interface NonNullPairOuter<U extends @Nullable Object>
-      extends IHolder<Outer<Pair<@NonNull U, @NonNull String>>.PlainInner> {}
+      extends PairOuterHolder<@NonNull U, @NonNull String> {}
 
   static <B extends @Nullable Object> B getPlainInner(
       IHolder<Outer<Pair<B, @NonNull String>>.PlainInner> h) {
