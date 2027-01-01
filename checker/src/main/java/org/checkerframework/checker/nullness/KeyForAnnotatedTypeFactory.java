@@ -65,6 +65,7 @@ import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
+/** The annotated type factory for the Map Key Checker. */
 public class KeyForAnnotatedTypeFactory
     extends GenericAnnotatedTypeFactory<KeyForValue, KeyForStore, KeyForTransfer, KeyForAnalysis> {
 
