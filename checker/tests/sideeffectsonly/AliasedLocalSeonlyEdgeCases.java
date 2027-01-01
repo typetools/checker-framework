@@ -1,0 +1,431 @@
+// Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables:
+// conditional arrays, stores through call results, boxed array indexes and dimensions, implicit
+// enclosing instances, `catch` parameters, and `switch` selectors.
+
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+public class AliasedLocalSeonlyEdgeCases {
+
+  static class Cell {
+    int val;
+
+    @SideEffectFree
+    Cell() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstElement(Cell[] a) {
+    a[0].val = 1;
+  }
+
+  static class Outer {
+    class Counter {
+      int count;
+
+      @SideEffectFree
+      Counter() {}
+
+      @SideEffectsOnly("this")
+      void bump() {
+        count++;
+      }
+    }
+
+    class Middle {
+      int unrelated;
+
+      // The implicit enclosing instance of the new object is `Outer.this`, as for
+      // `Outer.this.new Counter()`.
+      @SideEffectsOnly("Outer.this")
+      void freshCounterOfPermittedEnclosingInstance() {
+        Counter c = new Counter();
+        c.bump();
+        Counter d = Outer.this.new Counter();
+        d.bump();
+      }
+
+      // `this.unrelated` does not cover `Outer.this`, though `this` would.
+      @SideEffectsOnly("this.unrelated")
+      void freshCounterOfUnpermittedEnclosingInstance() {
+        Counter c = new Counter();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        c.bump();
+      }
+    }
+  }
+
+  Cell[] left;
+  Cell[] right;
+
+  // The value of an assignment expression is the value of its right-hand side, so the store into
+  // `this.left` publishes `this.right`, not the array that `a` holds.
+  @SideEffectsOnly("this")
+  void assignmentExpressionPublishesRightHandSide(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    this.left = (b = this.right);
+    this.right[0] = n;
+    modifyFirstElement(a);
+  }
+
+  // Each branch reads a cell that the annotation permits to be modified.
+  @SideEffectsOnly("this")
+  void conditionalArrayInFreshArray(boolean flag) {
+    modifyFirstElement(new Cell[] {(flag ? this.left : this.right)[0]});
+  }
+
+  @SideEffectsOnly("this")
+  void conditionalArrayWithParameterInFreshArray(boolean flag, Cell[] p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? this.left : p)[0]});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? p : this.right)[0]});
+  }
+
+  // One branch reads a fresh cell from an inline array, and the other a permitted cell.
+  @SideEffectsOnly("this")
+  void inlineFreshArrayInConditionalArray(boolean flag) {
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {new Cell()} : this.left)[0]});
+  }
+
+  @SideEffectsOnly("this")
+  void inlineArrayWithParameterInConditionalArray(boolean flag, Cell[] p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {new Cell()} : p)[0]});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {p[0]} : this.left)[0]});
+  }
+
+  static class Saver {
+    Cell[] saved;
+
+    @SideEffectFree
+    Saver() {}
+  }
+
+  static class Picker {
+    @SideEffectFree
+    Picker() {}
+
+    @Pure
+    Saver pick(Saver s) {
+      return s;
+    }
+  }
+
+  Saver dest;
+
+  // `h.pick(this.dest)` is `this.dest`, so the store publishes the array that `b` holds.
+  @SideEffectsOnly("this")
+  void freshArrayStoredThroughCallResult(Cell n) {
+    Picker h = new Picker();
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.pick(this.dest).saved = a;
+    this.dest.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  Cell[][] rows;
+
+  @SideEffectFree
+  static Integer index(Cell[] a) {
+    return a.length - 1;
+  }
+
+  // A boxed index selects an element of `this.rows`; it does not store `n` into `a`'s array.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedIndex(Cell[] n) {
+    Cell[] a = {new Cell()};
+    this.rows[index(a)] = n;
+    modifyFirstElement(a);
+  }
+
+  static class CellException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    Cell[] child;
+
+    @SideEffectFree
+    @SuppressWarnings("purity") // Throwable's constructor records the stack trace.
+    CellException() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyChild(CellException e) {
+    e.child[0].val = 1;
+  }
+
+  CellException saved;
+
+  // The `catch` parameter holds the object that `a` holds, and the store publishes it.
+  @SideEffectsOnly("this")
+  void freshExceptionPublishedThroughCatchParameter(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw a;
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  // The thrown object does not escape.
+  @SideEffectsOnly("this")
+  void freshExceptionCaughtLocally() {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw a;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    modifyChild(b);
+  }
+
+  // Assigning to a `catch` parameter changes only the parameter.
+  @SideEffectsOnly("this")
+  void rebindCatchParameter() {
+    try {
+      this.saved = null;
+    } catch (CellException ex) {
+      CellException fresh = new CellException();
+      fresh.child = new Cell[] {new Cell()};
+      ex = fresh;
+      modifyChild(fresh);
+    }
+  }
+
+  RuntimeException savedOther;
+
+  // The `finally` block can complete normally, so the outer handler can catch the object that `a`
+  // holds, and the store publishes it.
+  @SideEffectsOnly("this")
+  void freshExceptionPropagatedPastFinally(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      try {
+        throw a;
+      } finally {
+        this.savedOther = null;
+      }
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  @SideEffectFree
+  static String tag(Cell[] a) {
+    return "tag";
+  }
+
+  // The selector chooses a result, but it is not stored.
+  @SideEffectsOnly("this")
+  void freshArrayInSwitchSelector() {
+    Cell[] a = {new Cell()};
+    this.left =
+        switch (tag(a)) {
+          default -> this.right;
+        };
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Boolean choose(Cell[] a) {
+    return Boolean.TRUE;
+  }
+
+  // The condition chooses a result, but it is not stored, even though it is a boxed `Boolean`.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedCondition(Cell n) {
+    Cell[] a = {new Cell()};
+    this.left = choose(a) ? this.right : null;
+    this.rows[0][0] = n;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayInResultOfConditional(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    this.left = flag ? a : null;
+    this.rows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Integer size(Cell[] a) {
+    return a.length;
+  }
+
+  // A boxed array dimension is not stored in the new array.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedDimension() {
+    Cell[] a = {new Cell()};
+    this.left = new Cell[size(a)];
+    modifyFirstElement(a);
+  }
+
+  int total;
+
+  @SideEffectsOnly("#1")
+  static void bumpFirst(Bumper[] a) {
+    a[0].bump();
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpAll(Bumper... a) {
+    a[0].bump();
+  }
+
+  class Bumper {
+    @SideEffectsOnly("this")
+    void bump() {
+      total++;
+    }
+
+    // A callee that may modify an array may modify the enclosing instance of an element of the
+    // array.  A constructor's permission to modify `this` does not extend to that instance, which
+    // existed before the call.
+    @SideEffectsOnly("this")
+    Bumper(int i) {
+      Bumper alias = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(new Bumper[] {this});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(new Bumper[] {alias});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst((Bumper[]) new Bumper[] {this});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(alias);
+      Bumper[] a = {this};
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(a);
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonlyEdgeCases.this")
+    Bumper(String s) {
+      Bumper alias = this;
+      bumpFirst(new Bumper[] {this});
+      bumpFirst(new Bumper[] {alias});
+      bumpAll(this);
+      bumpAll(alias);
+      Bumper[] a = {this};
+      bumpFirst(a);
+    }
+  }
+
+  // An object of a static class has no enclosing instance.
+  static class StaticElement {
+    int count;
+
+    @SideEffectsOnly("#1")
+    static void bumpFirst(StaticElement[] a) {
+      a[0].count++;
+    }
+
+    @SideEffectsOnly("this")
+    StaticElement() {
+      bumpFirst(new StaticElement[] {this});
+      StaticElement[] a = {this};
+      bumpFirst(a);
+    }
+  }
+
+  static class CellOwner {
+    Cell child;
+
+    @SideEffectsOnly("this")
+    CellOwner(Cell child) {
+      this.child = child;
+    }
+
+    class Toucher {
+      @SideEffectFree
+      Toucher() {}
+
+      @SideEffectsOnly("CellOwner.this")
+      Toucher(int i) {
+        child.val++;
+      }
+
+      @SideEffectsOnly("CellOwner.this")
+      void touch() {
+        child.val++;
+      }
+    }
+  }
+
+  Cell cell;
+
+  // The new enclosing instance might hold `n`, which existed before the call.
+  @SideEffectsOnly("this")
+  void newEnclosingInstanceHoldsPreExistingObject(Cell n) {
+    CellOwner.Toucher t = (new CellOwner(n)).new Toucher();
+    CellOwner.Toucher alias = t;
+    // :: error: (purity.unknown.sideeffectsonly)
+    alias.touch();
+    // :: error: (purity.unknown.sideeffectsonly)
+    (new CellOwner(n)).new Toucher(0);
+  }
+
+  @SideEffectsOnly("this")
+  void newEnclosingInstanceHoldsNewOrPermittedObject() {
+    CellOwner.Toucher t = (new CellOwner(new Cell())).new Toucher();
+    CellOwner.Toucher alias = t;
+    alias.touch();
+    (new CellOwner(new Cell())).new Toucher(0);
+    CellOwner.Toucher t2 = (new CellOwner(this.cell)).new Toucher();
+    t2.touch();
+  }
+
+  // Each possible value of `chosen` is either new or permitted, though not every one is new and not
+  // every one is permitted.
+  @SideEffectsOnly("this")
+  void arrayHoldsNewOrPermittedLocal(boolean flag) {
+    Cell fresh = new Cell();
+    Cell chosen = flag ? fresh : this.cell;
+    Cell alias = chosen;
+    Cell[] cells = {chosen};
+    modifyFirstElement(cells);
+    Cell[] aliasCells = {alias};
+    modifyFirstElement(aliasCells);
+    modifyFirstElement(new Cell[] {chosen});
+  }
+
+  @SideEffectsOnly("this")
+  void arrayHoldsNewOrUnpermittedLocal(boolean flag, Cell p) {
+    Cell fresh = new Cell();
+    Cell chosen = flag ? fresh : p;
+    Cell[] cells = {chosen};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(cells);
+  }
+
+  @SideEffectsOnly("this")
+  void arrayHoldsPermittedOrUnpermittedLocal(boolean flag, Cell p) {
+    Cell chosen = this.cell;
+    if (flag) {
+      chosen = p;
+    }
+    Cell[] cells = {chosen};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(cells);
+  }
+}
