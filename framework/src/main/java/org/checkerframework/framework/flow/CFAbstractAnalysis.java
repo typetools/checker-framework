@@ -448,12 +448,14 @@ public abstract class CFAbstractAnalysis<
             JavaExpression sideEffected = JavaExpression.superToThis(locationJe);
             seOnlyExpressions.add(sideEffected);
             // The callee's own `this` is the receiver, but an enclosing instance that the
-            // annotation lists, such as `Outer.this`, is not.
+            // annotation lists, such as `Outer.this`, is not.  Compare `exprJe` rather than
+            // `sideEffected` to the receiver:  an element of an array that the call site creates,
+            // such as `(new List[] {this})[0]`, denotes the same object as its initializer.
             boolean isReceiver =
                 atDeclaration instanceof ThisReference
                     ? !DisallowedSideEffects.mentionsEnclosingInstance(
                         atDeclaration, declaringThisType)
-                    : isSameAsReceiver(sideEffected, receiver, methodInvocationNode);
+                    : isSameAsReceiver(exprJe, receiver, methodInvocationNode);
             if (!isReceiver) {
               exceptReceiver.add(sideEffected);
             }
@@ -714,9 +716,13 @@ public abstract class CFAbstractAnalysis<
    * types. See {@link TypesUtils#canAlias} for details, including the cases in which the answer is
    * not conservative.
    *
-   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
-   * checker that changes the aliasing judgment overrides this method, not {@link
-   * CFAbstractStore#canAlias}.
+   * <p>{@link CFAbstractStore#canAlias} and {@link CFAbstractStore#canAliasConservatively} call
+   * this method, and so does code that has no store. A checker that changes the aliasing judgment
+   * overrides this method, not {@link CFAbstractStore#canAlias}. If the override returns false
+   * where this implementation returns true, then the checker must also override {@link
+   * CFAbstractStore#canAliasConservatively}, which otherwise can return true even though this
+   * method returns false. {@link CFAbstractStore#canAliasConservatively} determines which
+   * refinements an assignment to a field or array element discards.
    *
    * @param a an expression
    * @param b another expression
