@@ -2830,7 +2830,8 @@ public class DependentTypesHelper {
     if (member == null) {
       return true;
     }
-    Name name = local.getElement().getSimpleName();
+    @SuppressWarnings("signature:assignment") // an identifier is a fully-qualified name
+    @FullyQualifiedName Name name = local.getElement().getSimpleName();
     if (factory.getElementUtils().getTypeElement(name) != null) {
       // The unnamed package contains a class with the same name.
       return true;
