@@ -4751,10 +4751,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
-   * if its method or any other declaration that {@link
-   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
-   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
-   * those declarations, so it obeys the specification of each of them.
+   * if its method or any other declaration that {@link ElementUtils#mostSpecificNoArgumentMethods}
+   * returns for it is annotated {@link TerminatesExecution}. Every method that the call dispatches
+   * to at run time overrides each of those declarations, so it obeys the specification of each of
+   * them.
    *
    * @param call a no-argument call that the CFG inserts
    * @return true if the invocation terminates execution
@@ -4766,7 +4766,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
     MemberSelectTree select = (MemberSelectTree) call.getMethodSelect();
     for (ExecutableElement declaration :
-        ElementUtils.resolveNoArgumentCallDeclarations(
+        ElementUtils.mostSpecificNoArgumentMethods(
             TreeUtils.typeOf(select.getExpression()), select.getIdentifier().toString(), env)) {
       if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
         return true;
