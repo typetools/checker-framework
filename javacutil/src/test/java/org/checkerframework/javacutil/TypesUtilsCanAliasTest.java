@@ -156,6 +156,11 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(true, intArray, intArray);
     assertCanAlias(false, intArray, types.getArrayType(type("java.lang.Object")));
     assertCanAlias(false, intArray, types.getArrayType(types.getPrimitiveType(TypeKind.LONG)));
+    // `classBoundsAreRelated()` does not consider interface bounds, but no array is both an array
+    // of primitives and an array of an interface type.
+    TypeMirror runnableArray = types.getArrayType(type("java.lang.Runnable"));
+    assertCanAlias(false, intArray, runnableArray);
+    assertClassBoundsAreRelated(false, intArray, runnableArray);
   }
 
   /**
