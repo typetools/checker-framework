@@ -24,7 +24,10 @@
 //    `javacWildcardArgumentNullableResult`.
 
 import java.io.Serializable;
+import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -680,6 +683,58 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
   }
 
+  // As `lowerBoundArray`, but the lower bound is a type variable whose upper bound is an
+  // intersection type, one of whose bounds supplies the nested qualifiers.
+
+  interface AbstractMapOp<
+      T extends AbstractMap<? extends @Nullable Serializable, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  <E extends HashMap<String @Nullable [], String> & Runnable>
+      AbstractMapOp<? super E> intersectionLowerBoundQualifiers(
+          AbstractMap<? extends @Nullable Serializable, ? extends @NonNull String> result) {
+    return (AbstractMap<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends HashMap<String @Nullable [], String> & Runnable>
+      AbstractMapOp<? super E> intersectionLowerBoundQualifiersNullable(
+          AbstractMap<? extends @Nullable Serializable, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (AbstractMap<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
+  // As `lowerBoundSupertypeKey`, but the super bound of javac's wildcard is a type variable.
+
+  interface NonNullMapValueOp<T extends Map<?, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  <E extends @Nullable Object>
+      NonNullMapValueOp<? super Map<@Nullable Object, String>> typeVarSuperBound(
+          Map<? super @Nullable E, ? extends @NonNull String> result) {
+    return (Map<? super @Nullable E, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends @Nullable Object>
+      NonNullMapValueOp<? super Map<@Nullable Object, String>> typeVarSuperBoundNullable(
+          Map<? super @Nullable E, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? super @Nullable E, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends @Nullable Object>
+      NonNullMapValueOp<? super Map<@NonNull Object, String>> typeVarSuperBoundNonNull(
+          Map<? super @NonNull E, ? extends @NonNull String> result) {
+    return (Map<? super @NonNull E, ? extends @Nullable String> x) -> result;
+  }
+
+  <D extends @Nullable Object, E extends D>
+      NonNullMapValueOp<? super Map<D, String>> typeVarSuperBoundTypeVarKey(
+          Map<? super E, ? extends @NonNull String> result) {
+    return (Map<? super E, ? extends @Nullable String> x) -> result;
+  }
+
   // An occurrence of the type variable has a primary qualifier in the initialization hierarchy but
   // not in the nullness hierarchy, so it still constrains the nullness qualifier of the ground type
   // argument, which is `String`.
@@ -870,6 +925,41 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     UnaryOperator<? super @Nullable F> o = (E x) -> x;
     // :: error: [lambda.param]
     Pair<? super F> p = (E a, @NonNull E b) -> {};
+  }
+
+  // As above, but the first occurrence of the functional interface's type parameter has a primary
+  // qualifier.  The ground type argument is `E`, whose upper bound is nullable, even though the
+  // greatest lower bound of the lambda parameters' types is `@NonNull E`.
+
+  interface NullableFirstPair<T extends @Nullable Object> {
+    void accept(@Nullable T a, T b);
+  }
+
+  <E extends @Nullable Object, F extends @NonNull E>
+      void incompatibleAnnotatedOccurrenceTypeVariable() {
+    // :: error: [lambda.param]
+    NullableFirstPair<? super F> p = (@NonNull E a, E b) -> {};
+  }
+
+  // Another type argument is `?`, whose ground type argument comes from the declared bound of its
+  // type parameter or from the type of the other lambda parameter.
+
+  interface OtherWildcardOp<T extends @Nullable Object, R extends List<? extends @NonNull Object>> {
+    T apply(T t, R r);
+  }
+
+  void otherWildcard() {
+    OtherWildcardOp<? super String, ?> o = (@Nullable Object x, List<String> r) -> x;
+  }
+
+  interface ToCollection<K, V extends Collection<? extends Number>> {
+    V apply(K key);
+  }
+
+  void otherWildcardResult(List<Integer> list, @Nullable List<Integer> nullableList) {
+    ToCollection<? super String, ?> f1 = (Object key) -> list;
+    // :: error: [return]
+    ToCollection<? super String, ?> f2 = (Object key) -> nullableList;
   }
 
   static <F, T> Iterable<T> transform(
