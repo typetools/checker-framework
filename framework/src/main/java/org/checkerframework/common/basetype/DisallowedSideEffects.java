@@ -511,8 +511,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
         // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
         // rejected any `super` that the callee's annotation itself contains.)
+        //
+        // If the call passes several arguments to a varargs formal parameter, an element of the
+        // parameter, such as `#1[0]`, is the corresponding argument.
         result.add(
-            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
+            ArrayAccess.resolveInitializers(
+                atDeclaration.atMethodInvocation(
+                    node, JavaExpression::superToThisExceptCallReceivers)));
       }
     }
     return result;
@@ -884,7 +889,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // a modification of it.
         continue;
       }
-      result.add(atDeclaration.atConstructorInvocation(node));
+      // If the call passes several arguments to a varargs formal parameter, an element of the
+      // parameter, such as `#1[0]`, is the corresponding argument.
+      result.add(ArrayAccess.resolveInitializers(atDeclaration.atConstructorInvocation(node)));
     }
     return result;
   }
