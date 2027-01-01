@@ -1,6 +1,7 @@
 package org.checkerframework.framework.util.typeinference8;
 
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
@@ -363,8 +364,14 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
 
     Tree parentTree = parentPath.getLeaf();
     switch (parentTree.getKind()) {
-      case PARENTHESIZED:
       case CONDITIONAL_EXPRESSION:
+        if (((ConditionalExpressionTree) parentTree).getCondition() == tree) {
+          // The condition is not a result expression of the conditional expression, so the context
+          // of the conditional expression does not affect the type of the condition.
+          return tree;
+        }
+      // `tree` is a result expression of the conditional expression, so fall through.
+      case PARENTHESIZED:
         ExpressionTree outer =
             outerInference((ExpressionTree) parentTree, parentPath.getParentPath(), env);
         if (outer == parentTree) {
