@@ -54,6 +54,8 @@ import org.checkerframework.afu.scenelib.type.BoundedType.BoundKind;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.regex.qual.Regex;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -99,10 +101,17 @@ public final class IndexFileParser {
   /**
    * Holds definitions we've seen so far. Maps from annotation name to the definition itself. Maps
    * from both the qualified name and the unqualified name. If the unqualified name is not unique,
-   * it maps to null and the qualified name should be used instead.
+   * it maps to null and the qualified name should be used instead. As an exception, if the
+   * unqualified name is also the qualified name of an annotation (one in the unnamed package), it
+   * maps to the definition of that annotation.
    */
-  private final HashMap<String, AnnotationDef> defs;
+  private final @Growable @Replaceable HashMap<String, AnnotationDef> defs;
 
+  /**
+   * Sets whether each parser abbreviates the qualified name of an enum, by recording an import.
+   *
+   * @param b true if each parser should abbreviate the qualified name of an enum
+   */
   public static void setAbbreviate(boolean b) {
     abbreviate = b;
   }
@@ -674,7 +683,7 @@ public final class IndexFileParser {
    * @throws IOException if there is trouble reading the input
    * @throws ParseException if the input is malformed
    */
-  private void parseAnnotations(Set<Annotation> tlAnnotationsHere, Object description)
+  private void parseAnnotations(@Growable Set<Annotation> tlAnnotationsHere, Object description)
       throws IOException, ParseException {
     while (checkChar('@')) {
       AnnotationDef d = parseAnnotationHead();
@@ -731,7 +740,7 @@ public final class IndexFileParser {
       if (abbreviate) {
         int i = name.lastIndexOf('.');
         if (i >= 0) {
-          Set<String> importSet =
+          @Growable Set<String> importSet =
               scene.imports.computeIfAbsent(annotationFullyQualifiedName, k -> new TreeSet<>());
           importSet.add(name);
           String baseName = name.substring(i + 1);
@@ -815,8 +824,13 @@ public final class IndexFileParser {
     addDef(ad, basename);
   }
 
-  // Add the definition to the map of all definitions.
-  // also see addDef(AnnotationDef, String).
+  /**
+   * Adds a definition to the map of all definitions, under both its fully-qualified name and its
+   * short name. See {@link #addDef(AnnotationDef, String)}.
+   *
+   * @param ad an annotation definition
+   * @throws ParseException never
+   */
   public void addDef(AnnotationDef ad) throws ParseException {
     String basename = ad.name;
     int dotPos = basename.lastIndexOf('.');
@@ -826,17 +840,32 @@ public final class IndexFileParser {
     addDef(ad, basename);
   }
 
-  // Add the definition to the map of all definitions.
+  /**
+   * Adds a definition to the map of all definitions, under both its fully-qualified name and its
+   * short name. If the map already contains a definition of the same annotation, prints a message
+   * to standard error and replaces that definition.
+   *
+   * <p>If {@code basename} is also the short name of a previous definition, then {@code basename}
+   * becomes ambiguous: it maps to null. However, if {@code basename} is the fully-qualified name of
+   * an annotation (one in the unnamed package), then {@code basename} maps to the definition of
+   * that annotation, regardless of the order of the definitions.
+   *
+   * @param ad an annotation definition
+   * @param basename the short name of {@code ad}: its name without the package
+   * @throws ParseException never
+   */
   public void addDef(AnnotationDef ad, String basename) throws ParseException {
     // System.out.println("addDef:" + ad);
 
-    if (defs.containsKey(ad.name)) {
+    if (isDefined(ad.name)) {
       // TODO:  permit identical re-definition
       System.err.println("Duplicate definition of annotation type " + ad.name);
     }
     defs.put(ad.name, ad);
-    // Add short name; but if it's already there, remove it to avoid ambiguity.
-    if (!basename.equals(ad.name)) {
+    // Add short name; but if it's already there, make it map to null to avoid ambiguity.
+    // An annotation whose fully-qualified name is `basename` (possibly `ad` itself) keeps its
+    // entry.
+    if (!isDefined(basename)) {
       if (defs.containsKey(basename)) {
         // not "defs.remove(basename)" because then a subsequent
         // one could get added, which would be wrong.
@@ -847,10 +876,40 @@ public final class IndexFileParser {
     }
   }
 
+  /**
+   * Returns true if {@link #defs} contains a definition of the annotation with the given
+   * fully-qualified name. Returns false if {@code fullName} is only the short name of one or more
+   * other annotations.
+   *
+   * @param fullName the fully-qualified name of an annotation
+   * @return true if {@link #defs} contains a definition of the annotation named {@code fullName}
+   */
+  private boolean isDefined(String fullName) {
+    AnnotationDef def = defs.get(fullName);
+    return def != null && def.name.equals(fullName);
+  }
+
+  /**
+   * Parses zero or more {@code inner-type} clauses, and adds the annotations in each clause to the
+   * corresponding inner type of {@code e}.
+   *
+   * @param e the type whose inner types the clauses annotate
+   * @throws IOException if there is trouble reading the file
+   * @throws ParseException if a clause is malformed
+   */
   private void parseInnerTypes(ATypeElement e) throws IOException, ParseException {
     parseInnerTypes(e, 0);
   }
 
+  /**
+   * Parses zero or more {@code inner-type} clauses, and adds the annotations in each clause to the
+   * corresponding inner type of {@code e}.
+   *
+   * @param e the type whose inner types the clauses annotate
+   * @param offset a number to add to the first number of the location in each clause
+   * @throws IOException if there is trouble reading the file
+   * @throws ParseException if a clause is malformed
+   */
   private void parseInnerTypes(ATypeElement e, int offset) throws IOException, ParseException {
     while (matchKeyword("inner-type")) {
       ArrayList<Integer> locNumbers = new ArrayList<>();
@@ -872,7 +931,14 @@ public final class IndexFileParser {
     }
   }
 
-  private void parseBounds(VivifyingMap<BoundLocation, ATypeElement> bounds)
+  /**
+   * Parses annotations on type parameters and their bounds, and adds them to {@code bounds}.
+   *
+   * @param bounds where to put the parsed annotations
+   * @throws IOException if there is trouble reading the input
+   * @throws ParseException if the input is malformed
+   */
+  private void parseBounds(@Growable @Replaceable VivifyingMap<BoundLocation, ATypeElement> bounds)
       throws IOException, ParseException {
     while (checkKeyword("typeparam") || checkKeyword("bound")) {
       if (matchKeyword("typeparam")) {

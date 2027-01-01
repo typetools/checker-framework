@@ -32,10 +32,13 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
+import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Utility methods for operating on types while ignoring some of their annotations.
@@ -986,6 +989,77 @@ final class IgnoredAnnotations {
   }
 
   /**
+   * Returns true if the enclosing types within {@code sub} and {@code sup} permit {@code sub} to be
+   * a subtype of {@code sup}. The type hierarchy does not compare enclosing types, so a caller that
+   * needs {@code sub} to be a subtype of {@code sup} must call both this method and the type
+   * hierarchy.
+   *
+   * <p>If {@code sub} and {@code sup} are declared types, then {@code sub} is first viewed as the
+   * class of {@code sup}. Its enclosing type must be a subtype of that of {@code sup}, ignoring the
+   * primary annotations of the enclosing types, and the enclosing types within each type argument
+   * of {@code sup} must permit it to contain the corresponding type argument of {@code sub}:
+   *
+   * <ul>
+   *   <li>{@code ? extends T} requires subtyping, so {@code ? extends Outer<? extends @Nullable
+   *       Object>.Inner} can contain {@code Outer<@NonNull String>.Inner}.
+   *   <li>{@code ? super T} requires subtyping in the opposite direction.
+   *   <li>Any other type argument requires {@link
+   *       Java8InferenceContext#enclosingTypesAndWildcardBoundsAreMutualSubtypes}.
+   * </ul>
+   *
+   * <p>Array types are compared by their component types. This method does not examine the type
+   * arguments of raw types, nor types of any other kind, such as type variables; it returns true
+   * for them.
+   *
+   * @param sub a potential subtype
+   * @param sup the potential supertype
+   * @param context the context
+   * @return true if the enclosing types within {@code sub} and {@code sup} permit {@code sub} to be
+   *     a subtype of {@code sup}
+   */
+  static boolean enclosingTypesAreSubtypes(
+      AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, Java8InferenceContext context) {
+    if (sub instanceof AnnotatedArrayType subArray && sup instanceof AnnotatedArrayType supArray) {
+      return enclosingTypesAreSubtypes(
+          subArray.getComponentType(), supArray.getComponentType(), context);
+    }
+    if (!(sub instanceof AnnotatedDeclaredType)
+        || !(sup instanceof AnnotatedDeclaredType supDeclared)
+        || !TypesUtils.isErasedSubtype(
+            sub.getUnderlyingType(), sup.getUnderlyingType(), context.modelTypes)) {
+      return true;
+    }
+    // View the subtype as the class of the supertype, so that their type arguments and enclosing
+    // types correspond.
+    AnnotatedDeclaredType subAsSuper =
+        AnnotatedTypes.asSuper(context.typeFactory, sub, supDeclared);
+    AnnotatedDeclaredType subEnclosing = subAsSuper.getEnclosingType();
+    AnnotatedDeclaredType supEnclosing = supDeclared.getEnclosingType();
+    if (subEnclosing != null && supEnclosing != null) {
+      // Ignore the primary annotations of the enclosing types, but not the annotations within their
+      // type arguments.
+      AnnotatedDeclaredType subWithSupPrimaries = subEnclosing.shallowCopy();
+      subWithSupPrimaries.replaceAnnotations(supEnclosing.getPrimaryAnnotations());
+      if (!(context.typeFactory.getTypeHierarchy().isSubtype(subWithSupPrimaries, supEnclosing)
+          && enclosingTypesAreSubtypes(subEnclosing, supEnclosing, context))) {
+        return false;
+      }
+    }
+    List<AnnotatedTypeMirror> subArgs = subAsSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> supArgs = supDeclared.getTypeArguments();
+    if (subArgs.size() != supArgs.size()) {
+      return true;
+    }
+    Iterator<AnnotatedTypeMirror> supArgsIter = supArgs.iterator();
+    for (AnnotatedTypeMirror subArg : subArgs) {
+      if (!enclosingTypesPermitContainment(subArg, supArgsIter.next(), context)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Returns the upper bound of {@code type} if it is a type variable, following the bounds of type
    * variables whose upper bound is a type variable; otherwise, returns {@code type} itself.
    *
@@ -1112,6 +1186,41 @@ final class IgnoredAnnotations {
    */
   private static boolean isDeclaredArrayOrPrimitive(TypeKind kind) {
     return kind == TypeKind.DECLARED || kind == TypeKind.ARRAY || kind.isPrimitive();
+  }
+
+  /**
+   * Returns true if the enclosing types within {@code subArg} and {@code supArg} permit {@code
+   * supArg} to contain {@code subArg}; see {@link #enclosingTypesAreSubtypes}. Returns true if
+   * either is a type argument of a raw type.
+   *
+   * @param subArg a type argument of a potential subtype
+   * @param supArg the corresponding type argument of the potential supertype
+   * @param context the context
+   * @return true if the enclosing types within {@code subArg} and {@code supArg} permit {@code
+   *     supArg} to contain {@code subArg}
+   */
+  private static boolean enclosingTypesPermitContainment(
+      AnnotatedTypeMirror subArg, AnnotatedTypeMirror supArg, Java8InferenceContext context) {
+    // The type argument of a raw type can be a wildcard that is reachable from its own bound (see
+    // BoundsInitializer), so comparing its bound might not terminate.  Recording the visited
+    // wildcards would not help, because enclosingTypesAreSubtypes copies types.  The type hierarchy
+    // determines whether the type arguments of raw types are acceptable.
+    if (AnnotatedTypes.isTypeArgOfRawType(subArg) || AnnotatedTypes.isTypeArgOfRawType(supArg)) {
+      return true;
+    }
+    if (!(supArg instanceof AnnotatedWildcardType supWildcard)) {
+      return context.enclosingTypesAndWildcardBoundsAreMutualSubtypes(subArg, supArg);
+    }
+    if (supWildcard.getSuperBound().getKind() == TypeKind.NULL) {
+      AnnotatedTypeMirror subBound =
+          subArg instanceof AnnotatedWildcardType subWildcard
+              ? subWildcard.getExtendsBound()
+              : subArg;
+      return enclosingTypesAreSubtypes(subBound, supWildcard.getExtendsBound(), context);
+    }
+    // If subArg is a wildcard with no lower bound, then boundOf returns its upper bound.  But then
+    // supArg does not contain subArg, which the type hierarchy reports.
+    return enclosingTypesAreSubtypes(supWildcard.getSuperBound(), boundOf(subArg), context);
   }
 
   /**
@@ -1823,7 +1932,8 @@ final class IgnoredAnnotations {
         Set<AnnotatedTypeMirror> covariant2,
         Types types) {
       // Maps the lower bound of each covariant wildcard to its upper bound.
-      Map<AnnotatedTypeMirror, AnnotatedTypeMirror> covariantLowerToUpper = new IdentityHashMap<>();
+      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> covariantLowerToUpper =
+          new IdentityHashMap<>();
       // The positions nested in those lower bounds.
       Set<AnnotatedTypeMirror> withinCovariantLower =
           Collections.newSetFromMap(new IdentityHashMap<>());
@@ -2761,7 +2871,8 @@ final class IgnoredAnnotations {
     AnnotatedDeclaredType projected =
         annotatedSupertypeOfClass(
             withoutArgumentAnnotations(subDT), firstIsSubclass ? element2 : element1, types);
-    Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses = new IdentityHashMap<>();
+    IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses =
+        new IdentityHashMap<>();
     if (projected != null
         && !fixedArgumentsMatch(
             supertype,
@@ -3023,14 +3134,14 @@ final class IgnoredAnnotations {
    * <p>Where {@code pattern} is a declared type or an array type that uses a type parameter of
    * {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull String>}, its
    * primary annotations are its own, and its type arguments or component type are matched in the
-   * same way. The type hierarchy compares that declared type or array type with
-   * {@code part}, or with the bound of {@code part} if it is a wildcard, in direction {@code
-   * intoPart}; so its primary annotations are matched in that direction, and so is the component
-   * type of an array if array component types are covariant. The type arguments of a declared type
-   * are matched as by {@link #fixedArgumentsMatch}. If the type hierarchy compares a declared type
-   * with one of a superclass of its class, such as the bound of a wildcard, then it views the
-   * declared type as that superclass, so {@code pattern} and {@code projected} are viewed the same
-   * way. No positions of types of unrelated classes correspond (see {@link #areUnrelatedClasses}).
+   * same way. The type hierarchy compares that declared type or array type with {@code part}, or
+   * with the bound of {@code part} if it is a wildcard, in direction {@code intoPart}; so its
+   * primary annotations are matched in that direction, and so is the component type of an array if
+   * array component types are covariant. The type arguments of a declared type are matched as by
+   * {@link #fixedArgumentsMatch}. If the type hierarchy compares a declared type with one of a
+   * superclass of its class, such as the bound of a wildcard, then it views the declared type as
+   * that superclass, so {@code pattern} and {@code projected} are viewed the same way. No positions
+   * of types of unrelated classes correspond (see {@link #areUnrelatedClasses}).
    *
    * <p>TODO: If the type hierarchy compares a declared type with one of a subclass of its class, as
    * for the lower bound of a wildcard, then it views the type of the subclass as the class of
