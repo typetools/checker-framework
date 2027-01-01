@@ -15,6 +15,12 @@ Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
 non-null.  To retain the refinements, annotate the constructor as
 `@SideEffectFree`.
 
+If an object might not be initialized, then the Nullness Checker no longer
+assumes that the object's `@NonNull` field is non-null after a method call or
+after control flow merges.  For example, if the type of `x` is
+`@UnknownInitialization`, then after `if (x.f == null) { m(); }`, the
+Nullness Checker issues an error for `x.f.toString()`.
+
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
