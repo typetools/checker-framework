@@ -4949,23 +4949,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if {@code tree} contains a {@code break} or {@code continue} statement whose
-   * target is {@code target}. Every jump in a program that compiles is reachable according to the
-   * JLS, so this method does not check reachability.
+   * target is {@code targetTree}. Every jump in a program that compiles is reachable according to
+   * the JLS, so this method does not check reachability.
    *
-   * @param tree the body of {@code target}, or a part of it
-   * @param target a loop, a {@code switch} statement, or a labeled statement
+   * @param tree the body of {@code targetTree}, or a part of it
+   * @param targetTree a loop, a {@code switch} statement, or a labeled statement
    * @param isContinue true to look for {@code continue} statements; false to look for {@code break}
    *     statements
-   * @return true if {@code tree} contains a jump to {@code target}
+   * @return true if {@code tree} contains a jump to {@code targetTree}
    */
   @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
-  private static boolean containsJumpTo(Tree tree, StatementTree target, boolean isContinue) {
+  private static boolean containsJumpTo(Tree tree, StatementTree targetTree, boolean isContinue) {
     // The target of a labeled jump might be represented as the labeled statement or as the
     // statement within it, so ignore labels.
-    Tree unlabeledTarget = withoutLabels(target);
-    /* Sets {@code found} if the scanned tree contains a jump to {@code target}. */
+    Tree unlabeledTarget = withoutLabels(targetTree);
+    /* Sets {@code found} if the scanned tree contains a jump to {@code targetTree}. */
     class JumpFinder extends TreeScanner<Void, Void> {
-      /* True if the scanned tree contains a jump to {@code target}. */
+      /* True if the scanned tree contains a jump to {@code targetTree}. */
       boolean found = false;
 
       @Override
