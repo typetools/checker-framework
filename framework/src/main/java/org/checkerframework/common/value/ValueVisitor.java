@@ -18,6 +18,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.value.qual.IntRangeFromGTENegativeOne;
@@ -295,7 +296,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
         && exprAnno != null
         && atypeFactory.isIntRange(castAnno)
         && atypeFactory.isIntRange(exprAnno)) {
-      Range castRange = atypeFactory.getRange(castAnno);
+      @SuppressWarnings("nullness:assignment") // castAnno is an IntRange annotation
+      @NonNull Range castRange = atypeFactory.getRange(castAnno);
       TypeKind castTypeKind = castType.getKind();
       if (castTypeKind == TypeKind.BYTE && castRange.isByteEverything()) {
         return scanTypeCastParts(tree, p);
@@ -316,7 +318,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
         // Range.ignoreOverflow is only set if this checker is ignoring overflow.
         // In that case, do not warn if the range of the expression encompasses
         // the whole type being casted to (i.e. the warning is actually about overflow).
-        Range exprRange = atypeFactory.getRange(exprAnno);
+        @SuppressWarnings("nullness:assignment") // exprAnno is an IntRange annotation
+        @NonNull Range exprRange = atypeFactory.getRange(exprAnno);
         if (castTypeKind == TypeKind.BYTE
             || castTypeKind == TypeKind.CHAR
             || castTypeKind == TypeKind.SHORT
