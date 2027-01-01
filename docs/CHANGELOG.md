@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The new Delegation Checker verifies correctness of wrapper classes.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.

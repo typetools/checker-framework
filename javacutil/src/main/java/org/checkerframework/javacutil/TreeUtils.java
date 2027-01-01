@@ -1005,8 +1005,9 @@ public final class TreeUtils {
 
   /**
    * Returns true if the body of {@code method} is exactly one statement, {@code throw new E(...)},
-   * where {@code E} is {@code exceptionClass} or a subclass of it. Returns false if {@code method}
-   * has no body, as an abstract or native method does not.
+   * where {@code E} is {@code exceptionClass} or a subclass of it. The thrown expression can be
+   * parenthesized, as in {@code throw (new E(...))}. Returns false if {@code method} has no body,
+   * as an abstract or native method does not.
    *
    * <p>This method compares types rather than names, so a class that shadows {@code
    * exceptionClass}'s simple name does not satisfy the test.
@@ -1030,7 +1031,7 @@ public final class TreeUtils {
     if (!(statements.get(0) instanceof ThrowTree tt)) {
       return false;
     }
-    ExpressionTree exception = tt.getExpression();
+    ExpressionTree exception = withoutParens(tt.getExpression());
     if (!(exception instanceof NewClassTree)) {
       return false;
     }
