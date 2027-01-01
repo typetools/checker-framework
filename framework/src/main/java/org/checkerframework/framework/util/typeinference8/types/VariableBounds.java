@@ -1,5 +1,6 @@
 package org.checkerframework.framework.util.typeinference8.types;
 
+import com.sun.source.tree.ExpressionTree;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -465,7 +466,19 @@ public class VariableBounds {
    */
   private void addComplementaryBoundConstraint(
       @Nullable Constraint parent, AbstractType s, AbstractType t, Kind kind) {
-    constraints.add(new Typing(parent, "From complementary bound", s, t, kind, false));
+    Typing constraint = new Typing(parent, "From complementary bound", s, t, kind, false);
+    ExpressionTree invocation = variable.getInvocation();
+    if (constraint.getInvocation() == null
+        && context.needUncheckedConversion.contains(invocation)) {
+      // No argument constraint gave rise to `constraint`, as when resolution instantiates
+      // `variable` to its raw lower bound.  If `invocation` is nested in another invocation, then
+      // the enclosing invocation does not need any unchecked conversion that is necessary to reduce
+      // `constraint`.  This matches javac, which solves the inference context of a nested
+      // invocation separately from that of the enclosing invocation if the nested invocation needs
+      // unchecked conversion.
+      constraint.invocation = invocation;
+    }
+    constraints.add(constraint);
   }
 
   /**

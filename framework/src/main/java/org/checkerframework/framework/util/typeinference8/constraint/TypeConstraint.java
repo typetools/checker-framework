@@ -51,8 +51,10 @@ public abstract class TypeConstraint implements Constraint {
    * The invocation that needs unchecked conversion if unchecked conversion is necessary to reduce
    * this constraint, or null if that is determined by this constraint's {@code parent}. Non-null
    * for an argument constraint of an invocation or method reference that has no {@code parent} (JLS
-   * 18.5.1 and 18.5.2.2), and for an argument constraint of an exact method reference (JLS 18.2.1).
-   * See {@link #getInvocation}.
+   * 18.5.1 and 18.5.2.2), for an argument constraint of an exact method reference (JLS 18.2.1), and
+   * for a constraint that no argument constraint gave rise to but that two bounds of a variable
+   * imply, if the variable's invocation is already known to need unchecked conversion. See {@link
+   * #getInvocation}.
    */
   public @Nullable ExpressionTree invocation;
 
