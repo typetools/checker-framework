@@ -30,17 +30,23 @@ public class CastUnboxing {
     @NotPromoted int m = (int) x;
   }
 
+  // A cast from a supertype of a boxed primitive also unboxes.
+  void fromObject(@NotPromoted Object o) {
+    @Promoted int n = (int) o;
+    // :: error: [assignment]
+    @NotPromoted int m = (int) o;
+    @Promoted long l = (long) o;
+  }
+
+  void toBoolean(@NotPromoted Object o, @NotPromoted Boolean b) {
+    @Promoted boolean b1 = (boolean) o;
+    @Promoted boolean b2 = (boolean) b;
+  }
+
   // A cast that does not unbox does not change the qualifier.
   void noUnboxing(@NotPromoted int i, @NotPromoted Integer x) {
     @NotPromoted int n = (int) i;
     @NotPromoted Integer m = (Integer) x;
-  }
-
-  // A cast of Object to a primitive type also unboxes.
-  void fromObject(@NotPromoted Object x) {
-    @Promoted int n = (int) x;
-    // :: error: [assignment]
-    @NotPromoted int m = (int) x;
   }
 
   // The unboxed value is @Promoted, so a cast to a @NotPromoted primitive type is unsafe.
