@@ -112,15 +112,14 @@ method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, suppose that
-the qualifier upper bound of the result type is top (so the limit has no
-effect), and that
-the adaptation method maps the type factory's qualifier `@B` to top and returns
-no qualifier for the converted value.  If the adaptation method returns a
-qualifier for the store's value, then the result is that adapted qualifier
-(the more specific of it and top):  for example, top if the store's value
-adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
-adaptation method returns no qualifier for the store's value, then the result
+stage, not the qualifier of the converted value.  For example, suppose that the
+qualifier upper bound of the result type is top (so the limit has no effect),
+and that the adaptation method maps the type factory's qualifier `@B` to top
+and returns no qualifier for the converted value.  If the adaptation method
+returns a qualifier for the store's value, then the result is that adapted
+qualifier (the more specific of it and top):  for example, top if the store's
+value adapts to top, and `@B` only if the store's value adapts to `@B`.  If
+the adaptation method returns no qualifier for the store's value, then the result
 is the more specific of `@B` and the store's unadapted qualifier:  for example,
 `@B` if the store's value is top, and `@A` if the store's value is `@A` and
 `@A` is more specific than `@B`.  With the

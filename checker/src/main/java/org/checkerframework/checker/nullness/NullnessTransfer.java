@@ -821,9 +821,9 @@ public class NullnessTransfer
       result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
     }
 
-    // The refinements below examine the arguments in the tree.  A call in a custom CFG, such as an
-    // unboxing call, might have no tree; it is not refined.  An unboxing call has no arguments and
-    // is not a call to Map.get.
+    // The refinements below examine the arguments in the tree.  A call that a CFG builder inserted,
+    // such as an unboxing call, might have no tree; it is not refined.  An unboxing call has no
+    // arguments and is not a call to Map.get.
     if (tree == null) {
       return result;
     }
