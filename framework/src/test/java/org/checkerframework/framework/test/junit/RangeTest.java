@@ -664,6 +664,17 @@ public class RangeTest {
   }
 
   @Test
+  public void testNotEqualTo() {
+    Range five = Range.create(5, 5);
+    Assert.assertEquals(Range.NOTHING, five.refineNotEqualTo(five));
+    Assert.assertEquals(five, five.refineNotEqualTo(Range.create(6, 6)));
+    Assert.assertEquals(five, five.refineNotEqualTo(Range.create(5, 6)));
+    Assert.assertEquals(Range.create(6, 10), Range.create(5, 10).refineNotEqualTo(five));
+    Assert.assertEquals(Range.create(0, 4), Range.create(0, 5).refineNotEqualTo(five));
+    Assert.assertEquals(Range.create(0, 10), Range.create(0, 10).refineNotEqualTo(five));
+  }
+
+  @Test
   public void testFactoryLongLong() {
     Assert.assertEquals((long) 1, Range.create(1, 2).from);
     Assert.assertEquals((long) 2, Range.create(1, 2).to);
