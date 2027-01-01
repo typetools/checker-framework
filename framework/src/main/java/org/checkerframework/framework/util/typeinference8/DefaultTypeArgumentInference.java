@@ -66,7 +66,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * that infers the type arguments of the outermost tree itself supplies the method type, which may
    * have its polymorphic qualifiers resolved, but a request for a nested tree uses the type from
    * {@link AnnotatedTypeFactory#methodFromUseWithoutTypeArgInference(MethodInvocationTree)}, whose
-   * polymorphic qualifiers are not resolved. So, the key includes the outer method type, and a
+   * polymorphic qualifiers might not be resolved. So, the key includes the outer method type, and a
    * cached result is reused only for an outer method type that is the same as the one it was
    * computed from.
    *
