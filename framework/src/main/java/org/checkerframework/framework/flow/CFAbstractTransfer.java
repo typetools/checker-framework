@@ -2539,10 +2539,9 @@ public abstract class CFAbstractTransfer<
 
       String expressionString = p.expressionString;
       try {
-        if (invocationNode instanceof ObjectCreationNode) {
+        if (invocationNode instanceof ObjectCreationNode ocn) {
           // For an anonymous class, the contract is written on the super constructor.
-          ExecutableElement constructor =
-              TreeUtils.getSuperConstructor((NewClassTree) invocationTree);
+          ExecutableElement constructor = TreeUtils.getSuperConstructor(ocn.getTree());
           if (StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
               .containsObjectUnderConstruction(constructor)) {
             // No expression at the call site denotes the new object.  Viewpoint adaptation would
