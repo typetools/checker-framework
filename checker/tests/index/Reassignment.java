@@ -1123,6 +1123,41 @@ public class Reassignment {
     }
   }
 
+  // `Math.min()` reads no array element, so afterward `rows[Math.min(i, 3)]` denotes the element
+  // that was assigned.
+  void assignmentTargetIndexCallsMathMethod(@IndexFor("#2") int i, int[][] rows, int[] b) {
+    rows[Math.min(i, 3)] = b;
+    int @SameLen("b") [] c = rows[Math.min(i, 3)];
+  }
+
+  // The same, where the right-hand side is a new array.
+  void newArrayTargetIndexCallsMathMethod(@IndexFor("#2") int i, int[][] rows, @NonNegative int n) {
+    rows[Math.min(i, 3)] = new int[n + 1];
+    @LTLengthOf("rows[Math.min(i, 3)]") int k = n;
+  }
+
+  // The same, where unboxing the index calls `Integer.intValue()`.
+  void assignmentTargetIndexIsUnboxed(@IndexFor("#2") Integer i, int[][] rows, int[] b) {
+    rows[i] = b;
+    int @SameLen("b") [] c = rows[i];
+  }
+
+  // The same, where the index calls a method of `String` that has a parameter.
+  void assignmentTargetIndexCallsStringMethod(String s, int[][] rows, int[] b) {
+    // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+    rows[s.indexOf('x')] = b;
+    // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+    int @SameLen("b") [] c = rows[s.indexOf('x')];
+  }
+
+  // `Math.min()` reads no array element, but its argument reads `rows[0]`, which the assignment
+  // might assign.
+  void assignmentTargetIndexArgumentReadsAssignedElement(int @MinLen(2) [][] rows, int[] b) {
+    rows[Math.min(rows[0].length, 1)] = b;
+    // :: error: [assignment]
+    int @SameLen("b") [] c = rows[Math.min(rows[0].length, 1)];
+  }
+
   // The declared type of this method makes its result an index of any array of length 2 or more,
   // even after an assignment of an array element, which discards facts about method calls.
   @org.checkerframework.dataflow.qual.Pure

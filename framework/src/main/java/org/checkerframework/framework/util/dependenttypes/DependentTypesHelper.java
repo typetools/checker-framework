@@ -2678,14 +2678,14 @@ public class DependentTypesHelper {
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
    * access of a field with the same name as {@code field} whose receiver is rooted at a local
    * variable (see {@link #isRootedAtLocalVariable}) counts: at {@code path}, the local variable's
-   * name might denote a different variable than where the expression was written. An array's {@code
+   * name might denote something else than where the expression was written. An array's {@code
    * length} does not count, unless that local variable might not be the one that the expression
-   * named where it was written (see {@link #mightDenoteAnotherLocal}). Otherwise, only an access of
-   * {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
+   * named where it was written (see {@link #mightDenoteSomethingElse}). Otherwise, only an access
+   * of {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
    * String.length()} whose receiver is rooted at {@code this} or {@code super} counts as a method
    * call that might read {@code field}, as does a call of {@code String.length()} whose receiver is
    * rooted at a local variable that might not be the one that the expression named where it was
-   * written (see {@link #mightDenoteAnotherLocal}).
+   * written (see {@link #mightDenoteSomethingElse}).
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2736,7 +2736,7 @@ public class DependentTypesHelper {
                 && !(receiver.getType().getKind() == TypeKind.ARRAY
                     && accessed.getSimpleName().contentEquals("length")
                     && rootLocal != null
-                    && !mightDenoteAnotherLocal(rootLocal, path)))) {
+                    && !mightDenoteSomethingElse(rootLocal, path)))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2757,7 +2757,7 @@ public class DependentTypesHelper {
         LocalVariable rootLocal = rootLocalVariable(receiver);
         if (!methodCallExpr.isStringLength()
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
-            || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
+            || (rootLocal != null && mightDenoteSomethingElse(rootLocal, path))) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -2781,8 +2781,9 @@ public class DependentTypesHelper {
    *       #hasEnclosingInstance}), because a standardized expression prints {@code Outer.this} as
    *       "this". But in a field access such as "this.f", it is unambiguous if no enclosing class
    *       has a field named {@code f} (see {@link #enclosingClassHasField}).
-   *   <li>A local variable, if another local variable has the same name and a different type (see
-   *       {@link #mightDenoteAnotherLocal(LocalVariable, TreePath, Predicate)}).
+   *   <li>A local variable, if a class has the same name, or if another local variable has the same
+   *       name and a different type (see {@link #mightDenoteSomethingElse(LocalVariable, TreePath,
+   *       Predicate)}).
    *   <li>The name of a local variable that is not in scope at {@code elementPath}, which parses as
    *       a field access. The text of the parsed expression differs from {@code expression},
    *       because the former writes the field's receiver.
@@ -2829,7 +2830,7 @@ public class DependentTypesHelper {
         // accesses and their literal indices matter.  For example, a method might contain two loops
         // that declare `int i`.
         TypeMirror localType = localVarExpr.getElement().asType();
-        if (mightDenoteAnotherLocal(
+        if (mightDenoteSomethingElse(
             localVarExpr, elementPath, type -> !factory.types.isSameType(type, localType))) {
           found = true;
         }
@@ -2993,41 +2994,61 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if an expression that was written elsewhere and that names {@code local} when
-   * parsed at {@code path} might have named a different local variable where it was written. That
-   * is so if the outermost method, initializer, or field declaration that encloses {@code path}
-   * (see {@link #outermostMember}), within which the facts of the store at {@code path} and of the
-   * variables that the code at {@code path} captures are written, declares another local variable
-   * with the same name as {@code local}. It is also so if that code cannot be determined, or if it
-   * declares a variable with the same name that has not been attributed.
+   * parsed at {@code path} might have named a different local variable, or a class, where it was
+   * written. That is so if the outermost method, initializer, or field declaration that encloses
+   * {@code path} (see {@link #outermostMember}), within which the facts of the store at {@code
+   * path} and of the variables that the code at {@code path} captures are written, declares another
+   * local variable or a class with the same name as {@code local}. It is also so if the unnamed
+   * package contains a class with that name, if the outermost member cannot be determined, or if
+   * the outermost member declares a variable with the same name that has not been attributed.
+   *
+   * <p>No other class matters, because a standardized expression prints the fully-qualified name of
+   * a class. That name is a simple name only for a local class and for a top-level class in the
+   * unnamed package.
    *
    * @param local a local variable, as parsed at {@code path}
    * @param path a location
    * @return true if an expression that names {@code local} at {@code path} might have named a
-   *     different local variable where it was written
+   *     different local variable, or a class, where it was written
    */
-  private static boolean mightDenoteAnotherLocal(LocalVariable local, TreePath path) {
-    return mightDenoteAnotherLocal(local, path, type -> true);
+  private boolean mightDenoteSomethingElse(LocalVariable local, TreePath path) {
+    return mightDenoteSomethingElse(local, path, type -> true);
   }
 
   /**
-   * Like {@link #mightDenoteAnotherLocal(LocalVariable, TreePath)}, but considers only the other
-   * local variables whose type satisfies {@code typeTest}.
+   * Like {@link #mightDenoteSomethingElse(LocalVariable, TreePath)}, but considers only the other
+   * local variables whose type satisfies {@code typeTest}. This method considers each class with
+   * the same name as {@code local}, regardless of {@code typeTest}, because a static field of the
+   * class might have any type.
    *
    * @param local a local variable, as parsed at {@code path}
    * @param path a location
    * @param typeTest a test of the type of a local variable other than {@code local}
    * @return true if an expression that names {@code local} at {@code path} might have named a
-   *     different local variable, whose type satisfies {@code typeTest}, where it was written
+   *     different local variable, whose type satisfies {@code typeTest}, or a class, where it was
+   *     written
    */
-  private static boolean mightDenoteAnotherLocal(
+  private boolean mightDenoteSomethingElse(
       LocalVariable local, TreePath path, Predicate<TypeMirror> typeTest) {
     Tree member = outermostMember(path);
     if (member == null) {
       return true;
     }
     Name name = local.getElement().getSimpleName();
+    if (factory.getElementUtils().getTypeElement(name) != null) {
+      // The unnamed package contains a class with the same name.
+      return true;
+    }
     boolean[] found = {false};
     new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        if (classTree.getSimpleName().contentEquals(name)) {
+          found[0] = true;
+        }
+        return super.visitClass(classTree, p);
+      }
+
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)) {
@@ -3082,8 +3103,9 @@ public class DependentTypesHelper {
    * (see {@link TypesUtils#canAlias}). For example, if {@code Left} and {@code Right} are unrelated
    * classes that inherit the field {@code arr}, then assigning {@code left.arr} does not affect
    * {@code right.arr}. Unlike {@link #mightName(String, VariableElement, TreePath)}, this method
-   * treats a method call, other than one of {@code String.length()}, as reading every field and
-   * every array element.
+   * treats a method call as reading every field and every array element, unless the method reads
+   * only immutable values (see {@link #readsOnlyImmutableValues}), as {@code Math.min(int, int)}
+   * does.
    *
    * <p>{@code expression} must denote what it denotes at the assignment. That is so if it was
    * created from a part of the assignment, rather than parsed at a different location.
@@ -3133,8 +3155,9 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
-        // String.length() reads only the string's own state.  Its receiver is scanned.
-        if (!(target instanceof LocalVariable) && !methodCallExpr.isStringLength()) {
+        // The call to `super.visitMethodCall` scans the receiver and the arguments, which might
+        // read the variable even if the method does not.
+        if (!(target instanceof LocalVariable) && !readsOnlyImmutableValues(methodCallExpr)) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -3347,6 +3370,41 @@ public class DependentTypesHelper {
       rest = assignment.getExpression();
     }
     return false;
+  }
+
+  /**
+   * Returns true if the method that {@code methodCall} calls reads only immutable values, so that
+   * no assignment of a field or an array element changes its result. That is so if {@code String},
+   * a boxed primitive type, {@code Math}, or {@code StrictMath} declares the method, and the type
+   * of each formal parameter is a primitive type, a boxed primitive type, or {@code String}.
+   * Examples are {@code Math.min(int, int)}, {@code String.length()}, and {@code
+   * Integer.intValue()}, which unboxes an {@code Integer}. A counterexample is {@code
+   * String.valueOf(char[])}, which reads array elements.
+   *
+   * <p>This method does not examine the receiver expression and the argument expressions. For
+   * example, it returns true for {@code Math.min(a[0], 3)}, even though evaluating {@code a[0]}
+   * reads an array element.
+   *
+   * @param methodCall a method call
+   * @return true if the method that {@code methodCall} calls reads only immutable values
+   */
+  private static boolean readsOnlyImmutableValues(MethodCall methodCall) {
+    ExecutableElement method = methodCall.getElement();
+    // Each of these classes is final, so no user-written method overrides `method`.
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    if (!(TypesUtils.isString(declaringType)
+        || TypesUtils.isBoxedPrimitive(declaringType)
+        || TypesUtils.isDeclaredOfName(declaringType, "java.lang.Math")
+        || TypesUtils.isDeclaredOfName(declaringType, "java.lang.StrictMath"))) {
+      return false;
+    }
+    for (VariableElement parameter : method.getParameters()) {
+      TypeMirror parameterType = parameter.asType();
+      if (!TypesUtils.isPrimitiveOrBoxed(parameterType) && !TypesUtils.isString(parameterType)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
