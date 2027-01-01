@@ -16,6 +16,9 @@ public class Unknown extends JavaExpression {
   /** String representation of the expression that has no corresponding {@code JavaExpression}. */
   private final String originalExpression;
 
+  /** The tree that has no corresponding {@code JavaExpression}, or null if it is not known. */
+  private final @Nullable Tree tree;
+
   /**
    * Creates a new Unknown JavaExpression.
    *
@@ -35,6 +38,7 @@ public class Unknown extends JavaExpression {
   public Unknown(TypeMirror type, String originalExpression) {
     super(type);
     this.originalExpression = originalExpression;
+    this.tree = null;
   }
 
   /**
@@ -43,7 +47,9 @@ public class Unknown extends JavaExpression {
    * @param tree a tree that does not have a corresponding {@code JavaExpression}
    */
   public Unknown(Tree tree) {
-    this(TreeUtils.typeOf(tree), TreeUtils.toStringTruncated(tree, 40));
+    super(TreeUtils.typeOf(tree));
+    this.originalExpression = TreeUtils.toStringTruncated(tree, 40);
+    this.tree = tree;
   }
 
   /**
@@ -53,6 +59,15 @@ public class Unknown extends JavaExpression {
    */
   public Unknown(Node node) {
     this(node.getType(), node.toString());
+  }
+
+  /**
+   * Returns the tree that has no corresponding {@code JavaExpression}, or null if it is not known.
+   *
+   * @return the tree that has no corresponding {@code JavaExpression}, or null
+   */
+  public @Nullable Tree getTree() {
+    return tree;
   }
 
   @Override

@@ -330,6 +330,35 @@ public class Resolver {
   }
 
   /**
+   * Finds the field that the simple name {@code name} denotes in the given scope. It might be a
+   * field of an enclosing class or a statically imported field.
+   *
+   * <p>The method adheres to all the rules of Java's scoping (while also considering the imports)
+   * for name resolution.
+   *
+   * @param name the simple name of the field
+   * @param path the tree path to the local scope
+   * @return the element for the field, or {@code null} if {@code name} does not denote a field, is
+   *     ambiguous, or denotes an inaccessible field
+   */
+  public @Nullable VariableElement findFieldInScope(String name, TreePath path) {
+    Log.DiagnosticHandler discardDiagnosticHandler = newDiagnosticHandler();
+    try {
+      Env<AttrContext> env = getEnvForPath(path);
+      // Either a VariableElement or a resolution error, whose kind is not a field.
+      Element res;
+      if (atLeastJava23) {
+        res = resolve(FIND_VAR, null, env, names.fromString(name));
+      } else {
+        res = resolve(FIND_VAR, env, names.fromString(name));
+      }
+      return res.getKind().isField() ? (VariableElement) res : null;
+    } finally {
+      log.popDiagnosticHandler(discardDiagnosticHandler);
+    }
+  }
+
+  /**
    * Finds the class literal with name {@code name}.
    *
    * <p>The method adheres to all the rules of Java's scoping (while also considering the imports)
