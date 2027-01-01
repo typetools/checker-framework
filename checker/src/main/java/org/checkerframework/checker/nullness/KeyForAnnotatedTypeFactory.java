@@ -67,6 +67,7 @@ import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
+/** The annotated type factory for the Map Key Checker. */
 public class KeyForAnnotatedTypeFactory
     extends GenericAnnotatedTypeFactory<KeyForValue, KeyForStore, KeyForTransfer, KeyForAnalysis> {
 
@@ -332,7 +333,7 @@ public class KeyForAnnotatedTypeFactory
             return result;
           };
       StringToJavaExpression stringToJavaExpr =
-          atMethodInvocation(
+          atInvocation(
               adaptToCall, factory.getPath(methodInvocationTree), () -> isMisnamed[0] = true);
 
       convertAnnotatedTypeMirror(stringToJavaExpr, declaredMethodType);
@@ -393,7 +394,9 @@ public class KeyForAnnotatedTypeFactory
      * <p>The function throws an exception if the map expression refers to the new object, as {@code
      * this} or {@code super}, because no expression at the invocation denotes the new object. If
      * the function returned {@code this} or {@code super}, then {@link #transform} would treat it
-     * as the caller's {@code this}.
+     * as the caller's {@code this}. The function also throws an exception if the string
+     * representation of its result would denote a different map at the invocation; see {@link
+     * #atInvocation}.
      *
      * @param newClassTree a constructor invocation
      * @return a function that viewpoint-adapts a map expression to {@code newClassTree}
@@ -401,33 +404,36 @@ public class KeyForAnnotatedTypeFactory
     StringToJavaExpression atConstructorInvocation(NewClassTree newClassTree) {
       // For an anonymous class, the contract is written on the super constructor.
       ExecutableElement constructor = TreeUtils.getSuperConstructor(newClassTree);
-      return stringExpr -> {
-        JavaExpression atDeclaration =
-            StringToJavaExpression.atMethodDecl(stringExpr, constructor, factory.getChecker());
-        // Test the expression before viewpoint-adapting it, because a constructor argument might
-        // contain the caller's `this` or `super`.
-        if (atDeclaration.containsObjectUnderConstruction(constructor)) {
-          throw JavaExpressionParseException.construct(
-              stringExpr, "it refers to the object being constructed");
-        }
-        return atDeclaration.atConstructorInvocation(newClassTree);
-      };
+      StringToJavaExpression adaptToCall =
+          stringExpr -> {
+            JavaExpression atDeclaration =
+                StringToJavaExpression.atMethodDecl(stringExpr, constructor, factory.getChecker());
+            // Test the expression before viewpoint-adapting it, because a constructor argument
+            // might contain the caller's `this` or `super`.
+            if (atDeclaration.containsObjectUnderConstruction(constructor)) {
+              throw JavaExpressionParseException.construct(
+                  stringExpr, "it refers to the object being constructed");
+            }
+            return atDeclaration.atConstructorInvocation(newClassTree);
+          };
+      return atInvocation(adaptToCall, factory.getPath(newClassTree), () -> {});
     }
 
     /**
      * Returns a function that is like {@code adaptToCall}, but that throws an exception if the
      * string representation of its result would denote a different map at the call site.
      *
-     * @param adaptToCall a function that viewpoint-adapts a map expression to a method call
-     * @param callPath the path to the method call, or null if it is not known
+     * @param adaptToCall a function that viewpoint-adapts a map expression to a method or
+     *     constructor invocation
+     * @param callPath the path to the invocation, or null if it is not known
      * @param onMisnamed run before the function throws an exception because a string representation
      *     would denote a different map
-     * @return a function that viewpoint-adapts a map expression to the method call
+     * @return a function that viewpoint-adapts a map expression to the invocation
      */
-    StringToJavaExpression atMethodInvocation(
+    StringToJavaExpression atInvocation(
         StringToJavaExpression adaptToCall, @Nullable TreePath callPath, Runnable onMisnamed) {
       // Interpret `this` and `super` in the class that contains the call.  It might differ from the
-      // class that declares the invoked method.
+      // class that declares the invoked method or constructor.
       ClassTree callerTree = callPath == null ? null : TreePathUtil.enclosingClass(callPath);
       TypeElement callerClass =
           callerTree == null ? null : TreeUtils.elementFromDeclaration(callerTree);
