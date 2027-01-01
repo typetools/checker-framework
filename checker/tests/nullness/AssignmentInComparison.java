@@ -306,12 +306,8 @@ public class AssignmentInComparison {
   static void ownWriteRelocatesTarget(AssignmentInComparison p, AssignmentInComparison v) {
     if (p.next != null) {
       p.next.next = v;
-      // The assignment might change `p.next`, so the store has no value for it; test it again so
-      // that the expected error is about `p.next.next`.
-      if (p.next != null) {
-        // :: error: [dereference.of.nullable]
-        p.next.next.toString();
-      }
+      // :: error: [dereference.of.nullable]
+      p.next.next.toString();
     }
   }
 
@@ -319,10 +315,7 @@ public class AssignmentInComparison {
   static void ownWriteOfSelfAssignmentKeepsTarget(AssignmentInComparison p) {
     if (p.next != null && p.next.next != null) {
       p.next.next = p.next.next;
-      // The store has no value for `p.next` after an assignment to a field `next`; test it again.
-      if (p.next != null) {
-        p.next.next.toString();
-      }
+      p.next.next.toString();
     }
   }
 
