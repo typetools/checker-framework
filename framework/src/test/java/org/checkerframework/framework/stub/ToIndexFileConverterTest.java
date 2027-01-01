@@ -1878,6 +1878,73 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A superclass that is on the classpath but cannot be loaded does not prevent the converter from
+   * resolving the other names in the body of a stub class. The stub class {@code C} extends the
+   * classpath class {@code Bad}, whose superclass {@code Missing} is not on the classpath. {@code
+   * Bad} might inherit a member type named {@code String} or {@code List}, but treating each name
+   * in the body of {@code C} as undetermined would lose the annotations on the methods of {@code
+   * C}.
+   */
+  @Test
+  public void testNamesInSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Missing {} class Bad extends Missing {}", "Bad");
+      String jaif =
+          convert(
+              "package q;",
+              "import java.util.List;",
+              "class C extends " + pkg + ".Bad {",
+              "  void m(String x) {}",
+              "  void n(List x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "C", "n(Ljava/util/List;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a member type that the stub file omits, even if the superclass of the
+   * declaring class cannot be loaded. The classpath class {@code Outer} declares {@code Inner} and
+   * extends {@code Bad}, whose superclass {@code Missing} is not on the classpath. The stub
+   * declaration of {@code Outer} omits {@code Inner}.
+   */
+  @Test
+  public void testOmittedMemberTypeOfSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableomittedmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Bad extends Missing {}"
+              + " class Outer extends Bad { public static class Inner {} }",
+          "Bad",
+          "Outer",
+          "Outer$Inner");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer extends Bad {}",
+              "package q;",
+              "import " + pkg + ".Outer;",
+              "import " + pkg + ".Outer.Inner;",
+              "class C {",
+              "  void m(Inner x) {}",
+              "  void n(Outer.Inner x) {}",
+              "}");
+      String inner = "L" + pkg.replace('.', '/') + "/Outer$Inner;";
+      assertMethod(jaif, "C", "m(" + inner + ")V");
+      assertMethod(jaif, "C", "n(" + inner + ")V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns a stub file in which a class {@code C} extends the given superclass and implements an
    * interface {@code I} that declares a member type {@code Target}, and in which a method of {@code
    * C} uses the simple name {@code Target}.
@@ -2016,7 +2083,8 @@ public class ToIndexFileConverterTest {
    * As in {@link #testMemberTypeSearchStopsAtUnreadableClass}, the converter cannot tell which type
    * {@code D.X} denotes, so it cannot tell whether that type declares a {@code Target} too. It must
    * not resolve {@code Target} to {@code J.Target}. (As in that test, the stub file imports {@code
-   * D} on demand.)
+   * D} on demand.) As a control, when the superclass is a type that does not exist, the converter
+   * does resolve {@code Target} to {@code J.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtUndeterminedImportedSupertype() throws Exception {
@@ -2050,6 +2118,20 @@ public class ToIndexFileConverterTest {
           "C",
           "m(Lorg/checkerframework/framework/stub/undeterminedimportedsuper/J$Target;)V");
       assertMethod(jaif, "C", "m(LTarget;)V");
+      String absent =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C extends Nonexistent implements J {",
+              "  void m(Target x) {}",
+              "}",
+              "interface J {",
+              "  class Target {}",
+              "}");
+      assertMethod(
+          absent,
+          "C",
+          "m(Lorg/checkerframework/framework/stub/undeterminedimportedsuper/J$Target;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2253,6 +2335,8 @@ public class ToIndexFileConverterTest {
         if (xTooNew) {
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+          // The converter emits `C.m`, with the unresolved name.
+          assertMethod(jaif, "C", "m(LX;)V");
         } else {
           assertMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
         }
