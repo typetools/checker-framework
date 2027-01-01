@@ -32,6 +32,7 @@ import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
@@ -43,6 +44,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Type;
@@ -136,9 +138,11 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
+import org.checkerframework.framework.type.DeclarationsIntoElements;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
+import org.checkerframework.framework.type.TypesIntoElements;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -150,6 +154,7 @@ import org.checkerframework.framework.util.JavaParserUtil;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.typeinference8.InferenceResult;
+import org.checkerframework.framework.util.typeinference8.RecordPatternTypeInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -162,6 +167,7 @@ import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -330,12 +336,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   protected @Nullable MethodTree methodTree = null;
 
   /**
-   * The result of {@link #validateTypeOf} for each type cast in the current compilation unit that
-   * it has validated. Both {@link #visitTypeCast} and {@link #commonAssignmentCheck} validate a
-   * cast that initializes or is assigned to a variable. Reusing the result reports each error in
-   * the cast type, such as a "type.argument" error, only once.
+   * The result of {@link #validateTypeOf} for each type cast, each array creation, and each class
+   * instance creation in the current compilation unit that it has validated. Both {@link
+   * #commonAssignmentCheck} and the visitor method for the expression ({@link #visitTypeCast},
+   * {@link #visitNewArray}, or {@link #visitNewClass}) validate an expression that initializes or
+   * is assigned to a variable. Reusing the result reports each error in the type that the
+   * expression writes, such as a "type.argument" error, only once.
    */
-  private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
+  private final IdentityHashMap<Tree, Boolean> expressionValidity = new IdentityHashMap<>();
 
   /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
@@ -481,7 +489,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public void setRoot(CompilationUnitTree newRoot) {
     atypeFactory.setRoot(newRoot);
     super.setRoot(newRoot);
-    typeCastValidity.clear();
+    expressionValidity.clear();
     testJointJavacJavaParserVisitor();
     testAnnotationInsertion();
   }
@@ -494,7 +502,101 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
+    if (TreeUtils.isDeconstructionPatternTree(tree)) {
+      visitDeconstructionPattern21(tree, p);
+    }
     return super.scan(tree, p);
+  }
+
+  /**
+   * Type-checks a record pattern: reports an error if the type arguments of its type cannot be
+   * inferred, and checks each nested type pattern whose type is written explicitly. Does not scan
+   * the subtrees of the record pattern.
+   *
+   * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
+   *     that the Checker Framework compiles on JDK 17
+   * @param p an unused parameter
+   * @return null
+   */
+  public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
+    checkRecordPatternTypeInference(deconstructionPatternTree);
+    checkNestedTypePatterns(deconstructionPatternTree);
+    return null;
+  }
+
+  /**
+   * Checks each type pattern that is a nested pattern of the record pattern {@code recordPattern}
+   * and whose type is written explicitly (not {@code var}): the type of its binding variable must
+   * be compatible with the type of the record component that the type pattern is matched against.
+   *
+   * <p>If the type pattern is unconditional for the type of the record component (JLS 14.30.3), the
+   * pattern always matches, so the check is an assignment check. Otherwise, the check is the same
+   * as for a type pattern in an {@code instanceof}.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkNestedTypePatterns(Tree recordPattern) {
+    // These two lists have the same length.
+    List<? extends Tree> nestedPatterns =
+        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
+    List<AnnotatedTypeMirror> componentTypes =
+        atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (!(nestedPatterns.get(i) instanceof BindingPatternTree bindingPattern)) {
+        continue;
+      }
+      VariableTree variableTree = bindingPattern.getVariable();
+      if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+        continue;
+      }
+      AnnotatedTypeMirror componentType = componentTypes.get(i);
+      AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+      if (atypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        commonAssignmentCheck(variableType, componentType, bindingPattern, "assignment");
+      } else {
+        checkConditionalNestedTypePattern(bindingPattern, variableType, componentType);
+      }
+    }
+  }
+
+  /**
+   * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
+   * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
+   * #typeTestMatchedType}. In a hierarchy in which the type of the binding variable has a qualifier
+   * parameter, the qualifiers must be invariant, as for a cast.
+   *
+   * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
+   *     the type of the record component that it is matched against
+   * @param variableType the type of the binding variable declared by {@code bindingPattern}
+   * @param componentType the type of the record component that {@code bindingPattern} is matched
+   *     against
+   */
+  protected void checkConditionalNestedTypePattern(
+      BindingPatternTree bindingPattern,
+      AnnotatedTypeMirror variableType,
+      AnnotatedTypeMirror componentType) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
+      checker.reportWarning(
+          bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
+    }
+  }
+
+  /**
+   * Reports a {@code type.arguments.not.inferred} or {@code type.argument.inference.crashed} error
+   * if the type arguments of the record pattern {@code recordPattern} cannot be inferred.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkRecordPatternTypeInference(Tree recordPattern) {
+    RecordPatternTypeInference.Failure failure =
+        atypeFactory.getRecordPatternTypeInferenceFailure(recordPattern);
+    if (failure != null) {
+      checker.reportError(
+          recordPattern,
+          failure.crashed() ? "type.argument.inference.crashed" : "type.arguments.not.inferred",
+          DeconstructionPatternUtils.getDeconstructor(recordPattern),
+          failure.message());
+    }
   }
 
   /**
@@ -628,9 +730,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   @Override
   public final Void visitClass(ClassTree tree, Void p) {
-    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree) || shouldSkipClass(tree)) {
-      // Not "return super.visitClass(tree, p);" because that would recursively call
-      // visitors on subtrees; we want to skip the class entirely.
+    // To skip a class, do not "return super.visitClass(tree, p);" because that would recursively
+    // call visitors on subtrees.
+    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree)) {
+      return null;
+    }
+    if (shouldSkipClass(tree)) {
+      storeTypesOfSkippedClass(tree);
       return null;
     }
 
@@ -661,10 +767,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the checker should skip the given class entirely, including its nested classes:
-   * it should neither type-check the class nor perform dataflow analysis on it. Then, the type
-   * factory still computes the types of trees in the class (for example, when another checker
-   * queries them), but the types are not refined by dataflow analysis.
+   * Stores the types and declaration annotations of the members of the given class, and of each
+   * class within it, in their class files. Then, a client that is compiled against the class files
+   * does not treat them as unchecked code.
+   *
+   * <p>This method does not call {@link AnnotatedTypeFactory#postProcessClassTree}, because that
+   * method assumes that dataflow analysis has been performed on the class. For example, when {@code
+   * -AlspTypeInfo} is passed, that method would crash on a postfix operation such as {@code i++}.
+   *
+   * @param tree a class for which {@link #shouldSkipClass} returns true
+   */
+  private void storeTypesOfSkippedClass(ClassTree tree) {
+    TreePath preTreePath = atypeFactory.getVisitorTreePath();
+    try {
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitClass(ClassTree classTree, Void p) {
+          if (checker.shouldSkipDefs(classTree)) {
+            return null;
+          }
+          super.visitClass(classTree, p);
+          atypeFactory.setVisitorTreePath(getCurrentPath());
+          TypesIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
+          DeclarationsIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
+          return null;
+        }
+      }.scan(TreePath.getPath(root, tree), null);
+    } finally {
+      atypeFactory.setVisitorTreePath(preTreePath);
+    }
+  }
+
+  /**
+   * Returns true if the checker should skip the given class, including its nested classes: it
+   * should neither type-check the class nor perform dataflow analysis on it. Then, the type factory
+   * still computes the types of trees in the class (for example, when another checker queries
+   * them), but the types are not refined by dataflow analysis. The types of the class's members are
+   * still stored in its class file.
    *
    * <p>This implementation returns false. A checker can override it, for example to skip a class in
    * which the checker can never issue a warning nor refine a type.
@@ -2390,8 +2529,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement calleeElement;
       if (tree instanceof MethodInvocationTree mitree) {
         calleeElement = TreeUtils.elementFromUse(mitree);
+      } else if (tree instanceof NewClassTree newClassTree) {
+        calleeElement = TreeUtils.elementFromUse(newClassTree);
       } else {
-        calleeElement = TreeUtils.elementFromUse((NewClassTree) tree);
+        // `tree` is a resource of a try-with-resources statement, which implicitly calls `close()`.
+        calleeElement =
+            ElementUtils.resolveNoArgumentCall(
+                TreeUtils.typeOf(tree), "close", atypeFactory.getProcessingEnv());
+        if (calleeElement == null) {
+          throw new BugInCF("No close() method for resource " + tree);
+        }
       }
       args =
           new Object[] {
@@ -4822,8 +4969,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
    * explicitly annotated. In a hierarchy in which the type of a binding variable has a qualifier
-   * parameter, the qualifiers must be invariant, as for a cast. A deconstruction pattern is not
-   * checked.
+   * parameter, the qualifiers must be invariant, as for a cast. A record pattern is checked by
+   * {@link #checkRecordPatternTypeInference} and {@link #checkNestedTypePatterns} instead.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
    * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
@@ -4863,7 +5010,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else {
-      // TODO: implement deconstructed patterns.
+      // A record pattern is checked by `checkRecordPatternTypeInference` and
+      // `checkNestedTypePatterns`.
     }
   }
 
@@ -4929,15 +5077,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the type of the values of {@code expType} that a run-time type test can match. The type
-   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern in a case
-   * label, whose switch selector has type {@code expType}.
+   * test is an instanceof, whose left operand has type {@code expType}; a type pattern in a case
+   * label, whose switch selector has type {@code expType}; or a type pattern nested in a record
+   * pattern, whose record component has type {@code expType}.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
-   * a type pattern in a case label matches null.
+   * type test rejects some values whatever their Java type; for example, none of an instanceof, a
+   * type pattern in a case label, and a nested type pattern that is not unconditional matches null.
    *
    * @param expType the type of the value that a type test tests: an instanceof expression's left
-   *     operand or a switch selector
+   *     operand, a switch selector, or a record component
    * @return the type of the values of {@code expType} that the type test can match
    */
   protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
@@ -5382,7 +5531,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param varType the annotated type of the variable
    * @param valueType the annotated type of the value
    * @param errorLocation the location to use when reporting the error message; this is NOT the tree
-   *     for {@code valueType} in all cases
+   *     for {@code valueType} in all cases. If it is a {@code BindingPatternTree}, the assignment
+   *     initializes the binding variable, so this method does not issue a {@code monotonic} error.
    * @param errorKey the error message key to use if the check fails
    * @param extraArgs arguments to the error message key, before "found" and "expected" types
    * @return true if the check succeeds, false if an error message was issued
@@ -5401,8 +5551,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // TODO: integrate with subtype test.
     if (result) {
+      // A binding variable has no earlier value, so its initialization cannot violate monotonicity.
+      boolean isBindingInitialization = errorLocation instanceof BindingPatternTree;
       for (Class<? extends Annotation> mono : atypeFactory.getSupportedMonotonicTypeQualifiers()) {
-        if (valueType.hasPrimaryAnnotation(mono) && varType.hasPrimaryAnnotation(mono)) {
+        if (!isBindingInitialization
+            && valueType.hasPrimaryAnnotation(mono)
+            && varType.hasPrimaryAnnotation(mono)) {
           checker.reportError(
               errorLocation,
               "monotonic",
@@ -6447,6 +6601,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return true if the tree is a valid type
    */
   public boolean validateTypeOf(Tree tree) {
+    if (tree instanceof ParenthesizedTree parenthesizedTree) {
+      ExpressionTree withoutParens = TreeUtils.withoutParens(parenthesizedTree);
+      if (withoutParens instanceof TypeCastTree
+          || withoutParens instanceof NewArrayTree
+          || withoutParens instanceof NewClassTree) {
+        // Validate the expression itself, as the visitor method for it does, so that the result
+        // for it is reused and its errors are reported only once.  For example,
+        // commonAssignmentCheck validates the initializer `((@Tainted @Untainted String) o)`.
+        return validateTypeOf(withoutParens);
+      }
+    }
     AnnotatedTypeMirror type;
     // It's quite annoying that there is no TypeTree.
     switch (tree.getKind()) {
@@ -6468,22 +6633,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return true;
         }
       }
-      // The type of a cast expression is the capture of the cast type, whose captured type
-      // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
-      // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
-      // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
-      // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
-      // applies capture conversion itself.  For any other cast type, such as an intersection type,
-      // getUncapturedCastType returns the captured type.
-      case TYPE_CAST -> {
-        TypeCastTree typeCastTree = (TypeCastTree) tree;
-        Boolean previousResult = typeCastValidity.get(typeCastTree);
+      case TYPE_CAST, NEW_ARRAY, NEW_CLASS -> {
+        Boolean previousResult = expressionValidity.get(tree);
         if (previousResult != null) {
-          // Do not report the errors in the cast type again.
+          // Do not report the errors in the type that the expression writes again.
           return previousResult;
         }
-        boolean result = validateType(tree, getUncapturedCastType(typeCastTree));
-        typeCastValidity.put(typeCastTree, result);
+        // The type of a cast expression is the capture of the cast type, whose captured type
+        // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
+        // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
+        // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
+        // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
+        // applies capture conversion itself.  For any other cast type, such as an intersection
+        // type, getUncapturedCastType returns the captured type.
+        type =
+            tree instanceof TypeCastTree typeCastTree
+                ? getUncapturedCastType(typeCastTree)
+                : atypeFactory.getAnnotatedType(tree);
+        boolean result = validateType(tree, type);
+        expressionValidity.put(tree, result);
         return result;
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
