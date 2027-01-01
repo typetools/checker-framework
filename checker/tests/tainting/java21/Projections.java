@@ -362,17 +362,27 @@ public class Projections {
   }
 
   /**
-   * The lower bounds are array types whose component types have different erasures. A client can
-   * store only an {@code @Untainted} array in the matched list.
+   * The lower bounds are array types whose component types have different erasures. The array type
+   * gets the qualifier of the matched array type. The component type gets the default qualifier of
+   * a lower bound, {@code @Untainted}, as it does for a variable whose type is written explicitly.
    */
   static void lowerBoundWithOtherComponentType(
       Supplier<List<@Tainted Object @Untainted []>> s,
-      @Tainted String @Untainted [] u,
-      @Tainted String @Tainted [] t) {
+      List<? super String @Untainted []> explicit,
+      @Untainted String @Untainted [] u,
+      @Tainted String @Untainted [] taintedComponent,
+      @Untainted String @Tainted [] taintedArray) {
+    explicit.add(u);
+    // :: error: [argument]
+    explicit.add(taintedComponent);
+    // :: error: [argument]
+    explicit.add(taintedArray);
     if (s instanceof Box<? extends List<? super String[]>>(var x)) {
       x.add(u);
       // :: error: [argument]
-      x.add(t);
+      x.add(taintedComponent);
+      // :: error: [argument]
+      x.add(taintedArray);
     }
   }
 
