@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -1326,6 +1327,77 @@ public abstract class UBQualifier {
       return containsSame(offsets, otherOffsets);
     }
 
+    /**
+     * Returns true if this qualifier implies {@code other} when the sequences of {@code other} can
+     * be replaced by sequences that have the same length. For example, if {@code b} has the same
+     * length as {@code a}, then {@code @LTLengthOf("a")} implies {@code @LTLengthOf("b")}.
+     *
+     * <p>Each sequence-offset pair of {@code other} is proved separately: some sequence of this
+     * qualifier that is {@code other}'s sequence or has the same length as it must have an offset
+     * that is greater than or equal to {@code other}'s offset. Different pairs can be proved by
+     * different sequences. When offsets are compared, the lengths of two sequences that have the
+     * same length are equal (see {@link OffsetEquation#lessThanOrEqualUpToSameLen}): if {@code b}
+     * has the same length as {@code a}, then {@code @LTLengthOf(value = "s", offset = "a.length")}
+     * implies {@code @LTLengthOf(value = "s", offset = "b.length")}.
+     *
+     * @param other a qualifier
+     * @param haveSameLength returns true if its two arguments, a sequence in {@code other} and a
+     *     sequence in this qualifier, have the same length
+     * @param areEqualLengths returns true if its two arguments, terms of offsets, are accesses of
+     *     the lengths of sequences that have the same length
+     * @return true if this qualifier implies {@code other}, up to sequences that have the same
+     *     length
+     */
+    public boolean impliesUpToSameLen(
+        LessThanLengthOf other,
+        BiPredicate<String, String> haveSameLength,
+        BiPredicate<String, String> areEqualLengths) {
+      for (Map.Entry<String, Set<OffsetEquation>> otherEntry : other.map.entrySet()) {
+        String otherSequence = otherEntry.getKey();
+        for (OffsetEquation otherOffset : otherEntry.getValue()) {
+          Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
+          if (sameSequenceOffsets != null
+              && hasOffsetAtLeast(sameSequenceOffsets, otherOffset, areEqualLengths)) {
+            continue;
+          }
+          boolean found = false;
+          for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset, areEqualLengths)
+                && haveSameLength.test(otherSequence, entry.getKey())) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    /**
+     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}, when
+     * accesses of the lengths of sequences that have the same length are treated as equal.
+     *
+     * @param offsets a set of offsets
+     * @param offset an offset
+     * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+     *     sequences that have the same length
+     * @return true if one of {@code offsets} is greater than or equal to {@code offset}
+     */
+    private static boolean hasOffsetAtLeast(
+        Set<OffsetEquation> offsets,
+        OffsetEquation offset,
+        BiPredicate<String, String> areEqualLengths) {
+      for (OffsetEquation candidate : offsets) {
+        if (offset.lessThanOrEqualUpToSameLen(candidate, areEqualLengths)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     @Override
     public String toString() {
       return "LessThanLengthOf{" + "map=" + map + '}';
@@ -1333,6 +1405,30 @@ public abstract class UBQualifier {
 
     public Iterable<? extends String> getSequences() {
       return map.keySet();
+    }
+
+    /**
+     * Returns a copy of this qualifier in which {@code to} also has each offset of {@code from}.
+     * This is sound if {@code from} and {@code to} have the same length. For example, if {@code a}
+     * and {@code c} have the same length, then a value of type {@code @LTLengthOf("a")} also has
+     * type {@code @LTLengthOf({"a", "c"})}. Returns this qualifier if it has no offset for {@code
+     * from}.
+     *
+     * @param from a sequence
+     * @param to a sequence that has the same length as {@code from}
+     * @return a copy of this qualifier in which {@code to} also has each offset of {@code from}
+     */
+    public LessThanLengthOf withOffsetsCopied(String from, String to) {
+      Set<OffsetEquation> fromOffsets = map.get(from);
+      if (fromOffsets == null || from.equals(to)) {
+        return this;
+      }
+      Map<String, Set<OffsetEquation>> newMap = copyMap();
+      Set<OffsetEquation> toOffsets = newMap.computeIfAbsent(to, __ -> new HashSet<>());
+      for (OffsetEquation offset : fromOffsets) {
+        toOffsets.add(new OffsetEquation(offset));
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /**

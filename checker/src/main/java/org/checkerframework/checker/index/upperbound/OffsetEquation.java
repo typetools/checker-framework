@@ -1,10 +1,12 @@
 package org.checkerframework.checker.index.upperbound;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -230,6 +232,121 @@ public class OffsetEquation {
   public boolean lessThanOrEqual(OffsetEquation other) {
     return (isOnlyInt() && other.isOnlyInt() && getIntPart() <= other.getIntPart())
         || this.equals(other);
+  }
+
+  /**
+   * Returns true if this equation is known to be less than or equal to the other equation, when
+   * accesses of the lengths of sequences that have the same length are treated as equal. For
+   * example, {@code a.length - 1} is less than or equal to {@code b.length} if {@code a} and {@code
+   * b} have the same length. Only whole length accesses, such as {@code a.length} and {@code
+   * a.length()}, are treated as equal; other terms must match exactly.
+   *
+   * @param other equation
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
+   * @return true if this equation is known to be less than or equal to the other equation
+   */
+  /*package-private*/ boolean lessThanOrEqualUpToSameLen(
+      OffsetEquation other, BiPredicate<String, String> areEqualLengths) {
+    // An equation that has an error is comparable only to an equal equation.
+    if (hasError() || other.hasError()) {
+      return this.equals(other);
+    }
+    // Compare the int parts directly, because their difference might overflow.
+    if (intValue > other.intValue) {
+      return false;
+    }
+    // Move each subtracted term to the other side of the inequality, so that every term is added.
+    // This is less than or equal to other if the terms of the two sides match.  Do not first cancel
+    // the terms that both sides contain:  the relation `areEqualLengths` is not transitive, so the
+    // only complete pairing might pair such a term with a different term.
+    List<String> thisSide = new ArrayList<>(addedTerms);
+    thisSide.addAll(other.subtractedTerms);
+    List<String> otherSide = new ArrayList<>(other.addedTerms);
+    otherSide.addAll(subtractedTerms);
+    return termsMatch(thisSide, otherSide, areEqualLengths);
+  }
+
+  /**
+   * Returns true if the terms in the two lists can be paired such that the terms in each pair are
+   * equal, according to {@link #termsAreEqual}. That relation is not transitive, so pairing each
+   * term with the first unpaired term that is equal to it might fail even though a complete pairing
+   * exists. Therefore, this method computes a bipartite matching.
+   *
+   * @param terms1 a list of terms
+   * @param terms2 a list of terms
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
+   * @return true if the terms in the two lists can be paired such that each pair is equal
+   */
+  private static boolean termsMatch(
+      List<String> terms1, List<String> terms2, BiPredicate<String, String> areEqualLengths) {
+    if (terms1.size() != terms2.size()) {
+      return false;
+    }
+    // For each term in `terms2`, the index in `terms1` of its partner, or -1 if it has none.
+    int[] partners = new int[terms2.size()];
+    Arrays.fill(partners, -1);
+    for (int i = 0; i < terms1.size(); i++) {
+      boolean[] visited = new boolean[terms2.size()];
+      if (!findPartner(i, terms1, terms2, areEqualLengths, partners, visited)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Pairs the term at {@code index1} in {@code terms1} with a term in {@code terms2}, if possible.
+   * Might change the partners of other terms in {@code terms1}, but each of them still has a
+   * partner.
+   *
+   * @param index1 the index in {@code terms1} of a term that needs a partner
+   * @param terms1 a list of terms
+   * @param terms2 a list of terms
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
+   * @param partners for each term in {@code terms2}, the index in {@code terms1} of its partner, or
+   *     -1 if it has none; is side-effected by this method
+   * @param visited for each term in {@code terms2}, true if this search has already tried it; is
+   *     side-effected by this method
+   * @return true if the term at {@code index1} now has a partner
+   */
+  private static boolean findPartner(
+      int index1,
+      List<String> terms1,
+      List<String> terms2,
+      BiPredicate<String, String> areEqualLengths,
+      int[] partners,
+      boolean[] visited) {
+    for (int i = 0; i < terms2.size(); i++) {
+      if (visited[i] || !termsAreEqual(terms1.get(index1), terms2.get(i), areEqualLengths)) {
+        continue;
+      }
+      visited[i] = true;
+      if (partners[i] == -1
+          || findPartner(partners[i], terms1, terms2, areEqualLengths, partners, visited)) {
+        partners[i] = index1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the two terms are the same expression, or if they are the lengths of two
+   * sequences that have the same length. One sequence may be an array and the other a string, as in
+   * {@code a.length} and {@code s.length()}.
+   *
+   * @param term1 a term
+   * @param term2 a term
+   * @param areEqualLengths returns true if its two arguments are accesses of the lengths of
+   *     sequences that have the same length
+   * @return true if the two terms are known to have the same value
+   */
+  private static boolean termsAreEqual(
+      String term1, String term2, BiPredicate<String, String> areEqualLengths) {
+    return term1.equals(term2) || areEqualLengths.test(term1, term2);
   }
 
   /**

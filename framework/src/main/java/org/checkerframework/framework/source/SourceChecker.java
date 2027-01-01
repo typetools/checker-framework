@@ -50,7 +50,6 @@ import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import java.util.stream.Collectors;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.Messager;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -2326,7 +2325,6 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param options all provided options
    * @return a value for {@link #activeOptions}
    */
-  @SuppressWarnings("LabelledBreakTarget")
   private Map<String, String> createActiveOptions(Map<String, String> options) {
     if (options.isEmpty()) {
       return new HashMap<>();
@@ -2346,20 +2344,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
           activeOpts.put(key, value);
         }
         case 2 -> {
-          Class<?> clazz = this.getClass();
-          boolean found = false;
-          do {
-            if (clazz.getCanonicalName().equals(split[0])
-                || clazz.getSimpleName().equals(split[0])) {
-              // Valid class-option pair.
-              activeOpts.put(split[1], value);
-              found = true;
-              break;
-            }
-            clazz = clazz.getSuperclass();
-          } while (clazz != null
-              && !clazz.getName().equals(AbstractTypeProcessor.class.getCanonicalName()));
-          if (!found) {
+          if (isNamedByOptionPrefix(split[0])) {
+            // Valid class-option pair.
+            activeOpts.put(split[1], value);
+          } else {
             // Didn't find a matching class. Option might be for another processor. Add
             // option anyways. javac will warn if no processor supports the option.
             activeOpts.put(key, value);
@@ -2375,13 +2363,37 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     return activeOpts;
   }
 
+  /**
+   * Returns true if the given option prefix is the simple or canonical name of this checker's class
+   * or of one of its superclasses.
+   *
+   * @param prefix the part of a command-line option that precedes {@link #OPTION_SEPARATOR}
+   * @return true if an option with the given prefix applies to this checker
+   */
+  private boolean isNamedByOptionPrefix(String prefix) {
+    Class<?> clazz = this.getClass();
+    do {
+      if (prefix.equals(clazz.getCanonicalName()) || prefix.equals(clazz.getSimpleName())) {
+        return true;
+      }
+      clazz = clazz.getSuperclass();
+    } while (clazz != null
+        && !clazz.getName().equals(AbstractTypeProcessor.class.getCanonicalName()));
+    return false;
+  }
+
   @Override
   public Map<String, String> getOptions() {
     if (activeOptions == null) {
       activeOptions = createActiveOptions(processingEnv.getOptions());
 
       for (SourceChecker subchecker : getSubcheckers()) {
-        activeOptions.putAll(subchecker.createActiveOptions(processingEnv.getOptions()));
+        Map<String, String> subcheckerOptions =
+            subchecker.createActiveOptions(processingEnv.getOptions());
+        // The subchecker itself obeys its "suppressWarnings" option.  The option should not affect
+        // this checker or this checker's other subcheckers.
+        subcheckerOptions.remove("suppressWarnings");
+        activeOptions.putAll(subcheckerOptions);
       }
     }
     return activeOptions;
@@ -2586,22 +2598,38 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   //
 
   /**
-   * Returns the argument to {@code -AsuppressWarnings}, split on commas, or null if no such
-   * argument. Only ever called once; the value is cached in field {@link
-   * #suppressWarningsStringsFromOption}.
+   * Returns the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
+   * commas, or null if there is no such argument. An argument applies to this checker if the option
+   * has no prefix, or if its prefix names this checker or a checker that has this checker as a
+   * subchecker (directly or transitively), as in {@code -AIndexChecker_suppressWarnings}. The value
+   * is cached in field {@link #suppressWarningsStringsFromOption}.
    *
-   * @return the argument to {@code -AsuppressWarnings}, split on commas, or null if no such
-   *     argument
+   * @return the arguments to {@code -AsuppressWarnings} that apply to this checker, split on
+   *     commas, or null if there is no such argument
    */
   private String @Nullable [] getSuppressWarningsStringsFromOption() {
     if (!computedSuppressWarningsStringsFromOption) {
       computedSuppressWarningsStringsFromOption = true;
-      Map<String, String> options = getAllOptions();
-      if (options.containsKey("suppressWarnings")) {
-        String swStrings = options.get("suppressWarnings");
-        if (swStrings != null) {
-          this.suppressWarningsStringsFromOption = swStrings.split(",");
+      List<@Nullable String> optionValues = new ArrayList<>();
+      optionValues.add(processingEnv.getOptions().get("suppressWarnings"));
+      SourceChecker ultimateParent = getUltimateParentChecker();
+      ultimateParent.addSuppressWarningsOptionValues(optionValues);
+      // Do not just follow `parentChecker`.  If multiple checkers share a subchecker, then the
+      // subchecker's `parentChecker` is only the one that instantiated the subchecker.
+      for (SourceChecker checker : ultimateParent.getSubcheckers()) {
+        if (checker.isOrHasSubchecker(this)) {
+          checker.addSuppressWarningsOptionValues(optionValues);
         }
+      }
+
+      Set<String> swStrings = new LinkedHashSet<>();
+      for (String optionValue : optionValues) {
+        if (optionValue != null) {
+          Collections.addAll(swStrings, optionValue.split(","));
+        }
+      }
+      if (!swStrings.isEmpty()) {
+        this.suppressWarningsStringsFromOption = swStrings.toArray(new String[0]);
       }
     }
 
@@ -2609,44 +2637,46 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   /**
-   * Returns the options passed to this checker and its immediate parent checker.
+   * Adds, to the given list, the value of each {@code -ACheckerName_suppressWarnings} option whose
+   * prefix names this checker, and the value of {@code suppressWarnings} in {@link #getOptions}.
    *
-   * @return the options passed to this checker and its immediate parent checker
+   * @param optionValues the list to add to; is side-effected by this method
    */
-  private Map<String, String> getAllOptions() {
-    SourceChecker parent = parentChecker;
-    if (parent == null) {
-      return getOptions();
+  private void addSuppressWarningsOptionValues(List<@Nullable String> optionValues) {
+    // Read the command-line options directly because `getOptions()` contains only one value for
+    // "suppressWarnings", even if multiple command-line options supply a value.
+    for (Map.Entry<String, String> opt : processingEnv.getOptions().entrySet()) {
+      String[] split = opt.getKey().split(OPTION_SEPARATOR);
+      if (split.length == 2
+          && split[1].equals("suppressWarnings")
+          && isNamedByOptionPrefix(split[0])) {
+        optionValues.add(opt.getValue());
+      }
     }
-    Map<String, String> allOptions = new HashMap<>(this.getOptions());
-    parent
-        .getOptions()
-        .forEach((parentOptKey, parentOptVal) -> {
-          if (parentOptVal != null) {
-            allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
-          }
-        });
-    return Collections.unmodifiableMap(allOptions);
+    // Also call `getOptions()` because a checker can override it to supply a default value.
+    optionValues.add(getOptions().get("suppressWarnings"));
   }
 
   /**
-   * Combines two comma-delimited strings into a single comma-delimited string that does not contain
-   * duplicates.
+   * Returns true if {@code other} is this checker or is a subchecker of this checker, directly or
+   * transitively. Call this method only after calling {@link #getSubcheckers} on the ultimate
+   * parent checker, which sets {@link #immediateSubcheckers} in each checker.
    *
-   * <p>Checker option values are comma-delimited. This method combines two option values while
-   * discarding possible duplicates.
-   *
-   * @param optionValueA the first comma-delimited string
-   * @param optionValueB the second comma-delimited string
-   * @return a comma-delimited string containing values from the first and second string, with no
-   *     duplicates
+   * @param other a checker
+   * @return true if {@code other} is this checker or is a direct or transitive subchecker of this
+   *     checker
    */
-  private String combineOptionValues(String optionValueA, String optionValueB) {
-    Set<String> optionValueASet = new HashSet<>(Arrays.asList(optionValueA.split(",")));
-    Set<String> optionValueBSet =
-        Arrays.stream(optionValueB.split(",")).collect(Collectors.toSet());
-    optionValueASet.addAll(optionValueBSet);
-    return String.join(",", optionValueASet);
+  @SuppressWarnings("nullness:iterating.over.nullable") // `getSubcheckers()` sets the field
+  private boolean isOrHasSubchecker(@FindDistinct SourceChecker other) {
+    if (this == other) {
+      return true;
+    }
+    for (SourceChecker subchecker : immediateSubcheckers) {
+      if (subchecker.isOrHasSubchecker(other)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -110,9 +110,11 @@ public class SameLenTransfer extends CFTransfer {
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
           AnnotationMirror lengthNodeAnnotation =
-              atypeFactory
-                  .getAnnotatedType(lengthNodeReceiver.getTree())
-                  .getPrimaryAnnotationInHierarchy(UNKNOWN);
+              atypeFactory.withoutChangedMeanings(
+                  atypeFactory
+                      .getAnnotatedType(lengthNodeReceiver.getTree())
+                      .getPrimaryAnnotationInHierarchy(UNKNOWN),
+                  lengthNodeReceiver.getTree());
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
@@ -137,7 +139,10 @@ public class SameLenTransfer extends CFTransfer {
     if (IndexUtil.isSequenceType(recNode.getType())
         || (rightAnno != null && atypeFactory.areSameByClass(rightAnno, SameLen.class))) {
 
-      AnnotationMirror rightAnnoOrUnknown = rightAnno == null ? UNKNOWN : rightAnno;
+      AnnotationMirror rightAnnoOrUnknown =
+          rightAnno == null
+              ? UNKNOWN
+              : atypeFactory.withoutChangedMeanings(rightAnno, exprNode.getTree());
 
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
@@ -271,7 +276,8 @@ public class SameLenTransfer extends CFTransfer {
    * Adds to {@code exprs} the Java expression of each part of {@code side} (see {@link
    * #splitAssignments}) that still denotes the sequence that was compared, and adds to {@code
    * annos} the SameLen annotation of each part, without the expressions that might name a variable
-   * that an operand reassigns. See {@link #refineEq}.
+   * that an operand reassigns or whose text denotes something else at {@code side} (see {@link
+   * SameLenAnnotatedTypeFactory#withoutChangedMeanings}). See {@link #refineEq}.
    *
    * @param side an argument to the equality operator, or its sequence
    * @param ownOperand the operand of the equality operator that contains {@code side}
@@ -295,7 +301,9 @@ public class SameLenTransfer extends CFTransfer {
       if (!stale) {
         exprs.add(expr);
       }
-      annos.add(withoutExpressionsAssignedIn(getAnno(internal), ownOperand, otherOperand));
+      AnnotationMirror anno =
+          atypeFactory.withoutChangedMeanings(getAnno(internal), internal.getTree());
+      annos.add(withoutExpressionsAssignedIn(anno, ownOperand, otherOperand));
     }
   }
 
