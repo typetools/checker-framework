@@ -6,6 +6,7 @@
 // the Checker Framework infers `F` as `CharSequence`, but the ground type of the lambda's target
 // is `Function<Object, String>`.
 
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -99,6 +100,18 @@ public class ExplicitlyTypedLambdaSuperWildcard {
     // argument is a least upper bound.  `ExplicitlyTypedLambdaSuperWildcardNullness.java` tests
     // operands neither of which is a subtype of the other.
     ListSink<? super SelfBoundedChild<?>> s = (List<? super SelfBounded<?>> list) -> {};
+  }
+
+  // Another type argument is `?` or `? extends X`, and its ground type argument is a type that is
+  // written in the declared bound of the type parameter, such as `Collection<? extends Number>`.
+
+  interface ToCollection<K, V extends Collection<? extends Number>> {
+    V apply(K key);
+  }
+
+  void otherWildcardArgument(List<Integer> list) {
+    ToCollection<? super String, ?> f1 = (Object key) -> list;
+    ToCollection<? super String, ? extends List<? extends Number>> f2 = (Object key) -> list;
   }
 
   static <F> void supply(Iterable<? extends F> iterable, Supplier<? super F> supplier) {}
