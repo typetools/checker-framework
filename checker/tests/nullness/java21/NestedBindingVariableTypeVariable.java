@@ -6,8 +6,8 @@
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// A binding variable nested in a record pattern is not defaulted, so a binding variable whose type
-// is a type variable has the type of that type variable, which might be nullable.  The `accessor`
+// A binding variable nested in a record pattern whose type is a type variable is refined to the
+// type of the record component, which might be nullable.  The `accessor`
 // method shows the expected behavior.
 public class NestedBindingVariableTypeVariable {
 
