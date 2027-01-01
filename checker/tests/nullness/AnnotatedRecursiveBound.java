@@ -4,6 +4,7 @@
 import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 
 public class AnnotatedRecursiveBound {
   interface Box<T extends @Nullable Object> {
@@ -89,6 +90,31 @@ public class AnnotatedRecursiveBound {
       // :: error: (dereference.of.nullable)
       C c2 = this.b.get();
       c2.toString();
+    }
+  }
+
+  // The annotation on `S` in the type of a formal parameter does not apply to the use of `S` in
+  // `Box<S>`.  For example, if `NullBox` implements `Box<@Nullable NullBox>`, then `S` can be
+  // `@Nullable NullBox`, and `NullBox.get()` can return null even though its receiver is non-null.
+  static class AnnotatedFormalParameter {
+    static <S extends @Nullable Box<S>> @PolyNull S polyNull(@PolyNull S s) {
+      if (s == null) {
+        return null;
+      }
+      // :: error: (return)
+      return s.get();
+    }
+
+    static <S extends @Nullable Box<S>> @NonNull S nonNull(@NonNull S s) {
+      // :: error: (return)
+      return s.get();
+    }
+
+    static <S extends Box<S>> @PolyNull S nonNullBound(@PolyNull S s) {
+      if (s == null) {
+        return null;
+      }
+      return s.get();
     }
   }
 }

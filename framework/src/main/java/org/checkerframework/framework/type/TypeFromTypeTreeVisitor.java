@@ -69,9 +69,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * Box<@Untainted S>} is being visited, this maps the type of {@code S} to a list that contains
    * the type of {@code @Untainted S}.
    *
-   * <p>Each annotated use is also a key, which maps to the list that contains it. Thus, a copy of an
-   * annotated use is added to the same list. For example, in {@code T extends Box<@Untainted S>, S
-   * extends @Tainted T}, the upper bound of {@code @Untainted S} is a copy of {@code @Tainted T}.
+   * <p>Each annotated use is also a key, which maps to the list that contains it. Thus, a copy of
+   * an annotated use is added to the same list. For example, in {@code T extends Box<@Untainted S>,
+   * S extends @Tainted T}, the upper bound of {@code @Untainted S} is a copy of {@code @Tainted T}.
    *
    * <p>An annotated use is a different object than the type of the type parameter, because the
    * annotation applies only to that use. {@link #visitTypeParameter} sets the bounds of each use
@@ -134,8 +134,8 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Given a use of a type variable, returns a new type variable that is equal to {@code typeVar} and
-   * to which annotations can be added without affecting any other use of a type parameter.
+   * Given a use of a type variable, returns a new type variable that is equal to {@code typeVar}
+   * and to which annotations can be added without affecting any other use of a type parameter.
    *
    * <p>The result must be a new object because {@code typeVar} can also represent the unannotated
    * uses of its type parameter within the type parameter's own bound. For example, in {@code C
