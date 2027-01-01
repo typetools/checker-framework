@@ -62,17 +62,116 @@ public class IntersectionViewNestedQualifiers {
     takeAnnotatedUseAndBox(b, h);
   }
 
+  interface NullableNullable extends IHolder2<@Nullable String, @Nullable String> {}
+
+  interface NonNullNonNull extends IHolder2<@NonNull String, @NonNull String> {}
+
+  interface NonNullNullable extends IHolder2<@NonNull String, @Nullable String> {}
+
+  interface NullableNonNull extends IHolder2<@Nullable String, @NonNull String> {}
+
+  interface NullableArrayNullable extends IHolder2<@Nullable String[], @Nullable String> {}
+
+  interface NonNullArrayNonNull extends IHolder2<@NonNull String[], @NonNull String> {}
+
+  static <B extends @Nullable Object, C extends @Nullable Object> C getSecond(
+      IHolder2<@NonNull B, C> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object, C extends @Nullable Object> C getSecondExtends(
+      IHolder2<? extends @NonNull B, C> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object, C extends @Nullable Object> C getSecondSuper(
+      IHolder2<? super @Nullable B, C> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object, C extends @Nullable Object> C getSecondExtendsArray(
+      IHolder2<? extends @NonNull B[], C> h) {
+    throw new Error();
+  }
+
+  // The primary annotation of a use of B gives B no bound, but it is fixed, so only one bound of H
+  // agrees with it.  Inference views H through that bound, which makes C @NonNull String.
+  static <H extends NullableNullable & NonNullNonNull> void testFixedPrimaryOfUse(H h) {
+    getSecond(h).toString();
+    getSecondExtends(h).toString();
+  }
+
+  static <H extends NonNullNonNull & NullableNullable> void testFixedPrimaryOfUseReversed(H h) {
+    getSecond(h).toString();
+    getSecondExtends(h).toString();
+  }
+
+  static <H extends NonNullNullable & NullableNonNull> void testFixedPrimaryOfUseSuper(H h) {
+    getSecondSuper(h).toString();
+  }
+
+  static <H extends NullableArrayNullable & NonNullArrayNonNull> void testFixedPrimaryOfUseArray(
+      H h) {
+    getSecondExtendsArray(h).toString();
+  }
+
+  interface ExtendsNullableArrayNonNull<U extends @Nullable Object>
+      extends IHolder2<IHolder<? extends @Nullable U[]>, @NonNull U> {}
+
+  interface ExtendsNonNullArrayNonNull<U extends @Nullable Object>
+      extends IHolder2<IHolder<? extends @NonNull U[]>, @NonNull U> {}
+
+  interface SuperNonNullArrayNullable<U extends @Nullable Object>
+      extends IHolder2<IHolder<? super @NonNull U[]>, @Nullable U> {}
+
+  interface SuperNullableArrayNullable<U extends @Nullable Object>
+      extends IHolder2<IHolder<? super @Nullable U[]>, @Nullable U> {}
+
+  static <B extends @Nullable Object> void takeExtendsArray(
+      IHolder2<? extends IHolder<? extends B[]>, B> h) {}
+
+  static <B extends @Nullable Object> void takeSuperArray(
+      IHolder2<? extends IHolder<? super B[]>, B> h) {}
+
+  // Beneath the outer wildcard, inference captures the view's type argument, so it compares B[]
+  // with a captured type variable whose upper bound is an array type.  The first bound of H would
+  // make B @NonNull U, with the lower bound @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends ExtendsNullableArrayNonNull<U> & ExtendsNonNullArrayNonNull<U>>
+      void testCapturedArrayUpperBound(H h) {
+    takeExtendsArray(h);
+  }
+
+  // The captured type variable has a lower bound that is an array type.  The first bound of H would
+  // make B @Nullable U, with the upper bound @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends SuperNonNullArrayNullable<U> & SuperNullableArrayNullable<U>>
+      void testCapturedArrayLowerBound(H h) {
+    takeSuperArray(h);
+  }
+
   static class Outer<O extends @Nullable Object> {
     class Inner<I extends @Nullable Object> {}
 
     class PlainInner {}
   }
 
+  // In this interface and in SubInnerHolder and PairOuterHolder below, a type parameter supplies
+  // the
+  // type argument of the enclosing type.  So these tests do not depend on whether the Checker
+  // Framework keeps a qualifier that is written directly in an enclosing type, as in
+  // Outer<@Nullable String>.Inner<U>; see
+  // https://github.com/typetools/checker-framework/issues/8170 .
+  interface InnerHolder<O extends @Nullable Object, I extends @Nullable Object>
+      extends IHolder<Outer<O>.Inner<I>> {}
+
   interface NullableOuter<U extends @Nullable Object>
-      extends IHolder<Outer<@Nullable String>.Inner<@Nullable U>> {}
+      extends InnerHolder<@Nullable String, @Nullable U> {}
 
   interface NonNullOuter<U extends @Nullable Object>
-      extends IHolder<Outer<@NonNull String>.Inner<@NonNull U>> {}
+      extends InnerHolder<@NonNull String, @NonNull U> {}
 
   static <B extends @Nullable Object> B getInner(IHolder<Outer<@NonNull String>.Inner<B>> h) {
     throw new Error();
@@ -118,11 +217,14 @@ public class IntersectionViewNestedQualifiers {
     class SubInner<I extends @Nullable Object> extends Inner<I> {}
   }
 
+  interface SubInnerHolder<O extends @Nullable Object, I extends @Nullable Object>
+      extends IHolder<SubInnerOuter<O>.SubInner<I>> {}
+
   interface NullableSubInner<U extends @Nullable Object>
-      extends IHolder<SubInnerOuter<@Nullable String>.SubInner<@Nullable U>> {}
+      extends SubInnerHolder<@Nullable String, @Nullable U> {}
 
   interface NonNullSubInner<U extends @Nullable Object>
-      extends IHolder<SubInnerOuter<@NonNull String>.SubInner<@NonNull U>> {}
+      extends SubInnerHolder<@NonNull String, @NonNull U> {}
 
   static <B extends @Nullable Object> B getSubInnerExtends(
       IHolder<? extends Outer<? extends @NonNull Object>.Inner<B>> h) {
@@ -156,11 +258,14 @@ public class IntersectionViewNestedQualifiers {
 
   interface Pair<P1 extends @Nullable Object, P2 extends @Nullable Object> {}
 
+  interface PairOuterHolder<P1 extends @Nullable Object, P2 extends @Nullable Object>
+      extends IHolder<Outer<Pair<P1, P2>>.PlainInner> {}
+
   interface NullablePairOuter<U extends @Nullable Object>
-      extends IHolder<Outer<Pair<@Nullable U, @Nullable String>>.PlainInner> {}
+      extends PairOuterHolder<@Nullable U, @Nullable String> {}
 
   interface NonNullPairOuter<U extends @Nullable Object>
-      extends IHolder<Outer<Pair<@NonNull U, @NonNull String>>.PlainInner> {}
+      extends PairOuterHolder<@NonNull U, @NonNull String> {}
 
   static <B extends @Nullable Object> B getPlainInner(
       IHolder<Outer<Pair<B, @NonNull String>>.PlainInner> h) {
