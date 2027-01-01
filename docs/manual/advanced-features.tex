@@ -402,9 +402,8 @@ locations.
 
 Variables defaulted to top include local variables, resource variables in the
 try-with-resources construct, variables in \<for> statements, pattern
-variables such as \<s> in \<o instanceof String s> (but not pattern variables
-nested in a record pattern), and \<catch> arguments (known as exception
-parameters in the Java Language Specification).
+variables such as \<s> in \<o instanceof String s>, and \<catch> arguments
+(known as exception parameters in the Java Language Specification).
 
 Exception parameters default to the top type because they might catch an
 exception thrown anywhere in the program.
@@ -964,6 +963,11 @@ Type systems that support a run-time test are:
 \item
   \hyperref[map-key-checker]{Map Key Checker} to track which values are
   keys in a map (see \chapterpageref{map-key-checker})
+\iffalse % Path Shape Checker:  remove the "iffalse" when it is added.
+\item
+  \hyperref[path-shape-checker]{Path Shape Checker} to track which paths
+  have a name and which have a parent (see \chapterpageref{path-shape-checker})
+\fi % iffalse
 \item
   \hyperref[optional-checker]{Optional Checker} for errors in using the
   \sunjavadoc{java.base/java/util/Optional.html}{Optional} type (see
@@ -1326,6 +1330,9 @@ array contents remain exactly the same.
     var list3 = list1; // type of list3 is ArrayList<@Tainted String>
     list2 = list1; // assignment error
 \end{Verbatim}
+
+For the type of a pattern variable declared with \<var> in a record pattern,
+see Section~\ref{record-patterns}.
 
 % If you add a Javadoc link to this location, also add the qualifier to the
 % list below.
