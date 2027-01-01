@@ -954,6 +954,20 @@ public class Issue3028 {
     LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
   }
 
+  // The checker permits this assignment, because structural equality does not compare the lower
+  // bounds of wildcards.
+  void upcastThroughWildcardLowerBound(LowerBoundChild<@Nullable String> l) {
+    Shared<List<? super @NonNull String>> s = l;
+  }
+
+  // The type of `s` is identical to the supertype of the cast type, but the cast is unsafe:  as
+  // upcastThroughWildcardLowerBound shows, the value of `s` can be a
+  // `LowerBoundChild<@Nullable String>`.
+  void unsafeDowncastThroughIdenticalWildcardLowerBound(Shared<List<? super @NonNull String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
   interface SharedPair<A, B> {}
 
   interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
@@ -978,6 +992,17 @@ public class Issue3028 {
   void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
     // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
+  interface EnclosingOnly<T> extends SharedPair<@NonNull String, Outer<T>.Inner> {}
+
+  // The subtype check does not compare the type argument of the enclosing type of a type argument,
+  // so Outer<T>.Inner does not determine T.  The value of `s` can be an
+  // `EnclosingOnly<@Nullable String>`.
+  void unsafeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@Nullable String>.Inner> s) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
   }
 
   @SuppressWarnings("unchecked")
