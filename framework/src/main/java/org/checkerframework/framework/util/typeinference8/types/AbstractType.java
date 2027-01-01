@@ -439,12 +439,11 @@ public abstract class AbstractType {
    * for example, if {@code superArg} is {@code Pair<B, @Nullable String>[]} and {@code viewArg} is
    * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code Pair<@NonNull
    * U, @Nullable String>[]}. If {@code superArg} is a wildcard, the result is usually a wildcard
-   * whose bound is computed in the same way; see {@link #replaceInferencePositionsInWildcard}.
-   * If {@code superArg} is a use of an inference variable, the result is {@code viewArg}'s
-   * annotated type with the fixed primary annotations of the use; see {@link
-   * #replaceUseOfVariable}. Otherwise, if {@code superArg} is not a declared type with the same
-   * class and the same number of type arguments as {@code viewArg}, then the result is {@code
-   * viewArg}'s annotated type.
+   * whose bound is computed in the same way; see {@link #replaceInferencePositionsInWildcard}. If
+   * {@code superArg} is a use of an inference variable, the result is {@code viewArg}'s annotated
+   * type with the fixed primary annotations of the use; see {@link #replaceUseOfVariable}.
+   * Otherwise, if {@code superArg} is not a declared type with the same class and the same number
+   * of type arguments as {@code viewArg}, then the result is {@code viewArg}'s annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
