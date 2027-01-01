@@ -30,6 +30,7 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
+import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
 import com.sun.source.tree.TreeVisitor;
@@ -1000,6 +1001,43 @@ public final class TreeUtils {
    */
   public static boolean isVoidReturn(MethodTree tree) {
     return typeOf(tree.getReturnType()).getKind() == TypeKind.VOID;
+  }
+
+  /**
+   * Returns true if the body of {@code method} is exactly one statement, {@code throw new E(...)},
+   * where {@code E} is {@code exceptionClass} or a subclass of it. Returns false if {@code method}
+   * has no body, as an abstract or native method does not.
+   *
+   * <p>This method compares types rather than names, so a class that shadows {@code
+   * exceptionClass}'s simple name does not satisfy the test.
+   *
+   * @param method a method declaration
+   * @param exceptionClass an exception class, such as {@code UnsupportedOperationException.class}
+   * @param env the processing environment
+   * @return true if the body of {@code method} is exactly {@code throw new E(...)}, where {@code E}
+   *     is {@code exceptionClass} or a subclass of it
+   */
+  public static boolean bodyIsThrowNew(
+      MethodTree method, Class<? extends Throwable> exceptionClass, ProcessingEnvironment env) {
+    BlockTree body = method.getBody();
+    if (body == null) {
+      return false;
+    }
+    List<? extends StatementTree> statements = body.getStatements();
+    if (statements.size() != 1) {
+      return false;
+    }
+    if (!(statements.get(0) instanceof ThrowTree tt)) {
+      return false;
+    }
+    ExpressionTree exception = tt.getExpression();
+    if (!(exception instanceof NewClassTree)) {
+      return false;
+    }
+    javax.lang.model.util.Types types = env.getTypeUtils();
+    TypeMirror exceptionType =
+        TypesUtils.typeFromClass(exceptionClass, types, env.getElementUtils());
+    return TypesUtils.isErasedSubtype(typeOf(exception), exceptionType, types);
   }
 
   /**
@@ -2498,7 +2536,7 @@ public final class TreeUtils {
    * false on JDK 25 and JDK 26. To determine on every JDK version whether a variable's type is
    * written in source code, use {@link #isVariableTypeInferred(TreePath)}.
    *
-   * @param variableTree a variable declaration
+   * @param variableTree a variable declaration, including a binding variable
    * @return true if {@code variableTree} is declared using the {@code var} Java keyword; for a
    *     formal parameter of an implicitly typed lambda, a result that depends on the JDK version
    */
@@ -2506,6 +2544,22 @@ public final class TreeUtils {
     JCVariableDecl variableDecl = (JCVariableDecl) variableTree;
     if (variableDecl.declaredUsingVar()) {
       return true;
+    }
+    if (variableDecl.sym != null && variableDecl.sym.getKind() == ElementKind.BINDING_VARIABLE) {
+      // Before javac 27, `declaredUsingVar()` is false for a binding variable, and after
+      // attribution its type tree may be null (javac 21) or have a source position (javac 25), so
+      // the test of the type tree's position below does not work for a binding variable.  The
+      // parser sets the start position of a binding variable only if its type is not written.  In
+      // javac 27, `JCVariableDecl` has no `startPos` field, but `declaredUsingVar()` is correct
+      // for a binding variable.
+      if (JCVARIABLEDECL_STARTPOS == null) {
+        return false;
+      }
+      try {
+        return JCVARIABLEDECL_STARTPOS.getInt(variableDecl) != Position.NOPOS;
+      } catch (IllegalAccessException e) {
+        throw new BugInCF(e);
+      }
     }
     // On JDK 25 and earlier, `declaredUsingVar()` returns false for a binding variable that a
     // record pattern declares using `var`, such as `v` in `o instanceof R(var v)`. On those JDK
