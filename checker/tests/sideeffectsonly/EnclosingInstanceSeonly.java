@@ -752,6 +752,65 @@ public class EnclosingInstanceSeonly {
     }
   }
 
+  class ParentToEdit {
+    @SideEffectFree
+    ParentToEdit() {}
+
+    @SideEffectsOnly("this")
+    void editThis() {
+      size++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void editArgument(ParentToEdit p) {
+    p.editThis();
+  }
+
+  // The superclass constructor invocation determines the enclosing instance of the `ParentToEdit`
+  // part of the object under construction, which `editArgument` and `editThis` may modify.
+  class ChildToEdit extends ParentToEdit {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    ChildToEdit() {
+      editArgument(this);
+      editThis();
+    }
+
+    @SideEffectsOnly("this")
+    ChildToEdit(int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      editArgument(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      editThis();
+    }
+
+    @SideEffectsOnly({"EnclosingInstanceSeonly.this", "#1"})
+    ChildToEdit(EnclosingInstanceSeonly other) {
+      other.super();
+      editArgument(this);
+      editThis();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    ChildToEdit(EnclosingInstanceSeonly other, int i) {
+      other.super();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      editArgument(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      editThis();
+    }
+
+    // The constructor to which this one delegates determines the enclosing instance.
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    ChildToEdit(String s) {
+      this();
+      // :: error: (purity.unknown.sideeffectsonly)
+      editArgument(this);
+      // :: error: (purity.unknown.sideeffectsonly)
+      editThis();
+    }
+  }
+
   // The enclosing instance of the anonymous class is `this`, but that of its `Parent` part is
   // `other`.
   void declareAnonymousClass(EnclosingInstanceSeonly other) {
@@ -1335,6 +1394,59 @@ public class EnclosingInstanceSeonly {
     g = ownerField.new Grower();
     // :: error: (purity.unknown.sideeffectsonly)
     g.grow();
+  }
+
+  class ArgumentGrower {
+    @SideEffectFree
+    ArgumentGrower() {}
+
+    @SideEffectsOnly("this")
+    void growIgnoring(ArgumentGrower ignored) {
+      size++;
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void growOuterIgnoring(ArgumentGrower ignored) {
+      size++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void growFirst(ArgumentGrower g, ArgumentGrower ignored) {
+    g.growIgnoring(ignored);
+  }
+
+  @SideEffectsOnly("#2")
+  static void growSecond(ArgumentGrower ignored, ArgumentGrower g) {
+    g.growIgnoring(ignored);
+  }
+
+  // The receiver and each argument are evaluated before an assignment in a later argument.
+  @SideEffectsOnly("this")
+  void reassignmentInLaterArgument(EnclosingInstanceSeonly other) {
+    ArgumentGrower g1 = new ArgumentGrower();
+    g1.growIgnoring(g1 = other.new ArgumentGrower());
+    ArgumentGrower g2 = new ArgumentGrower();
+    g2.growOuterIgnoring(g2 = other.new ArgumentGrower());
+    ArgumentGrower g3 = new ArgumentGrower();
+    growFirst(g3, g3 = other.new ArgumentGrower());
+  }
+
+  @SideEffectsOnly("this")
+  void reassignmentInEarlierArgument(EnclosingInstanceSeonly other) {
+    ArgumentGrower g = new ArgumentGrower();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    growSecond(g = other.new ArgumentGrower(), g);
+  }
+
+  // The assignment reaches the receiver in the next iteration.
+  @SideEffectsOnly("this")
+  void reassignmentInLaterArgumentInLoop(EnclosingInstanceSeonly other) {
+    ArgumentGrower g = new ArgumentGrower();
+    for (int i = 0; i < 2; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      g.growIgnoring(g = other.new ArgumentGrower());
+    }
   }
 
   static class Counter {

@@ -1427,7 +1427,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           return Collections.emptyList();
         }
         result.addAll(enclosing);
-        enclosing = enclosingInstancesOfFreshValue(null, atCallSite, node, invokedElem);
+        enclosing = enclosingInstancesOfFreshValue(denotedTree, atCallSite, node, invokedElem);
         if (enclosing == null) {
           // The error has been reported.
           return Collections.emptyList();
@@ -1486,9 +1486,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * construction, whose {@code this} covers the enclosing instances of the class being constructed.
    * Those are written in the constructor as they are in the callee's class. So are the enclosing
    * instances of the superclass parts of the object under construction, if they can be written in
-   * the constructor; see {@link #superclassPartEnclosingInstances}. The enclosing instances of the
-   * class that declares the callee, if that is a different class, are viewpoint-adapted by {@link
-   * #atCallSite}.
+   * the constructor; see {@link #superclassPartEnclosingInstances}. Those include the enclosing
+   * instances of the class that declares the callee or that is the type of the formal parameter,
+   * unless the call site casts {@code this} to a class that is not a supertype of the class being
+   * constructed.
    *
    * <p>A call such as {@code super.bump()} is not an exception, even if the superclass has no
    * enclosing instance. The superclass's {@code bump} may call a method on {@code this} that the
@@ -1593,14 +1594,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return null;
     }
     result.addAll(superclassEnclosing);
-    if (isSameClass(declaredType, thisType)) {
+    TypeElement declaredClass = TypesUtils.getTypeElement(declaredType);
+    TypeElement thisClass = TypesUtils.getTypeElement(thisType);
+    if (declaredClass != null
+        && thisClass != null
+        && isSubclassOrSame(thisClass, declaredClass, new HashSet<>(4))) {
+      // `result` already contains the enclosing instances of the `declaredClass` part of the object
+      // under construction.
       return result;
     }
+    // The declared type is not a supertype of the class being constructed, as when the call site
+    // casts `this`, in `edit((Sub) this)` or `((Sub) this).m()`.
     if (!isReceiver) {
-      // The formal parameter's class is a supertype of the class being constructed.  If it has
-      // enclosing instances, they are those of its part of the object under construction, which a
-      // superclass constructor invocation chose; they cannot be written here in general, as
-      // `atCallSite` cannot write those of a callee's class at a receiver of another class.
+      // If the formal parameter's class has enclosing instances, they cannot be written here.
       List<TypeMirror> parameterEnclosingTypes = new ArrayList<>(0);
       addEnclosingInstanceTypes(declaredType, parameterEnclosingTypes);
       if (!parameterEnclosingTypes.isEmpty()) {
@@ -3098,7 +3104,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return Collections.emptyList();
       }
       result.addAll(enclosing);
-      enclosing = enclosingInstancesOfFreshValue(null, atCallSite, node, constructorElt);
+      enclosing = enclosingInstancesOfFreshValue(denotedTree, atCallSite, node, constructorElt);
       if (enclosing == null) {
         // The error has been reported.
         return Collections.emptyList();
@@ -3215,8 +3221,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param valueTree the tree at the call site that the callee's expression denotes in its
    *     entirety, or null if there is none; see {@link #callSiteTree}
-   * @param value the callee's expression, viewpoint-adapted to the call site, or null if {@code
-   *     valueTree} is non-null
+   * @param value the callee's expression, viewpoint-adapted to the call site; it may be null if
+   *     {@code valueTree} is a {@code new} expression
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the enclosing instances of the object that {@code value} denotes, if the code being
@@ -3249,7 +3255,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     List<JavaExpression> result = new ArrayList<>(1);
-    for (NewClassTree creation : freshLocalCreationsReaching(localVariable.getElement(), node)) {
+    for (NewClassTree creation :
+        freshLocalCreationsReaching(localVariable.getElement(), valueTree, node)) {
       // An enclosing instance that is written in terms of something other than `this` or an
       // effectively final local variable, such as a field or a reassigned local variable, might
       // denote a different object at the call than at the creation.
@@ -3396,7 +3403,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (receiver instanceof LocalVariable localVariable
         && freshLocals.contains(localVariable.getElement())) {
-      return freshLocalCreationsReaching(localVariable.getElement(), node);
+      return freshLocalCreationsReaching(localVariable.getElement(), receiverTree, node);
     }
     return null;
   }
@@ -3412,16 +3419,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * contains the call. The result is an overapproximation: it includes every other assignment to
    * the variable, even one that is overwritten in both branches of an {@code if} statement.
    *
+   * <p>Java evaluates the receiver and the arguments of a call from left to right. So an assignment
+   * in a later argument does not affect the value of the receiver or of an earlier argument, unless
+   * a loop contains the call. For example, the receiver of {@code v.m(v = new C())} is the value
+   * that {@code v} held before the assignment.
+   *
    * <p>An enhanced {@code for} loop evaluates its expression, and calls {@code iterator()} on the
    * result, once, before its first iteration. So an assignment in the body of the loop does not
    * affect those calls, unless an enclosing loop executes the whole statement again.
    *
    * @param local a local variable in {@link #freshLocals}
+   * @param use the receiver or argument of the call whose value is that of {@code local}, or null
+   *     if it is not known, in which case every assignment within {@code node} is included
    * @param node the call site, which is the leaf of the current path or a child of that leaf. If it
    *     is an enhanced {@code for} loop, the call is the implicit call to {@code iterator()}.
    * @return the {@code new} expressions whose values {@code local} might hold at {@code node}
    */
-  private List<NewClassTree> freshLocalCreationsReaching(VariableElement local, Tree node) {
+  private List<NewClassTree> freshLocalCreationsReaching(
+      VariableElement local, @Nullable ExpressionTree use, Tree node) {
     List<NewClassTree> creations = freshLocalCreations.getOrDefault(local, Collections.emptyList());
     TreePath path = getCurrentPath();
     if (path == null || creations.isEmpty()) {
@@ -3431,17 +3446,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     SourcePositions positions = checker.getTypeFactory().getTreeUtils().getSourcePositions();
     // The tree after whose evaluation the call occurs.
     Tree evaluated = node instanceof EnhancedForLoopTree loop ? loop.getExpression() : node;
-    long nodeEnd = positions.getEndPosition(root, evaluated);
-    if (nodeEnd == Diagnostic.NOPOS) {
+    // The position after which an assignment does not affect the value that the call uses, unless a
+    // loop contains the call.
+    long useEnd = positions.getEndPosition(root, use == null ? evaluated : use);
+    if (useEnd == Diagnostic.NOPOS) {
       return creations;
     }
     // The start of the last assignment to `local` that is always executed before `node`, or
     // `Diagnostic.NOPOS` if none is found.  An assignment before that position cannot reach `node`.
     long reachingStart = Diagnostic.NOPOS;
     // The end of the outermost loop that contains `node` and that might execute again without
-    // executing the declaration of `local`, or the assignment at `reachingStart`, again.  An
-    // assignment before that position might reach `node`.
-    long reachingEnd = nodeEnd;
+    // executing the declaration of `local`, or the assignment at `reachingStart`, again; or
+    // `useEnd` if there is no such loop.  An assignment before that position might reach `node`.
+    long reachingEnd = useEnd;
     // The child of `p` that is or contains `evaluated`.
     Tree child = evaluated;
     for (TreePath p = path; p != null; p = p.getParentPath()) {
