@@ -2871,7 +2871,8 @@ final class IgnoredAnnotations {
     AnnotatedDeclaredType projected =
         annotatedSupertypeOfClass(
             withoutArgumentAnnotations(subDT), firstIsSubclass ? element2 : element1, types);
-    Map<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses = new IdentityHashMap<>();
+    IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> annotatedUses =
+        new IdentityHashMap<>();
     if (projected != null
         && !fixedArgumentsMatch(
             supertype,
