@@ -1336,6 +1336,49 @@ public abstract class UBQualifier {
     }
 
     /**
+     * Returns a copy of this qualifier without each (sequence, offset) pair for which {@code
+     * mayChange} is true of the sequence or of a term of the offset. Returns UNKNOWN if no pair
+     * remains.
+     *
+     * @param mayChange a predicate on Java expression strings: true if the expression might no
+     *     longer have the value that this qualifier refers to
+     * @return a copy of this qualifier without the pairs that depend on an expression for which
+     *     {@code mayChange} is true
+     */
+    public UBQualifier removeDependentsOf(Predicate<String> mayChange) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (mayChange.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!eq.anyTermMatches(mayChange)) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
+    }
+
+    /**
+     * Returns a copy of this qualifier with only the (sequence, offset) pairs whose offset is an
+     * integer, such as {@code 0} or {@code -1}, rather than an expression. Returns UNKNOWN if no
+     * pair remains.
+     *
+     * @return a copy of this qualifier with only the pairs whose offset is an integer
+     */
+    public UBQualifier keepOnlyIntOffsets() {
+      return computeNewOffsets(eq -> eq.isOnlyInt() ? eq : null);
+    }
+
+    /**
      * Generates a new UBQualifier without the given (sequence, offset) pair. Other occurrences of
      * the sequence and the offset might remain in the result, but not together.
      *

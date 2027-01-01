@@ -9,9 +9,11 @@ import org.checkerframework.framework.qual.EnsuresQualifier;
 
 public class SideEffectsOnlyInherit {
 
+  // Strings, which cannot be a Cell.  If `f` were an Object, then a call that side-effects `c.f`
+  // might modify the object that it holds, which might be `c`, and so might change `c.g`.
   static class Cell {
-    @Tainted Object f;
-    @Tainted Object g;
+    @Tainted String f;
+    @Tainted String g;
   }
 
   interface I {

@@ -8,14 +8,18 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.nullness.KeyForAnnotatedTypeFactory.KeyForDependentTypesHelper;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.util.Contract;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -57,7 +61,9 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     if (factory.isMapContainsKey(node) || factory.isMapPut(node)) {
 
       Node receiver = node.getTarget().getReceiver();
-      JavaExpression receiverJe = JavaExpression.fromNode(receiver);
+      // A call `super.containsKey(k)` makes `k` a key for the map that the caller calls `this`.
+      JavaExpression receiverJe =
+          KeyForAnnotatedTypeFactory.superMapToThis(JavaExpression.fromNode(receiver));
       String mapName = receiverJe.toString();
       JavaExpression keyExpr = JavaExpression.fromNode(node.getArgument(0));
 
@@ -91,13 +97,37 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
   /**
    * {@inheritDoc}
    *
+   * <p>In the result, a map expression is an error expression, for which nothing is a key, if its
+   * string representation would denote a different map at the invocation.
+   */
+  @Override
+  protected AnnotationMirror viewpointAdaptPostconditionAnnotation(
+      Contract postcondition, StringToJavaExpression stringToJavaExpr, Node invocationNode) {
+    KeyForDependentTypesHelper helper =
+        (KeyForDependentTypesHelper) analysis.getTypeFactory().getDependentTypesHelper();
+    StringToJavaExpression mapToJavaExpr;
+    if (invocationNode instanceof MethodInvocationNode methodInvocation) {
+      mapToJavaExpr =
+          helper.atInvocation(stringToJavaExpr, methodInvocation.getTreePath(), () -> {});
+    } else if (invocationNode instanceof ObjectCreationNode objectCreation) {
+      mapToJavaExpr = helper.atConstructorInvocation(objectCreation.getTree());
+    } else {
+      mapToJavaExpr = stringToJavaExpr;
+    }
+    return super.viewpointAdaptPostconditionAnnotation(
+        postcondition, mapToJavaExpr, invocationNode);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>This implementation removes each map that might name {@code variable}, and keeps the other
    * maps, both in the {@code @KeyFor} annotation and in the maps for which a value whose type is a
    * type variable is a key (see {@link KeyForValue#withoutMapsNaming}).
    */
   @Override
   protected KeyForValue valueNotNaming(
-      KeyForValue value, VariableElement variable, @Nullable TreePath path) {
+      KeyForValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     return value.withoutMapsNaming(variable, path);
   }
 
