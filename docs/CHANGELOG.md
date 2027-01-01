@@ -22,6 +22,21 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors.  For a lambda body, its `Map` argument holds the method
+that requires the purity, with the purity kinds that it requires.  The method is
+either the functional interface method that the lambda implements or a callee that
+the lambda is passed to.  By default, each error names that method.  For a method
+body, the map is empty, and the errors name no requiring method.  The existing
+two-argument `reportPurityErrors`, which reports the purity errors of both method
+bodies and lambda bodies, calls it.  A visitor that customizes purity diagnostics
+can override either method; overriding the new one gives access to a lambda
+body's purity requirement.  If an override of the new method calls the
+superclass's method for default reporting, it must call the three-argument
+`super.reportPurityErrors(result, expectedKinds, requirements)`:  the
+two-argument method calls the three-argument one, so calling it from an override
+of the three-argument method recurses infinitely.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.
