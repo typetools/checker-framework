@@ -551,6 +551,17 @@ public class Issue3028 {
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
   }
 
+  interface EnclosingOnly<T> extends SharedPair<@NonNull String, Outer<T>.Inner> {}
+
+  // The subtype check does not compare the type argument of the enclosing type of a type argument,
+  // so Outer<T>.Inner does not determine T.  The value of `s` can be an
+  // `EnclosingOnly<@Nullable String>`.
+  void unsafeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@Nullable String>.Inner> s) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]
