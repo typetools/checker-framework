@@ -2,6 +2,9 @@ package org.checkerframework.afu.annotator.find;
 
 import java.util.List;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 /**
  * An insertion for a method receiver. This supports inserting an annotation on an existing receiver
@@ -36,7 +39,9 @@ public class ReceiverInsertion extends TypedInsertion {
    * @param innerTypeInsertions the inner types to go on this receiver
    */
   public ReceiverInsertion(
-      DeclaredType type, Criteria criteria, List<Insertion> innerTypeInsertions) {
+      DeclaredType type,
+      Criteria criteria,
+      @Growable @Shrinkable @IteratorPolyMod List<Insertion> innerTypeInsertions) {
     super(type, criteria, innerTypeInsertions);
     addComma = false;
     qualifyThis = false;
