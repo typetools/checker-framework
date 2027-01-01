@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The qualifiers of a record pattern's type are now inferred.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 A constructor call discards type refinements that the constructor might
@@ -15,15 +17,29 @@ Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
 non-null.  To retain the refinements, annotate the constructor as
 `@SideEffectFree`.
 
+Purity checking and purity inference account for the implicit call to `close()`
+at the end of a try-with-resources statement.  In a method or lambda that must
+be side-effect-free or deterministic, there is a `purity.call` error if a
+resource's `close()` method is not.
+
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
 ### Changes for type system implementers
 
+New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
+exactly `throw new E(...)`, where `E` is a given exception class or a subclass
+of it.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
+
+New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
+specific declaration of the method that a no-argument call invokes, whereas
+`ElementUtils.resolveNoArgumentCall()` returns just one.  They differ when the
+receiver's type inherits the method from unrelated interfaces.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
@@ -64,6 +80,16 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to return true if either
+`CFAbstractAnalysis.canAlias()` or the new method
+`TypesUtils.classBoundsAreRelated()` does.  It determines which refinements an
+assignment to a field or array element discards.  Therefore, a checker that
+overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
+also override `CFAbstractStore.canAliasConservatively()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -85,7 +111,9 @@ method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, suppose that
+stage, not the qualifier of the converted value.  For example, for a conversion
+other than of an enhanced for loop's element, suppose that the qualifier upper
+bound of the result type is top (so the limit has no effect), and that
 the adaptation method maps the type factory's qualifier `@B` to top and returns
 no qualifier for the converted value.  If the adaptation method returns a
 qualifier for the store's value, then the result is that adapted qualifier
@@ -192,8 +220,24 @@ case label.  A subclass can override the new method
 type pattern never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
-pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
-returns true for a pattern variable nested in a record pattern.
+pattern variable.
+
+New overridable methods `BaseTypeVisitor.checkRecordPatternTypeInference()`,
+`BaseTypeVisitor.checkNestedTypePatterns()`, and
+`BaseTypeVisitor.checkConditionalNestedTypePattern()` check a record pattern.
+New method `AnnotatedTypeFactory.getRecordPatternComponentTypes()` returns the
+inferred types of the record components of a record pattern.  New class
+`RecordPatternTypeInference` infers the type of a record pattern, and new class
+`AnnotatedTypeProjection` computes the upward projection of an annotated type
+(JLS 4.10.5).
+
+New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
+polymorphic qualifiers of a method invoked with no arguments on a receiver of a
+given type; a class that implements `QualifierPolymorphism` directly, rather
+than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
+resolves the polymorphic qualifiers of such a method; the implementation in
+`GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
