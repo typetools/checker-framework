@@ -313,6 +313,10 @@ class KeyForMisnamedMapHolderBase {
   void needHolderMap(@KeyFor("this.holder().map") String key) {}
 
   void needHolderArrayMap(@KeyFor("this.holderArray()[0].map") String key) {}
+
+  class Inner {
+    Inner(@KeyFor("holder().map") String key) {}
+  }
 }
 
 // The covariant return types change which field `holder().map` denotes.
@@ -350,6 +354,13 @@ class KeyForMisnamedMapCovariantHiding extends KeyForMisnamedMapHolderBase {
     // :: error: (argument)
     super.needHolderArrayMap(key);
   }
+
+  void keyForHidingFieldAtConstructor(@KeyFor("this.holder().map") String key) {
+    // :: error: (argument)
+    new Inner(key);
+    // :: error: (argument)
+    this.new Inner(key);
+  }
 }
 
 // The covariant return type does not change which field `holder().map` denotes.
@@ -365,6 +376,8 @@ class KeyForMisnamedMapCovariantNotHiding extends KeyForMisnamedMapHolderBase {
   void keyForSameField(@KeyFor("this.holder().map") String key) {
     super.needHolderMap(key);
     this.needHolderMap(key);
+    new Inner(key);
+    this.new Inner(key);
   }
 
   void keyForSameFieldOnOther(
@@ -405,5 +418,61 @@ class KeyForMisnamedMapEnclosingMethod {
     other.new Inner(key);
     // :: error: (argument)
     new Inner(key);
+  }
+}
+
+// In a contract of a constructor of an inner class, a field of an enclosing class does not refer to
+// the new object.
+class KeyForMisnamedMapEnclosingField {
+  Map<String, Object> map = new HashMap<>();
+
+  class Inner {
+    Inner(@KeyFor("map") String key) {}
+
+    @EnsuresKeyFor(value = "#1", map = "map")
+    Inner(String key, int i) {
+      map.put(key, "");
+    }
+  }
+
+  class Sibling {
+    void keyForEnclosingField(@KeyFor("map") String key) {
+      new Inner(key);
+    }
+  }
+}
+
+// This class's field `map` hides the superclass's.
+class KeyForMisnamedMapEnclosingFieldHiding extends KeyForMisnamedMapEnclosingField {
+  Map<String, Object> map = new HashMap<>();
+
+  void keyForThisMap(@KeyFor("this.map") String key) {
+    // :: error: (argument)
+    new Inner(key);
+    // :: error: (argument)
+    this.new Inner(key);
+  }
+
+  void keyForSuperMap(@KeyFor("super.map") String key) {
+    this.new Inner(key);
+  }
+
+  Object constructorEnsuresNotThisMap(String key) {
+    new Inner(key, 0);
+    // :: error: (return)
+    return this.map.get(key);
+  }
+}
+
+// This class does not hide `map`.
+class KeyForMisnamedMapEnclosingFieldNotHiding extends KeyForMisnamedMapEnclosingField {
+  void keyForThisMap(@KeyFor("this.map") String key) {
+    new Inner(key);
+    this.new Inner(key);
+  }
+
+  Object constructorEnsuresThisMap(String key) {
+    new Inner(key, 0);
+    return this.map.get(key);
   }
 }
