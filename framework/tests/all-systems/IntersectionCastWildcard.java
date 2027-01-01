@@ -3,9 +3,11 @@
 
 import java.io.Serializable;
 import java.util.Comparator;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 public class IntersectionCastWildcard {
 
@@ -40,6 +42,38 @@ public class IntersectionCastWildcard {
     Object o2 = (Serializable & Consumer<? super String>) s -> s.length();
     Object o3 = (Serializable & Function<? super String, ? extends Object>) s -> s.length();
     Object o4 = (Serializable & Supplier<? extends String>) (() -> "");
+  }
+
+  // An explicitly typed lambda, whose parameter types determine the ground type arguments (JLS
+  // 18.5.3).  The ground type of `Consumer<? super String>` is `Consumer<Object>`, not
+  // `Consumer<String>`.  The ground type argument is the type of the lambda's parameter,
+  // qualifiers included, so a lambda that returns its parameter, such as `(Object x) -> x` for
+  // `UnaryOperator<? super String>`, type-checks.  `UnaryOperator` inherits its functional method
+  // from `Function`.
+  void explicitlyTypedLambdas() {
+    Object o1 = (Serializable & Consumer<? super String>) (Object x) -> x.toString();
+    Object o2 = (Serializable & Consumer<? super String>) (String x) -> x.length();
+    Object o3 = (Serializable & UnaryOperator<? super String>) (Object x) -> x;
+    Consumer<? super String> c1 = (Object x) -> x.toString();
+    UnaryOperator<? super String> u1 = (Object x) -> x;
+  }
+
+  interface ListToObject<T> {
+    Object apply(List<T> xs);
+  }
+
+  interface ListToString<T> {
+    String apply(List<T> xs);
+  }
+
+  interface ListFunction<T> extends ListToObject<T>, ListToString<T> {}
+
+  // `ListFunction` inherits two functional methods, neither of which overrides the other.  The
+  // lambda is checked against both of them, and for each of them, the ground type argument is
+  // determined by the lambda's parameter type, as for the functional method:
+  // `ListFunction<Object>`.
+  void explicitlyTypedLambdaInheritedMethods() {
+    Object o1 = (Serializable & ListFunction<? super String>) (List<Object> xs) -> "";
   }
 
   // An unbounded wildcard, whose ground type argument is the bound of the type parameter.
