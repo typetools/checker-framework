@@ -120,12 +120,11 @@ public class AliasingTransfer extends CFTransfer {
       return;
     }
     // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments
-    // and
-    // returns a primitive, so it does not leak its receiver.
+    // and returns a primitive, so it does not leak its receiver.
     if (min.isUnboxing()) {
       return;
     }
-    // A call without a tree, such as an unboxing call in a custom CFG, is not an enum super call.
+    // A call that has no tree is not an enum super call.
     MethodInvocationTree invocationTree = min.getTree();
     if (invocationTree != null && TreeUtils.isEnumSuperCall(invocationTree)) {
       // Skipping the init() method for enums.
@@ -173,8 +172,8 @@ public class AliasingTransfer extends CFTransfer {
   @Override
   public TransferResult<CFValue, CFStore> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<CFValue, CFStore> in) {
-    // A method call in a custom CFG might have no tree, and then its parent is unknown.  Treat such
-    // a call conservatively, as if its parent is not a statement.
+    // If a method call has no tree, then its parent is unknown.  Treat such a call conservatively,
+    // as if its parent is not a statement.
     boolean parentIsStatement =
         n.getTree() != null
             && n.getTreePath().getParentPath().getLeaf() instanceof ExpressionStatementTree;

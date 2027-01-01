@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.LongStream;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -144,6 +145,74 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
   }
 
   /**
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if one is {@code @DoubleVal} and
+   * the other is {@code @IntVal} or an integer range annotation. The greatest lower bound is an
+   * {@code @IntVal} annotation for the integers that both permit. For example, the greatest lower
+   * bound of {@code @IntVal({-1, 1})} and {@code @DoubleVal({0.5, 1.0})} is {@code @IntVal(1)}.
+   *
+   * <p>If more integers than an {@code @IntVal} annotation holds convert to values of the
+   * {@code @DoubleVal}, as the integers from 2<sup>62</sup> - 256 to 2<sup>62</sup> + 512 all
+   * convert to 2<sup>62</sup>, then the result is an {@code @IntRange} annotation for the smallest
+   * range that contains them. That range might contain an integer that converts to no value of the
+   * {@code @DoubleVal}, in which case the result is not a lower bound, but no annotation is both a
+   * lower bound and a superset of the integers that both annotations permit. The result is the
+   * latter, which keeps dataflow refinement sound.
+   *
+   * <p>Likewise, 0 is in the result if the {@code @DoubleVal} contains -0.0 and the other
+   * annotation permits 0, because {@code -0.0 == 0} is true. Then the result is not a subtype of
+   * the {@code @DoubleVal} unless it also contains 0.0, because {@link #isSubtypeQualifiers}
+   * distinguishes -0.0 from 0.0.
+   *
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @return the greatest lower bound of {@code a1} and {@code a2} if one is {@code @DoubleVal} and
+   *     the other is {@code @IntVal} or an integer range annotation; null otherwise
+   */
+  private @Nullable AnnotationMirror glbOfIntegersAndDoubles(
+      AnnotationMirror a1, AnnotationMirror a2) {
+    AnnotationMirror doubles;
+    AnnotationMirror integers;
+    if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      doubles = a1;
+      integers = a2;
+    } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      doubles = a2;
+      integers = a1;
+    } else {
+      return null;
+    }
+    boolean integersIsList =
+        AnnotationUtils.areSameByName(integers, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    if (!integersIsList && !atypeFactory.isIntRange(integers)) {
+      return null;
+    }
+    // An integer is permitted by `doubles` if its conversion to `double` is one of the values of
+    // `doubles`, as in `isSubtypeQualifiers`.  So 9007199254740993 is permitted by
+    // `@DoubleVal(9007199254740992.0)`.  Also, 0 is permitted by `@DoubleVal(-0.0)`, though
+    // `isSubtypeQualifiers` distinguishes 0.0 from -0.0:  a comparison such as `d == -0.0` is true
+    // for a `d` whose value is 0, so omitting 0 would make a reachable branch bottom.
+    List<Double> doubleValues = atypeFactory.getDoubleValues(doubles);
+    boolean permitsNegativeZero = doubleValues.contains(-0.0);
+    List<Long> result;
+    if (integersIsList) {
+      result = new ArrayList<>(atypeFactory.getIntValues(integers));
+    } else {
+      Range range = getNonNullRange(integers);
+      result = new ArrayList<>();
+      for (double d : doubleValues) {
+        // Each integer that converts to `d` lies between the two doubles that are adjacent to `d`.
+        // If the magnitude of `d` is less than 2^53, then no integer other than `d` converts to it.
+        LongStream.rangeClosed(
+                Math.max(range.from, (long) Math.ceil(Math.nextDown(d))),
+                Math.min(range.to, (long) Math.floor(Math.nextUp(d))))
+            .forEach(result::add);
+      }
+    }
+    result.removeIf(l -> !doubleValues.contains((double) l) && !(l == 0 && permitsNegativeZero));
+    return atypeFactory.createIntValAnnotation(result);
+  }
+
+  /**
    * Returns the greatest lower bound of {@code a1} and {@code a2} if each is a list annotation,
    * such as {@code @IntVal}, or a range annotation of the same kind, such as {@code @IntRange}.
    *
@@ -228,8 +297,9 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       // Refinement by a comparison, as in `if (x == y)` or `if (a.length == n)`, takes the GLB
       // of an expression's annotation and an annotation for the values or lengths that the
       // comparison permits.  If the two are incomparable, the GLB contains the strings, lengths,
-      // or values that both permit when one is @StringVal or both are array-length or integer
-      // annotations; otherwise, the GLB is bottom.
+      // or values that both permit when one is @StringVal, when both are array-length or integer
+      // annotations, or when one is @DoubleVal and the other is an integer annotation; otherwise,
+      // the GLB is bottom.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
@@ -244,6 +314,11 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       AnnotationMirror integersGlb = glbOfIntegers(a1, a2);
       if (integersGlb != null) {
         return integersGlb;
+      }
+
+      AnnotationMirror integersAndDoublesGlb = glbOfIntegersAndDoubles(a1, a2);
+      if (integersAndDoublesGlb != null) {
+        return integersAndDoublesGlb;
       }
 
       // Simply return BOTTOMVAL in other cases. Refine this if we discover use cases

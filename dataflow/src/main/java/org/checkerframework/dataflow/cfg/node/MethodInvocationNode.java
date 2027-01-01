@@ -22,8 +22,10 @@ import org.plumelib.util.StringsP;
  *   <em>target(arg1, arg2, ...)</em>
  * </pre>
  *
- * CFGs can contain {@link MethodInvocationNode}s that correspond to no AST {@link Tree}, in which
- * case, the tree field will be null.
+ * A {@link MethodInvocationNode} might correspond to no AST {@link Tree}, in which case its tree is
+ * null. {@link org.checkerframework.dataflow.cfg.builder.CFGTranslationPhaseOne} supplies a tree
+ * for each call, even a call that it inserts, such as an unboxing call; but another CFG builder,
+ * such as a subclass of {@code CFGTranslationPhaseOne}, might not.
  */
 public class MethodInvocationNode extends Node {
 
