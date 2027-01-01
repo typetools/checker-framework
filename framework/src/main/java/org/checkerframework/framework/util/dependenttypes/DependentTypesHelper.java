@@ -2567,10 +2567,10 @@ public class DependentTypesHelper {
    * by a space. The quotation marks remain, and the result has the same length as {@code
    * expression}.
    *
-   * @param expression a standardized Java expression
+   * @param expression a Java expression
    * @return {@code expression}, with the contents of its literals replaced by spaces
    */
-  private static String withoutLiteralContents(String expression) {
+  public static String withoutLiteralContents(String expression) {
     if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
       return expression;
     }
@@ -2708,7 +2708,7 @@ public class DependentTypesHelper {
         // `field`, and a later block might declare a `String h`.
         JavaExpression receiver = methodCallExpr.getReceiver();
         LocalVariable rootLocal = rootLocalVariable(receiver);
-        if (!isStringLength(methodCallExpr)
+        if (!methodCallExpr.isStringLength()
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
           found = true;
@@ -2862,21 +2862,6 @@ public class DependentTypesHelper {
       parent = p.getParentPath();
     }
     return result;
-  }
-
-  /**
-   * Returns true if {@code methodCall} is a call of {@code String.length()}.
-   *
-   * @param methodCall a method call
-   * @return true if {@code methodCall} is a call of {@code String.length()}
-   */
-  private static boolean isStringLength(MethodCall methodCall) {
-    ExecutableElement method = methodCall.getElement();
-    // String is final, so a method `length()` of a String receiver is String.length().
-    return method.getSimpleName().contentEquals("length")
-        && method.getParameters().isEmpty()
-        && !ElementUtils.isStatic(method)
-        && TypesUtils.isString(methodCall.getReceiver().getType());
   }
 
   /**
