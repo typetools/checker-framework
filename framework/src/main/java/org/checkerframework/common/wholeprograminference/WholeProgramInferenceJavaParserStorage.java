@@ -91,7 +91,6 @@ import org.checkerframework.framework.ajava.AnnotationTransferVisitor;
 import org.checkerframework.framework.ajava.DefaultJointVisitor;
 import org.checkerframework.framework.ajava.JointJavacJavaParserVisitor;
 import org.checkerframework.framework.qual.InvisibleQualifier;
-import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -574,7 +573,6 @@ public class WholeProgramInferenceJavaParserStorage
       AnnotatedTypeMirror newATM,
       AnnotatedTypeMirror curATM,
       AnnotatedTypeMirror typeToUpdate,
-      TypeUseLocation defLoc,
       boolean ignoreIfAnnotated) {
     // Only update the AnnotatedTypeMirror if there are no explicit annotations
     if (curATM.getExplicitAnnotations().isEmpty() || !ignoreIfAnnotated) {
@@ -606,7 +604,6 @@ public class WholeProgramInferenceJavaParserStorage
           newAAT.getComponentType(),
           oldAAT.getComponentType(),
           aatToUpdate.getComponentType(),
-          defLoc,
           ignoreIfAnnotated);
     }
   }
@@ -1528,17 +1525,16 @@ public class WholeProgramInferenceJavaParserStorage
         anno ->
             invisibleQualifierNames.contains(anno.getNameAsString())
                 || (omitIrrelevantAnnotations && !annotationIsRelevant(anno));
-    compilationUnit.walk(
-        node -> {
-          if (node instanceof NodeWithAnnotations<?> annotated) {
-            annotated.getAnnotations().removeIf(shouldRemove);
-          }
-          if (node instanceof Parameter param) {
-            // A varargs annotation is on the array type that `...` creates, as in
-            // `void m(String @Anno ... args)`.  It is not in `param.getAnnotations()`.
-            param.getVarArgsAnnotations().removeIf(shouldRemove);
-          }
-        });
+    compilationUnit.walk(node -> {
+      if (node instanceof NodeWithAnnotations<?> annotated) {
+        annotated.getAnnotations().removeIf(shouldRemove);
+      }
+      if (node instanceof Parameter param) {
+        // A varargs annotation is on the array type that `...` creates, as in
+        // `void m(String @Anno ... args)`.  It is not in `param.getAnnotations()`.
+        param.getVarArgsAnnotations().removeIf(shouldRemove);
+      }
+    });
     // A receiver parameter that has no annotations is redundant.  A receiver parameter that is
     // written in the source code is retained, because the ajava file must match the source code.
     for (ReceiverParameter receiver :

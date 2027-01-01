@@ -2,6 +2,7 @@ package org.checkerframework.dataflow.cfg.builder;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
@@ -67,6 +68,21 @@ import org.plumelib.util.ArrayMap;
    */
   /*package-private*/ Collection<Label> copyEntryLabels() {
     return Collections.unmodifiableCollection(copyEntryLabels.values());
+  }
+
+  /**
+   * Returns a new group that contains every type in the given groups.
+   *
+   * @param groups a list of groups for the same finally block; no type is in more than one of the
+   *     groups
+   * @return a new group that contains every type in {@code groups}, in a deterministic order
+   */
+  /*package-private*/ static RethrowGroup merge(List<RethrowGroup> groups) {
+    RethrowGroup result = new RethrowGroup();
+    for (RethrowGroup group : groups) {
+      result.copyEntryLabels.putAll(group.copyEntryLabels);
+    }
+    return result;
   }
 
   @Override

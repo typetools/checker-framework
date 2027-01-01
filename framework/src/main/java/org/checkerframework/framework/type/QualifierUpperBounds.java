@@ -107,7 +107,12 @@ public class QualifierUpperBounds {
   }
 
   /**
-   * Returns the set of qualifiers that are the upper bounds for a use of the type.
+   * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
+   * contains exactly one qualifier in each type hierarchy. In a hierarchy in which no bound is
+   * specified for the type (by {@link #getAnnotationFromElement}, which by default returns the
+   * annotations on the type's declaration; by {@link UpperBoundFor}; or by {@link
+   * AnnotatedTypeFactory#getDefaultTypeDeclarationBounds}), the bound is top. An overriding method
+   * must also return exactly one qualifier in each type hierarchy.
    *
    * @param type the TypeMirror
    * @return the set of qualifiers that are the upper bounds for a use of the type
@@ -138,12 +143,15 @@ public class QualifierUpperBounds {
     }
 
     addMissingAnnotations(bounds, atypeFactory.getDefaultTypeDeclarationBounds());
+    addMissingAnnotations(bounds, qualHierarchy.getTopAnnotations());
     return bounds;
   }
 
   /**
    * Returns {@code annos}, with each qualifier that is not a subtype of the qualifier upper bound
-   * of {@code type} in the same hierarchy replaced by that bound.
+   * of {@code type} in the same hierarchy replaced by that bound. The qualifier upper bounds are
+   * those that {@link AnnotatedTypeFactory#getTypeDeclarationBounds} returns, so an override of
+   * that method affects the result.
    *
    * @param type the type whose qualifier upper bounds limit {@code annos}
    * @param annos the qualifiers to limit
@@ -151,13 +159,15 @@ public class QualifierUpperBounds {
    *     of {@code type} in the same hierarchy replaced by that bound
    */
   public AnnotationMirrorSet limitToBound(TypeMirror type, Set<? extends AnnotationMirror> annos) {
-    AnnotationMirrorSet boundAnnos = getBoundQualifiers(type);
+    AnnotationMirrorSet boundAnnos = atypeFactory.getTypeDeclarationBounds(type);
     AnnotationMirrorSet limitedAnnos = new AnnotationMirrorSet();
     for (AnnotationMirror anno : annos) {
       AnnotationMirror bound = qualHierarchy.findAnnotationInSameHierarchy(boundAnnos, anno);
       if (bound == null) {
         throw new BugInCF(
-            "QualifierUpperBounds: no bound for %s in the bounds %s of %s", anno, boundAnnos, type);
+            "QualifierUpperBounds: getTypeDeclarationBounds(%s) returned %s, which has no qualifier in"
+                + " the hierarchy of %s",
+            type, boundAnnos, anno);
       }
       limitedAnnos.add(qualHierarchy.isSubtypeShallow(anno, type, bound, type) ? anno : bound);
     }

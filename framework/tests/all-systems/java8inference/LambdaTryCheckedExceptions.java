@@ -43,26 +43,24 @@ public class LambdaTryCheckedExceptions {
 
   /** A `try` with a catch clause, but with no resources and no `finally` block. */
   static String tryCatch() {
-    return call(
-        () -> {
-          try {
-            return mightThrow();
-          } catch (IOException e) {
-            return "";
-          }
-        });
+    return call(() -> {
+      try {
+        return mightThrow();
+      } catch (IOException e) {
+        return "";
+      }
+    });
   }
 
   /** A `try` with a `finally` block, but with no resources and no catch clauses. */
   static String tryFinally() throws IOException {
-    return call(
-        () -> {
-          try {
-            return mightThrow();
-          } finally {
-            cleanup();
-          }
-        });
+    return call(() -> {
+      try {
+        return mightThrow();
+      } finally {
+        cleanup();
+      }
+    });
   }
 
   /**
@@ -70,62 +68,57 @@ public class LambdaTryCheckedExceptions {
    * runs on a non-empty list but removes nothing and the checked exception survives.
    */
   static String tryCatchUnrelated() throws IOException {
-    return call(
-        () -> {
-          try {
-            return mightThrow();
-          } catch (RuntimeException e) {
-            return "";
-          }
-        });
+    return call(() -> {
+      try {
+        return mightThrow();
+      } catch (RuntimeException e) {
+        return "";
+      }
+    });
   }
 
   /** A try-with-resources with no catch clauses and no `finally` block. */
   static String tryWithResources() throws IOException {
-    return call(
-        () -> {
-          try (Closeable c = open()) {
-            return risky();
-          }
-        });
+    return call(() -> {
+      try (Closeable c = open()) {
+        return risky();
+      }
+    });
   }
 
   /** A `try` with resources and a catch clause, but no `finally` block. */
   static String tryResourcesAndCatch() throws IOException {
-    return call(
-        () -> {
-          try (Closeable c = open()) {
-            return mightThrow();
-          } catch (RuntimeException e) {
-            return "";
-          }
-        });
+    return call(() -> {
+      try (Closeable c = open()) {
+        return mightThrow();
+      } catch (RuntimeException e) {
+        return "";
+      }
+    });
   }
 
   /** A `try` with resources, a catch clause, and a `finally` block: no scan result is null. */
   static String tryEverything() {
-    return call(
-        () -> {
-          try (Closeable c = open()) {
-            return mightThrow();
-          } catch (IOException e) {
-            return "";
-          } finally {
-            cleanup();
-          }
-        });
+    return call(() -> {
+      try (Closeable c = open()) {
+        return mightThrow();
+      } catch (IOException e) {
+        return "";
+      } finally {
+        cleanup();
+      }
+    });
   }
 
   /** A bare `try` with a catch clause; nothing checked is thrown at all. */
   static String tryNothingThrown() {
-    return call(
-        () -> {
-          try {
-            return risky();
-          } catch (RuntimeException e) {
-            return "";
-          }
-        });
+    return call(() -> {
+      try {
+        return risky();
+      } catch (RuntimeException e) {
+        return "";
+      }
+    });
   }
 
   /**
@@ -133,14 +126,13 @@ public class LambdaTryCheckedExceptions {
    * found only by `scan(node.getCatches(), aVoid)`.
    */
   static String throwFromCatch() throws IOException {
-    return call(
-        () -> {
-          try {
-            return risky();
-          } catch (RuntimeException e) {
-            return mightThrow();
-          }
-        });
+    return call(() -> {
+      try {
+        return risky();
+      } catch (RuntimeException e) {
+        return mightThrow();
+      }
+    });
   }
 
   /**
@@ -148,27 +140,24 @@ public class LambdaTryCheckedExceptions {
    * `scan(node.getFinallyBlock(), aVoid)`.
    */
   static String throwFromFinally() throws IOException {
-    return call(
-        () -> {
-          try {
-            return risky();
-          } finally {
-            mightThrow();
-          }
-        });
+    return call(() -> {
+      try {
+        return risky();
+      } finally {
+        mightThrow();
+      }
+    });
   }
 
   /** A `try` nested inside a lambda that is nested inside another lambda. */
   static String nestedLambda() throws IOException {
-    return call(
-        () ->
-            call(
-                () -> {
-                  try {
-                    return mightThrow();
-                  } finally {
-                    cleanup();
-                  }
-                }));
+    return call(() ->
+        call(() -> {
+          try {
+            return mightThrow();
+          } finally {
+            cleanup();
+          }
+        }));
   }
 }

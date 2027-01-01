@@ -63,6 +63,6 @@ public class Java8InferenceGroundTargetType2 {
 
   // Control: an implicitly typed lambda does not go through the <Fi = Pi> constraints at all.
   void implicitlyTyped(@Tainted String tainted) {
-    @Tainted String r = foo((x) -> {}, tainted);
+    @Tainted String r = foo(x -> {}, tainted);
   }
 }

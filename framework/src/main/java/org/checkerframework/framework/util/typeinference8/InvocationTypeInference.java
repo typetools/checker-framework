@@ -11,6 +11,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import javax.lang.model.element.ExecutableElement;
@@ -52,6 +53,7 @@ import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -288,7 +290,7 @@ public class InvocationTypeInference {
     recordLambdaParameterTypes();
     return new InferenceResult(
         b4.getInstantiatedVariables(),
-        context.needUncheckedConversion,
+        new LinkedHashSet<>(context.needUncheckedConversion),
         b4.annoInferenceFailed,
         b4.errorMsg);
   }
@@ -329,11 +331,12 @@ public class InvocationTypeInference {
 
     ProperType target = context.inferenceTypeFactory.getTargetType();
     assert target != null : "@AssumeAssertion(nullness): a method reference has a target type";
-    AbstractType target1 =
-        InferenceType.create(
-            target.getAnnotatedType(),
-            context.maps.get(context.getPathToExpression().getParentPath().getLeaf()),
-            context);
+    // If `invocation` is within an argument of a generic call, then `target` might contain type
+    // variables of the called method.  The call is not necessarily the parent of `invocation`, as
+    // in `foo(flag ? A::m : B::m)`, so find the call in the same way that getTargetType() does.
+    Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
+    Theta contextMap = contextTree == null ? null : context.maps.get(contextTree);
+    AbstractType target1 = InferenceType.create(target.getAnnotatedType(), contextMap, context);
     target = (ProperType) target1.applyInstantiations();
     if (target == null) {
       throw new BugInCF("Target of method reference should not be null: %s", invocation);
@@ -367,7 +370,10 @@ public class InvocationTypeInference {
     b3.recordUncheckedConversionFor(invocation);
 
     return new InferenceResult(
-        thetaPrime, context.needUncheckedConversion, b3.annoInferenceFailed, b3.errorMsg);
+        thetaPrime,
+        new LinkedHashSet<>(context.needUncheckedConversion),
+        b3.annoInferenceFailed,
+        b3.errorMsg);
   }
 
   /**

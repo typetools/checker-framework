@@ -81,6 +81,12 @@ public class Resolver {
   // Note that currently access(...) is defined in InvalidSymbolError, a superclass of AccessError
   private static final Method ACCESSERROR_ACCESS;
 
+  /** {@code com.sun.tools.javac.comp.Resolve$AmbiguityError} class. */
+  private static final Class<?> AMBIGUITYERROR;
+
+  /** {@code com.sun.tools.javac.comp.Resolve$AmbiguityError#mergeAbstracts} method. */
+  private static final Method AMBIGUITYERROR_MERGE_ABSTRACTS;
+
   /**
    * Method for new Log.DiscardDiagnosticHandler. Before JDK 25, DiscardDiagnosticHandler was a
    * static inner class of Log and an instance of log was passed as the first argument. Starting
@@ -169,6 +175,20 @@ public class Resolver {
     } catch (NoSuchMethodException e) {
       throw new BugInCF(
           "Compiler 'Resolve$AccessError' class doesn't contain required 'access' method", e);
+    }
+
+    try {
+      AMBIGUITYERROR = Class.forName("com.sun.tools.javac.comp.Resolve$AmbiguityError");
+      AMBIGUITYERROR_MERGE_ABSTRACTS =
+          AMBIGUITYERROR.getDeclaredMethod("mergeAbstracts", Type.class);
+      AMBIGUITYERROR_MERGE_ABSTRACTS.setAccessible(true);
+    } catch (ClassNotFoundException e) {
+      throw new BugInCF("Compiler 'Resolve$AmbiguityError' class could not be retrieved.", e);
+    } catch (NoSuchMethodException e) {
+      throw new BugInCF(
+          "Compiler 'Resolve$AmbiguityError' class doesn't contain required 'mergeAbstracts'"
+              + " method",
+          e);
     }
   }
 
@@ -405,6 +425,14 @@ public class Resolver {
         Element resolveResult =
             resolve(FIND_METHOD, env, site, name, argtypes, typeargtypes, allowBoxing, useVarargs);
         setField(resolve, "currentResolutionContext", oldContext);
+        if (resolveResult.getKind() == ElementKind.OTHER
+            && AMBIGUITYERROR.isInstance(resolveResult)) {
+          // `Resolve.findMethod` of JDK 21 and earlier reports an ambiguity when `site` inherits
+          // several abstract override-equivalent methods, such as the same method from two
+          // unrelated interfaces.  As javac's own method lookup does, choose one of them; if they
+          // cannot be merged, `mergeAbstracts` returns the ambiguity error.
+          resolveResult = invokeNoException(resolveResult, AMBIGUITYERROR_MERGE_ABSTRACTS, site);
+        }
         ExecutableElement methodResult;
         if (resolveResult.getKind() == ElementKind.METHOD
             || resolveResult.getKind() == ElementKind.CONSTRUCTOR) {

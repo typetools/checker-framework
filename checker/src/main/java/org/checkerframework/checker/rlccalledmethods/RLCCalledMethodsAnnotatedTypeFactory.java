@@ -268,6 +268,20 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   }
 
   /**
+   * Returns true if the given type has no must-call obligations, that is, if its must-call type is
+   * {@code @MustCall({})}. For a type variable or wildcard, uses the must-call type of its upper
+   * bound.
+   *
+   * @param type a type
+   * @return true if {@code type} has no must-call obligations; false if its must-call type is
+   *     non-empty, {@code @MustCallUnknown}, or {@code @PolyMustCall}
+   */
+  public boolean hasEmptyMustCallType(AnnotatedTypeMirror type) {
+    AnnotationMirror mustCallAnnotation = type.getAnnotation(MustCall.class);
+    return mustCallAnnotation != null && getMustCallValues(mustCallAnnotation).isEmpty();
+  }
+
+  /**
    * Returns the {@link MustCall#value} element/argument of the @MustCall annotation on the class
    * type of {@code element}. If there is no such annotation, returns the empty list.
    *

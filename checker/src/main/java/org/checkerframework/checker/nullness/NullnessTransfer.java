@@ -3,6 +3,8 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -20,8 +22,11 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
+import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -32,6 +37,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -126,11 +132,12 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
+    // The assumption is on if the option is supplied without a value (as in
+    // `-AinvocationPreservesArgumentNullness`) or with the value `true`.  It is off if the option
+    // is absent or its value is `false`.
     nonNullAssumptionAfterInvocation =
-        !analysis
-            .getTypeFactory()
-            .getChecker()
-            .getBooleanOption("invocationPreservesArgumentNullness", true);
+        checker.hasOption("invocationPreservesArgumentNullness")
+            && checker.getBooleanOption("invocationPreservesArgumentNullness", true);
   }
 
   /**
@@ -155,7 +162,40 @@ public class NullnessTransfer
     }
   }
 
-  /** Refine the given result to @NonNull. */
+  /**
+   * If {@code node} is non-null in {@code storeBeforeInvocation}, sets {@code node} to non-null in
+   * each exceptional store of {@code result}.
+   *
+   * @param result the transfer result of a method invocation
+   * @param node the receiver or an argument of the method invocation
+   * @param storeBeforeInvocation the store after the receiver and all the arguments have been
+   *     evaluated, but before the method is invoked. It accounts for an argument that assigns to
+   *     {@code node}, as in {@code m(x, x = null)}.
+   */
+  private void preserveNonNullInExceptionalStores(
+      TransferResult<NullnessValue, NullnessStore> result,
+      Node node,
+      NullnessStore storeBeforeInvocation) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    JavaExpression expr = JavaExpression.fromNode(node);
+    if (exceptionalStores == null || !CFAbstractStore.canInsertJavaExpression(expr)) {
+      return;
+    }
+    NullnessValue valueBeforeInvocation = storeBeforeInvocation.getValue(expr);
+    if (valueBeforeInvocation == null
+        || !AnnotationUtils.containsSame(valueBeforeInvocation.getAnnotations(), NONNULL)) {
+      return;
+    }
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, node);
+    }
+  }
+
+  /**
+   * Refine the given result to @NonNull.
+   *
+   * @param result the transfer result whose result value to refine
+   */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
     NullnessValue refinedResultValue =
@@ -358,8 +398,41 @@ public class NullnessTransfer
     TransferResult<NullnessValue, NullnessStore> result = super.visitInstanceOf(n, p);
     NullnessStore thenStore = result.getThenStore();
     NullnessStore elseStore = result.getElseStore();
+    // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
+    // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
+    // pattern.
     makeNonNull(thenStore, n.getOperand());
+    LocalVariableNode bindingVar = n.getBindingPatternVariable();
+    if (bindingVar != null) {
+      makeNonNull(thenStore, bindingVar);
+    }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  @Override
+  protected void refineCaseLabelBindingVariable(
+      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
+    super.refineCaseLabelBindingVariable(store, varTree, selector);
+    // A type pattern that is a case label does not match null (JLS 14.11.1.2).
+    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+  }
+
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitDeconstructorPattern(
+      DeconstructorPatternNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitDeconstructorPattern(n, p);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      // A type pattern that is not unconditional for the type of its record component does not
+      // match null (JLS 14.30.2).
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar
+          && !nullnessTypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        makeNonNull(result, bindingVar);
+      }
+    }
+    return result;
   }
 
   @Override
@@ -399,7 +472,8 @@ public class NullnessTransfer
    *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
-   * assumed to be non-null after the invocation.
+   * assumed to be non-null after the invocation. If the invocation throws an exception, this
+   * assumption applies only to a receiver or argument that was non-null before the invocation.
    *
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
@@ -418,6 +492,9 @@ public class NullnessTransfer
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    // The call to `super.visitMethodInvocation()` side-effects the input store.
+    NullnessStore storeBeforeInvocation =
+        nonNullAssumptionAfterInvocation ? in.getRegularStore().copy() : null;
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
     MethodInvocationTree tree = n.getTree();
@@ -432,6 +509,9 @@ public class NullnessTransfer
             || !JavaExpression.fromNode(receiver).isAssignableByOtherCode())) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
+      if (storeBeforeInvocation != null) {
+        preserveNonNullInExceptionalStores(result, receiver, storeBeforeInvocation);
+      }
     }
 
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
@@ -447,6 +527,25 @@ public class NullnessTransfer
               || isMethodSideEffectFree
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
+        if (storeBeforeInvocation != null) {
+          // This call has no effect on the array of variable arguments, which the next `if`
+          // statement handles, because the store cannot contain an array creation expression.
+          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+        }
+      }
+    }
+    if (storeBeforeInvocation != null && TreeUtils.isVarargsCall(tree)) {
+      // The CFG packs the variable arguments into an array.  Handle each of them.  Only the
+      // nullness of the array's component type matters, not that of the array itself, which is
+      // nullable in `void m(Object @Nullable ... args)`.
+      int varargsIndex = methodParams.size() - 1;
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) methodParams.get(varargsIndex)).getComponentType();
+      if (componentType.hasPrimaryAnnotation(NONNULL)
+          && n.getArgument(varargsIndex) instanceof ArrayCreationNode varargsArray) {
+        for (Node vararg : varargsArray.getInitializers()) {
+          preserveNonNullInExceptionalStores(result, vararg, storeBeforeInvocation);
+        }
       }
     }
 

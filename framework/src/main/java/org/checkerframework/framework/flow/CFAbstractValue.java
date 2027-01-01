@@ -1,15 +1,18 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.util.TreePath;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
 import org.checkerframework.dataflow.analysis.Analysis;
@@ -22,6 +25,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcard
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -260,15 +264,42 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
+   * Returns true if this value might state a fact that names {@code variable}, which is a local
+   * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
+   * fact describes its old value, so the analysis discards this value (see {@link
+   * CFAbstractStore#removeValuesThatMightName}).
+   *
+   * <p>This implementation examines the dependent type annotations of this value (see {@link
+   * DependentTypesHelper#mightName(java.util.Collection, VariableElement, TreePath)}). A subclass
+   * that holds other facts that name variables must override this method to examine them, too.
+   *
+   * @param variable a local variable (including a formal parameter) or a field
+   * @param path the location at which to parse the expressions in the facts, or null to examine
+   *     only their text
+   * @return true if this value might state a fact that names {@code variable}
+   */
+  public boolean mightName(VariableElement variable, @Nullable TreePath path) {
+    return analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .mightName(annotations, variable, path);
+  }
+
+  /**
    * {@inheritDoc}
    *
    * <p>A subclass that adds state must override this method and {@link #hashCode} to account for
    * that state. The dataflow analysis uses {@code equals} to determine whether it has reached a
    * fixed point, so ignoring some state could stop the analysis before that state has stabilized.
+   * Furthermore, the least upper bound of two equal values may be the receiver, so ignoring some
+   * state would discard that state of the argument.
    */
   @SuppressWarnings({"interning:not.interned", "TypeEquals"}) // efficiency pre-test
   @Override
   public boolean equals(@Nullable Object obj) {
+    if (this == obj) {
+      return true;
+    }
     if (!(obj instanceof CFAbstractValue<?> other) || this.getClass() != other.getClass()) {
       return false;
     }
@@ -555,7 +586,8 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * <ul>
    *   <li>Does not change {@code this}.
    *   <li>Does not change {@code previous}.
-   *   <li>Returns a fresh object which is not aliased yet.
+   *   <li>Returns {@code this} if {@code previous} is null; otherwise returns a fresh object which
+   *       is not aliased yet.
    *   <li>Returns an object of the same (dynamic) type as {@code this}, even if the signature is
    *       more permissive.
    *   <li>Is commutative.
@@ -584,11 +616,40 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
+    // The least upper bound of a value and itself is that value.  This improves efficiency when
+    // merging the stores at a control-flow join point.  The shortcut does not apply to widening,
+    // because QualifierHierarchy.widenedUpperBound is permitted to return a strict supertype of the
+    // least upper bound.  The shortcut does not apply to a wildcard, not even when `this == other`:
+    // TypesUtils.leastUpperBound replaces a wildcard by its upper bound, so the upper bound of a
+    // wildcard value and itself has a different underlying type.
+    if (!shouldWiden
+        && underlyingType.getKind() != TypeKind.WILDCARD
+        && isLeastUpperBoundWithItself()
+        && this.equals(other)) {
+      @SuppressWarnings("unchecked")
+      V v = (V) this;
+      return v;
+    }
     ProcessingEnvironment processingEnv = atypeFactory.getProcessingEnv();
     TypeMirror lubTypeMirror =
         TypesUtils.leastUpperBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
     return upperBound(other, lubTypeMirror, shouldWiden);
+  }
+
+  /**
+   * Returns true if the least upper bound of this value and a value equal to it (according to
+   * {@link #equals}) is this value. If this returns true, then {@link #leastUpperBound} may return
+   * {@code this} without calling {@link #upperBound(CFAbstractValue, TypeMirror, boolean)}.
+   *
+   * <p>A subclass whose {@link #upperBound(CFAbstractValue, TypeMirror, boolean)} can return a
+   * value that differs from equal operands (for example, by refining the annotations) must override
+   * this method to return false in that case.
+   *
+   * @return true if the least upper bound of this value and an equal value is this value
+   */
+  protected boolean isLeastUpperBoundWithItself() {
+    return true;
   }
 
   /**
@@ -766,23 +827,33 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // anno is the primary annotation on the use of a type variable. typeVar is a use of
-        // the same type variable that does not have a primary annotation. The glb of the
-        // two type variables is computed as follows. If anno is a supertype (or equal) to
-        // the annotation on the upper bound of typeVar, then typeVar is the glb, so no
-        // annotation is added to glbset.
-        // If anno is a subtype of the annotation on the upper bound of typeVar, then the
-        // glb is typeVar with a primary annotation of glb(anno, lowerBound), where
-        // lowerBound is the annotation on the lower bound of typeVar.
-        AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
+        // `annotation` is the primary annotation on the use of a type variable. typeVar is a use
+        // of the same type variable that does not have a primary annotation.
+        // If `annotation` is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so this method returns null and adds no annotation
+        // to the glb set.
+        // If `annotation` is a subtype of (or equal to) the annotation on the lower bound of
+        // typeVar, then the glb is typeVar with primary annotation `annotation`.
+        // Otherwise, no type that is typeVar with a primary annotation is both a subtype of
+        // typeVar and a supertype of every value of both types; for example, the type whose
+        // primary annotation is the glb of `annotation` and the annotation on the lower bound of
+        // typeVar (often bottom) omits values of both types.  This method returns null, so the
+        // glb is the unannotated typeVar, which is sound as a dataflow refinement.  A subclass
+        // can retain the information in `annotation` in another way, as AccumulationValue and
+        // KeyForValue do.
+        @SuppressWarnings("nullness:assignment") // a type variable has an effective annotation
+        @NonNull AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
-        } else {
-          AnnotationMirrorSet lBSet =
-              AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-          AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
-          return combineTwoAnnotations(annotation, typeVarTM, lowerBound, typeVarTM, top);
         }
+        AnnotationMirrorSet lBSet =
+            AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
+        @SuppressWarnings("nullness:assignment") // lBSet has an annotation in every hierarchy
+        @NonNull AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
+        if (qualHierarchy.isSubtypeQualifiersOnly(annotation, lowerBound)) {
+          return annotation;
+        }
+        return null;
       } else {
         return combineTwoAnnotations(
             annotation, typeVarTM, typeVar.getAnnotationInHierarchy(top), typeVarTM, top);

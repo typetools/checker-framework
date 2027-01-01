@@ -14,6 +14,16 @@ public class UnparsablePredicate {
   // :: error: [predicate]
   void badKeywords2(@TestAccumulationPredicate("foo AND bar") Object x) {}
 
+  // The unsupported operand is checked even though evaluation would not reach it.
+
+  // :: error: [predicate]
+  void shortCircuitOr(@TestAccumulationPredicate("true || 123") Object x) {}
+
+  // :: error: [predicate]
+  void shortCircuitAnd(@TestAccumulationPredicate("false && 123") Object x) {}
+
+  void shortCircuitValid(@TestAccumulationPredicate("true || foo") Object x) {}
+
   // These tests check that valid Java identifiers don't cause problems
   // when evaluating predicates. Examples of identifiers from
   // https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.8

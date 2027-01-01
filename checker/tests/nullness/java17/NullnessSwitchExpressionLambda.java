@@ -7,7 +7,7 @@ public class NullnessSwitchExpressionLambda {
 
   void switchExprLambda() {
     Function<NullnessSwitchExpressionLambda, @Nullable Object> f =
-        (n) ->
+        n ->
             switch (n.anInt) {
               case 3, 4, 5 -> new Object();
               default -> null;
