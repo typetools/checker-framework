@@ -2116,9 +2116,9 @@ public abstract class CFAbstractTransfer<
     if (invocationTree != null) {
       factoryValue = getValueFromFactory(invocationTree, n);
     } else if (n.isBoxing() && n.getIterableExpression() == null) {
-      // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
-      // method, which is what the type factory gives a call with a tree.  Then the call has a value
-      // even if neither the store nor the operand has one.
+      // The boxing call has no tree.  Use the declared return type of the boxing method, which is
+      // what the type factory gives a call with a tree.  Then the call has a value even if neither
+      // the store nor the operand has one.
       factoryValue =
           analysis.createAbstractValue(
               analysis.atypeFactory.getAnnotatedType(method).getReturnType());
@@ -2180,7 +2180,7 @@ public abstract class CFAbstractTransfer<
               getUnboxedValue(n.getType(), factoryValue, fallback),
               getUnboxedValue(n.getType(), storeValue, fallback));
       // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
-      // operand value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
+      // operand value.  Otherwise, as for a call that has no tree, `fallback` does.
       resValue =
           moreSpecificValue(
               getUnboxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
@@ -2360,8 +2360,8 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call or an object creation
    * @param store a store; is side-effected by this method
    * @param executableElement the method or constructor being called
-   * @param invocationTree the tree for the method call or the object creation; may be null for a
-   *     method call in a custom CFG
+   * @param invocationTree the tree for the method call or the object creation, or null for a method
+   *     call that has no tree
    */
   protected void processPostconditions(
       Node invocationNode,
@@ -2380,7 +2380,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param invocationNode a method call
    * @param methodElement the method being called
-   * @param invocationTree the tree for the method call; may be null in a custom CFG
+   * @param invocationTree the tree for the method call, or null if the call has no tree
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    */
@@ -2430,8 +2430,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param invocationNode a method call node or an object creation node
    * @param executableElement the method or constructor whose contracts are {@code postconditions}
-   * @param invocationTree the tree for the method call or for the object creation; may be null for
-   *     a method call in a custom CFG. It is passed to {@link
+   * @param invocationTree the tree for the method call or for the object creation, or null for a
+   *     method call that has no tree. It is passed to {@link
    *     #postconditionExpressionMightHaveBeenReassigned}, which a subclass can override to reject a
    *     postcondition whose expression an argument or the receiver reassigns; a subclass might skip
    *     that check if the tree is null. It is also the location of diagnostics; if it is null,
@@ -2495,7 +2495,7 @@ public abstract class CFAbstractTransfer<
         }
       } catch (JavaExpressionParseException e) {
         // report errors here
-        // A call in a custom CFG might have no tree; then, report at the called method.
+        // If the call has no tree, report at the called method.
         Object errorSource = invocationTree != null ? invocationTree : executableElement;
         if (e.isFlowParseError()) {
           Object[] args = new Object[e.args.length + 1];

@@ -692,7 +692,7 @@ public abstract class JavaExpression {
       MethodInvocationTree t = mn.getTree();
       ExecutableElement invokedMethod;
       if (t == null) {
-        // A custom CFG might create a method invocation node without a tree.
+        // The method invocation node has no tree.
         invokedMethod = mn.getTarget().getMethod();
       } else {
         assert TreeUtils.isUseOfElement(t) : "@AssumeAssertion(nullness): tree kind";

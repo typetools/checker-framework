@@ -452,8 +452,9 @@ public class NullnessTransfer
       makeNonNull(result, receiver);
     }
 
-    // The rest of this method uses the tree.  A call in a custom CFG, such as an unboxing call,
-    // might have no tree.  An unboxing call has no arguments and is not a call to Map.get.
+    // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
+    // unboxing call, might have no tree.  An unboxing call has no arguments and is not a call to
+    // Map.get.
     if (tree == null) {
       return result;
     }
