@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.DoesNotUnrefineReceiver;
 
@@ -21,6 +22,8 @@ class SideEffectsOnlyAlias {
     lists[0].clear();
   }
 
+  // This is side-effect-free so that calling it does not discard any refinement.
+  @SideEffectFree
   static void requireNonEmpty(@NonEmpty List<String> list) {}
 
   static void requireNonEmptySet(@NonEmpty Set<String> set) {}
@@ -72,6 +75,11 @@ class SideEffectsOnlyAlias {
 
     @SideEffectsOnly("this")
     void doNotKeep() {}
+
+    @SafeVarargs
+    @SideEffectsOnly("#1[0]")
+    @DoesNotUnrefineReceiver("nonempty")
+    final void keepElement(List<String>... lists) {}
   }
 
   // A call that does not unrefine its receiver does not unrefine an alias of the receiver, whether
@@ -94,6 +102,25 @@ class SideEffectsOnlyAlias {
         super.keep();
         requireNonEmpty(alias);
         super.doNotKeep();
+        // :: error: [argument]
+        requireNonEmpty(alias);
+      }
+    }
+
+    // The varargs element is the receiver.
+    void receiverAsVarargsElement() {
+      List<String> alias = this;
+      if (!alias.isEmpty()) {
+        this.keepElement(this);
+        requireNonEmpty(alias);
+      }
+    }
+
+    // The varargs element is not the receiver.
+    void otherVarargsElement(List<String> other) {
+      List<String> alias = other;
+      if (!alias.isEmpty()) {
+        this.keepElement(other);
         // :: error: [argument]
         requireNonEmpty(alias);
       }

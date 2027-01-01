@@ -238,10 +238,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       @Nullable JavaExpression unrefinableReceiverJe =
           hasDoesNotUnrefineReceiver ? JavaExpression.fromNode(receiver) : null;
 
-      @Nullable List<JavaExpression> seOnlyExpressions =
+      List<JavaExpression> seOnlyExpressions =
           analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
       // The expressions whose objects' type qualifiers the call might change.
-      @Nullable List<JavaExpression> unrefinedObjects =
+      List<JavaExpression> unrefinedObjects =
           hasDoesNotUnrefineReceiver
               ? analysis.getSideEffectsOnlyExpressionsExceptReceiver(methodInvocationNode)
               : seOnlyExpressions;
@@ -273,9 +273,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           && thisValue != null
           && (seOnlyExpressions == null
               || unrefinedObjects == null
-              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference)
               || mightDenoteSideEffectedObject(
-                  new ThisReference(thisValue.getUnderlyingType()), unrefinedObjects))
+                  new ThisReference(thisValue.getUnderlyingType()), unrefinedObjects)
+              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference))
           && !(unrefinableReceiverJe instanceof ThisReference)
           && !(unrefinableReceiverJe instanceof SuperReference)) {
         thisValue = null;
