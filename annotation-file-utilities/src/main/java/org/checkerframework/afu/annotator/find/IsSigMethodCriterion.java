@@ -20,6 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.checkerframework.afu.annotator.Main;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.regex.qual.Regex;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -38,7 +39,7 @@ public class IsSigMethodCriterion implements Criterion {
   private record Context(String packageName, List<String> imports) {}
 
   /** Map from compilation unit to Context. */
-  private static final Map<CompilationUnitTree, Context> contextCache = new HashMap<>();
+  private static final @Modifiable Map<CompilationUnitTree, Context> contextCache = new HashMap<>();
 
   /**
    * The JVML signature, without return type. This field is used only for diagnostics. Its
