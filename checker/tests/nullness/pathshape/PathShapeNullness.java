@@ -97,6 +97,42 @@ public class PathShapeNullness {
     }
   }
 
+  static Path staticField = Path.of("a");
+
+  static LinkOption ownOption = LinkOption.NOFOLLOW_LINKS;
+
+  static class Options {
+    static final LinkOption OPT = initialize();
+
+    static LinkOption initialize() {
+      staticField = Path.of("/");
+      return LinkOption.NOFOLLOW_LINKS;
+    }
+  }
+
+  // Reading a static field of the enclosing class does not initialize a class.
+  void regularFileOwnStaticField() {
+    if (Files.isRegularFile(staticField, ownOption)) {
+      staticField.getFileName().toString();
+    }
+  }
+
+  // Reading `Options.OPT` might initialize `Options`, which reassigns the tested field, so the
+  // refinement must not apply.
+  void regularFileClassInitialization() {
+    if (Files.isRegularFile(staticField, Options.OPT)) {
+      // :: error: (dereference.of.nullable)
+      staticField.getFileName().toString();
+    }
+  }
+
+  // A class initializer cannot reassign a local variable.
+  void regularFileClassInitializationLocal(Path p) {
+    if (Files.isRegularFile(p, Options.OPT)) {
+      p.getFileName().toString();
+    }
+  }
+
   void flow(Path p) {
     Path abs = p.resolve("a").toAbsolutePath();
     abs.getParent().toString();
