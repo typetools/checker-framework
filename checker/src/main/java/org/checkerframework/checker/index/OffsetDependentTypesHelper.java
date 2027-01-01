@@ -41,9 +41,9 @@ public class OffsetDependentTypesHelper extends DependentTypesHelper {
    * represent, such as {@code n + 2147483647 + 1}. If this method returns false, then such an
    * expression is an error, which is reported where the annotation is written.
    *
-   * <p>This implementation returns false. A subclass should return true only if its type system does
-   * not treat an annotation that contains such an expression as the top qualifier. If a declared
-   * type were silently treated as top, then every value could be assigned to it.
+   * <p>This implementation returns false. A subclass should return true only if its type system
+   * does not treat an annotation that contains such an expression as the top qualifier. If a
+   * declared type were silently treated as top, then every value could be assigned to it.
    *
    * @return true if an annotation may contain an expression that an {@link OffsetEquation} cannot
    *     represent

@@ -24,15 +24,13 @@ public class OffsetOutOfRange {
     return a[i];
   }
 
-  @LTLengthOf(value = "#1", offset = "#2 + 2147483647 + 1")
   // :: error: [expression.unparsable]
-  static int returned(int[] a, int n) {
+  static @LTLengthOf(value = "#1", offset = "#2 + 2147483647 + 1") int returned(int[] a, int n) {
     return 5;
   }
 
-  @LTLengthOf(value = "#1", offset = "#2 + MAX + 1")
   // :: error: [expression.unparsable]
-  static int returnedConstant(int[] a, int n) {
+  static @LTLengthOf(value = "#1", offset = "#2 + MAX + 1") int returnedConstant(int[] a, int n) {
     return 5;
   }
 
@@ -41,8 +39,7 @@ public class OffsetOutOfRange {
     @LTLengthOf(value = "a", offset = "n + 2147483647 + 1") int i = 5;
   }
 
-  @LTLengthOf(value = "#1", offset = "#2 + 2147483646 + 1")
-  static int inRange(int[] a, int n) {
+  static @LTLengthOf(value = "#1", offset = "#2 + 2147483646 + 1") int inRange(int[] a, int n) {
     // :: error: [return]
     return 5;
   }
