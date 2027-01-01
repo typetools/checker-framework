@@ -487,16 +487,12 @@ public abstract class CFAbstractAnalysis<
           if (exprJe.containsUnknown()) {
             unrepresentable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           } else {
-            // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields
-            // `super`.
-            // The caller refers to that same object as `this`, so rewrite it that way; otherwise
-            // the refinements of `this` and of its fields would not be discarded.  Every call on
-            // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
-            // as `this` is correct even for a method call.
-            // The rewriting also turns a call such as `super.get()` that the caller writes in the
-            // receiver or in an argument into `this.get()`, which conflates the two calls.  That
-            // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
-            // them in the stored expressions likewise, so a stored `super.get().f` is matched.
+            // An expression that the caller writes in terms of `super`, in the receiver or in an
+            // argument, might denote an object that the caller also writes in terms of `this`.
+            // The rewriting turns a call such as `super.get()` into `this.get()`, which conflates
+            // the two calls.  That over-approximates the side effects, and
+            // `CFAbstractStore.isSideEffected` rewrites the expressions that it compares against
+            // these ones in the same way, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
             if (exprJe instanceof ClassName && !(atDeclaration instanceof ClassName)) {

@@ -17,6 +17,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
@@ -59,14 +60,15 @@ public final class CreatesMustCallForToJavaExpression {
       GenericAnnotatedTypeFactory<?, ?, ?, ?> atypeFactory,
       CreatesMustCallForElementSupplier supplier) {
     List<JavaExpression> results = new ArrayList<>(1);
+    ExecutableElement method = n.getTarget().getMethod();
     List<AnnotationMirror> createsMustCallForAnnos =
-        getCreatesMustCallForAnnos(n.getTarget().getMethod(), atypeFactory, supplier);
+        getCreatesMustCallForAnnos(method, atypeFactory, supplier);
     for (AnnotationMirror createsMustCallFor : createsMustCallForAnnos) {
       JavaExpression expr =
           getCreatesMustCallForExpression(
               createsMustCallFor,
-              n.getTree(),
-              n.getTarget().getMethod().getSimpleName(),
+              n.getTreePath().getLeaf(),
+              method.getSimpleName(),
               atypeFactory,
               supplier,
               s -> atMethodInvocation(s, n, atypeFactory.getChecker()));
@@ -94,6 +96,9 @@ public final class CreatesMustCallForToJavaExpression {
    * information about the result also discards its information about {@code this.f}, which might be
    * the field that the invocation resets.
    *
+   * <p>If the target is {@code super}, the result is a {@link SuperReference}, so that the caller
+   * reports it as an error.
+   *
    * @param expression a Java expression to parse
    * @param n a method invocation
    * @param checker the checker to use for parsing
@@ -105,6 +110,11 @@ public final class CreatesMustCallForToJavaExpression {
       throws JavaExpressionParseException {
     ExecutableElement method = n.getTarget().getMethod();
     JavaExpression target = StringToJavaExpression.atMethodDecl(expression, method, checker);
+    if (target instanceof SuperReference) {
+      // Viewpoint adaptation replaces `super` by the receiver of a call such as `obj.reset()`.
+      // Retain `super`, so that it is reported as an error.
+      return target;
+    }
     boolean isFieldOfOuterThis = isFieldOfOuterThis(target, method);
     if (!isFieldOfOuterThis) {
       JavaExpression result = target.atMethodInvocation(n);
@@ -119,6 +129,10 @@ public final class CreatesMustCallForToJavaExpression {
       return ViewpointAdaptJavaExpression.viewpointAdapt(target, arguments);
     }
     JavaExpression receiver = fromNodeWithoutCasts(n.getTarget().getReceiver());
+    if (receiver instanceof SuperReference) {
+      // Like `JavaExpression.atMethodInvocation`, adapt the callee's `this` to the caller's `this`.
+      receiver = new ThisReference(receiver.getType());
+    }
     return ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
   }
 
@@ -230,8 +244,8 @@ public final class CreatesMustCallForToJavaExpression {
   }
 
   /**
-   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed,
-   * issues a checker error.
+   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed or is
+   * {@code super}, issues a createsmustcallfor.target.unparsable error.
    *
    * @param createsMustCallFor a @CreatesMustCallFor annotation
    * @param tree the tree on which to report an error if the annotation cannot be parsed
@@ -241,8 +255,10 @@ public final class CreatesMustCallForToJavaExpression {
    *     and CreatesMustCallFor.List's value elements. Usually, you should just pass atypeFactory
    *     again. The arguments are different so that the given type factory's adherence to both
    *     protocols is checked by the type system.
-   * @param converter function to be used to create JavaExpression
-   * @return the Java expression representing the target, or null if the target is unparsable
+   * @param converter function to be used to create JavaExpression; it converts the target {@code
+   *     super} to a {@link SuperReference}
+   * @return the Java expression representing the target, or null if the target is unparsable or is
+   *     {@code super}
    */
   private static @Nullable JavaExpression getCreatesMustCallForExpression(
       AnnotationMirror createsMustCallFor,
@@ -262,7 +278,9 @@ public final class CreatesMustCallForToJavaExpression {
     JavaExpression targetExpr;
     try {
       targetExpr = converter.toJavaExpression(targetStrWithoutAdaptation);
-      if (targetExpr instanceof Unknown) {
+      // A target of `super` is parsable, but it is not permitted; the programmer should write
+      // `this`, which denotes the same object.
+      if (targetExpr instanceof Unknown || targetExpr instanceof SuperReference) {
         issueUnparsableError(tree, methodName, atypeFactory, targetStrWithoutAdaptation);
         return null;
       }

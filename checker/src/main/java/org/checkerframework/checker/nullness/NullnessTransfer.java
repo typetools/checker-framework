@@ -3,6 +3,7 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -436,8 +439,26 @@ public class NullnessTransfer
   protected void refineCaseLabelBindingVariable(
       NullnessStore store, VariableTree varTree, ExpressionTree selector) {
     super.refineCaseLabelBindingVariable(store, varTree, selector);
-    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    // A type pattern that is a case label does not match null (JLS 14.11.1.2).
     store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+  }
+
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitDeconstructorPattern(
+      DeconstructorPatternNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitDeconstructorPattern(n, p);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      // A type pattern that is not unconditional for the type of its record component does not
+      // match null (JLS 14.30.2).
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar
+          && !nullnessTypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        makeNonNull(result, bindingVar);
+      }
+    }
+    return result;
   }
 
   @Override
@@ -512,6 +533,13 @@ public class NullnessTransfer
       makeNonNull(result, receiver);
     }
 
+    // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
+    // unboxing call, might have no tree.  An unboxing call has no arguments and is not a call to
+    // Map.get.
+    if (tree == null) {
+      return result;
+    }
+
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
     // The point of this is to prevent cascaded errors -- the Nullness Checker will issue a
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
@@ -533,13 +561,26 @@ public class NullnessTransfer
     if (nullnessTypeFactory.isMapGet(n)) {
       boolean isKeyFor;
       if (keyForTypeFactory != null) {
-        String mapName = JavaExpression.fromNode(receiver).toString();
-        isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
+        JavaExpression mapJe = JavaExpression.fromNode(receiver);
+        // Viewpoint adaptation to a call such as `super.containsKey(k)` replaces the callee's
+        // `this` by the caller's `this`, so a postcondition of `containsKey` such as
+        // `@EnsuresKeyForIf(map = "this")` names the map `this`.  `super` and `this` denote the
+        // same object, so a key for either one is a key for the map, whichever of the two is the
+        // receiver.
+        ExpressionTree keyTree = methodArgs.get(0);
+        if (mapJe instanceof ThisReference || mapJe instanceof SuperReference) {
+          isKeyFor =
+              keyForTypeFactory.isKeyForMap("this", keyTree)
+                  || keyForTypeFactory.isKeyForMap("super", keyTree);
+        } else {
+          isKeyFor = keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree);
+        }
       } else {
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(n.getTree());
+        @SuppressWarnings("nullness:assignment") // Map.get has a receiver
+        @NonNull AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
