@@ -160,6 +160,11 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `CFAbstractTransfer.viewpointAdaptPostconditionAnnotation()`
+viewpoint-adapts the annotation of a postcondition to a method or constructor
+invocation.  Override it to adapt the Java expressions in the annotation
+differently than the expression that the postcondition is about.
+
 New method `Store.canAliasConservatively()` returns a conservative aliasing
 judgment, even when `Store.canAlias()` does not.  Its default implementation
 calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative

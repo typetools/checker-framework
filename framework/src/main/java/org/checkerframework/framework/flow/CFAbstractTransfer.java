@@ -131,6 +131,7 @@ import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
+import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -2512,9 +2513,10 @@ public abstract class CFAbstractTransfer<
    * Returns true if the result of the given method call depends only on the values of its receiver
    * and arguments, not on any field or array element: that is, if it calls {@code String.length()},
    * {@code String.charAt(int)}, {@code String.indexOf(int)}, {@code
-   * java.lang.reflect.Array.getLength(Object)}, or an unboxing method (see {@link
-   * #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and so is the length
-   * of an array.
+   * java.lang.reflect.Array.getLength(Object)}, an unboxing method (see {@link #isUnboxingCall}),
+   * or a deterministic method of {@code Math} or {@code StrictMath}, such as {@code Math.min(int,
+   * int)}. A {@code String} and a boxed primitive are immutable, and so is the length of an array.
+   * Every parameter of a method of {@code Math} or {@code StrictMath} is a primitive.
    *
    * @param mc a method call
    * @return true if the result of {@code mc} depends only on the values of its receiver and
@@ -2526,7 +2528,23 @@ public abstract class CFAbstractTransfer<
         || method.equals(stringCharAt)
         || method.equals(stringIndexOfInt)
         || method.equals(arrayGetLength)
-        || isUnboxingCall(mc);
+        || isUnboxingCall(mc)
+        || isDeterministicMathMethod(method);
+  }
+
+  /**
+   * Returns true if {@code Math} or {@code StrictMath} declares the given method and the method is
+   * deterministic. {@code Math.random()} is not deterministic.
+   *
+   * @param method a method
+   * @return true if {@code method} is a deterministic method of {@code Math} or {@code StrictMath}
+   */
+  private boolean isDeterministicMathMethod(ExecutableElement method) {
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    return (TypesUtils.isDeclaredOfName(declaringType, "java.lang.Math")
+            || TypesUtils.isDeclaredOfName(declaringType, "java.lang.StrictMath"))
+        && (PurityUtils.isDeterministic(analysis.atypeFactory, method)
+            || analysis.atypeFactory.isDeterministic(method));
   }
 
   /**
@@ -6001,6 +6019,23 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Viewpoint-adapts the annotation of a postcondition to an invocation.
+   *
+   * <p>A subclass can override this method to adapt the Java expressions within the annotation
+   * differently than the expression that the postcondition is about.
+   *
+   * @param postcondition a postcondition of the invoked method or constructor
+   * @param stringToJavaExpr a function that viewpoint-adapts an expression to the invocation
+   * @param invocationNode a method call node or an object creation node
+   * @return the annotation of {@code postcondition}, viewpoint-adapted to the invocation
+   */
+  protected AnnotationMirror viewpointAdaptPostconditionAnnotation(
+      Contract postcondition, StringToJavaExpression stringToJavaExpr, Node invocationNode) {
+    return postcondition.viewpointAdaptDependentTypeAnnotation(
+        analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -6041,11 +6076,22 @@ public abstract class CFAbstractTransfer<
     for (Contract p : postconditions) {
       // Viewpoint-adapt to the method use (the call site).
       AnnotationMirror anno =
-          p.viewpointAdaptDependentTypeAnnotation(
-              analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+          viewpointAdaptPostconditionAnnotation(p, stringToJavaExpr, invocationNode);
 
       String expressionString = p.expressionString;
       try {
+        if (invocationNode instanceof ObjectCreationNode) {
+          // For an anonymous class, the contract is written on the super constructor.
+          ExecutableElement constructor =
+              TreeUtils.getSuperConstructor((NewClassTree) invocationTree);
+          if (StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
+              .containsObjectUnderConstruction(constructor)) {
+            // No expression at the call site denotes the new object.  Viewpoint adaptation would
+            // yield an expression about the caller's `this` or about the enclosing instance.
+            continue;
+          }
+        }
+
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
 
         if (je == null

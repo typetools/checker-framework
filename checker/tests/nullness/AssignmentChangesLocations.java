@@ -1,8 +1,8 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 
-// An assignment discards the refinement of an expression if, and only if, the expression might read
-// the location that is assigned.
+// An assignment discards the refinement of an expression only if the expression reads the
+// location that is assigned.
 public class AssignmentChangesLocations {
 
   static class C {
