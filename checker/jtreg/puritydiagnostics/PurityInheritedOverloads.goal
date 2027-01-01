@@ -1,0 +1,7 @@
+PurityInheritedOverloads.java:32:10: compiler.err.proc.messager: [purity.inherited] inherited method Base.get(String) implements Safe.get(String) in this class, but is less pure
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityInheritedOverloads.java:32:10: compiler.err.proc.messager: [purity.inherited] inherited method Base.get(int) implements Safe.get(int) in this class, but is less pure
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+2 errors
