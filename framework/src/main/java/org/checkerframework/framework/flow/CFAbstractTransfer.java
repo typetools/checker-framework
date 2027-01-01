@@ -131,6 +131,7 @@ import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
+import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -2476,9 +2477,10 @@ public abstract class CFAbstractTransfer<
    * Returns true if the result of the given method call depends only on the values of its receiver
    * and arguments, not on any field or array element: that is, if it calls {@code String.length()},
    * {@code String.charAt(int)}, {@code String.indexOf(int)}, {@code
-   * java.lang.reflect.Array.getLength(Object)}, or an unboxing method (see {@link
-   * #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and so is the length
-   * of an array.
+   * java.lang.reflect.Array.getLength(Object)}, an unboxing method (see {@link #isUnboxingCall}),
+   * or a deterministic method of {@code Math} or {@code StrictMath}, such as {@code Math.min(int,
+   * int)}. A {@code String} and a boxed primitive are immutable, and so is the length of an array.
+   * Every parameter of a method of {@code Math} or {@code StrictMath} is a primitive.
    *
    * @param mc a method call
    * @return true if the result of {@code mc} depends only on the values of its receiver and
@@ -2490,7 +2492,23 @@ public abstract class CFAbstractTransfer<
         || method.equals(stringCharAt)
         || method.equals(stringIndexOfInt)
         || method.equals(arrayGetLength)
-        || isUnboxingCall(mc);
+        || isUnboxingCall(mc)
+        || isDeterministicMathMethod(method);
+  }
+
+  /**
+   * Returns true if {@code Math} or {@code StrictMath} declares the given method and the method is
+   * deterministic. {@code Math.random()} is not deterministic.
+   *
+   * @param method a method
+   * @return true if {@code method} is a deterministic method of {@code Math} or {@code StrictMath}
+   */
+  private boolean isDeterministicMathMethod(ExecutableElement method) {
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    return (TypesUtils.isDeclaredOfName(declaringType, "java.lang.Math")
+            || TypesUtils.isDeclaredOfName(declaringType, "java.lang.StrictMath"))
+        && (PurityUtils.isDeterministic(analysis.atypeFactory, method)
+            || analysis.atypeFactory.isDeterministic(method));
   }
 
   /**
@@ -4994,8 +5012,15 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    // The result is evaluated just before this node, so the input already describes it.
-    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
+    // The result is evaluated just before this node, so the input already describes it.  The
+    // result's value was already passed to finishValue() when the result was visited, so do not
+    // pass it to finishValue() again.
+    V value = in.getValueOfSubNode(n.getResult());
+    if (in.containsTwoStores()) {
+      return new ConditionalTransferResult<>(value, in.getThenStore(), in.getElseStore());
+    } else {
+      return new RegularTransferResult<>(value, in.getRegularStore());
+    }
   }
 
   /**
@@ -5603,9 +5628,9 @@ public abstract class CFAbstractTransfer<
     if (invocationTree != null) {
       factoryValue = getValueFromFactory(invocationTree, n);
     } else if (n.isBoxing() && n.getIterableExpression() == null) {
-      // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
-      // method, which is what the type factory gives a call with a tree.  Then the call has a value
-      // even if neither the store nor the operand has one.
+      // The boxing call has no tree.  Use the declared return type of the boxing method, which is
+      // what the type factory gives a call with a tree.  Then the call has a value even if neither
+      // the store nor the operand has one.
       factoryValue =
           analysis.createAbstractValue(
               analysis.atypeFactory.getAnnotatedType(method).getReturnType());
@@ -5667,7 +5692,7 @@ public abstract class CFAbstractTransfer<
               getUnboxedValue(n.getType(), factoryValue, fallback),
               getUnboxedValue(n.getType(), storeValue, fallback));
       // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
-      // operand value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
+      // operand value.  Otherwise, as for a call that has no tree, `fallback` does.
       resValue =
           moreSpecificValue(
               getUnboxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
@@ -5726,9 +5751,37 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitDeconstructorPattern(
       DeconstructorPatternNode n, TransferInput<V, S> in) {
-    // TODO: Implement getting the type of a DeconstructorPatternTree.
-    V value = null;
-    return createTransferResult(value, in);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<AnnotatedTypeMirror> componentTypes =
+        analysis.atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
+    // new store, so call it just once and return a result that contains that store.
+    S store = in.getRegularStore();
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
+        JavaExpression bindingExpr = JavaExpression.fromNode(bindingVar);
+        AnnotatedTypeMirror componentType = componentTypes.get(i);
+        if (componentType.getKind() == TypeKind.TYPEVAR
+            && componentType.getPrimaryAnnotations().isEmpty()
+            && analysis
+                .getTypes()
+                .isSameType(bindingExpr.getType(), componentType.getUnderlyingType())) {
+          // The record component's type is a type variable without primary qualifiers, such as
+          // `T` in `Box<T>(var x)` within `record Box<T>`.  Its effective qualifiers are those of
+          // its upper bound, so refining the binding variable by them would lose the lower bound.
+          // Give the binding variable the component's type instead.
+          V componentValue = analysis.createAbstractValue(componentType);
+          if (componentValue != null) {
+            store.insertValue(bindingExpr, componentValue);
+            continue;
+          }
+        }
+        refineBindingVariable(store, bindingExpr, componentType);
+      }
+    }
+    return new RegularTransferResult<>(finishValue(null, store), store);
   }
 
   @Override
@@ -5747,7 +5800,8 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     // This method refines only the variable of a top-level binding pattern by the expression's
     // type.  The binding variables of a deconstruction (record) pattern hold record components, not
-    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    // the value that `node` tests, so their types can be unrelated to the expression's type;
+    // `visitDeconstructorPattern` refines them instead.
     LocalVariableNode bindingVar = node.getBindingPatternVariable();
 
     if (bindingVar == null) {
@@ -5847,17 +5901,18 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call or an object creation
    * @param store a store; is side-effected by this method
    * @param executableElement the method or constructor being called
-   * @param invocationTree the tree for the method call or the object creation
+   * @param invocationTree the tree for the method call or the object creation, or null for a method
+   *     call that has no tree
    */
   protected void processPostconditions(
       Node invocationNode,
       S store,
       ExecutableElement executableElement,
-      ExpressionTree invocationTree) {
+      @Nullable ExpressionTree invocationTree) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<Postcondition> postconditions = contractsUtils.getPostconditions(executableElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, store, null, postconditions);
+        invocationNode, executableElement, invocationTree, store, store, postconditions);
   }
 
   /**
@@ -5866,21 +5921,26 @@ public abstract class CFAbstractTransfer<
    *
    * @param invocationNode a method call
    * @param methodElement the method being called
-   * @param invocationTree the tree for the method call
+   * @param invocationTree the tree for the method call, or null if the call has no tree
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    */
   protected void processConditionalPostconditions(
       MethodInvocationNode invocationNode,
       ExecutableElement methodElement,
-      ExpressionTree invocationTree,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<ConditionalPostcondition> conditionalPostconditions =
         contractsUtils.getConditionalPostconditions(methodElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, thenStore, elseStore, conditionalPostconditions);
+        invocationNode,
+        methodElement,
+        invocationTree,
+        thenStore,
+        elseStore,
+        conditionalPostconditions);
   }
 
   /**
@@ -5923,18 +5983,42 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Viewpoint-adapts the annotation of a postcondition to an invocation.
+   *
+   * <p>A subclass can override this method to adapt the Java expressions within the annotation
+   * differently than the expression that the postcondition is about.
+   *
+   * @param postcondition a postcondition of the invoked method or constructor
+   * @param stringToJavaExpr a function that viewpoint-adapts an expression to the invocation
+   * @param invocationNode a method call node or an object creation node
+   * @return the annotation of {@code postcondition}, viewpoint-adapted to the invocation
+   */
+  protected AnnotationMirror viewpointAdaptPostconditionAnnotation(
+      Contract postcondition, StringToJavaExpression stringToJavaExpr, Node invocationNode) {
+    return postcondition.viewpointAdaptDependentTypeAnnotation(
+        analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
    * @param invocationNode a method call node or an object creation node
-   * @param invocationTree the tree for the method call or for the object creation
+   * @param executableElement the method or constructor whose contracts are {@code postconditions}
+   * @param invocationTree the tree for the method call or for the object creation, or null for a
+   *     method call that has no tree. It is passed to {@link
+   *     #postconditionExpressionMightHaveBeenReassigned}, which a subclass can override to reject a
+   *     postcondition whose expression an argument or the receiver reassigns; a subclass might skip
+   *     that check if the tree is null. It is also the location of diagnostics; if it is null,
+   *     diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions
    */
   private void processPostconditionsAndConditionalPostconditions(
       Node invocationNode,
-      ExpressionTree invocationTree,
+      ExecutableElement executableElement,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore,
       Set<? extends Contract> postconditions) {
@@ -5942,11 +6026,11 @@ public abstract class CFAbstractTransfer<
     StringToJavaExpression stringToJavaExpr = null;
     if (invocationNode instanceof MethodInvocationNode min) {
       stringToJavaExpr = stringExpr -> postconditionExpressionAtInvocation(stringExpr, min);
-    } else if (invocationNode instanceof ObjectCreationNode) {
+    } else if (invocationNode instanceof ObjectCreationNode ocn) {
       stringToJavaExpr =
           stringExpr ->
               StringToJavaExpression.atConstructorInvocation(
-                  stringExpr, (NewClassTree) invocationTree, analysis.checker);
+                  stringExpr, ocn.getTree(), analysis.checker);
     } else {
       throw new BugInCF(
           "CFAbstractTransfer.processPostconditionsAndConditionalPostconditions received "
@@ -5956,11 +6040,22 @@ public abstract class CFAbstractTransfer<
     for (Contract p : postconditions) {
       // Viewpoint-adapt to the method use (the call site).
       AnnotationMirror anno =
-          p.viewpointAdaptDependentTypeAnnotation(
-              analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+          viewpointAdaptPostconditionAnnotation(p, stringToJavaExpr, invocationNode);
 
       String expressionString = p.expressionString;
       try {
+        if (invocationNode instanceof ObjectCreationNode) {
+          // For an anonymous class, the contract is written on the super constructor.
+          ExecutableElement constructor =
+              TreeUtils.getSuperConstructor((NewClassTree) invocationTree);
+          if (StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
+              .containsObjectUnderConstruction(constructor)) {
+            // No expression at the call site denotes the new object.  Viewpoint adaptation would
+            // yield an expression about the caller's `this` or about the enclosing instance.
+            continue;
+          }
+        }
+
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
 
         if (je == null
@@ -5984,15 +6079,15 @@ public abstract class CFAbstractTransfer<
         }
       } catch (JavaExpressionParseException e) {
         // report errors here
+        // If the call has no tree, report at the called method.
+        Object errorSource = invocationTree != null ? invocationTree : executableElement;
         if (e.isFlowParseError()) {
           Object[] args = new Object[e.args.length + 1];
-          args[0] =
-              ElementUtils.getSimpleSignature(
-                  (ExecutableElement) TreeUtils.elementFromUse(invocationTree));
+          args[0] = ElementUtils.getSimpleSignature(executableElement);
           System.arraycopy(e.args, 0, args, 1, e.args.length);
-          analysis.checker.reportError(invocationTree, "flowexpr.parse.error.postcondition", args);
+          analysis.checker.reportError(errorSource, "flowexpr.parse.error.postcondition", args);
         } else {
-          analysis.checker.report(invocationTree, new DiagMessage(e));
+          analysis.checker.report(errorSource, new DiagMessage(e));
         }
       }
     }
@@ -6160,8 +6255,9 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern that is a
-   * case label by the qualifiers of {@code selector}, the selector expression of the switch.
+   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern in a case
+   * label as {@link #refineBindingVariable} does, using the type of {@code selector}, the selector
+   * expression of the switch.
    *
    * @param store the store to refine; side-effected by this method
    * @param varTree the binding variable of a type pattern that is a case label
@@ -6238,9 +6334,7 @@ public abstract class CFAbstractTransfer<
     if (!PatternCaseLabelUtils.isPatternCaseLabelTree(labelPath.getLeaf())) {
       return null;
     }
-    // The parent of the case label is a case, whose parent is a switch.
-    Tree switchTree = labelPath.getParentPath().getParentPath().getLeaf();
-    return TreeUtils.switchSelector(switchTree);
+    return TreePathUtil.switchSelectorOfCaseLabel(labelPath);
   }
 
   @Override
