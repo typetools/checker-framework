@@ -190,7 +190,6 @@ public class PredicateImplication {
     }
 
     @EnsuresCalledMethods(value = "super", methods = "a")
-    @SuppressWarnings("calledmethods") // the body is irrelevant
     @This Fluent bThenASuper() {
       a();
       return this;
@@ -1741,7 +1740,6 @@ public class PredicateImplication {
     // The return type says that unknown methods might have been called on the receiver, but the
     // postcondition says that a() has not been called on it.
     @EnsuresPredicate(value = "this", predicate = "!a")
-    @SuppressWarnings("calledmethods") // the body is irrelevant
     @This @CalledMethodsPredicate("true") FluentWithPostcondition m() {
       return this;
     }
