@@ -54,6 +54,8 @@ import org.checkerframework.afu.scenelib.type.BoundedType.BoundKind;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.regex.qual.Regex;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -101,8 +103,13 @@ public final class IndexFileParser {
    * from both the qualified name and the unqualified name. If the unqualified name is not unique,
    * it maps to null and the qualified name should be used instead.
    */
-  private final HashMap<String, AnnotationDef> defs;
+  private final @Growable @Replaceable HashMap<String, AnnotationDef> defs;
 
+  /**
+   * Sets whether each parser abbreviates the qualified name of an enum, by recording an import.
+   *
+   * @param b true if each parser should abbreviate the qualified name of an enum
+   */
   public static void setAbbreviate(boolean b) {
     abbreviate = b;
   }
@@ -674,7 +681,7 @@ public final class IndexFileParser {
    * @throws IOException if there is trouble reading the input
    * @throws ParseException if the input is malformed
    */
-  private void parseAnnotations(Set<Annotation> tlAnnotationsHere, Object description)
+  private void parseAnnotations(@Growable Set<Annotation> tlAnnotationsHere, Object description)
       throws IOException, ParseException {
     while (checkChar('@')) {
       AnnotationDef d = parseAnnotationHead();
@@ -731,7 +738,7 @@ public final class IndexFileParser {
       if (abbreviate) {
         int i = name.lastIndexOf('.');
         if (i >= 0) {
-          Set<String> importSet =
+          @Growable Set<String> importSet =
               scene.imports.computeIfAbsent(annotationFullyQualifiedName, k -> new TreeSet<>());
           importSet.add(name);
           String baseName = name.substring(i + 1);
@@ -872,7 +879,14 @@ public final class IndexFileParser {
     }
   }
 
-  private void parseBounds(VivifyingMap<BoundLocation, ATypeElement> bounds)
+  /**
+   * Parses annotations on type parameters and their bounds, and adds them to {@code bounds}.
+   *
+   * @param bounds where to put the parsed annotations
+   * @throws IOException if there is trouble reading the input
+   * @throws ParseException if the input is malformed
+   */
+  private void parseBounds(@Growable @Replaceable VivifyingMap<BoundLocation, ATypeElement> bounds)
       throws IOException, ParseException {
     while (checkKeyword("typeparam") || checkKeyword("bound")) {
       if (matchKeyword("typeparam")) {
