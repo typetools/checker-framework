@@ -19,6 +19,16 @@ export CHECKERFRAMEWORK="${CHECKERFRAMEWORK:-$(pwd -P)}"
 echo "CHECKERFRAMEWORK=$CHECKERFRAMEWORK"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 
+# The directory into which a script clones each downstream project (a project that the script
+# type-checks, such as Daikon or Guava).  It is not the parent directory of this clone, because that
+# directory can contain a developer's own clone of the project, which the script would update and
+# build.  To type-check your own clones, set DOWNSTREAM_DIR to the directory that contains them.
+# Each downstream project that uses Gradle must have a settings file; otherwise, Gradle would use
+# the one in this clone.
+DOWNSTREAM_DIR="${DOWNSTREAM_DIR:-$(cd -- "$SCRIPT_DIR"/../.. && pwd -P)/build/downstream}"
+export DOWNSTREAM_DIR
+echo "DOWNSTREAM_DIR=$DOWNSTREAM_DIR"
+
 IS_CI="$("$SCRIPT_DIR"/is-ci.sh)"
 export IS_CI
 if [ -n "$IS_CI" ]; then

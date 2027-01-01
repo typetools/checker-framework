@@ -11,8 +11,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 
 source "$SCRIPT_DIR"/clone-related.sh
 
-"$SCRIPT_DIR/.git-scripts/git-clone-related" typetools guava
-cd ../guava
+"$SCRIPT_DIR/.git-scripts/git-clone-related" typetools guava "$DOWNSTREAM_DIR/guava"
+cd "$DOWNSTREAM_DIR/guava"
 
 if [ "$TRAVIS" = "true" ]; then
   # Travis which kills jobs that have not produced output for 10 minutes.

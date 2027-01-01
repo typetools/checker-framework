@@ -43,8 +43,7 @@ failing_packages=""
 echo "PACKAGES=" "${PACKAGES[@]}"
 for PACKAGE in "${PACKAGES[@]}"; do
   echo "PACKAGE=${PACKAGE}"
-  PACKAGEDIR="/tmp/${PACKAGE}"
-  rm -rf "${PACKAGEDIR}"
+  PACKAGEDIR="$DOWNSTREAM_DIR/${PACKAGE}"
   "$SCRIPT_DIR/.git-scripts/git-clone-related" plume-lib "${PACKAGE}" "${PACKAGEDIR}"
   # Uses "compileJava" target instead of "assemble" to avoid the javadoc error "Error fetching URL:
   # https://docs.oracle.com/en/java/javase/25/docs/api/" due to network problems.
