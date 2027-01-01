@@ -20,6 +20,11 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+The GUI Effect Checker treats Android's `@MainThread` and `@UiThread`
+annotations, from both `androidx.annotation` and `android.support.annotation`,
+like `@UIEffect` on a method and like `@UIType` on a class.  Formerly, it
+recognized only `android.support.annotation.MainThread`, and only partially.
+
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
@@ -246,6 +251,8 @@ parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
 ### Closed issues
+
+\#8790.
 
 ## Version 4.5.0 (2026-12-01)
 
