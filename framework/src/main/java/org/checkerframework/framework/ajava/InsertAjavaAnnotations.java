@@ -12,6 +12,9 @@ import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.MarkerAnnotationExpr;
+import com.github.javaparser.ast.expr.NormalAnnotationExpr;
+import com.github.javaparser.ast.expr.SingleMemberAnnotationExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
 import com.github.javaparser.ast.type.ArrayType;
 import com.github.javaparser.ast.type.ArrayType.ArrayBracketPair;
@@ -244,6 +247,20 @@ public class InsertAjavaAnnotations {
       addAnnotations(position, srcWithAnnos.getAnnotations(), 0, false);
     }
 
+    // Do not visit the contents of an annotation, which can appear as the default value of an
+    // annotation member.  The two annotations might have different shapes, because
+    // `insertAnnotations()` concatenates added string literals only in the second AST's
+    // annotations.
+
+    @Override
+    public void visit(MarkerAnnotationExpr src, Node other) {}
+
+    @Override
+    public void visit(NormalAnnotationExpr src, Node other) {}
+
+    @Override
+    public void visit(SingleMemberAnnotationExpr src, Node other) {}
+
     @Override
     public void visit(ArrayType src, Node other) {
       ArrayType dest = (ArrayType) other;
@@ -423,6 +440,26 @@ public class InsertAjavaAnnotations {
   }
 
   /**
+   * Visitor that combines added String literals, except within annotations; see {@link
+   * JavaParserUtil#concatenateAddedStringLiterals}.
+   */
+  private static class NonAnnotationStringLiteralConcatenateVisitor
+      extends JavaParserUtil.StringLiteralConcatenateVisitor {
+
+    /** Creates a NonAnnotationStringLiteralConcatenateVisitor. */
+    public NonAnnotationStringLiteralConcatenateVisitor() {}
+
+    @Override
+    public void visit(MarkerAnnotationExpr node, Void p) {}
+
+    @Override
+    public void visit(NormalAnnotationExpr node, Void p) {}
+
+    @Override
+    public void visit(SingleMemberAnnotationExpr node, Void p) {}
+  }
+
+  /**
    * Returns all annotations imported by the annotation file as a mapping from simple and qualified
    * names to TypeElements.
    *
@@ -495,8 +532,9 @@ public class InsertAjavaAnnotations {
     // The visitor requires that the two ASTs have the same shape, but whole-program inference
     // concatenates added string literals before it writes an ajava file.  Changing `javaCu` does
     // not change the output, because this method uses `javaCu` only to compute positions in
-    // `javaFileContents`.
-    JavaParserUtil.concatenateAddedStringLiterals(annotationCu);
+    // `javaFileContents`.  Do not change the annotations of `annotationCu`, because this method
+    // inserts their text.
+    annotationCu.accept(new NonAnnotationStringLiteralConcatenateVisitor(), null);
     JavaParserUtil.concatenateAddedStringLiterals(javaCu);
     BuildInsertionsVisitor insertionVisitor =
         new BuildInsertionsVisitor(javaFileContents, lineSeparator);

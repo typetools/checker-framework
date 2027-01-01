@@ -93,4 +93,58 @@ public class InsertAjavaAnnotationsTest {
             }
             """));
   }
+
+  /** Tests that an inserted annotation retains an argument that adds string literals. */
+  @Test
+  public void testAddedStringLiteralsInAnnotationArgument() {
+    Assert.assertEquals(
+        """
+        class C {
+          @SuppressWarnings("a" + "b")
+          Object o;
+        }
+        """,
+        insertAnnotations(
+            """
+            class C {
+              @SuppressWarnings("a" + "b")
+              Object o;
+            }
+            """,
+            """
+            class C {
+              Object o;
+            }
+            """));
+  }
+
+  /**
+   * Tests insertion into an annotation declaration whose member has a default value that is an
+   * annotation whose argument adds string literals.
+   */
+  @Test
+  public void testAddedStringLiteralsInAnnotationDefaultValue() {
+    Assert.assertEquals(
+        """
+        @interface A {
+          B value() default @B(FOO + "a" + "b");
+          @Deprecated
+          Object after = null;
+        }
+        """,
+        insertAnnotations(
+            """
+            @interface A {
+              B value() default @B(FOO + "a" + "b");
+              @Deprecated
+              Object after = null;
+            }
+            """,
+            """
+            @interface A {
+              B value() default @B(FOO + "a" + "b");
+              Object after = null;
+            }
+            """));
+  }
 }
