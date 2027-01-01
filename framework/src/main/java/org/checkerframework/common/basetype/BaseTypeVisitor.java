@@ -44,6 +44,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Type;
@@ -141,9 +142,11 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
+import org.checkerframework.framework.type.DeclarationsIntoElements;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
+import org.checkerframework.framework.type.TypesIntoElements;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -155,6 +158,7 @@ import org.checkerframework.framework.util.JavaParserUtil;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.typeinference8.InferenceResult;
+import org.checkerframework.framework.util.typeinference8.RecordPatternTypeInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -167,6 +171,7 @@ import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -470,7 +475,101 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
+    if (TreeUtils.isDeconstructionPatternTree(tree)) {
+      visitDeconstructionPattern21(tree, p);
+    }
     return super.scan(tree, p);
+  }
+
+  /**
+   * Type-checks a record pattern: reports an error if the type arguments of its type cannot be
+   * inferred, and checks each nested type pattern whose type is written explicitly. Does not scan
+   * the subtrees of the record pattern.
+   *
+   * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
+   *     that the Checker Framework compiles on JDK 17
+   * @param p an unused parameter
+   * @return null
+   */
+  public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
+    checkRecordPatternTypeInference(deconstructionPatternTree);
+    checkNestedTypePatterns(deconstructionPatternTree);
+    return null;
+  }
+
+  /**
+   * Checks each type pattern that is a nested pattern of the record pattern {@code recordPattern}
+   * and whose type is written explicitly (not {@code var}): the type of its binding variable must
+   * be compatible with the type of the record component that the type pattern is matched against.
+   *
+   * <p>If the type pattern is unconditional for the type of the record component (JLS 14.30.3), the
+   * pattern always matches, so the check is an assignment check. Otherwise, the check is the same
+   * as for a type pattern in an {@code instanceof}.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkNestedTypePatterns(Tree recordPattern) {
+    // These two lists have the same length.
+    List<? extends Tree> nestedPatterns =
+        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
+    List<AnnotatedTypeMirror> componentTypes =
+        atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (!(nestedPatterns.get(i) instanceof BindingPatternTree bindingPattern)) {
+        continue;
+      }
+      VariableTree variableTree = bindingPattern.getVariable();
+      if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+        continue;
+      }
+      AnnotatedTypeMirror componentType = componentTypes.get(i);
+      AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+      if (atypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        commonAssignmentCheck(variableType, componentType, bindingPattern, "assignment");
+      } else {
+        checkConditionalNestedTypePattern(bindingPattern, variableType, componentType);
+      }
+    }
+  }
+
+  /**
+   * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
+   * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
+   * #typeTestMatchedType}. In a hierarchy in which the type of the binding variable has a qualifier
+   * parameter, the qualifiers must be invariant, as for a cast.
+   *
+   * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
+   *     the type of the record component that it is matched against
+   * @param variableType the type of the binding variable declared by {@code bindingPattern}
+   * @param componentType the type of the record component that {@code bindingPattern} is matched
+   *     against
+   */
+  protected void checkConditionalNestedTypePattern(
+      BindingPatternTree bindingPattern,
+      AnnotatedTypeMirror variableType,
+      AnnotatedTypeMirror componentType) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
+      checker.reportWarning(
+          bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
+    }
+  }
+
+  /**
+   * Reports a {@code type.arguments.not.inferred} or {@code type.argument.inference.crashed} error
+   * if the type arguments of the record pattern {@code recordPattern} cannot be inferred.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkRecordPatternTypeInference(Tree recordPattern) {
+    RecordPatternTypeInference.Failure failure =
+        atypeFactory.getRecordPatternTypeInferenceFailure(recordPattern);
+    if (failure != null) {
+      checker.reportError(
+          recordPattern,
+          failure.crashed() ? "type.argument.inference.crashed" : "type.arguments.not.inferred",
+          DeconstructionPatternUtils.getDeconstructor(recordPattern),
+          failure.message());
+    }
   }
 
   /**
@@ -604,9 +703,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   @Override
   public final Void visitClass(ClassTree tree, Void p) {
-    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree) || shouldSkipClass(tree)) {
-      // Not "return super.visitClass(tree, p);" because that would recursively call
-      // visitors on subtrees; we want to skip the class entirely.
+    // To skip a class, do not "return super.visitClass(tree, p);" because that would recursively
+    // call visitors on subtrees.
+    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree)) {
+      return null;
+    }
+    if (shouldSkipClass(tree)) {
+      storeTypesOfSkippedClass(tree);
       return null;
     }
 
@@ -637,10 +740,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the checker should skip the given class entirely, including its nested classes:
-   * it should neither type-check the class nor perform dataflow analysis on it. Then, the type
-   * factory still computes the types of trees in the class (for example, when another checker
-   * queries them), but the types are not refined by dataflow analysis.
+   * Stores the types and declaration annotations of the members of the given class, and of each
+   * class within it, in their class files. Then, a client that is compiled against the class files
+   * does not treat them as unchecked code.
+   *
+   * <p>This method does not call {@link AnnotatedTypeFactory#postProcessClassTree}, because that
+   * method assumes that dataflow analysis has been performed on the class. For example, when {@code
+   * -AlspTypeInfo} is passed, that method would crash on a postfix operation such as {@code i++}.
+   *
+   * @param tree a class for which {@link #shouldSkipClass} returns true
+   */
+  private void storeTypesOfSkippedClass(ClassTree tree) {
+    TreePath preTreePath = atypeFactory.getVisitorTreePath();
+    try {
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitClass(ClassTree classTree, Void p) {
+          if (checker.shouldSkipDefs(classTree)) {
+            return null;
+          }
+          super.visitClass(classTree, p);
+          atypeFactory.setVisitorTreePath(getCurrentPath());
+          TypesIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
+          DeclarationsIntoElements.store(atypeFactory.getProcessingEnv(), atypeFactory, classTree);
+          return null;
+        }
+      }.scan(TreePath.getPath(root, tree), null);
+    } finally {
+      atypeFactory.setVisitorTreePath(preTreePath);
+    }
+  }
+
+  /**
+   * Returns true if the checker should skip the given class, including its nested classes: it
+   * should neither type-check the class nor perform dataflow analysis on it. Then, the type factory
+   * still computes the types of trees in the class (for example, when another checker queries
+   * them), but the types are not refined by dataflow analysis. The types of the class's members are
+   * still stored in its class file.
    *
    * <p>This implementation returns false. A checker can override it, for example to skip a class in
    * which the checker can never issue a warning nor refine a type.
@@ -2279,8 +2415,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement calleeElement;
       if (tree instanceof MethodInvocationTree mitree) {
         calleeElement = TreeUtils.elementFromUse(mitree);
+      } else if (tree instanceof NewClassTree newClassTree) {
+        calleeElement = TreeUtils.elementFromUse(newClassTree);
       } else {
-        calleeElement = TreeUtils.elementFromUse((NewClassTree) tree);
+        // `tree` is a resource of a try-with-resources statement, which implicitly calls `close()`.
+        calleeElement =
+            ElementUtils.resolveNoArgumentCall(
+                TreeUtils.typeOf(tree), "close", atypeFactory.getProcessingEnv());
+        if (calleeElement == null) {
+          throw new BugInCF("No close() method for resource " + tree);
+        }
       }
       args =
           new Object[] {
@@ -3916,7 +4060,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       downcast) is a subtype of the supertype of {@code castType} that has the same erasure as
    *       the expression bound. For example, a cast from {@code Collection<@Nullable String>} to
    *       {@code List<@NonNull String>} is unsafe, because {@code Collection<@Nullable String>} is
-   *       not a subtype of {@code Collection<@NonNull String>}.
+   *       not a subtype of {@code Collection<@NonNull String>}. This comparison permits a type
+   *       argument that the declaration of a class fixes to correspond to a type variable or a
+   *       wildcard; see {@link #isSubtypeWithFixedTypeArguments}.
    *   <li>For every other expression bound, whose Java type is unrelated to that of {@code
    *       castType} (as in a cast between two unrelated interfaces), {@link
    *       #isSidecastSafeIncludingTypeArguments} holds.
@@ -4135,7 +4281,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // that has the same erasure as exprBound.
       AnnotatedTypeMirror castTypeAsExprBound =
           AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
-      if (!typeHierarchy.isSubtype(
+      if (!isSubtypeWithFixedTypeArguments(
           exprBound,
           withDeterminedCovariantTypeArgumentsOf(
               exprBound, castTypeAsExprBound, castType, determinedByOtherBounds))) {
@@ -5088,7 +5234,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // compare the component qualifiers of the bounds here.
       AnnotatedTypeMirror castSuperCopy = castSuper.shallowCopy();
       castSuperCopy.replaceAnnotations(exprSuper.getPrimaryAnnotations());
-      return typeHierarchy.isSubtype(
+      return isSubtypeWithFixedTypeArguments(
               exprSuper,
               withDeterminedCovariantTypeArgumentsOf(
                   exprSuper, castSuperCopy, castType, determinedByOtherBounds))
@@ -5384,12 +5530,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<AnnotatedDeclaredType> levels = new ArrayList<>();
     levels.add(genericCastSuper);
     levels.addAll(comparedEnclosingTypes(genericCastSuper, (AnnotatedDeclaredType) exprSuper));
+    // The cast check compares only the qualifiers of a fixed type argument itself, not those within
+    // it, so a fixed type argument determines no type parameter.  These are indexes into the type
+    // arguments of genericCastSuper, which is the first element of `levels`.  An enclosing type
+    // needs no such test, because areTypeArgumentsContained rejects a cast in which an enclosing
+    // type has a fixed type argument.
+    Set<Integer> fixedIndexes = fixedCastTypeArgumentIndexes(castType, exprSuper);
     Set<Element> result = new HashSet<>();
-    for (AnnotatedDeclaredType level : levels) {
+    for (int levelIndex = 0; levelIndex < levels.size(); levelIndex++) {
+      AnnotatedDeclaredType level = levels.get(levelIndex);
       List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
       List<AnnotatedTypeMirror> genericArgs = level.getTypeArguments();
       for (int i = 0; i < genericArgs.size(); i++) {
-        if (!covariantIndexes.contains(i)) {
+        if (!covariantIndexes.contains(i) && !(levelIndex == 0 && fixedIndexes.contains(i))) {
           collectDeterminedTypeVariables(genericArgs.get(i), true, typeParameters, result);
         }
       }
@@ -5654,7 +5807,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     levels.add(genericCastSuper);
     // annotatedGenericCastTypeAsSuper returned non-null, so exprSuper is a declared type.
     levels.addAll(comparedEnclosingTypes(genericCastSuper, (AnnotatedDeclaredType) exprSuper));
-    for (AnnotatedDeclaredType level : levels) {
+    // As in invariantlyDeterminedCastTypeParameters, a fixed type argument determines no type
+    // parameter, and these are indexes into the type arguments of the first element of `levels`.
+    Set<Integer> fixedIndexes = fixedCastTypeArgumentIndexes(castType, exprSuper);
+    for (int levelIndex = 0; levelIndex < levels.size(); levelIndex++) {
+      AnnotatedDeclaredType level = levels.get(levelIndex);
       if (level.isUnderlyingTypeRaw() || TypesUtils.isClass(level.getUnderlyingType())) {
         continue;
       }
@@ -5663,6 +5820,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
       List<AnnotatedTypeMirror> genericArgs = level.getTypeArguments();
       for (int i = 0; i < genericArgs.size(); i++) {
+        if (levelIndex == 0 && fixedIndexes.contains(i)) {
+          continue;
+        }
         collectDeterminedTypeVariables(
             genericArgs.get(i), !covariantIndexes.contains(i), typeParameters, result);
       }
@@ -6478,6 +6638,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * argument of {@code interface W<E> extends V<@NonNull E, E>}; see {@link
    * #declarationFixedHierarchies}.
    *
+   * <p>This method compares a fixed type argument of {@code castSuper} by its qualifiers only; see
+   * {@link #isSubtypeWithFixedTypeArguments}. If an enclosing type has a fixed type argument, this
+   * method conservatively returns false.
+   *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
@@ -6602,7 +6766,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
         castLevelForSubtypeTest.setTypeArguments(newArgs);
       }
-      if (!typeHierarchy.isSubtype(exprLevel, castLevelForSubtypeTest)) {
+      if (!isSubtypeWithFixedTypeArguments(exprLevel, castLevelForSubtypeTest)) {
         return false;
       }
       if (exprLevel.isUnderlyingTypeRaw() || castLevel.isUnderlyingTypeRaw()) {
@@ -6619,6 +6783,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       List<Integer> covariantArgIndexes = typeHierarchy.getCovariantArgIndexes(castLevel);
+      // isSubtypeWithFixedTypeArguments compared the qualifiers of these type arguments.  Their
+      // Java types are unrelated to those of exprArgs, so the loops below cannot compare them.
+      Set<Integer> fixedIndexes = fixedTypeArgumentIndexes(exprLevel, castLevel);
       // TypeHierarchy#isSubtype does not compare the type arguments of enclosing types within
       // type arguments, such as that of Outer<T> in Shared<Outer<T>.Inner>.  For COVARIANT, a
       // covariant type argument of exprLevel need only be a subtype of that of castLevel.  So need,
@@ -6636,6 +6803,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // The value's type argument is the cast's type argument, as for `interface
           // BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T>`, so the expression's type
           // argument, which is only an upper bound on it, need not be compared with it.
+          continue;
+        }
+        if (fixedIndexes.contains(i)) {
           continue;
         }
         boolean isSubtypeTest =
@@ -6676,7 +6846,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // covariantly.
           continue;
         }
-        if (determinedIndexes.contains(i)) {
+        if (determinedIndexes.contains(i) || fixedIndexes.contains(i)) {
           continue;
         }
         AnnotatedTypeMirror exprArg = exprArgs.get(i);
@@ -8469,6 +8639,137 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if {@code exprBound} is a subtype of {@code castTypeAsExprBound}, except that this
+   * method compares a fixed type argument by its qualifiers only.
+   *
+   * <p>A type argument of {@code castTypeAsExprBound} is <em>fixed</em> if it is neither a type
+   * variable nor a wildcard, but the corresponding type argument of {@code exprBound} is one. In a
+   * checked cast, the declaration of the class of the cast type determines a fixed type argument.
+   * For example, in a cast from {@code Comparable<T>} to {@code Integer}, the type argument of
+   * {@code Comparable<Integer>} is fixed, because {@code Integer} implements {@code
+   * Comparable<Integer>}. Because the run-time check of the cast verifies the class of the value,
+   * it verifies each fixed type argument. So, this method returns false for a fixed type argument
+   * only if its qualifiers are not within the bounds of the type variable or wildcard, as in a cast
+   * from {@code Collection<@Nullable E>} to a class that implements {@code Collection<@NonNull
+   * String>}.
+   *
+   * <p>{@link TypeHierarchy#isSubtype} cannot compare a fixed type argument, because it requires
+   * the Java type of its first argument to be a subtype of the Java type of its second argument. A
+   * type argument that is declared {@link org.checkerframework.framework.qual.Covariant} is
+   * compared by subtyping, so it is not treated as fixed if the upper bound of the type variable or
+   * wildcard is a subtype of its erasure, as for {@code View<? extends List<String>>} and {@code
+   * View<List<String>>}.
+   *
+   * @param exprBound the type of a casted expression, or a bound of it if it is an intersection
+   * @param castTypeAsExprBound the supertype of the cast type that has the same erasure as {@code
+   *     exprBound}
+   * @return true if {@code exprBound} is a subtype of {@code castTypeAsExprBound}, comparing each
+   *     fixed type argument by its qualifiers only
+   */
+  private boolean isSubtypeWithFixedTypeArguments(
+      AnnotatedTypeMirror exprBound, AnnotatedTypeMirror castTypeAsExprBound) {
+    AnnotatedTypeMirror castSupertype = castTypeAsExprBound.deepCopy();
+    AnnotatedTypeMirror exprComponent = exprBound;
+    AnnotatedTypeMirror castComponent = castSupertype;
+    while (exprComponent.getKind() == TypeKind.ARRAY && castComponent.getKind() == TypeKind.ARRAY) {
+      exprComponent = ((AnnotatedArrayType) exprComponent).getComponentType();
+      castComponent = ((AnnotatedArrayType) castComponent).getComponentType();
+    }
+    if (exprComponent.getKind() == TypeKind.DECLARED
+        && castComponent.getKind() == TypeKind.DECLARED) {
+      AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprComponent;
+      AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castComponent;
+      Set<Integer> fixedIndexes = fixedTypeArgumentIndexes(exprDeclared, castDeclared);
+      if (!fixedIndexes.isEmpty()) {
+        List<AnnotatedTypeMirror> exprArgs = exprDeclared.getTypeArguments();
+        List<AnnotatedTypeMirror> castArgs = new ArrayList<>(castDeclared.getTypeArguments());
+        for (int i : fixedIndexes) {
+          AnnotatedTypeMirror exprArg = exprArgs.get(i);
+          AnnotatedTypeMirror castArg = castArgs.get(i);
+          if (!typeHierarchy.isSubtypeShallowEffective(castArg, exprArg)
+              || !typeHierarchy.isSubtypeShallowEffective(
+                  AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, exprArg),
+                  castArg)) {
+            return false;
+          }
+          // The call to `isSubtype` below compares exprArg with itself.
+          castArgs.set(i, exprArg);
+        }
+        castDeclared.setTypeArguments(castArgs);
+      }
+    }
+    return typeHierarchy.isSubtype(exprBound, castSupertype);
+  }
+
+  /**
+   * Returns the indexes of the fixed type arguments of {@code castSuper}; see {@link
+   * #isSubtypeWithFixedTypeArguments}. Returns the empty set if the two types have different
+   * numbers of type arguments, as when one of them is raw.
+   *
+   * @param exprSuper the type of the casted expression, viewed as an instance of the class of
+   *     {@code castSuper}
+   * @param castSuper a supertype of the type of the cast, or that type itself
+   * @return the indexes of the fixed type arguments of {@code castSuper}
+   */
+  private Set<Integer> fixedTypeArgumentIndexes(
+      AnnotatedDeclaredType exprSuper, AnnotatedDeclaredType castSuper) {
+    List<AnnotatedTypeMirror> exprArgs = exprSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> castArgs = castSuper.getTypeArguments();
+    if (exprArgs.size() != castArgs.size()) {
+      return Collections.emptySet();
+    }
+    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castSuper);
+    Set<Integer> result = new HashSet<>();
+    for (int i = 0; i < castArgs.size(); i++) {
+      AnnotatedTypeMirror exprArg = exprArgs.get(i);
+      AnnotatedTypeMirror castArg = castArgs.get(i);
+      if (!isTypeVariableOrWildcard(exprArg) || isTypeVariableOrWildcard(castArg)) {
+        continue;
+      }
+      if (covariantIndexes.contains(i)) {
+        AnnotatedTypeMirror exprUpper = exprArg;
+        while (exprUpper.getKind() == TypeKind.WILDCARD) {
+          exprUpper = ((AnnotatedWildcardType) exprUpper).getExtendsBound();
+        }
+        if (types.isSubtype(
+            exprUpper.getUnderlyingType(), types.erasure(castArg.getUnderlyingType()))) {
+          // TypeHierarchy#isSubtype can compare the covariant type arguments.
+          continue;
+        }
+      }
+      result.add(i);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the indexes of the fixed type arguments (see {@link #fixedTypeArgumentIndexes}) of
+   * {@code castType} viewed as an instance of the class of {@code exprSuper}.
+   *
+   * @param castType the innermost component type of the type of a cast
+   * @param exprSuper the innermost component type of the casted expression, viewed as an instance
+   *     of a supertype of the class of {@code castType}; a declared type
+   * @return the indexes of the fixed type arguments of {@code castType} viewed as an instance of
+   *     the class of {@code exprSuper}
+   */
+  private Set<Integer> fixedCastTypeArgumentIndexes(
+      AnnotatedTypeMirror castType, AnnotatedTypeMirror exprSuper) {
+    AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprSuper;
+    return fixedTypeArgumentIndexes(
+        exprDeclared, AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprDeclared));
+  }
+
+  /**
+   * Returns true if {@code type} is a type variable or a wildcard.
+   *
+   * @param type a type
+   * @return true if {@code type} is a type variable or a wildcard
+   */
+  private static boolean isTypeVariableOrWildcard(AnnotatedTypeMirror type) {
+    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD;
+  }
+
+  /**
    * Returns true if the supertype of {@code subtype} whose class is that of {@code supertype} is
    * raw. Such a supertype determines no type argument.
    *
@@ -9094,8 +9395,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
    * explicitly annotated. In a hierarchy in which the type of a binding variable has a qualifier
-   * parameter, the qualifiers must be invariant, as for a cast. A deconstruction pattern is not
-   * checked.
+   * parameter, the qualifiers must be invariant, as for a cast. A record pattern is checked by
+   * {@link #checkRecordPatternTypeInference} and {@link #checkNestedTypePatterns} instead.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
    * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
@@ -9135,7 +9436,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else {
-      // TODO: implement deconstructed patterns.
+      // A record pattern is checked by `checkRecordPatternTypeInference` and
+      // `checkNestedTypePatterns`.
     }
   }
 
@@ -9201,15 +9503,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the type of the values of {@code expType} that a run-time type test can match. The type
-   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern in a case
-   * label, whose switch selector has type {@code expType}.
+   * test is an instanceof, whose left operand has type {@code expType}; a type pattern in a case
+   * label, whose switch selector has type {@code expType}; or a type pattern nested in a record
+   * pattern, whose record component has type {@code expType}.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
-   * a type pattern in a case label matches null.
+   * type test rejects some values whatever their Java type; for example, none of an instanceof, a
+   * type pattern in a case label, and a nested type pattern that is not unconditional matches null.
    *
    * @param expType the type of the value that a type test tests: an instanceof expression's left
-   *     operand or a switch selector
+   *     operand, a switch selector, or a record component
    * @return the type of the values of {@code expType} that the type test can match
    */
   protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
@@ -9654,7 +9957,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param varType the annotated type of the variable
    * @param valueType the annotated type of the value
    * @param errorLocation the location to use when reporting the error message; this is NOT the tree
-   *     for {@code valueType} in all cases
+   *     for {@code valueType} in all cases. If it is a {@code BindingPatternTree}, the assignment
+   *     initializes the binding variable, so this method does not issue a {@code monotonic} error.
    * @param errorKey the error message key to use if the check fails
    * @param extraArgs arguments to the error message key, before "found" and "expected" types
    * @return true if the check succeeds, false if an error message was issued
@@ -9673,8 +9977,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // TODO: integrate with subtype test.
     if (result) {
+      // A binding variable has no earlier value, so its initialization cannot violate monotonicity.
+      boolean isBindingInitialization = errorLocation instanceof BindingPatternTree;
       for (Class<? extends Annotation> mono : atypeFactory.getSupportedMonotonicTypeQualifiers()) {
-        if (valueType.hasPrimaryAnnotation(mono) && varType.hasPrimaryAnnotation(mono)) {
+        if (!isBindingInitialization
+            && valueType.hasPrimaryAnnotation(mono)
+            && varType.hasPrimaryAnnotation(mono)) {
           checker.reportError(
               errorLocation,
               "monotonic",
