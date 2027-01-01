@@ -552,6 +552,14 @@ public class NullnessAnnotatedTypeFactory
   }
 
   @Override
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    // A record pattern does not match null (JLS 14.30.2).
+    AnnotatedTypeMirror result = matchedType.shallowCopy();
+    result.replaceAnnotation(NONNULL);
+    return result;
+  }
+
+  @Override
   public AnnotatedTypeMirror getMethodReturnType(MethodTree m, ReturnTree r) {
     AnnotatedTypeMirror result = super.getMethodReturnType(m, r);
     replacePolyQualifier(result, r);
