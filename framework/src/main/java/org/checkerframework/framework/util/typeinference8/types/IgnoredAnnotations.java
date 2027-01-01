@@ -20,6 +20,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
@@ -343,9 +344,9 @@ final class IgnoredAnnotations {
    *             without this replacement its result would depend on the order of {@code type1} and
    *             {@code type2}. Exception: if either position is a type variable, then neither is
    *             replaced, because a type variable's annotations are not a single qualifier (see
-   *             {@link #replaceBothIgnoredWithGlb}). The greatest lower bound then takes the
-   *             annotations at that position from one of its arguments, so they depend on the order
-   *             of {@code type1} and {@code type2}.
+   *             {@link #replaceBothIgnored}). The greatest lower bound then takes the annotations
+   *             at that position from one of its arguments, so they depend on the order of {@code
+   *             type1} and {@code type2}.
    *       </ul>
    * </ol>
    *
@@ -392,7 +393,7 @@ final class IgnoredAnnotations {
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = ignoredPositions(asSuper2, atm2, qh);
     replaceIgnoredWithCorresponding(atm1, atm2, ignored1, ignored2, true);
     if (forGlb) {
-      replaceBothIgnoredWithGlb(atm1, atm2, ignored1, ignored2, qh);
+      replaceBothIgnored(atm1, atm2, ignored1, ignored2, true, qh);
     }
     // A type variable is returned itself, because the least upper bound or greatest lower bound
     // needs it rather than its upper bound.  TODO: Replace the ignored positions within the upper
@@ -400,6 +401,51 @@ final class IgnoredAnnotations {
     return new ReplacedTypes(
         isTypeVariable(upToDate1) ? upToDate1.getAnnotatedType() : atm1,
         isTypeVariable(upToDate2) ? upToDate2.getAnnotatedType() : atm2);
+  }
+
+  /**
+   * Returns the annotated type of {@code type}, in which each ignored position that corresponds to
+   * an ignored position of {@code other} has the greatest lower bound or least upper bound of the
+   * annotations of the two positions, in each hierarchy in which the annotations of both are
+   * ignored. Other annotations are unchanged. See {@link #replaceBothIgnored} for exceptions.
+   *
+   * <p>Positions correspond after {@code other}, or its upper bound if it is a type variable, is
+   * viewed as the class of {@code type}. No annotations are combined if it cannot be viewed so, or
+   * if {@code type} is a type variable.
+   *
+   * @param type a type
+   * @param other a type
+   * @param forGlb true to use the greatest lower bound, false to use the least upper bound
+   * @param qh the qualifier hierarchy
+   * @param types the type utilities
+   * @return the annotated type of {@code type}, with the annotations that both types ignore
+   *     combined
+   */
+  static AnnotatedTypeMirror combineBothIgnored(
+      AbstractType type, AbstractType other, boolean forGlb, QualifierHierarchy qh, Types types) {
+    AbstractType upToDate = upToDate(type);
+    AbstractType upToDateOther = upToDate(other);
+    if (upToDate.getOrigin() == null
+        || upToDateOther.getOrigin() == null
+        || isTypeVariable(upToDate)) {
+      return upToDate.getAnnotatedType();
+    }
+    AbstractType otherAsSuper =
+        asSuper(upperBoundIfTypeVariable(upToDateOther), upToDate.getJavaType(), types);
+    if (!types.isSameType(
+        types.erasure(upToDate.getJavaType()), types.erasure(otherAsSuper.getJavaType()))) {
+      return upToDate.getAnnotatedType();
+    }
+    AnnotatedTypeMirror atm = upToDate.getAnnotatedType().deepCopy();
+    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType().deepCopy();
+    replaceBothIgnored(
+        atm,
+        otherATM,
+        ignoredPositions(upToDate, atm, qh),
+        ignoredPositions(otherAsSuper, otherATM, qh),
+        forGlb,
+        qh);
+    return atm;
   }
 
   /**
@@ -1238,26 +1284,41 @@ final class IgnoredAnnotations {
 
   /**
    * Gives each pair of corresponding positions of {@code atm1} and {@code atm2} the greatest lower
-   * bound of their annotations, in each hierarchy in which the annotations at both positions are
-   * ignored. Positions correspond as in {@link #replaceIgnoredWithCorresponding}. If either
-   * position is a wildcard, the annotations of its bound are used (see {@link #boundOf}). Nothing
-   * is replaced at a pair of positions of which either is a type variable, because a type
-   * variable's annotations are not a single qualifier. Such a pair keeps its annotations, so the
-   * greatest lower bound takes the annotations there from one of its arguments (see {@link
-   * #replaceIgnoredForLubOrGlb}).
+   * bound or least upper bound of their annotations, in each hierarchy in which the annotations at
+   * both positions are ignored. Positions correspond as in {@link
+   * #replaceIgnoredWithCorresponding}. If either position is a wildcard, the annotations of its
+   * bound are used (see {@link #boundOf}). Nothing is replaced at a pair of positions of which
+   * either is a type variable, because a type variable's annotations are not a single qualifier.
+   * Such a pair keeps its annotations, so the greatest lower bound takes the annotations there from
+   * one of its arguments (see {@link #replaceIgnoredForLubOrGlb}).
+   *
+   * <p>For a least upper bound, if either position is the lower bound of a wildcard, then both get
+   * the greatest lower bound of their annotations. {@link
+   * org.checkerframework.framework.util.AtmLubVisitor} combines the lower bounds of wildcards that
+   * are type arguments in the same way.
    *
    * @param atm1 a type; side-effected by this method
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
    * @param ignored2 the ignored positions of {@code atm2}
+   * @param forGlb true to use the greatest lower bound, false to use the least upper bound
    * @param qh the qualifier hierarchy
    */
-  private static void replaceBothIgnoredWithGlb(
+  private static void replaceBothIgnored(
       AnnotatedTypeMirror atm1,
       AnnotatedTypeMirror atm2,
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1,
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
+      boolean forGlb,
       QualifierHierarchy qh) {
+    if (ignored1.isEmpty() || ignored2.isEmpty()) {
+      return;
+    }
+    Set<AnnotatedTypeMirror> lowerBounds = Collections.newSetFromMap(new IdentityHashMap<>());
+    if (!forGlb) {
+      addWildcardLowerBounds(atm1, lowerBounds);
+      addWildcardLowerBounds(atm2, lowerBounds);
+    }
     allCorrespondingPositionsMatch(
         atm1,
         atm2,
@@ -1272,22 +1333,45 @@ final class IgnoredAnnotations {
               || bound2.getKind() == TypeKind.TYPEVAR) {
             return true;
           }
+          boolean useGlb =
+              forGlb || lowerBounds.contains(position1) || lowerBounds.contains(position2);
           for (AnnotationMirror top : bothIgnored) {
             AnnotationMirror anno1 = bound1.getAnnotationInHierarchy(top);
             AnnotationMirror anno2 = bound2.getAnnotationInHierarchy(top);
             if (anno1 == null || anno2 == null) {
               continue;
             }
-            AnnotationMirror glb =
-                qh.greatestLowerBoundShallow(
-                    anno1, bound1.getUnderlyingType(), anno2, bound2.getUnderlyingType());
-            if (glb != null) {
-              position1.replaceAnnotation(glb);
-              position2.replaceAnnotation(glb);
+            TypeMirror tm1 = bound1.getUnderlyingType();
+            TypeMirror tm2 = bound2.getUnderlyingType();
+            AnnotationMirror combined =
+                useGlb
+                    ? qh.greatestLowerBoundShallow(anno1, tm1, anno2, tm2)
+                    : qh.leastUpperBoundShallow(anno1, tm1, anno2, tm2);
+            if (combined != null) {
+              position1.replaceAnnotation(combined);
+              position2.replaceAnnotation(combined);
             }
           }
           return true;
         });
+  }
+
+  /**
+   * Adds to {@code result} the lower bound of each wildcard that {@code type} contains.
+   *
+   * @param type a type
+   * @param result the identity set to which to add the lower bounds; side-effected by this method
+   */
+  private static void addWildcardLowerBounds(
+      AnnotatedTypeMirror type, Set<AnnotatedTypeMirror> result) {
+    new SimpleAnnotatedTypeScanner<Void, Set<AnnotatedTypeMirror>>(
+            (t, lowerBounds) -> {
+              if (t instanceof AnnotatedWildcardType wildcard) {
+                lowerBounds.add(wildcard.getSuperBound());
+              }
+              return null;
+            })
+        .visit(type, result);
   }
 
   /**
