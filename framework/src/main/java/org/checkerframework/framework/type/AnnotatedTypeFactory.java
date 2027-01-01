@@ -70,6 +70,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
@@ -139,6 +140,7 @@ import org.checkerframework.framework.util.FieldInvariants;
 import org.checkerframework.framework.util.TreePathCacher;
 import org.checkerframework.framework.util.TypeInformationPresenter;
 import org.checkerframework.framework.util.typeinference8.DefaultTypeArgumentInference;
+import org.checkerframework.framework.util.typeinference8.RecordPatternTypeInference;
 import org.checkerframework.framework.util.typeinference8.TypeArgumentInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationFormatter;
@@ -151,6 +153,8 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SystemUtil;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeAnnotationUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypeSystemError;
@@ -570,6 +574,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * programmer wrote.
    */
   protected final Map<Tree, AnnotatedTypeMirror> fromMemberTreeCache;
+
+  /**
+   * Mapping from a record pattern to the most recent result of inferring its type. A cached result
+   * is valid only while the type that the record pattern is matched against equals the result's
+   * {@code matchedType()}; that type can differ at different points in the dataflow analysis.
+   * Created by the first inference if {@link #shouldCache} is true; null until then.
+   */
+  private @MonotonicNonNull Map<Tree, RecordPatternTypeInference.Result>
+      recordPatternTypeInferenceCache;
+
+  /**
+   * Compares two types by their primary annotations and the primary annotations of the types nested
+   * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   */
+  private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
+      new EqualityAtmComparer() {
+        @Override
+        protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+          return arePrimaryAnnosEqual(type1, type2);
+        }
+      };
 
   /**
    * Mapping from a type tree to its annotated type; before defaults are applied, just what the
@@ -1027,6 +1052,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       fromMemberTreeCache.clear();
       fromTypeTreeCache.clear();
       classAndMethodTreeCache.clear();
+      if (recordPatternTypeInferenceCache != null) {
+        recordPatternTypeInferenceCache.clear();
+      }
 
       // There is no need to clear the following cache, it is limited by cache size and it
       // contents won't change between compilation units.
@@ -3475,10 +3503,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * if it is more specific than the qualifier that this method gives the value being boxed.
    *
    * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the boxing conversion.
+   * dataflow gives the adapted declared return type and the adapted store value the qualifier, if
+   * any, of the call's unadapted value (the more specific of the declared return type and the
+   * store's value). It gives the adapted value being boxed the qualifier of the result of the first
+   * comparison above if that result exists, and otherwise the qualifier of the call's unadapted
+   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B} but
+   * omits that hierarchy for the value being boxed, then the adapted value being boxed gets
+   * {@code @B}, not {@code @A}. Dataflow also limits and compares the adapted values as described
+   * below. So, omitting a hierarchy does not necessarily omit a qualifier in that hierarchy from
+   * the result of the boxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
@@ -3607,10 +3640,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * if it is more specific than the qualifier that this method gives the receiver.
    *
    * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the unboxing conversion.
+   * dataflow gives the adapted declared return type and the adapted store value the qualifier, if
+   * any, of the call's unadapted value (the more specific of the declared return type and the
+   * store's value). It gives the adapted receiver the qualifier of the result of the first
+   * comparison above if that result exists, and otherwise the qualifier of the call's unadapted
+   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B} but
+   * omits that hierarchy for the receiver, then the adapted receiver gets {@code @B}, not
+   * {@code @A}. Dataflow also limits and compares the adapted values as described below. So,
+   * omitting a hierarchy does not necessarily omit a qualifier in that hierarchy from the result of
+   * the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
@@ -4412,38 +4450,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public @Nullable TreePath getVisitorTreePath() {
     return visitorTreePath;
-  }
-
-  /**
-   * Returns true if {@code elt} is the binding variable of a type pattern that is nested in a
-   * record pattern, such as {@code s} in {@code o instanceof Box(String s)}.
-   *
-   * @param elt an element
-   * @return true if {@code elt} is the binding variable of a type pattern that is nested in a
-   *     record pattern
-   */
-  public boolean isNestedBindingVariable(Element elt) {
-    // TODO: Once #8521 refines a nested binding variable by its record component, default nested
-    // binding variables to top as well, and remove this method and the special cases that call
-    // it.  See #7032.
-    if (elt.getKind() != ElementKind.BINDING_VARIABLE) {
-      return false;
-    }
-    Tree decl = declarationFromElement(elt);
-    if (decl == null) {
-      return false;
-    }
-    TreePath path = getPath(decl);
-    if (path == null) {
-      return false;
-    }
-    // The parent of the variable is a binding pattern, whose parent might be a record pattern.
-    TreePath bindingPattern = path.getParentPath();
-    if (bindingPattern == null) {
-      return false;
-    }
-    TreePath enclosing = bindingPattern.getParentPath();
-    return enclosing != null && TreeUtils.isDeconstructionPatternTree(enclosing.getLeaf());
   }
 
   /**
@@ -6156,7 +6162,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (result == null) {
       return null;
     }
-    result = result.deepCopy();
+    // Adding a primary qualifier to a type variable changes its bounds, and removing the qualifier
+    // does not restore them.  So if the result is a type variable, start from an unannotated use
+    // of it, because the result might have no primary qualifier in some hierarchy.
+    result =
+        result.getKind() == TypeKind.TYPEVAR
+            ? unannotatedUse((TypeVariable) result.getUnderlyingType())
+            : result.deepCopy();
     boolean declaredOrArray =
         result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
     // The effective qualifiers of lowerBound, computed only if needed.
@@ -6185,6 +6197,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns a use of {@code typeVariable} that has no primary qualifiers. The declaration of {@code
+   * typeVariable} supplies the qualifiers of its bounds.
+   *
+   * @param typeVariable a type variable
+   * @return a use of {@code typeVariable} that has no primary qualifiers
+   */
+  private AnnotatedTypeMirror unannotatedUse(TypeVariable typeVariable) {
+    return getAnnotatedType(typeVariable.asElement()).asUse();
   }
 
   /**
@@ -7066,28 +7089,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return methodExe.getReturnType();
       }
       case CONDITIONAL_EXPRESSION -> {
-        ConditionalExpressionTree conditionalExpressionTree =
-            (ConditionalExpressionTree) parentTree;
-        AnnotatedTypeMirror trueType =
-            getAnnotatedType(conditionalExpressionTree.getTrueExpression());
-        AnnotatedTypeMirror falseType =
-            getAnnotatedType(conditionalExpressionTree.getFalseExpression());
-        // Known cases where we must use LUB because falseType/trueType will not be equal:
-        // a) when one of the types is a type variable that extends a functional interface
-        //    or extends a type variable that extends a functional interface
-        // b) When one of the two sides of the expression is a reference to a sub-interface.
-        //   e.g.   interface ConsumeStr {
-        //              public void consume(String s)
-        //          }
-        //          interface SubConsumer extends ConsumeStr {
-        //              default void someOtherMethod() { ... }
-        //          }
-        //   SubConsumer s = ...;
-        //   ConsumeStr stringConsumer = (someCondition) ? s : System.out::println;
-        AnnotatedTypeMirror conditionalType =
-            AnnotatedTypes.leastUpperBound(this, trueType, falseType);
-        assertIsFunctionalInterface(conditionalType.getUnderlyingType(), parentTree, tree);
-        return conditionalType;
+        // The target type of an operand of a poly conditional expression is the target type of the
+        // conditional expression.  It is not the least upper bound of the types of the operands:
+        // the type of an operand that is a lambda or method reference has only default qualifiers.
+        return getFunctionalInterfaceType(parentTree);
       }
       case CASE -> {
         // Get the functional interface type of the whole switch expression.
@@ -7227,6 +7232,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             newArg = this.toAnnotatedType(correctArgType, false);
             newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
           }
+          // The bounds check below compares newArg, so newArg needs qualifiers in every place, such
+          // as on `Number` in `Collection<? extends Number>`.
+          addDefaultAnnotations(newArg);
 
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {
@@ -7550,9 +7558,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotationMirrorSet superBoundAnnos =
         AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound);
     if (correctArgType.getKind() == TypeKind.TYPEVAR) {
-      // The declaration supplies the qualifiers of the type variable's bounds.
-      AnnotatedTypeMirror typeVarUse =
-          getAnnotatedType(((TypeVariable) correctArgType).asElement()).asUse();
+      AnnotatedTypeMirror typeVarUse = unannotatedUse((TypeVariable) correctArgType);
       AnnotatedTypeMirror result = restrictToUpperBound(typeVarUse, wildcardType.getExtendsBound());
       if (getTypeHierarchy().isSubtype(superBound, result)) {
         return result;
@@ -7634,8 +7640,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * source} is an array type and {@code shape} is a declared type, such as {@code Serializable},
    * then {@code shape} gets the primary qualifiers of {@code source}. If {@code source} is a type
    * variable and {@code shape} is not, then {@code shape} is adapted to the upper bound of {@code
-   * source}, except that its primary qualifiers are the effective qualifiers of {@code source}.
-   * Other positions keep the qualifiers of {@code shape}, if any.
+   * source}, except that its primary qualifiers are the effective qualifiers of {@code source}. If
+   * {@code source} is an intersection type, then {@code shape} is adapted to the first bound of
+   * {@code source} whose Java type is a subtype of that of {@code shape}, except that its primary
+   * qualifiers are those of {@code source}. Other positions keep the qualifiers of {@code shape},
+   * if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -7658,6 +7667,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           adaptQualifiersToShape(shape, ((AnnotatedTypeVariable) source).getUpperBound());
       result.replaceAnnotations(sourceAnnos);
       return result;
+    }
+    if (source instanceof AnnotatedIntersectionType sourceIntersection) {
+      for (AnnotatedTypeMirror bound : sourceIntersection.getBounds()) {
+        if (types.isSubtype(bound.getUnderlyingType(), shape.getUnderlyingType())) {
+          AnnotatedTypeMirror result = adaptQualifiersToShape(shape, bound);
+          result.replaceAnnotations(source.getPrimaryAnnotations());
+          return result;
+        }
+      }
+      return shape;
     }
     if (shape.getKind() == TypeKind.ARRAY && source.getKind() == TypeKind.ARRAY) {
       AnnotatedArrayType shapeArray = (AnnotatedArrayType) shape;
@@ -7743,8 +7762,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Java type is a proper subtype of that of {@code source}, as when the {@code super} bound is
    * {@code String} and {@code source} is {@code @Nullable Object}, and it gets the effective
    * lower-bound qualifiers of {@code source} as its primary qualifiers. A {@code super} bound that
-   * is a type variable keeps its qualifiers, because a primary qualifier on a type variable would
-   * also change its upper bound.
+   * is a type variable, such as {@code E}, instead gets only the primary qualifiers of {@code
+   * source}. For example, it becomes {@code @Nullable E} if {@code source} is {@code @Nullable
+   * Object}, and it becomes {@code E} if {@code source} is an unannotated type variable that is the
+   * upper bound of {@code E}.
    *
    * @param shapeWildcard a {@code ? super} wildcard; is side-effected
    * @param source a type whose Java type is a supertype of that of the {@code super} bound of
@@ -7759,6 +7780,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         || shapeSuperBound.getKind() == TypeKind.ARRAY) {
       shapeSuperBound.replaceAnnotations(
           AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, source));
+    } else if (shapeSuperBound.getKind() == TypeKind.TYPEVAR) {
+      AnnotatedTypeMirror typeVarUse =
+          unannotatedUse((TypeVariable) shapeSuperBound.getUnderlyingType());
+      typeVarUse.replaceAnnotations(source.getPrimaryAnnotations());
+      shapeWildcard.setSuperBound(typeVarUse);
     }
   }
 
@@ -7815,6 +7841,228 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns why the type arguments of the record pattern {@code recordPattern} cannot be inferred,
+   * or null if they can be.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} in the current compilation unit
+   * @return why inference fails for {@code recordPattern}, or null
+   */
+  public RecordPatternTypeInference.@Nullable Failure getRecordPatternTypeInferenceFailure(
+      Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    if (path == null) {
+      throw new BugInCF(
+          "No path to record pattern %s", TreeUtils.toStringTruncated(recordPattern, 65));
+    }
+    return inferRecordPatternType(path).failure();
+  }
+
+  /**
+   * Returns the annotated types of the record components of the record pattern {@code
+   * recordPattern}, in declaration order. These are the types that the nested patterns of {@code
+   * recordPattern} are matched against.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the annotated types of the record components of {@code recordPattern}
+   */
+  public List<AnnotatedTypeMirror> getRecordPatternComponentTypes(Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    List<AnnotatedTypeMirror> componentTypes =
+        path == null
+            ? getRecordComponentTypes(getDefaultRecordPatternType(recordPattern))
+            : inferRecordPatternType(path).componentTypes();
+    return CollectionsP.mapList(AnnotatedTypeMirror::deepCopy, componentTypes);
+  }
+
+  /**
+   * Infers the type of the record pattern at {@code path}.
+   *
+   * @param path the path to a {@code DeconstructionPatternTree}
+   * @return the result of inferring the type of the record pattern
+   */
+  private RecordPatternTypeInference.Result inferRecordPatternType(TreePath path) {
+    Tree recordPattern = path.getLeaf();
+    AnnotatedTypeMirror matchedType = recordPatternMatchedType(getTypeMatchedAgainstPattern(path));
+    if (shouldCache && recordPatternTypeInferenceCache != null) {
+      RecordPatternTypeInference.Result cached = recordPatternTypeInferenceCache.get(recordPattern);
+      if (cached != null && isSameTypeAndAnnotations(cached.matchedType(), matchedType)) {
+        return cached;
+      }
+    }
+    RecordPatternTypeInference.Result result =
+        new RecordPatternTypeInference(this, path).infer(matchedType);
+    if (shouldCache) {
+      if (recordPatternTypeInferenceCache == null) {
+        recordPatternTypeInferenceCache = MapsP.createLruCache(getCacheSize());
+      }
+      recordPatternTypeInferenceCache.put(recordPattern, result);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the type of the values of {@code matchedType} that a record pattern can match. The
+   * record pattern invokes the accessors of the record class on such a value, so the result
+   * determines how the accessors' polymorphic qualifiers are resolved.
+   *
+   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
+   * a record pattern rejects some values whatever their Java type; for example, a record pattern
+   * does not match null (JLS 14.30.2).
+   *
+   * @param matchedType the type of the values that are matched against a record pattern
+   * @return the type of the values of {@code matchedType} that a record pattern can match
+   */
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    return matchedType;
+  }
+
+  /**
+   * Returns the Java type of the record pattern {@code recordPattern}, with default annotations.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the Java type of {@code recordPattern}, with default annotations
+   */
+  public AnnotatedDeclaredType getDefaultRecordPatternType(Tree recordPattern) {
+    AnnotatedDeclaredType type =
+        (AnnotatedDeclaredType) toAnnotatedType(TreeUtils.typeOf(recordPattern), false);
+    addDefaultAnnotations(type);
+    return type;
+  }
+
+  /**
+   * Returns the annotated types of the record components of a record pattern whose type is {@code
+   * patternType}, in declaration order. Each component type is the return type of the component's
+   * accessor as a member of the capture of {@code patternType}, with polymorphic qualifiers
+   * resolved: the type of an invocation of that accessor on a receiver of that captured type.
+   *
+   * <p>Unlike {@link #getRecordPatternComponentTypes}, this method does no inference: it uses
+   * {@code patternType} as given.
+   *
+   * @param patternType the type of a record pattern
+   * @return the annotated types of the record components
+   */
+  public List<AnnotatedTypeMirror> getRecordComponentTypes(AnnotatedDeclaredType patternType) {
+    AnnotatedTypeMirror receiverType = applyCaptureConversion(patternType);
+    TypeElement record = TypesUtils.getTypeElement(patternType.getUnderlyingType());
+    assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
+    List<AnnotatedTypeMirror> componentTypes = new ArrayList<>();
+    for (RecordComponentElement component : record.getRecordComponents()) {
+      ExecutableElement accessor = component.getAccessor();
+      AnnotatedExecutableType accessorType =
+          applyRecordTypesToAccessors(accessor, getAnnotatedType(accessor));
+      AnnotatedExecutableType memberType =
+          AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
+      resolvePolymorphicQualifiersWithReceiver(receiverType, memberType);
+      componentTypes.add(memberType.getReturnType());
+    }
+    return componentTypes;
+  }
+
+  /**
+   * Resolves the polymorphic qualifiers of {@code type}, the type of a method that is invoked, with
+   * no arguments, on a receiver of type {@code receiverType}. This implementation does nothing.
+   *
+   * @param receiverType the type of the receiver of the invocation
+   * @param type the type of a method that has no parameters; is side-effected by this method
+   */
+  protected void resolvePolymorphicQualifiersWithReceiver(
+      AnnotatedTypeMirror receiverType, AnnotatedExecutableType type) {}
+
+  /**
+   * Returns true if the pattern at index {@code index} of the record pattern {@code recordPattern}
+   * is a type pattern that is unconditional (JLS 14.30.3) for the Java type of the record component
+   * that it is matched against.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param index the index of a pattern nested in {@code recordPattern}
+   * @return true if the pattern at {@code index} is a type pattern that is unconditional for the
+   *     type of its record component
+   */
+  public boolean isUnconditionalNestedTypePattern(Tree recordPattern, int index) {
+    Tree nestedPattern = DeconstructionPatternUtils.getNestedPatterns(recordPattern).get(index);
+    if (!(nestedPattern instanceof BindingPatternTree bindingPattern)) {
+      return false;
+    }
+    // Use the Java type of the record pattern, not the qualified type that
+    // `RecordPatternTypeInference` infers, whose type arguments can be more specific than the type
+    // arguments written in the record pattern.  The type of a record component is its type in the
+    // capture of the record pattern's type (JLS 14.30.1 and 4.5.2).
+    DeclaredType capturedPatternType =
+        (DeclaredType) types.capture(TreeUtils.typeOf(recordPattern));
+    TypeElement record = TypesUtils.getTypeElement(capturedPatternType);
+    assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
+    ExecutableElement accessor = record.getRecordComponents().get(index).getAccessor();
+    TypeMirror componentType =
+        ((ExecutableType) types.asMemberOf(capturedPatternType, accessor)).getReturnType();
+    return TypesUtils.isErasedSubtype(
+        componentType, TreeUtils.typeOf(bindingPattern.getVariable()), types);
+  }
+
+  /**
+   * Returns true if {@code type1} and {@code type2} have the same underlying type and the same
+   * annotations.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @return true if {@code type1} and {@code type2} have the same underlying type and the same
+   *     annotations
+   */
+  private boolean isSameTypeAndAnnotations(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    // `AnnotatedTypeMirror#equals` compares underlying types by reference, but the type of an
+    // expression, such as a method invocation, can be a new javac type each time it is computed.
+    // For example, in `l.stream().map(x -> switch (box(x)) { case Box(var t) -> t; })`, the type
+    // of `box(x)` is a different javac type each time it is computed.
+    return types.isSameType(type1.getUnderlyingType(), type2.getUnderlyingType())
+        && ANNOTATION_EQUALITY_COMPARER.visit(type1, type2, null);
+  }
+
+  /**
+   * Returns the annotated type of the record component that the pattern declaring {@code
+   * bindingVariable} is matched against, or null if that pattern is not nested in a record pattern
+   * or {@code bindingVariable} is not in the current compilation unit.
+   *
+   * @param bindingVariable a binding variable
+   * @return the annotated type of the record component that the pattern declaring {@code
+   *     bindingVariable} is matched against, or null
+   */
+  public @Nullable AnnotatedTypeMirror getRecordComponentTypeOfBindingVariable(
+      VariableTree bindingVariable) {
+    TreePath path = getPath(bindingVariable);
+    if (path == null) {
+      return null;
+    }
+    TreePath bindingPatternPath = path.getParentPath();
+    if (!TreeUtils.isDeconstructionPatternTree(bindingPatternPath.getParentPath().getLeaf())) {
+      return null;
+    }
+    return getTypeMatchedAgainstPattern(bindingPatternPath);
+  }
+
+  /**
+   * Returns the annotated type of the values that the pattern at {@code patternPath} is matched
+   * against.
+   *
+   * @param patternPath the path to a pattern
+   * @return the annotated type of the values that the pattern is matched against
+   */
+  private AnnotatedTypeMirror getTypeMatchedAgainstPattern(TreePath patternPath) {
+    Tree pattern = patternPath.getLeaf();
+    TreePath parentPath = patternPath.getParentPath();
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof InstanceOfTree instanceofTree) {
+      return getAnnotatedType(instanceofTree.getExpression());
+    } else if (TreeUtils.isDeconstructionPatternTree(parent)) {
+      int index = DeconstructionPatternUtils.getNestedPatterns(parent).indexOf(pattern);
+      return inferRecordPatternType(parentPath).componentTypes().get(index).deepCopy();
+    } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
+      return getAnnotatedType(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
+    }
+    throw new BugInCF(
+        "Unexpected parent of pattern %s: %s",
+        TreeUtils.toStringTruncated(pattern, 65), TreeUtils.toStringTruncated(parent, 65));
   }
 
   /**
