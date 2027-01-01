@@ -46,6 +46,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    */
   private boolean checkingUnsignedCast = false;
 
+  /**
+   * Creates a ValueVisitor.
+   *
+   * @param checker the checker that uses this visitor
+   */
   public ValueVisitor(BaseTypeChecker checker) {
     super(checker);
   }
@@ -299,7 +304,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       super.checkTypecastSafety(typeCastTree);
       return;
     }
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
+    // Use the type as written, not the type of the cast expression.  With -AignoreRangeOverflow,
+    // flow-sensitive refinement clips the latter to the signed values of the Java type, as from
+    // `@IntRange(from = 0, to = 255) byte` to `@IntRange(from = 0, to = 127) byte`.
+    AnnotatedTypeMirror castType =
+        atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
     AnnotatedTypeMirror exprType = atypeFactory.getAnnotatedType(typeCastTree.getExpression());
     if (castTypeContainsConvertedValues(castType, exprType, true)) {
       return;
@@ -324,9 +333,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    */
   private AnnotatedTypeMirror narrowIntRangeToIntVal(AnnotatedTypeMirror type) {
     AnnotationMirror anno = type.getPrimaryAnnotation();
-    if (anno == null
-        || !atypeFactory.isIntRange(anno)
-        || atypeFactory.getRange(anno).isWiderThan(ValueAnnotatedTypeFactory.MAX_VALUES)) {
+    if (anno == null || !atypeFactory.isIntRange(anno)) {
+      return type;
+    }
+    Range range = atypeFactory.getRange(anno);
+    if (range == null || range.isWiderThan(ValueAnnotatedTypeFactory.MAX_VALUES)) {
       return type;
     }
     AnnotatedTypeMirror result = type.deepCopy();
