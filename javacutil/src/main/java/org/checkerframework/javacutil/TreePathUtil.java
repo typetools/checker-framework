@@ -4,9 +4,9 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -353,7 +353,6 @@ public final class TreePathUtil {
     Tree parent = parentPath.getLeaf();
     switch (parent.getKind()) {
       case ASSIGNMENT, LAMBDA_EXPRESSION, METHOD_INVOCATION, NEW_ARRAY, RETURN -> {
-        // See below for CompoundAssignmentTree.
         return parent;
       }
       case NEW_CLASS -> {
@@ -428,12 +427,9 @@ public final class TreePathUtil {
         return getContextForPolyExpression(parentPath, isLambdaOrMethodRef);
       }
       default -> {
-
-        // 11 Tree.Kinds are CompoundAssignmentTrees,
-        // so use instanceof rather than listing all 11.
-        if (parent instanceof CompoundAssignmentTree) {
-          return parent;
-        }
+        // This case includes every compound assignment, such as `s += id(5)`.  Its right operand
+        // has no target type, because it is an operand of a binary operator: `E1 op= E2` means
+        // `E1 = (T) ((E1) op (E2))` (JLS 15.26.2).
         return null;
       }
     }
@@ -577,5 +573,18 @@ public final class TreePathUtil {
       return TreeUtils.elementFromDeclaration(enclosingClassTree);
     }
     return null;
+  }
+
+  /**
+   * Returns the selector expression of the switch that contains the case label at {@code
+   * caseLabelPath}.
+   *
+   * @param caseLabelPath the path to a case label
+   * @return the selector expression of the switch that contains the case label at {@code
+   *     caseLabelPath}
+   */
+  public static ExpressionTree switchSelectorOfCaseLabel(TreePath caseLabelPath) {
+    // The parent of a case label is a case, whose parent is a switch.
+    return TreeUtils.switchSelector(caseLabelPath.getParentPath().getParentPath().getLeaf());
   }
 }
