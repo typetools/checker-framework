@@ -1975,22 +1975,23 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if evaluating {@code targetTree} or {@code valueTree} might initialize a class: if
-   * either one reads a static field that is not a compile-time constant, or calls a static method,
-   * of a class that might not yet be initialized. The class initializer might have side effects:
-   * for example, in {@code H.shared.arr = Init.trigger.shared.arr}, where {@code shared} is a
-   * static field of {@code H}, initializing {@code Init} might change {@code H.shared} after the
-   * left-hand side has read it. A class is known to be initialized if it is the innermost class
-   * that encloses the assignment or one of its superclasses, because a class and its superclasses
-   * are initialized before any of the class's code runs. A JDK class (in a package whose name
-   * starts with "java.") is assumed not to change a variable of the program when it is initialized.
-   * A class literal, such as {@code Init.class}, does not initialize its class.
+   * Returns true if evaluating {@code trees} might initialize a class: if one of them reads a
+   * static field that is not a compile-time constant, or calls a static method, of a class that
+   * might not yet be initialized. The class initializer might have side effects: for example, in
+   * {@code H.shared.arr = Init.trigger.shared.arr}, where {@code shared} is a static field of
+   * {@code H}, initializing {@code Init} might change {@code H.shared} after the left-hand side has
+   * read it. A class is known to be initialized if it is the innermost class that encloses the
+   * trees or one of its superclasses, because a class and its superclasses are initialized before
+   * any of the class's code runs. A JDK class (in a package whose name starts with "java.") is
+   * assumed not to change a variable of the program when it is initialized. A class literal, such
+   * as {@code Init.class}, does not initialize its class. This method does not account for a {@code
+   * new} expression, which might also initialize a class.
    *
-   * @param targetTree the left-hand side of an assignment
-   * @param valueTree the right-hand side of the assignment
-   * @return true if evaluating {@code targetTree} or {@code valueTree} might initialize a class
+   * @param trees trees that have the same innermost enclosing class, such as the two sides of an
+   *     assignment
+   * @return true if evaluating {@code trees} might initialize a class
    */
-  private boolean mightInitializeClass(Tree targetTree, Tree valueTree) {
+  public boolean mightInitializeClass(Tree... trees) {
     /* Sets {@code found} if the scanned tree might initialize a class. */
     class ClassInitializationFinder extends TreeScanner<Void, Void> {
       /* True if the scanned tree might initialize a class. */
@@ -2048,7 +2049,7 @@ public class DependentTypesHelper {
 
       /*
        * Returns the classes that are known to be initialized:  the innermost class that encloses
-       * the assignment, and its superclasses.
+       * the trees, and its superclasses.
        *
        * @return the classes that are known to be initialized
        */
@@ -2056,7 +2057,7 @@ public class DependentTypesHelper {
         List<TypeElement> result = initialized;
         if (result == null) {
           result = new ArrayList<>();
-          TreePath path = factory.getPath(targetTree);
+          TreePath path = factory.getPath(trees[0]);
           ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
           TypeElement classElement =
               classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
@@ -2080,8 +2081,9 @@ public class DependentTypesHelper {
       }
     }
     ClassInitializationFinder finder = new ClassInitializationFinder();
-    finder.scan(targetTree, null);
-    finder.scan(valueTree, null);
+    for (Tree tree : trees) {
+      finder.scan(tree, null);
+    }
     return finder.found;
   }
 
@@ -2708,7 +2710,7 @@ public class DependentTypesHelper {
         // `field`, and a later block might declare a `String h`.
         JavaExpression receiver = methodCallExpr.getReceiver();
         LocalVariable rootLocal = rootLocalVariable(receiver);
-        if (!isStringLength(methodCallExpr)
+        if (!methodCallExpr.isStringLength()
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
           found = true;
@@ -2862,21 +2864,6 @@ public class DependentTypesHelper {
       parent = p.getParentPath();
     }
     return result;
-  }
-
-  /**
-   * Returns true if {@code methodCall} is a call of {@code String.length()}.
-   *
-   * @param methodCall a method call
-   * @return true if {@code methodCall} is a call of {@code String.length()}
-   */
-  private static boolean isStringLength(MethodCall methodCall) {
-    ExecutableElement method = methodCall.getElement();
-    // String is final, so a method `length()` of a String receiver is String.length().
-    return method.getSimpleName().contentEquals("length")
-        && method.getParameters().isEmpty()
-        && !ElementUtils.isStatic(method)
-        && TypesUtils.isString(methodCall.getReceiver().getType());
   }
 
   /**
