@@ -190,6 +190,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
 
       List<String> a1List = getLessThanExpressions(a1);
       List<String> a2List = getLessThanExpressions(a2);
+      assert a1List != null && a2List != null
+          : "@AssumeAssertion(nullness): @LessThanBottom is a subtype of every qualifier";
       a1List.removeIf(expression -> !containsExpression(a2List, expression)); // intersection
       return createLessThanQualifier(a1List);
     }
