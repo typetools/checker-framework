@@ -6,6 +6,7 @@ import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -437,9 +438,9 @@ public final class TreePathUtil {
         return getContextForPolyExpression(parentPath, isLambdaOrMethodRef);
       }
       default -> {
-        // This case includes every compound assignment, such as `s += id(5)`.  A compound
-        // assignment is not an assignment context (JLS 5.2), so its right operand is not a poly
-        // expression.
+        // This case includes every compound assignment, such as `s += id(5)`.  Its right operand
+        // has no target type, because it is an operand of a binary operator: `E1 op= E2` means
+        // `E1 = (T) ((E1) op (E2))` (JLS 15.26.2).
         return null;
       }
     }
@@ -583,5 +584,18 @@ public final class TreePathUtil {
       return TreeUtils.elementFromDeclaration(enclosingClassTree);
     }
     return null;
+  }
+
+  /**
+   * Returns the selector expression of the switch that contains the case label at {@code
+   * caseLabelPath}.
+   *
+   * @param caseLabelPath the path to a case label
+   * @return the selector expression of the switch that contains the case label at {@code
+   *     caseLabelPath}
+   */
+  public static ExpressionTree switchSelectorOfCaseLabel(TreePath caseLabelPath) {
+    // The parent of a case label is a case, whose parent is a switch.
+    return TreeUtils.switchSelector(caseLabelPath.getParentPath().getParentPath().getLeaf());
   }
 }
