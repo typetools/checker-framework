@@ -726,6 +726,16 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       throw new BugInCF("this can't happen");
     }
 
+    if (isInstance && receiverExpr instanceof ThisReference) {
+      // The method might be a member of an enclosing class, in which case the receiver is an
+      // enclosing instance.
+      TypeMirror typeWithMethod = innermostTypeWithMethod(methodElement, receiverType);
+      if (typeWithMethod != null && !types.isSameType(typeWithMethod, receiverType)) {
+        receiverExpr = new ThisReference(typeWithMethod);
+        receiverType = typeWithMethod;
+      }
+    }
+
     TypeMirror returnType;
     if (isInstance) {
       returnType = TypesUtils.substituteMethodReturnType(methodElement, receiverType, env);
@@ -734,6 +744,26 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     }
 
     return new MethodCall(returnType, methodElement, receiverExpr, arguments);
+  }
+
+  /**
+   * Returns the innermost type, among {@code type} and the classes that enclose it, that declares
+   * or inherits the given method.
+   *
+   * @param method an instance method
+   * @param type the type in which to start the search
+   * @return the innermost type that declares or inherits {@code method}, or null if there is none
+   */
+  private @Nullable TypeMirror innermostTypeWithMethod(ExecutableElement method, TypeMirror type) {
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    TypeMirror searchType = type;
+    while (searchType.getKind() == TypeKind.DECLARED) {
+      if (TypesUtils.isErasedSubtype(searchType, declaringType, types)) {
+        return searchType;
+      }
+      searchType = getTypeOfEnclosingClass((DeclaredType) searchType);
+    }
+    return null;
   }
 
   /**
