@@ -1015,6 +1015,9 @@ public final class ElementUtils {
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
+   * <p>If {@code receiverType} inherits the method from multiple unrelated interfaces, the result
+   * is one of those methods. Use {@link #mostSpecificNoArgumentMethods} to obtain all of them.
+   *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
@@ -1022,17 +1025,40 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<ExecutableElement> methods = mostSpecificNoArgumentMethods(receiverType, methodName, env);
+    return methods.isEmpty() ? null : methods.get(0);
+  }
+
+  /**
+   * Returns the most specific declarations of the no-argument instance method that a call {@code
+   * receiver.methodName()} invokes, where {@code receiver} is an expression of type {@code
+   * receiverType}. There is more than one if {@code receiverType} inherits the method from multiple
+   * unrelated interfaces, as when it is an intersection type whose bounds each declare the method.
+   * The method that runs overrides every one of them, so it satisfies the specification of each.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the most specific declarations of the method that the call invokes, or an empty list if
+   *     {@code receiverType} has no such method
+   * @see #getNoArgumentMethods
+   */
+  public static List<ExecutableElement> mostSpecificNoArgumentMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
     Symbol.TypeSymbol origin = ((Type) TypesUtils.upperBound(receiverType)).tsym;
-    MethodSymbol result = null;
+    // No element of this list takes precedence over another.
+    List<MethodSymbol> result = new ArrayList<>(1);
     for (ExecutableElement candidate : getNoArgumentMethods(receiverType, methodName, env)) {
       MethodSymbol method = (MethodSymbol) candidate;
-      if (result == null || takesPrecedence(method, result, origin, javacTypes)) {
-        result = method;
+      if (!result.contains(method)
+          && result.stream().noneMatch(m -> takesPrecedence(m, method, origin, javacTypes))) {
+        result.removeIf(m -> takesPrecedence(method, m, origin, javacTypes));
+        result.add(method);
       }
     }
-    return result;
+    return new ArrayList<>(result);
   }
 
   /**
@@ -1045,6 +1071,7 @@ public final class ElementUtils {
    * @param env the processing environment
    * @return the declarations of the method; empty if {@code receiverType} has no such method
    * @see #resolveNoArgumentCall
+   * @see #mostSpecificNoArgumentMethods
    */
   public static List<ExecutableElement> getNoArgumentMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
