@@ -548,7 +548,8 @@ public class CovariantCast {
     Object c = (BufferChild<@Tainted Buffer>) v;
   }
 
-  // As for qualifierParameter, the type argument of the value is @Tainted Buffer, which the wildcard
+  // As for qualifierParameter, the type argument of the value is @Tainted Buffer, which the
+  // wildcard
   // contains.
   void qualifierParameterWildcard(BufferView<@Tainted Buffer> v) {
     Object c = (BufferChild<? super @Tainted Buffer>) v;
