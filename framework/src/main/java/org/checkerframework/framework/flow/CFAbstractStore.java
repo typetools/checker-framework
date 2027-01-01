@@ -621,12 +621,28 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayChangeValue(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    return mayChangeValueIgnoringCalls(analysis, expr, seOnlyExpr)
+        || callMayChangeValue(analysis, expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if modifying {@code seOnlyExpr}, or anything reached through it, might change the
+   * value of {@code expr} in one of the ways that {@link #mayChangeValue} describes, other than by
+   * changing the value of a method call within {@code expr} (see {@link #callMayChangeValue}).
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}, without
+   *     regard to the state that method calls within {@code expr} read
+   */
+  private static boolean mayChangeValueIgnoringCalls(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsStaticFieldOfClass(expr, seOnlyExpr)
         || containsAliasedFieldAccess(analysis, expr, seOnlyExpr)
         || containsAliasedArrayAccess(analysis, expr, seOnlyExpr)
-        || containsAccessOfAlias(analysis, expr, seOnlyExpr)
-        || callMayChangeValue(analysis, expr, seOnlyExpr);
+        || containsAccessOfAlias(analysis, expr, seOnlyExpr);
   }
 
   /**
@@ -1015,19 +1031,29 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayReach(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
-    // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
-    // itself a method call.
     if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr)) {
+        || mayChangeValueIgnoringCalls(analysis, input, seOnlyExpr)) {
       return true;
     }
     if (input instanceof ArrayCreation arrayCreation) {
+      // Do not call `callMayChangeValue` on `input`.  It would examine the calls in each
+      // initializer, which the recursive call to `mayReach` also does, so the running time would be
+      // exponential in the nesting depth of calls to varargs methods.
+      for (JavaExpression dimension : arrayCreation.getDimensions()) {
+        if (dimension != null && callMayChangeValue(analysis, dimension, seOnlyExpr)) {
+          return true;
+        }
+      }
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
         if (mayReach(analysis, initializer, seOnlyExpr)) {
           return true;
         }
       }
       return false;
+    }
+    // This handles a nested call such as `x.getA().getB()`, whose receiver is itself a method call.
+    if (callMayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
     }
     if (!denotesModifiableObject(input)
         || CFAbstractTransfer.isImmutableWithSubtypes(input.getType())) {
@@ -1904,11 +1930,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
    * value of such an index, and so which variable {@code fieldAccess} denotes. An access of the
    * field through a receiver that cannot be an alias of the receiver of {@code written} (see {@link
-   * #canAlias}) does not count: if {@code boxes} is a {@code Left[]} and {@code holder} is a {@code
-   * Right}, where {@code Left} and {@code Right} are unrelated final classes that inherit the field
-   * {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does not change {@code
-   * holder.arr}. An access of a static field always counts, because it is the same location
-   * regardless of the receiver.
+   * #canAliasConservatively}) does not count: if {@code boxes} is a {@code Left[]} and {@code
+   * holder} is a {@code Right}, where {@code Left} and {@code Right} are unrelated final classes
+   * that inherit the field {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does
+   * not change {@code holder.arr}. An access of a static field always counts, because it is the
+   * same location regardless of the receiver.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
@@ -1927,10 +1953,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if an array index within {@code expr} contains an access of the field that {@code
    * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
-   * (see {@link #canAlias}) or through any receiver if the field is static, or a method call (which
-   * might read the field). Assigning {@code written} might change the value of such an index. For
-   * example, {@code arr[idx()]} denotes a different element after the assignment if {@code idx()}
-   * reads the field.
+   * (see {@link #canAliasConservatively}) or through any receiver if the field is static, or a
+   * method call (which might read the field). Assigning {@code written} might change the value of
+   * such an index. For example, {@code arr[idx()]} denotes a different element after the assignment
+   * if {@code idx()} reads the field.
    *
    * @param expr a Java expression
    * @param written the target of a field assignment
@@ -1957,7 +1983,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
             if (inIndex
                 && fieldAccessExpr.getField().equals(field)
                 && (fieldAccessExpr.isStatic()
-                    || canAlias(fieldAccessExpr.getReceiver(), writtenReceiver))) {
+                    || canAliasConservatively(fieldAccessExpr.getReceiver(), writtenReceiver))) {
               found[0] = true;
             }
             return super.visitFieldAccess(fieldAccessExpr, inIndex);
@@ -2200,7 +2226,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         // related to the other receiver's type, as for `Left.f` and `Right.f` where `Left` and
         // `Right` inherit `f`, or for a receiver whose type is a union type.
         if (fieldAccess.isStatic()
-            || canAlias(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
+            || canAliasConservatively(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
           if (!otherFieldAccess.isFinal()) {
             if (val != null) {
               V newVal = val.leastUpperBound(otherVal);
@@ -2253,7 +2279,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 contains a modifiable alias of <em>a[i]</em>.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where <em>a[i]</em>
    *                 might alias any expression in the receiver <em>b</em> and there is an array
-   *                 expression somewhere in the receiver.
+   *                 access or a method call (which might read an array element) somewhere in the
+   *                 receiver.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    * </ol>
@@ -2268,11 +2295,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
       // case 1:
+      // TODO: When the arrays can be aliases, this code could be less strict:  rather than removing
+      // the abstract value of the other array access, it could raise that abstract value.
       if (otherArrayAccess.containsModifiableAliasOf(this, arrayAccess)) {
-        arrayValuesIterator.remove(); // remove information completely
-      } else if (canAlias(arrayAccess.getArray(), otherArrayAccess.getArray())) {
-        // TODO: one could be less strict here, and only raise the abstract
-        // value for all array expressions with potentially aliasing receivers.
         arrayValuesIterator.remove(); // remove information completely
       }
     }
@@ -2284,7 +2309,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess otherFieldAccess = entry.getKey();
       JavaExpression otherReceiver = otherFieldAccess.getReceiver();
       if (otherReceiver.containsModifiableAliasOf(this, arrayAccess)
-          && otherReceiver.containsOfClass(ArrayAccess.class)) {
+          && (otherReceiver.containsOfClass(ArrayAccess.class)
+              || otherReceiver.containsOfClass(MethodCall.class))) {
         // remove information completely
         fieldValuesIterator.remove();
       }
@@ -2355,7 +2381,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if the objects {@code a} and {@code b} can be aliases, judging by their types.
    * This method returns the result of {@link CFAbstractAnalysis#canAlias}, which does not depend on
    * the contents of the store. It is final so that every client gets the same answer; a checker
-   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
+   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias} (and see
+   * {@link #canAliasConservatively}).
    *
    * <p>Contrary to the specification of {@link Store#canAlias}, the answer is not conservative when
    * an interface type is involved. See https://github.com/typetools/checker-framework/issues/8558.
@@ -2363,6 +2390,23 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   @Override
   public final boolean canAlias(JavaExpression a, JavaExpression b) {
     return analysis.canAlias(a, b);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This method returns true if {@link CFAbstractAnalysis#canAlias} or {@link
+   * TypesUtils#classBoundsAreRelated} returns true. Unlike {@link #canAlias}, the latter is
+   * conservative even when an interface type is involved. Consulting {@link
+   * CFAbstractAnalysis#canAlias} makes the answer at least as conservative as that of a checker
+   * that overrides {@link CFAbstractAnalysis#canAlias}. A checker that rules out aliasing for more
+   * expressions must also override this method, because this method determines which refinements an
+   * assignment discards.
+   */
+  @Override
+  public boolean canAliasConservatively(JavaExpression a, JavaExpression b) {
+    return analysis.canAlias(a, b)
+        || TypesUtils.classBoundsAreRelated(a.getType(), b.getType(), analysis.getTypes());
   }
 
   /* --------------------------------------------------------- */
