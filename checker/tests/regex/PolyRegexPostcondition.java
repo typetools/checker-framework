@@ -13,7 +13,6 @@ public class PolyRegexPostcondition {
 
   void requiresRegex5(@Regex(5) String s) {}
 
-  @SuppressWarnings("regex:contracts.postcondition") // throws an exception if s is not a regex
   @EnsuresQualifier(expression = "#1", qualifier = Regex.class)
   void checkRegex(String s) {
     if (!RegexUtil.isRegex(s)) {
