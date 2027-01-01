@@ -153,4 +153,59 @@ public class PurityErrorCount {
       }
     }
   }
+
+  interface Overloaded extends Function<String, Integer> {
+    @Override
+    @SideEffectFree
+    Integer apply(String s);
+
+    @SideEffectFree
+    static int apply(Function<String, Integer> f) {
+      return 0;
+    }
+  }
+
+  void overloads() {
+    // Both methods are named `Overloaded.apply`, so the message shows their parameter types.
+    Overloaded.apply((Overloaded) s -> count++);
+  }
+
+  static class Nested1 {
+    interface Callback extends Function<String, Integer> {
+      @Override
+      @SideEffectFree
+      Integer apply(String s);
+    }
+  }
+
+  static class Nested2 {
+    static class Callback {
+      @SideEffectFree
+      static int apply(Function<String, Integer> f) {
+        return 0;
+      }
+    }
+  }
+
+  void sameNamedMemberTypes() {
+    // Both methods are named `Callback.apply`, so the message uses the binary names of their
+    // declaring types.
+    Nested2.Callback.apply((Nested1.Callback) s -> count++);
+  }
+
+  void localParameterType() {
+    class Arg {}
+    interface Callback extends Function<Arg, Integer> {
+      @Override
+      @SideEffectFree
+      Integer apply(Arg arg);
+
+      @SideEffectFree
+      static int apply(Function<Arg, Integer> f) {
+        return 0;
+      }
+    }
+    // The message uses the binary name of the local class `Arg`, which has no canonical name.
+    Callback.apply((Callback) arg -> count++);
+  }
 }
