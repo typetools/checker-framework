@@ -130,7 +130,7 @@ public class AliasingTransfer extends CFTransfer {
     if (min.isUnboxing() || isUnboxingMethod(executableElement)) {
       return;
     }
-    // A call that has no tree, such as an inserted boxing call, is not an enum super call.
+    // A call that has no tree is not an enum super call.
     MethodInvocationTree invocationTree = min.getTree();
     if (invocationTree != null && TreeUtils.isEnumSuperCall(invocationTree)) {
       // Skipping the init() method for enums.
