@@ -514,6 +514,13 @@ public class NullnessTransfer
       }
     }
 
+    // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
+    // unboxing call, might have no tree.  An unboxing call has no arguments and is not a call to
+    // Map.get.
+    if (tree == null) {
+      return result;
+    }
+
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
     // The point of this is to prevent cascaded errors -- the Nullness Checker will issue a
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
@@ -560,7 +567,8 @@ public class NullnessTransfer
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(n.getTree());
+        @SuppressWarnings("nullness:assignment") // Map.get has a receiver
+        @NonNull AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
