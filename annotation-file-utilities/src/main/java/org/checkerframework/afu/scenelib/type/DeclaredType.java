@@ -3,6 +3,9 @@ package org.checkerframework.afu.scenelib.type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.StringJoiner;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -31,7 +34,7 @@ public class DeclaredType extends Type {
   private String name;
 
   /** The type parameters to this type. Empty if there are none. */
-  private List<Type> typeParameters;
+  private @Growable @IteratorPolyMod List<Type> typeParameters;
 
   /** The inner type of this type. {@code null} if there is none. */
   private @Nullable DeclaredType innerType;
@@ -86,7 +89,7 @@ public class DeclaredType extends Type {
    *
    * @param typeParameters the type parameters
    */
-  public void setTypeParameters(List<Type> typeParameters) {
+  public void setTypeParameters(@Growable @IteratorPolyMod List<Type> typeParameters) {
     checkWildcard();
     this.typeParameters = typeParameters;
   }
@@ -107,7 +110,7 @@ public class DeclaredType extends Type {
    *
    * @return the type parameters
    */
-  public List<Type> getTypeParameters() {
+  public @Modifiable @IteratorPolyMod List<Type> getTypeParameters() {
     checkWildcard();
     return new ArrayList<>(typeParameters);
   }
