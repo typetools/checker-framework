@@ -2373,7 +2373,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   private boolean isNamedByOptionPrefix(String prefix) {
     Class<?> clazz = this.getClass();
     do {
-      if (clazz.getCanonicalName().equals(prefix) || clazz.getSimpleName().equals(prefix)) {
+      if (prefix.equals(clazz.getCanonicalName()) || prefix.equals(clazz.getSimpleName())) {
         return true;
       }
       clazz = clazz.getSuperclass();
