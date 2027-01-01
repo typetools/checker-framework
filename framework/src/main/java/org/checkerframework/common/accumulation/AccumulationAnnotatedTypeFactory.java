@@ -702,7 +702,9 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitNewClass(NewClassTree tree, Void p) {
-      if (includeInvocations && invocationMightChange()) {
+      if (includeInvocations
+          && invocationMightChange()
+          && !isSideEffectFree(TreeUtils.elementFromUse(tree))) {
         return true;
       }
       if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
