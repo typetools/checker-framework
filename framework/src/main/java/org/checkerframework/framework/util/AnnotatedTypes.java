@@ -974,8 +974,12 @@ public final class AnnotatedTypes {
               + "type1: %s, type2: %s",
           glbJava.getKind(), glbJava, type1, type2);
     }
-    AnnotationMirrorSet set1 = findEffectiveLowerBoundAnnotations(qualHierarchy, type1);
-    AnnotationMirrorSet set2 = findEffectiveLowerBoundAnnotations(qualHierarchy, type2);
+    // Every value of the intersection type has both types, so it has the greatest lower bound of
+    // the
+    // qualifiers that their upper bounds guarantee.  The qualifiers of a lower bound guarantee
+    // nothing about a value.
+    AnnotationMirrorSet set1 = findEffectiveAnnotations(qualHierarchy, type1);
+    AnnotationMirrorSet set2 = findEffectiveAnnotations(qualHierarchy, type2);
     Set<? extends AnnotationMirror> glbAnno =
         qualHierarchy.greatestLowerBoundsShallow(set1, tm1, set2, tm2);
 
