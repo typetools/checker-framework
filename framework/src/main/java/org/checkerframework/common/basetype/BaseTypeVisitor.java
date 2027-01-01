@@ -4163,7 +4163,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Returns true if {@code type} contains an occurrence of {@code typeParameter} whose primary
    * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
    * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
-   * qualifier. The bounds of type variables are not searched.
+   * qualifier. Neither does an occurrence within a type argument of {@code java.lang.Class} that
+   * {@link TypeHierarchy#isSubtype} compares by subtyping, which ignores it, as {@code T} in {@code
+   * interface ClassOnly<T> extends View<Class<T>>}, where the type parameter of {@code View} is
+   * declared {@link org.checkerframework.framework.qual.Covariant}. (An occurrence within an
+   * invariant type argument does determine the qualifier, as {@code T} in {@code interface
+   * ClassChild<T> extends Shared<Class<T>>}, where the type parameter of {@code Shared} is
+   * invariant: {@link TypeHierarchy#isSubtype} compares such a type argument by structural
+   * equality, which compares the type argument of {@code Class}.) The bounds of type variables are
+   * not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
@@ -4173,7 +4181,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
     return containsQualifierPreservingOccurrence(
-        type, typeParameter, Collections.newSetFromMap(new IdentityHashMap<>()));
+        type, typeParameter, false, Collections.newSetFromMap(new IdentityHashMap<>()));
   }
 
   /**
@@ -4186,6 +4194,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
+   * @param byStructuralEquality true if {@link TypeHierarchy#isSubtype} compares {@code type} by
+   *     structural equality, because it is within an invariant type argument that is not a
+   *     wildcard, or within an array component if array components are invariant
    * @param visited the types that have been searched or are being searched, compared by reference
    *     equality
    * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
@@ -4194,6 +4205,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type,
       AnnotatedTypeVariable typeParameter,
+      boolean byStructuralEquality,
       Set<AnnotatedTypeMirror> visited) {
     if (!visited.add(type)) {
       return false;
@@ -4208,11 +4220,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
         if (enclosingType != null
-            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
+            && containsQualifierPreservingOccurrence(
+                enclosingType, typeParameter, byStructuralEquality, visited)) {
           return true;
         }
-        for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
+        // Subtyping ignores the type arguments of java.lang.Class, so an occurrence within one
+        // does not determine the qualifier of the type argument.  Structural equality compares
+        // them.
+        if (!byStructuralEquality && TypesUtils.isClass(declaredType.getUnderlyingType())) {
+          return false;
+        }
+        List<AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
+        List<Integer> covariantIndexes =
+            byStructuralEquality
+                ? Collections.emptyList()
+                : typeHierarchy.getCovariantArgIndexes(declaredType);
+        for (int i = 0; i < typeArgs.size(); i++) {
+          AnnotatedTypeMirror typeArg = typeArgs.get(i);
+          // TypeHierarchy#isSubtype compares an invariant type argument that is not a wildcard by
+          // structural equality.
+          boolean typeArgByStructuralEquality =
+              byStructuralEquality
+                  || (typeArg.getKind() != TypeKind.WILDCARD && !covariantIndexes.contains(i));
+          if (containsQualifierPreservingOccurrence(
+              typeArg, typeParameter, typeArgByStructuralEquality, visited)) {
             return true;
           }
         }
@@ -4220,14 +4251,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       case ARRAY -> {
         return containsQualifierPreservingOccurrence(
-            ((AnnotatedArrayType) type).getComponentType(), typeParameter, visited);
+            ((AnnotatedArrayType) type).getComponentType(),
+            typeParameter,
+            byStructuralEquality || typeHierarchy.hasInvariantArrayComponents(),
+            visited);
       }
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
         return containsQualifierPreservingOccurrence(
-                wildcard.getExtendsBound(), typeParameter, visited)
+                wildcard.getExtendsBound(), typeParameter, byStructuralEquality, visited)
             || containsQualifierPreservingOccurrence(
-                wildcard.getSuperBound(), typeParameter, visited);
+                wildcard.getSuperBound(), typeParameter, byStructuralEquality, visited);
       }
       default -> {
         return false;
