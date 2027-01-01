@@ -53,6 +53,7 @@ import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -330,11 +331,12 @@ public class InvocationTypeInference {
 
     ProperType target = context.inferenceTypeFactory.getTargetType();
     assert target != null : "@AssumeAssertion(nullness): a method reference has a target type";
-    AbstractType target1 =
-        InferenceType.create(
-            target.getAnnotatedType(),
-            context.maps.get(context.getPathToExpression().getParentPath().getLeaf()),
-            context);
+    // If `invocation` is within an argument of a generic call, then `target` might contain type
+    // variables of the called method.  The call is not necessarily the parent of `invocation`, as
+    // in `foo(flag ? A::m : B::m)`, so find the call in the same way that getTargetType() does.
+    Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
+    Theta contextMap = contextTree == null ? null : context.maps.get(contextTree);
+    AbstractType target1 = InferenceType.create(target.getAnnotatedType(), contextMap, context);
     target = (ProperType) target1.applyInstantiations();
     if (target == null) {
       throw new BugInCF("Target of method reference should not be null: %s", invocation);
