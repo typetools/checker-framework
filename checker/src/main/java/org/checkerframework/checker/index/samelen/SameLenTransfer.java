@@ -459,6 +459,7 @@ public class SameLenTransfer extends CFTransfer {
    * @param otherOperand the other operand of the equality operator
    * @return the parts of the operands that are evaluated outside {@code side}
    */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
   private static Node[] evaluatedOutsideSide(Node side, Node ownOperand, Node otherOperand) {
     List<Node> result = new ArrayList<>();
     result.add(otherOperand);
