@@ -6,6 +6,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,8 +20,10 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.types.AbstractQualifier;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
@@ -44,9 +48,11 @@ import org.checkerframework.javacutil.BugInCF;
  * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.4">JLS Section
  * 18.4</a>.
  *
- * <p>The entry points are two static methods, {@link #resolve(Collection, BoundSet,
- * Java8InferenceContext)} and {@link #resolve(Variable, BoundSet, Java8InferenceContext)}, which
- * create {@link Resolution} objects that actually perform the resolution.
+ * <p>The entry points are the static methods {@link #resolve(Collection, BoundSet,
+ * Java8InferenceContext)}, {@link #resolve(Variable, BoundSet, Java8InferenceContext)}, and {@link
+ * #resolveWithFreshTypeVariablesOnly}, which create {@link Resolution} objects that actually
+ * perform the resolution. {@link #resolveWithFreshTypeVariablesOnly} always uses the resolution
+ * algorithm for captured variables.
  */
 public final class Resolution {
 
@@ -62,6 +68,48 @@ public final class Resolution {
    */
   public static BoundSet resolve(
       Collection<Variable> as, BoundSet boundSet, Java8InferenceContext context) {
+    return resolve(as, boundSet, context, false);
+  }
+
+  /**
+   * Instantiates a set of variables, {@code as}. Unlike {@link #resolve(Collection, BoundSet,
+   * Java8InferenceContext)}, this never instantiates a variable from its proper lower or upper
+   * bounds. As JLS 18.5.5 specifies, it skips directly to the resolution step that introduces fresh
+   * type variables.
+   *
+   * <p>This method removes from {@code as} every variable that already has an instantiation.
+   *
+   * @param as the set of variables to resolve; this method removes elements from it
+   * @param boundSet the bound set that includes {@code as}
+   * @param context the inference context
+   * @return bound set where {@code as} have instantiations
+   */
+  public static BoundSet resolveWithFreshTypeVariablesOnly(
+      Collection<Variable> as, BoundSet boundSet, Java8InferenceContext context) {
+    return resolve(as, boundSet, context, true);
+  }
+
+  /**
+   * Like {@link #resolve(Collection, BoundSet, Java8InferenceContext)}, but if {@code
+   * freshTypeVariablesOnly} is true, skips directly to the resolution step that introduces fresh
+   * type variables and never instantiates a variable from its proper lower or upper bounds (JLS
+   * 18.5.5).
+   *
+   * <p>This method removes from {@code as} every variable that already has an instantiation.
+   *
+   * @param as the set of variables to resolve; this method removes elements from it
+   * @param boundSet the bound set that includes {@code as}
+   * @param context the inference context
+   * @param freshTypeVariablesOnly if true, skip directly to the resolution step that introduces
+   *     fresh type variables; if false, first try to instantiate each variable from its proper
+   *     lower or upper bounds
+   * @return bound set where {@code as} have instantiations
+   */
+  private static BoundSet resolve(
+      Collection<Variable> as,
+      BoundSet boundSet,
+      Java8InferenceContext context,
+      boolean freshTypeVariablesOnly) {
     List<Variable> originalAs = new ArrayList<>(as);
 
     // Remove any variables that already have instantiations
@@ -94,7 +142,7 @@ public final class Resolution {
     }
 
     // Resolve the variables
-    Resolution resolution = new Resolution(context, dependencies);
+    Resolution resolution = new Resolution(context, dependencies, freshTypeVariablesOnly);
     boundSet = resolution.resolve(boundSet, unresolvedVars);
     checkNoFalse(boundSet, "after resolving", as);
     return resolveIgnoredAnnotations(withDependencies, boundSet, context);
@@ -117,7 +165,7 @@ public final class Resolution {
 
     LinkedHashSet<Variable> unresolvedVars = new LinkedHashSet<>();
     unresolvedVars.add(a);
-    Resolution resolution = new Resolution(context, dependencies);
+    Resolution resolution = new Resolution(context, dependencies, false);
     boundSet = resolution.resolveSmallestSet(unresolvedVars, boundSet);
     checkNoFalse(boundSet, "after resolving", unresolvedVars);
     // Resolving `a` can also resolve the variables on which it depends, and give any of them an
@@ -212,7 +260,9 @@ public final class Resolution {
    * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
    * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
    * origin of one of its proper lower bounds contains (see {@link ProperType#getOriginVariables}).
-   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
+   * Variables that depend on each other cyclically come together, in the order of {@code vars},
+   * after the variables that the cycle depends on and before the variables that depend on the
+   * cycle.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -229,33 +279,135 @@ public final class Resolution {
         ignoring.add(var);
       }
     }
-    // Maps each variable that has not been ordered yet to the variables that it must come after.
-    Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
+    // Maps each variable in `ignoring` to the other variables in `ignoring` that it depends on.
+    Map<Variable, Set<Variable>> dependsOn = new LinkedHashMap<>();
     for (Variable var : ignoring) {
-      Set<Variable> dependencies = new HashSet<>();
+      Set<Variable> dependencies = new LinkedHashSet<>();
       for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
         dependencies.addAll(bound.getOriginVariables());
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
-      remaining.put(var, dependencies);
+      dependsOn.put(var, dependencies);
     }
-    List<Variable> ordered = new ArrayList<>(remaining.size());
-    while (!remaining.isEmpty()) {
-      List<Variable> ready = new ArrayList<>();
-      for (Map.Entry<Variable, Set<Variable>> entry : remaining.entrySet()) {
-        if (Collections.disjoint(entry.getValue(), remaining.keySet())) {
-          ready.add(entry.getKey());
+    return new DependencyOrderer(dependsOn).order();
+  }
+
+  /**
+   * Orders the keys of a map from each variable to the variables that it depends on, so that each
+   * key comes after the keys that it depends on. Keys that depend on each other cyclically come
+   * together, in the order of the keys of the map, after the keys that the cycle depends on and
+   * before the keys that depend on the cycle.
+   *
+   * <p>This class uses Tarjan's algorithm, which finds the strongly connected components of a graph
+   * and emits each component after every component that it reaches, in time linear in the size of
+   * the graph. This class then sorts the keys of each component into the order of the keys of the
+   * map, which takes O(n log n) time in all for n keys. A strongly connected component is a maximal
+   * set of keys in which each key depends, directly or indirectly, on every other one, such as a
+   * cycle; a key that is in no cycle is a component by itself.
+   */
+  private static final class DependencyOrderer {
+
+    /**
+     * The map from each key to the keys that it depends on. Its iteration order is the order of the
+     * keys.
+     */
+    private final Map<Variable, Set<Variable>> dependsOn;
+
+    /** The keys of {@link #dependsOn}, in the iteration order of {@link #dependsOn}. */
+    private final List<Variable> keys;
+
+    /** Maps each key to its position in {@link #keys}. */
+    private final Map<Variable, Integer> keyPosition = new HashMap<>();
+
+    /**
+     * For each key that the search has visited, the number of keys that the search visited before
+     * it.
+     */
+    private final Map<Variable, Integer> visitIndex = new HashMap<>();
+
+    /** The visited keys whose components the search has not emitted yet. */
+    private final Deque<Variable> stack = new ArrayDeque<>();
+
+    /** The keys in {@link #stack}. */
+    private final Set<Variable> onStack = new HashSet<>();
+
+    /** The keys that the search has emitted, in dependency order. */
+    private final List<Variable> ordered = new ArrayList<>();
+
+    /**
+     * Creates a DependencyOrderer.
+     *
+     * @param dependsOn a map from each variable to the variables that it depends on, each of which
+     *     is a key of the map
+     */
+    DependencyOrderer(Map<Variable, Set<Variable>> dependsOn) {
+      this.dependsOn = dependsOn;
+      this.keys = new ArrayList<>(dependsOn.keySet());
+      for (int i = 0; i < keys.size(); i++) {
+        keyPosition.put(keys.get(i), i);
+      }
+    }
+
+    /**
+     * Returns the keys of the map, in dependency order.
+     *
+     * @return the keys of the map, in dependency order
+     */
+    List<Variable> order() {
+      for (Variable key : keys) {
+        if (!visitIndex.containsKey(key)) {
+          visit(key);
         }
       }
-      if (ready.isEmpty()) {
-        ordered.addAll(remaining.keySet());
-        break;
-      }
-      ordered.addAll(ready);
-      remaining.keySet().removeAll(ready);
+      return ordered;
     }
-    return ordered;
+
+    /**
+     * Visits {@code key} and every unvisited key that it depends on, directly or indirectly.
+     * Appends to {@link #ordered} each strongly connected component whose root is one of them, once
+     * the search has emitted every component that it depends on.
+     *
+     * @param key an unvisited key
+     * @return the smallest {@link #visitIndex} of a key in {@link #stack} that the search reached
+     *     from {@code key} (Tarjan's "low link")
+     */
+    private int visit(Variable key) {
+      int index = visitIndex.size();
+      visitIndex.put(key, index);
+      int lowLink = index;
+      stack.push(key);
+      onStack.add(key);
+      Set<Variable> dependencies = dependsOn.get(key);
+      assert dependencies != null : "@AssumeAssertion(nullness): each dependency is a key";
+      for (Variable dependency : dependencies) {
+        Integer dependencyIndex = visitIndex.get(dependency);
+        if (dependencyIndex == null) {
+          lowLink = Math.min(lowLink, visit(dependency));
+        } else if (onStack.contains(dependency)) {
+          lowLink = Math.min(lowLink, dependencyIndex);
+        }
+      }
+      if (lowLink == index) {
+        // `key` is the root of a strongly connected component, whose members are `key` and the
+        // keys above it in `stack`. Appending `keys.get(position)` rather than `member` puts in
+        // `ordered` the key object itself, even if `member` is a different object that equals it.
+        List<Integer> positions = new ArrayList<>();
+        Variable member;
+        do {
+          member = stack.pop();
+          onStack.remove(member);
+          Integer position = keyPosition.get(member);
+          assert position != null : "@AssumeAssertion(nullness): each dependency is a key";
+          positions.add(position);
+        } while (member != key);
+        Collections.sort(positions);
+        for (int position : positions) {
+          ordered.add(keys.get(position));
+        }
+      }
+      return lowLink;
+    }
   }
 
   /**
@@ -310,14 +462,25 @@ public final class Resolution {
   private final Dependencies dependencies;
 
   /**
+   * If true, resolution skips directly to the step that introduces fresh type variables, rather
+   * than instantiating a variable from its proper lower or upper bounds.
+   */
+  private final boolean freshTypeVariablesOnly;
+
+  /**
    * Creates a resolution.
    *
    * @param context the context
    * @param dependencies the dependencies
+   * @param freshTypeVariablesOnly if true, skip directly to the resolution step that introduces
+   *     fresh type variables; if false, first try to instantiate each variable from its proper
+   *     lower or upper bounds
    */
-  private Resolution(Java8InferenceContext context, Dependencies dependencies) {
+  private Resolution(
+      Java8InferenceContext context, Dependencies dependencies, boolean freshTypeVariablesOnly) {
     this.context = context;
     this.dependencies = dependencies;
+    this.freshTypeVariablesOnly = freshTypeVariablesOnly;
   }
 
   /**
@@ -381,6 +544,9 @@ public final class Resolution {
   /**
    * Resolves {@code as}.
    *
+   * <p>If {@link #freshTypeVariablesOnly} is true, this method uses only the resolution algorithm
+   * for captured variables, which introduces fresh type variables.
+   *
    * @param as the smallest set of unresolved variables that includes any variable on which a
    *     variable in the set depends
    * @param boundSet current bound set
@@ -388,6 +554,16 @@ public final class Resolution {
    */
   private BoundSet resolveSmallestSet(Set<Variable> as, BoundSet boundSet) {
     checkNoFalse(boundSet, "on entry to resolveSmallestSet for", as);
+
+    if (freshTypeVariablesOnly) {
+      // TODO: Two variables in `as` with an equal bound to each other, such as a record pattern's
+      // alpha and the beta for a captured wildcard, each get their own fresh type variable, and
+      // each variable ends up with the other variable's fresh type variable as an additional
+      // equal bound.  The upward projection of the record pattern's type removes both fresh type
+      // variables, so the extra equal bounds have no known effect.  Creating one fresh type
+      // variable per set of equal variables would avoid the extra equal bounds.
+      return resolveWithCapture(as, boundSet, context);
+    }
 
     if (boundSet.containsCapture(as)) {
       // Wait to resolve variables that have an equal bound to a capture variable that has not been
@@ -652,12 +828,10 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
-
+        // The lower bound might not have a primary annotation in every hierarchy, because it can
+        // itself be a type variable, as for the capture of `? super U`.
         AnnotatedTypeVariable lubTV = (AnnotatedTypeVariable) lubProperType.getAnnotatedType();
-        Set<? extends AnnotationMirror> newLubAnnos =
-            qh.leastUpperBoundsQualifiersOnly(
-                lubAnnos, lubTV.getLowerBound().getPrimaryAnnotations());
-        lubTV.getLowerBound().replaceAnnotations(newLubAnnos);
+        lubIntoPrimaryAnnotations(lubTV.getLowerBound(), lubAnnos, qh);
       }
     }
     return lubProperType;
@@ -724,18 +898,10 @@ public final class Resolution {
         lowerBoundAnnos = AbstractQualifier.lub(qualifierLowerBounds, context);
         if (lowerBound != null) {
           if (lowerBound.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
-            Set<? extends AnnotationMirror> newLubAnnos =
-                qh.leastUpperBoundsQualifiersOnly(
-                    lowerBoundAnnos, lowerBound.getAnnotatedType().getPrimaryAnnotations());
-            lowerBound.getAnnotatedType().replaceAnnotations(newLubAnnos);
-            lowerBoundAnnos = newLubAnnos;
+            lubIntoPrimaryAnnotations(lowerBound.getAnnotatedType(), lowerBoundAnnos, qh);
           } else {
             AnnotatedTypeVariable lubTV = (AnnotatedTypeVariable) lowerBound.getAnnotatedType();
-            Set<? extends AnnotationMirror> newLubAnnos =
-                qh.leastUpperBoundsQualifiersOnly(
-                    lowerBoundAnnos, lubTV.getLowerBound().getPrimaryAnnotations());
-            lubTV.getLowerBound().replaceAnnotations(newLubAnnos);
-            lowerBoundAnnos = newLubAnnos;
+            lubIntoPrimaryAnnotations(lubTV.getLowerBound(), lowerBoundAnnos, qh);
           }
         }
       } else {
@@ -744,12 +910,20 @@ public final class Resolution {
 
       Set<AbstractType> upperBounds = variable.getBounds().upperBounds();
       // Omit bounds that contain uninstantiated variables outside `as`, such as `alpha` in
-      // `variable <: alpha`.  A bound can contain an instantiated variable outside `as` whose
-      // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
-      // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // `variable <: alpha`.  An instantiated variable is not a reason to omit a bound:
+      // getSubsTypeArgs below applies the instantiation, and omitting the bound would lose a real
+      // constraint on the fresh type variable.  There are two reasons that the instantiation might
+      // not have been applied to the bound already:
+      //  * The instantiation has ignored annotations, either its primary annotations or those at
+      //    nested positions (see InferenceType#applyInstantiations), and the result of applying it
+      //    would not be proper.  The instantiated variable can be in `as` or not.
+      //  * The instantiated variable is in `as`, and it gets its instantiation in a later iteration
+      //    of this loop, after this iteration examines the bound.
+      //
+      // TODO: If the instantiation has ignored annotations, then the bound of the fresh type
+      // variable treats the annotations at the ignored positions of that instantiation as real, and
+      // those annotations do not change if the instantiation changes later.  See the TODO in
+      // InferenceFactory#getSubsTypeArgs for possible fixes.
       upperBounds.removeIf(u ->
           !u.getInferenceVariables().stream()
               .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
@@ -770,13 +944,10 @@ public final class Resolution {
       if (!qualifierUpperBounds.isEmpty()) {
         upperBoundAnnos = AbstractQualifier.glb(qualifierUpperBounds, context);
         if (upperBound != null) {
-          upperBoundAnnos =
-              context
-                  .typeFactory
-                  .getQualifierHierarchy()
-                  .greatestLowerBoundsQualifiersOnly(
-                      upperBoundAnnos, upperBound.getAnnotatedType().getPrimaryAnnotations());
-          upperBound.getAnnotatedType().replaceAnnotations(upperBoundAnnos);
+          glbIntoPrimaryAnnotations(
+              upperBound.getAnnotatedType(),
+              upperBoundAnnos,
+              context.typeFactory.getQualifierHierarchy());
         }
       } else {
         upperBoundAnnos = Collections.emptySet();
@@ -806,5 +977,81 @@ public final class Resolution {
 
     boundSet.reachFixedPoint();
     return boundSet;
+  }
+
+  /**
+   * In each hierarchy of {@code annos}, replaces the primary annotation of {@code type} by the
+   * least upper bound of the effective annotation of {@code type} and the annotation in {@code
+   * annos}. If {@code type} is a type variable that has no primary annotation in the hierarchy, and
+   * the annotation in {@code annos} is a subtype of the effective annotation of the type variable's
+   * lower bound, then this method changes nothing in that hierarchy, because {@code type} is
+   * already a supertype of the same type with the annotation in {@code annos}.
+   *
+   * @param type a type; side-effected by this method
+   * @param annos qualifiers, at most one per hierarchy; a hierarchy can have none, because the
+   *     qualifier bounds of a variable do not necessarily cover every hierarchy
+   * @param qh the qualifier hierarchy
+   */
+  private static void lubIntoPrimaryAnnotations(
+      AnnotatedTypeMirror type, Set<? extends AnnotationMirror> annos, QualifierHierarchy qh) {
+    for (AnnotationMirror anno : annos) {
+      if (type.getKind() == TypeKind.TYPEVAR
+          && type.getPrimaryAnnotationInHierarchy(anno) == null) {
+        AnnotationMirror lowerBoundAnno =
+            qh.findAnnotationInSameHierarchy(
+                AnnotatedTypes.findEffectiveLowerBoundAnnotations(qh, type), anno);
+        if (lowerBoundAnno != null && qh.isSubtypeQualifiersOnly(anno, lowerBoundAnno)) {
+          continue;
+        }
+      }
+      AnnotationMirror effective = type.getAnnotationInHierarchy(anno);
+      AnnotationMirror lub =
+          effective == null ? anno : qh.leastUpperBoundQualifiersOnly(anno, effective);
+      assert lub != null
+          : "@AssumeAssertion(nullness): anno and effective are in the same hierarchy";
+      type.replaceAnnotation(lub);
+    }
+  }
+
+  /**
+   * In each hierarchy of {@code annos}, replaces the primary annotation of {@code type} by the
+   * greatest lower bound of the effective annotation of {@code type} and the annotation in {@code
+   * annos}. If the effective annotation is already a subtype of the annotation in {@code annos},
+   * then this method changes nothing in that hierarchy. In particular, it does not add a primary
+   * annotation to a type variable, which would give a type that is not a subtype of the type
+   * variable, such as {@code @Nullable U} for {@code U extends @Nullable Object}.
+   *
+   * <p>If {@code type} is a type variable that has no primary annotation in the hierarchy, and the
+   * effective annotation of its upper bound is not a subtype of the annotation in {@code annos},
+   * then this method uses the effective annotation of the type variable's lower bound in place of
+   * the effective annotation of {@code type}. A primary annotation {@code @Q} on a type variable
+   * {@code U} gives a subtype of {@code U} only if {@code @Q} is a subtype of the effective
+   * annotation of the lower bound of {@code U}, because {@code U} can be instantiated at its lower
+   * bound.
+   *
+   * @param type a type; side-effected by this method
+   * @param annos qualifiers, at most one per hierarchy; a hierarchy can have none, because the
+   *     qualifier bounds of a variable do not necessarily cover every hierarchy
+   * @param qh the qualifier hierarchy
+   */
+  private static void glbIntoPrimaryAnnotations(
+      AnnotatedTypeMirror type, Set<? extends AnnotationMirror> annos, QualifierHierarchy qh) {
+    for (AnnotationMirror anno : annos) {
+      AnnotationMirror effective = type.getAnnotationInHierarchy(anno);
+      if (effective != null && qh.isSubtypeQualifiersOnly(effective, anno)) {
+        continue;
+      }
+      if (type.getKind() == TypeKind.TYPEVAR
+          && type.getPrimaryAnnotationInHierarchy(anno) == null) {
+        effective =
+            qh.findAnnotationInSameHierarchy(
+                AnnotatedTypes.findEffectiveLowerBoundAnnotations(qh, type), anno);
+      }
+      AnnotationMirror glb =
+          effective == null ? anno : qh.greatestLowerBoundQualifiersOnly(anno, effective);
+      assert glb != null
+          : "@AssumeAssertion(nullness): anno and effective are in the same hierarchy";
+      type.replaceAnnotation(glb);
+    }
   }
 }

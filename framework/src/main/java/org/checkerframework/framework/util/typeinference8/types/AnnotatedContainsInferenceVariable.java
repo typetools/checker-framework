@@ -59,8 +59,8 @@ public final class AnnotatedContainsInferenceVariable {
 
     /**
      * Returns true if {@code typeVar} is the same type variable as one in {@code typeVariables}.
-     * The comparison is {@link TypesUtils#areSame(TypeVariable, TypeVariable)}, which compares the
-     * name and the enclosing element; the two type variables need not be the same object.
+     * The comparison is {@link TypesUtils#areSame(TypeVariable, TypeVariable)}, so the two type
+     * variables need not be the same object.
      *
      * @param typeVar a type variable
      * @return true if {@code typeVar} is the same type variable as one in {@code typeVariables}

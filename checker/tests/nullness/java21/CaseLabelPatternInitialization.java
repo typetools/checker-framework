@@ -1,5 +1,6 @@
 import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // @below-java21-jdk-skip-test
@@ -33,8 +34,37 @@ public class CaseLabelPatternInitialization {
     }
   }
 
-  // A binding variable nested in a record pattern is not yet defaulted to top.  See
-  // https://github.com/typetools/checker-framework/issues/7032 .
+  // An explicitly annotated binding variable is checked against the selector, as in
+  // InstanceOfPatternInitialization.initializedExplicit.
+  void initializedExplicit(@UnknownInitialization Object o) {
+    switch (o) {
+      // :: warning: (case.pattern.unsafe)
+      case @Initialized String s -> {
+        @Initialized String t = s;
+      }
+      default -> {}
+    }
+  }
+
+  // A type pattern that is a case label does not match null, so an explicitly @NonNull binding
+  // variable is safe.
+  void nonNullExplicit(@Nullable Object o) {
+    switch (o) {
+      case @NonNull String s -> s.length();
+      case null, default -> {}
+    }
+  }
+
+  int switchExpression(@UnknownInitialization Object o) {
+    return switch (o) {
+      // :: warning: (case.pattern.unsafe)
+      case @Initialized String s -> s.length();
+      default -> 0;
+    };
+  }
+
+  // A nested type pattern that is not unconditional for the type of its record component does not
+  // match null, so the binding variable is non-null.
   void nested(Box b) {
     if (b instanceof Box(String s)) {
       s.length();

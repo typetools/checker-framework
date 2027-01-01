@@ -12,6 +12,7 @@ import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** A call to a @Deterministic method. */
 public class MethodCall extends JavaExpression {
@@ -51,6 +52,21 @@ public class MethodCall extends JavaExpression {
    */
   public ExecutableElement getElement() {
     return method;
+  }
+
+  /**
+   * Returns true if this is a call of {@code String.length()}.
+   *
+   * @return true if this is a call of {@code String.length()}
+   */
+  public boolean isStringLength() {
+    // String is final, so a method `length()` of a String receiver is String.length(), even if
+    // `method` is CharSequence.length().  The receiver's type might be a type variable whose upper
+    // bound is String.
+    return method.getSimpleName().contentEquals("length")
+        && method.getParameters().isEmpty()
+        && !ElementUtils.isStatic(method)
+        && TypesUtils.isString(TypesUtils.upperBound(receiver.getType()));
   }
 
   /**
@@ -95,6 +111,7 @@ public class MethodCall extends JavaExpression {
   @Override
   public boolean isDeterministic(AnnotationProvider provider) {
     return (PurityUtils.isDeterministic(provider, method) || provider.isDeterministic(method))
+        && receiver.isDeterministic(provider)
         && listIsDeterministic(arguments, provider);
   }
 
@@ -176,15 +193,15 @@ public class MethodCall extends JavaExpression {
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    if (receiver.containsModifiableAliasOf(store, other)) {
+    // The method might read any field or array element, not only those reachable from its receiver
+    // and arguments.  The only local variables that it reads are its receiver and arguments.
+    // `String.length()` reads no assignable location other than those that its receiver reads,
+    // because a string is immutable.
+    if (!(other instanceof LocalVariable) && !isStringLength()) {
       return true;
     }
-    for (JavaExpression p : arguments) {
-      if (p.containsModifiableAliasOf(store, other)) {
-        return true;
-      }
-    }
-    return false; // the method call itself is not modifiable
+    return receiver.containsModifiableAliasOf(store, other)
+        || listContainsModifiableAliasOf(arguments, store, other);
   }
 
   @Override
