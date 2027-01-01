@@ -1047,10 +1047,12 @@ public final class ElementUtils {
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
-   * <p>If several abstract methods are equally specific, javac chooses one of them but gives the
-   * call only the checked exceptions that all of them may throw. In that case, the {@code throws}
-   * clause of the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain
-   * the effective throws clause of the call.
+   * <p>If several abstract methods are equally specific, as when {@code receiverType} inherits the
+   * method from multiple unrelated interfaces, javac chooses one of them but gives the call only
+   * the checked exceptions that all of them may throw. In that case, the {@code throws} clause of
+   * the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain the
+   * effective throws clause of the call. Use {@link #mostSpecificNoArgumentMethods} to obtain all
+   * of the methods.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1064,6 +1066,27 @@ public final class ElementUtils {
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? null : methods.get(0);
+  }
+
+  /**
+   * Returns the most specific declarations of the no-argument instance method that a call {@code
+   * receiver.methodName()} invokes, where {@code receiver} is an expression of type {@code
+   * receiverType}. There is more than one if {@code receiverType} inherits the method from multiple
+   * unrelated interfaces, as when it is an intersection type whose bounds each declare the method.
+   * The method that runs overrides every one of them, so it satisfies the specification of each.
+   *
+   * <p>This method returns the same list as {@link #resolveNoArgumentCallDeclarations}, whose
+   * documentation gives the details.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the most specific declarations of the method that the call invokes, or an empty list if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static List<ExecutableElement> mostSpecificNoArgumentMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    return resolveNoArgumentCallDeclarations(receiverType, methodName, env);
   }
 
   /**
