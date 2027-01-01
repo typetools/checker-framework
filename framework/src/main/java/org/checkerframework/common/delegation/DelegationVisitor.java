@@ -8,10 +8,8 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
-import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
-import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.VariableTree;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -129,7 +127,8 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       return;
     }
     // A delegator may refuse to support an operation rather than delegating it.
-    if (throwsException(body, UnsupportedOperationException.class)) {
+    if (TreeUtils.bodyIsThrowNew(
+        tree, UnsupportedOperationException.class, checker.getProcessingEnvironment())) {
       return;
     }
     MethodInvocationTree candidateDelegateCall = getSoleMethodInvocation(body);
@@ -353,32 +352,5 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       return methodInvocation;
     }
     return null;
-  }
-
-  /**
-   * Returns true if the given method body consists of exactly one statement, which throws a newly
-   * constructed exception of the given class, as in {@code throw new
-   * UnsupportedOperationException(...)}. Returns false for any other thrown expression, even one
-   * whose static type is the given class, such as {@code throw (UnsupportedOperationException)
-   * null}, which throws a {@code NullPointerException}.
-   *
-   * @param tree a method body
-   * @param clazz a class of exception (usually {@link UnsupportedOperationException})
-   * @return true if the body's only statement throws a newly constructed exception of the given
-   *     class
-   */
-  private boolean throwsException(BlockTree tree, Class<?> clazz) {
-    List<? extends StatementTree> stmts = tree.getStatements();
-    if (stmts.size() != 1) {
-      return false;
-    }
-    StatementTree soleStmt = stmts.get(0);
-    if (!(soleStmt instanceof ThrowTree throwStmt)) {
-      return false;
-    }
-    ExpressionTree thrown = TreeUtils.withoutParens(throwStmt.getExpression());
-    // Compare by name, to avoid loading (and initializing) the thrown class.
-    return thrown instanceof NewClassTree
-        && TypesUtils.isDeclaredOfName(TreeUtils.typeOf(thrown), clazz.getCanonicalName());
   }
 }
