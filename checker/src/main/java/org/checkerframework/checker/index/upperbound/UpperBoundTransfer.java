@@ -45,6 +45,8 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -53,6 +55,7 @@ import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -308,7 +311,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns a predicate that is true of each Java expression that might name the variable that
    * {@code target} assigns, or a predicate that is always false if {@code target} is not a local
-   * variable or a field.
+   * variable, a field, or an array element.
+   *
+   * <p>If {@code target} is an array element, the predicate is true of each expression whose value
+   * the assignment might change: each expression that contains an access of an array that might be
+   * the assigned one, or a method call other than {@code String.length()} (see {@link
+   * #mightReadArrayElement}). For example, after {@code rows[0] = new int[n + 1]}, the text {@code
+   * rows[0].length} denotes the length of the new row, and after {@code rows[rows[0].length] = new
+   * int[n + 1]}, the text {@code rows[rows[0].length]} might denote a different row than the one
+   * that was assigned. But {@code cube[0][0] = new int[n + 1]}, where {@code cube} is an {@code
+   * int[][][]}, does not change {@code cube[0]}.
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
@@ -316,6 +328,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     {@code target} assigns
    */
   private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
+    Tree targetTree = target.getTree();
+    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    if (targetExpr instanceof ArrayAccess assignedElement) {
+      return expression -> mightReadArrayElement(expression, path, assignedElement);
+    }
     VariableElement variable =
         targetExpr instanceof LocalVariable localVariable
             ? localVariable.getElement()
@@ -323,10 +340,54 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (variable == null) {
       return expression -> false;
     }
-    Tree targetTree = target.getTree();
-    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
+  }
+
+  /**
+   * Returns true if an assignment to {@code assignedElement} might change the value of {@code
+   * expression}: that is, if {@code expression} contains an access of an array that might be the
+   * same array as that of {@code assignedElement}, judging by their types, or a method call other
+   * than {@code String.length()}, or if it cannot be parsed at {@code path}.
+   *
+   * @param expression a Java expression
+   * @param path the location at which to parse {@code expression}, or null if it is not known
+   * @param assignedElement the array element that is assigned
+   * @return true if an assignment to {@code assignedElement} might change the value of {@code
+   *     expression}
+   */
+  private boolean mightReadArrayElement(
+      String expression, @Nullable TreePath path, ArrayAccess assignedElement) {
+    if (path == null) {
+      return true;
+    }
+    JavaExpression expr;
+    try {
+      expr = StringToJavaExpression.atPath(expression, path, atypeFactory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (analysis.canAlias(arrayAccessExpr.getArray(), assignedElement.getArray())) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        if (!methodCallExpr.getElement().equals(stringLengthMethod)) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+    }.scan(expr, null);
+    return result[0] || expr.containsUnknown();
   }
 
   /**
