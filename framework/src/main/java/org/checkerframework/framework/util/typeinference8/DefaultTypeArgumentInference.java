@@ -1,6 +1,7 @@
 package org.checkerframework.framework.util.typeinference8;
 
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
@@ -63,7 +64,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * that infers the type arguments of the outermost tree itself supplies the method type, which may
    * have its polymorphic qualifiers resolved, but a request for a nested tree uses the type from
    * {@link AnnotatedTypeFactory#methodFromUseWithoutTypeArgInference(MethodInvocationTree)}, whose
-   * polymorphic qualifiers are not resolved. So, the key includes the outer method type, and a
+   * polymorphic qualifiers might not be resolved. So, the key includes the outer method type, and a
    * cached result is reused only for an outer method type that is the same as the one it was
    * computed from.
    *
@@ -383,8 +384,14 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
 
     Tree parentTree = parentPath.getLeaf();
     switch (parentTree.getKind()) {
-      case PARENTHESIZED:
       case CONDITIONAL_EXPRESSION:
+        if (((ConditionalExpressionTree) parentTree).getCondition() == tree) {
+          // The condition is not a result expression of the conditional expression, so the context
+          // of the conditional expression does not affect the type of the condition.
+          return tree;
+        }
+      // `tree` is a result expression of the conditional expression, so fall through.
+      case PARENTHESIZED:
         ExpressionTree outer =
             outerInference((ExpressionTree) parentTree, parentPath.getParentPath(), env);
         if (outer == parentTree) {
