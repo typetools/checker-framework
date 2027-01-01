@@ -129,6 +129,7 @@ import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
+import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -2443,9 +2444,10 @@ public abstract class CFAbstractTransfer<
    * Returns true if the result of the given method call depends only on the values of its receiver
    * and arguments, not on any field or array element: that is, if it calls {@code String.length()},
    * {@code String.charAt(int)}, {@code String.indexOf(int)}, {@code
-   * java.lang.reflect.Array.getLength(Object)}, or an unboxing method (see {@link
-   * #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and so is the length
-   * of an array.
+   * java.lang.reflect.Array.getLength(Object)}, an unboxing method (see {@link #isUnboxingCall}),
+   * or a deterministic method of {@code Math} or {@code StrictMath}, such as {@code Math.min(int,
+   * int)}. A {@code String} and a boxed primitive are immutable, and so is the length of an array.
+   * Every parameter of a method of {@code Math} or {@code StrictMath} is a primitive.
    *
    * @param mc a method call
    * @return true if the result of {@code mc} depends only on the values of its receiver and
@@ -2457,7 +2459,23 @@ public abstract class CFAbstractTransfer<
         || method.equals(stringCharAt)
         || method.equals(stringIndexOfInt)
         || method.equals(arrayGetLength)
-        || isUnboxingCall(mc);
+        || isUnboxingCall(mc)
+        || isDeterministicMathMethod(method);
+  }
+
+  /**
+   * Returns true if {@code Math} or {@code StrictMath} declares the given method and the method is
+   * deterministic. {@code Math.random()} is not deterministic.
+   *
+   * @param method a method
+   * @return true if {@code method} is a deterministic method of {@code Math} or {@code StrictMath}
+   */
+  private boolean isDeterministicMathMethod(ExecutableElement method) {
+    TypeMirror declaringType = method.getEnclosingElement().asType();
+    return (TypesUtils.isDeclaredOfName(declaringType, "java.lang.Math")
+            || TypesUtils.isDeclaredOfName(declaringType, "java.lang.StrictMath"))
+        && (PurityUtils.isDeterministic(analysis.atypeFactory, method)
+            || analysis.atypeFactory.isDeterministic(method));
   }
 
   /**
