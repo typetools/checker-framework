@@ -46,6 +46,7 @@ import com.sun.tools.javac.tree.JCTree.JCTypeApply;
 import com.sun.tools.javac.tree.JCTree.JCTypeParameter;
 import com.sun.tools.javac.tree.JCTree.JCVariableDecl;
 import com.sun.tools.javac.tree.JCTree.JCWildcard;
+import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.util.Position;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -72,6 +73,9 @@ import org.checkerframework.afu.scenelib.io.ASTRecord;
 import org.checkerframework.afu.scenelib.io.DebugWriter;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.regex.qual.Regex;
@@ -84,7 +88,7 @@ import org.objectweb.asm.TypePath;
  * creates (in field {@code insertions}) a mapping of source positions (as character offsets) to
  * insertion text.
  */
-public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
+public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod List<Insertion>> {
   /** Debugging logger. */
   public static final DebugWriter dbug = new DebugWriter(false);
 
@@ -245,8 +249,15 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
     return result;
   }
 
-  Map<Tree, TreePath> treePathCache = new HashMap<>();
+  /** The cache for {@link #getPath}: maps each tree to its path in the compilation unit. */
+  @Modifiable Map<Tree, TreePath> treePathCache = new HashMap<>();
 
+  /**
+   * Returns the AST record for {@code node}.
+   *
+   * @param node a tree in the compilation unit
+   * @return the AST record for {@code node}
+   */
   private ASTRecord astRecord(Tree node) {
     Map<Tree, ASTRecord> index = ASTIndex.indexOf(tree);
     return index.get(node);
@@ -1047,7 +1058,7 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
    */
   @Override
   @SuppressWarnings("interning:not.interned") // reference equality check in assertion
-  public Void scan(Tree node, List<Insertion> p) {
+  public Void scan(Tree node, @Shrinkable @IteratorPolyMod List<Insertion> p) {
     if (node == null || p.isEmpty()) {
       return null;
     }
@@ -1804,13 +1815,31 @@ public class TreeFinder extends TreeScanner<Void, List<Insertion>> {
             Main.removeArgs(text).annotationClass().trim().substring(text.startsWith("@") ? 1 : 0);
         String iannNoPackage = Insertion.removePackage(iann).annotation();
         // System.out.printf("Comparing: %s %s %s%n", ann, iann, iannNoPackage);
-        if (ann.equals(iann) || ann.equals(iannNoPackage)) {
+        if (ann.equals(iann) || ann.equals(iannNoPackage) || resolvesTo(at, iann)) {
           dbug.debug("Already present, not reinserting: %s%n", ann);
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given annotation, which might be written as a simple name, is a use of the
+   * annotation interface with the given fully-qualified name. Returns false if the compiler could
+   * not resolve the annotation, such as when its annotation interface is not on the classpath.
+   *
+   * @param at an annotation in the source code
+   * @param annotationName the binary name or canonical name of an annotation interface; that is, a
+   *     member annotation interface may be separated from its containing class by either "$" or "."
+   * @return true if {@code at} is a use of the annotation interface named {@code annotationName}
+   */
+  private static boolean resolvesTo(AnnotationTree at, String annotationName) {
+    Symbol sym = TreeInfo.symbol((JCTree) at.getAnnotationType());
+    // Do not convert "$" to ".", because "$" is a legal character in an identifier.
+    return sym != null
+        && (sym.flatName().contentEquals(annotationName)
+            || sym.getQualifiedName().contentEquals(annotationName));
   }
 
   /**
