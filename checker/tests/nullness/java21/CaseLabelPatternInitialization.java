@@ -63,8 +63,8 @@ public class CaseLabelPatternInitialization {
     };
   }
 
-  // A binding variable nested in a record pattern is not yet defaulted to top.  See
-  // https://github.com/typetools/checker-framework/issues/7032 .
+  // A nested type pattern that is not unconditional for the type of its record component does not
+  // match null, so the binding variable is non-null.
   void nested(Box b) {
     if (b instanceof Box(String s)) {
       s.length();
