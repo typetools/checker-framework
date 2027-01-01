@@ -1027,6 +1027,9 @@ public final class ElementUtils {
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
+   * <p>If {@code receiverType} inherits the method from multiple unrelated interfaces, the result
+   * is one of those methods. Use {@link #mostSpecificNoArgumentMethods} to obtain all of them.
+   *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
@@ -1034,10 +1037,29 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<ExecutableElement> methods = mostSpecificNoArgumentMethods(receiverType, methodName, env);
+    return methods.isEmpty() ? null : methods.get(0);
+  }
+
+  /**
+   * Returns the most specific declarations of the no-argument instance method that a call {@code
+   * receiver.methodName()} invokes, where {@code receiver} is an expression of type {@code
+   * receiverType}. There is more than one if {@code receiverType} inherits the method from multiple
+   * unrelated interfaces, as when it is an intersection type whose bounds each declare the method.
+   * The method that runs overrides every one of them, so it satisfies the specification of each.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the most specific declarations of the method that the call invokes, or an empty list if
+   *     {@code receiverType} has no such method
+   */
+  public static List<ExecutableElement> mostSpecificNoArgumentMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
-      return null;
+      return Collections.emptyList();
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
@@ -1048,7 +1070,8 @@ public final class ElementUtils {
     // Symbol$CompletionFailure exception.  See
     // https://github.com/typetools/checker-framework/issues/6396.  Searching the members of every
     // supertype avoids the crash.
-    MethodSymbol result = null;
+    // No element of this list takes precedence over another.
+    List<MethodSymbol> result = new ArrayList<>(1);
     for (Type supertype : javacTypes.closure((Type) upperBound)) {
       for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
         // A static or private method is not invoked through the receiver, and neither is a method
@@ -1059,12 +1082,14 @@ public final class ElementUtils {
             && method.getParameters().isEmpty()
             && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
             && method.isInheritedIn(origin, javacTypes)
-            && (result == null || takesPrecedence(method, result, origin, javacTypes))) {
-          result = method;
+            && !result.contains(method)
+            && result.stream().noneMatch(m -> takesPrecedence(m, method, origin, javacTypes))) {
+          result.removeIf(m -> takesPrecedence(method, m, origin, javacTypes));
+          result.add(method);
         }
       }
     }
-    return result;
+    return new ArrayList<>(result);
   }
 
   /**
