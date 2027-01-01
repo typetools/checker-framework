@@ -528,7 +528,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       List<Long> values = getIntValues(anno);
       List<Long> result =
           CollectionsP.mapList(
-              Number::longValue, NumberUtils.castNumbers(types.getPrimitiveType(kind), values));
+              (Long value) -> Range.create(value, value).reinterpretedAs(kind).from, values);
       return result.equals(values) ? anno : createIntValAnnotation(result);
     } else {
       return anno;

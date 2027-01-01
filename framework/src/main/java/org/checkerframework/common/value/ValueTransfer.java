@@ -1647,7 +1647,8 @@ public class ValueTransfer extends CFTransfer {
     if (refineLeft) {
       if (rightIsLoopBoundLiteral) {
         // Replace current annotation in store, don't LUB.
-        AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
+        AnnotationMirror thenLeftAnno =
+            clampToType(atypeFactory.createIntRangeAnnotation(thenLeftRange), leftJe.getType());
         thenStore.replaceValue(leftJe, thenLeftAnno);
       } else {
         createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
@@ -1727,7 +1728,34 @@ public class ValueTransfer extends CFTransfer {
     // A bound of Long.MIN_VALUE or Long.MAX_VALUE is the absence of a bound, not a value.
     Range everything = Range.create(kind);
     return (range.from < everything.from && range.from != Long.MIN_VALUE)
-        || (range.to > everything.to && range.to != Long.MAX_VALUE);
+        || (range.to > everything.to && range.to != Long.MAX_VALUE)
+        || range.from > everything.to
+        || range.to < everything.from;
+  }
+
+  /**
+   * Returns {@code anno}, without the values that {@code type} cannot represent, if {@code anno} is
+   * an {@code @IntRange} annotation and {@code type} is integral; otherwise returns {@code anno}.
+   *
+   * <p>A comparison promotes its operands, so it can refine a {@code char} to a range such as
+   * [48..2147483647]. If the store contained that range, then {@link #writesAsUnsigned} would treat
+   * the upper bound as a negative value that is written as an unsigned number.
+   *
+   * @param anno an annotation; if it is {@code @IntRange}, it writes each value as the run-time
+   *     value
+   * @param type the type of the expression that {@code anno} describes
+   * @return an annotation for the values of type {@code type} that {@code anno} permits
+   */
+  private AnnotationMirror clampToType(AnnotationMirror anno, TypeMirror type) {
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(numericType(type));
+    if (kind == null || !TypeKindUtils.isIntegral(kind) || !atypeFactory.isIntRange(anno)) {
+      return anno;
+    }
+    Range range = atypeFactory.getRange(anno);
+    if (range == null) {
+      return anno;
+    }
+    return atypeFactory.createIntRangeAnnotation(range.intersect(Range.create(kind)));
   }
 
   /**
@@ -1780,7 +1808,8 @@ public class ValueTransfer extends CFTransfer {
    * current value and the new one are simultaneously true after this method call.
    *
    * @param store the store to side-effect
-   * @param anno the new value for the node
+   * @param anno the new value for the node; if it is {@code @IntRange}, it writes each value as the
+   *     run-time value
    * @param node the node whose value to update in the store
    */
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
@@ -1856,7 +1885,10 @@ public class ValueTransfer extends CFTransfer {
       // and `je` is its operand.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(
-              writtenAs(convertToTypeOf(anno, je), currentAnno, je.getType()),
+              // `clampToType` requires the run-time values, so call it before `writtenAs`, which
+              // might write a value as an unsigned number.
+              writtenAs(
+                  clampToType(convertToTypeOf(anno, je), je.getType()), currentAnno, je.getType()),
               je.getType(),
               currentAnno,
               je.getType());
