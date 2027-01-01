@@ -351,7 +351,19 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
     // if the type on the class declaration is @Interned.
     if (tree instanceof MethodTree treeAsmt && TreeUtils.isConstructor(treeAsmt)) {
       return true;
-    } else if (tree instanceof NewClassTree newClassTree) {
+    }
+    return super.validateTypeOf(tree);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>For a class instance creation, {@link #validateTypeOf} calls this method only once and
+   * reuses the result, so "interned.object.creation" is reported only once.
+   */
+  @Override
+  protected boolean validateType(Tree tree, AnnotatedTypeMirror type) {
+    if (tree instanceof NewClassTree newClassTree) {
       TypeMirror typeMirror = TreeUtils.typeOf(newClassTree);
       AnnotationMirrorSet bounds = atypeFactory.getTypeDeclarationBounds(typeMirror);
       // Don't issue an invalid type warning for creations of objects of interned classes;
@@ -364,7 +376,7 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
         }
       }
     }
-    return super.validateTypeOf(tree);
+    return super.validateType(tree, type);
   }
 
   /**
@@ -379,7 +391,9 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
     if (constructor.getReturnType().hasPrimaryAnnotation(Interned.class)) {
       return true;
     }
-    TreePath path = getCurrentPath();
+    // Do not use `getCurrentPath()`, because its leaf might be a tree that contains
+    // `newInternedObject`, such as an assignment or a method invocation.
+    TreePath path = atypeFactory.getPath(newInternedObject);
     if (path != null) {
       TreePath parentPath = path.getParentPath();
       while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
