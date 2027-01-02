@@ -214,6 +214,13 @@ public class AssignmentChangesLocations {
     ds[Integer.parseInt("" + d)].f.toString();
   }
 
+  // The assignment does not change `s.charAt(i)`, and therefore both statements access the same
+  // element of `ds`, because a string is immutable.
+  static void assignedFieldIndexedByCharAt(Digits[] ds, String s, int i) {
+    ds[s.charAt(i)].f = "";
+    ds[s.charAt(i)].f.toString();
+  }
+
   // Assigning `flags[0]` does not change `s + i`, because the concatenation does not call a
   // `toString()` method that reads an assignable location.
   static void arrayIndexedByConcatenationOfImmutables(
