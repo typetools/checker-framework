@@ -182,6 +182,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
+      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+      if (arrayExpr instanceof ArrayAccess
+          && DependentTypesHelper.selectors(arrayExpr).stream()
+              .anyMatch(selector -> dependentTypesHelper.mightRead(selector, arrayExpr))) {
+        // The array or the index of the target might read the element that the assignment
+        // assigns, as `rows[0].length` does in `rows[rows[0].length] = new int[n + 1]` when it
+        // evaluates to 0.  Then afterward the target's text might denote a different element than
+        // the one that was assigned.  A method call might read the element too, as `index()` might
+        // in `rows[index()] = new int[n + 1]`.  The selectors of a target such as `rows[0]`,
+        // `rows[sizes[0]]`, `rows[s.length()]` (where `s` is a String), or `cube[0][0]` (where
+        // `cube` is an `int[][][]`) do not read the assigned element.
+        return result;
+      }
       if (selectorMightName(
           arrayExpr,
           namesTarget.or(namesAssignedInDims).or(mightNameVariableAssignedIn(node.getTarget())))) {
@@ -255,14 +268,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     target} denotes
    */
   private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
-    if (target instanceof FieldAccess fieldAccess) {
-      return test.test(fieldAccess.getReceiver().toString());
-    } else if (target instanceof ArrayAccess arrayAccess) {
-      return test.test(arrayAccess.getArray().toString())
-          || test.test(arrayAccess.getIndex().toString());
-    } else {
-      return false;
-    }
+    return DependentTypesHelper.selectors(target).stream()
+        .anyMatch(selector -> test.test(selector.toString()));
   }
 
   /**
@@ -271,7 +278,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param variable the variable that the assignment assigns
    * @param path the path to the assignment, or null if it is not known
    */
-  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+  private record AssignedVariable(@Nullable VariableElement variable, @Nullable TreePath path) {}
 
   /**
    * Returns a predicate that is true of each Java expression that might name a variable that one of
@@ -356,7 +363,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   @Override
   protected @Nullable CFValue valueNotNaming(
-      CFValue value, VariableElement variable, @Nullable TreePath path) {
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     UBQualifier qualifier =
         withoutFactsNaming(expression -> dependentTypesHelper.mightName(expression, variable, path))
