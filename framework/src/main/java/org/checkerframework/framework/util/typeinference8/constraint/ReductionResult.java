@@ -5,9 +5,20 @@ import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 
 /**
  * A result of reduction. One of: {@link TypeConstraint}, {@link ConstraintSet}, {@link BoundSet},
- * or {@link ReductionResultPair}.
+ * {@link ReductionResultPair}, or {@link Deferred}.
  */
 public interface ReductionResult {
+
+  /**
+   * A reduction result that says that a constraint should be reduced again after the other
+   * constraints in its constraint set, including those that reducing them creates, because reducing
+   * them can add bounds that its reduction depends on. After a constraint gives this result, its
+   * {@link Constraint#isDeferred} method must return true, and it must not give this result when it
+   * is reduced again, so that reduction terminates.
+   *
+   * @param constraint the constraint to reduce after the other constraints in its constraint set
+   */
+  record Deferred(Constraint constraint) implements ReductionResult {}
 
   /**
    * Indicates that the constraint reduced to true, but unchecked conversion is required for the

@@ -174,13 +174,28 @@ public class ConstraintSet implements ReductionResult {
   }
 
   /**
-   * Removes and returns the first constraint that was added to this set.
+   * Removes and returns the first constraint in this set that has not been deferred (see {@link
+   * Constraint#isDeferred}), or the first constraint if all of them have been deferred. So a
+   * deferred constraint stays behind every other constraint, including those added after it.
    *
-   * @return first constraint that was added to this set
+   * @return the first constraint in this set that has not been deferred, or the first constraint if
+   *     all of them have been deferred
    */
   public Constraint pop() {
     assert !isEmpty();
-    Constraint result = queue.removeFirst();
+    Constraint result = null;
+    Iterator<Constraint> itor = queue.iterator();
+    while (itor.hasNext()) {
+      Constraint constraint = itor.next();
+      if (!constraint.isDeferred()) {
+        itor.remove();
+        result = constraint;
+        break;
+      }
+    }
+    if (result == null) {
+      result = queue.removeFirst();
+    }
     members.remove(result);
     return result;
   }
@@ -499,6 +514,10 @@ public class ConstraintSet implements ReductionResult {
       throw new FalseBoundException(constraint, result);
     } else if (result == UNCHECKED_CONVERSION) {
       boundSet.setPendingUncheckedConversion(true);
+    } else if (result instanceof ReductionResult.Deferred deferred) {
+      // Put the constraint back.  Because it is now deferred, `pop` returns it only after all the
+      // constraints that are not, including those that reducing them adds to this set.
+      this.add(deferred.constraint());
     } else {
       throw new RuntimeException("Not found " + result);
     }

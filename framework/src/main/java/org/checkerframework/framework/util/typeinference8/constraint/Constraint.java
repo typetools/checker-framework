@@ -28,6 +28,17 @@ public interface Constraint extends ReductionResult {
    */
   ReductionResult reduce(Java8InferenceContext context);
 
+  /**
+   * Returns true if reducing this constraint has given the result {@link ReductionResult.Deferred}.
+   * Then a constraint set reduces this constraint only when it contains no constraint that has not
+   * been deferred.
+   *
+   * @return true if this constraint has been deferred
+   */
+  default boolean isDeferred() {
+    return false;
+  }
+
   /** A kind of Constraint. */
   enum Kind {
     /**
