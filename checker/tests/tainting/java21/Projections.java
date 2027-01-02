@@ -10,11 +10,14 @@
 // record component.
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
+import org.checkerframework.framework.qual.DefaultQualifier;
+import org.checkerframework.framework.qual.TypeUseLocation;
 
 public class Projections {
 
@@ -257,6 +260,22 @@ public class Projections {
     }
   }
 
+  record IntersectionHolderBox<T extends Number & Runnable>(ListHolder<List<? super T>> holder) {}
+
+  /**
+   * The downward projection of the type argument {@code List<? super CAP#1>} would be {@code List<?
+   * super Number & Runnable>}, but a wildcard bound cannot be an intersection type, so the downward
+   * projection is undefined, and the type argument becomes {@code ?}.
+   */
+  static void intersectionDownwardUndefined(IntersectionHolderBox<?> h) {
+    if (h instanceof IntersectionHolderBox(var holder)) {
+      ListHolder<?> ok = holder;
+      // The type argument of `holder` is `?`, so it might be an `@Untainted List`.
+      // :: error: [assignment]
+      ListHolder<? super @Tainted List<? super Number>> bad = holder;
+    }
+  }
+
   record Bounded<T extends @Untainted Number & Comparable<T>>(T t) {}
 
   /**
@@ -278,6 +297,139 @@ public class Projections {
     if (b instanceof TaintedBounded(var t)) {
       // :: error: [assignment]
       @Untainted Number n = t;
+    }
+  }
+
+  /**
+   * The type of the component is {@code List<@Untainted String>}, and the Java type of {@code x} is
+   * {@code List<? super String>}. {@code x} gets the type {@code List<? super @Untainted String>},
+   * so a client can assign to {@code x} any list that its Java type permits.
+   */
+  static void lowerBoundedWildcardVar(Supplier<List<@Untainted String>> s) {
+    if (s instanceof Box<? extends List<? super String>>(var x)) {
+      x = new ArrayList<@Tainted Object>();
+      List<? super @Untainted String> ok = x;
+      // :: error: [assignment]
+      List<? super @Tainted String> bad = x;
+    }
+  }
+
+  /**
+   * The type of the component is {@code List<@Untainted Object>}, and the Java type of {@code x} is
+   * {@code List<? super String>}. The erasures of the lower bounds differ, but a client can store
+   * only an {@code @Untainted String} in the list, whatever the default qualifier of a lower bound
+   * is.
+   */
+  @DefaultQualifier(value = Tainted.class, locations = TypeUseLocation.LOWER_BOUND)
+  static void lowerBoundWithOtherErasure(
+      Supplier<List<@Untainted Object>> s, @Untainted String u, @Tainted String t) {
+    if (s instanceof Box<? extends List<? super String>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+    }
+  }
+
+  /**
+   * An {@code ArrayList<@Tainted String>} is not a {@code List<@Untainted String>}, so a client
+   * cannot store one in the matched list.
+   */
+  static void lowerBoundWithOtherTypeArgument(
+      Supplier<List<List<@Untainted String>>> s,
+      ArrayList<@Untainted String> u,
+      ArrayList<@Tainted String> t) {
+    if (s instanceof Box<? extends List<? super ArrayList<String>>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+    }
+  }
+
+  /**
+   * Like {@code lowerBoundWithOtherTypeArgument}, but the matched list holds lists of
+   * {@code @Tainted String}. An {@code ArrayList<@Untainted String>} is not a {@code List<@Tainted
+   * String>}, so a client cannot store one in the matched list.
+   */
+  static void lowerBoundWithOtherTaintedTypeArgument(
+      Supplier<List<@Untainted List<@Tainted String>>> s,
+      @Untainted ArrayList<@Untainted String> u,
+      @Untainted ArrayList<@Tainted String> t) {
+    if (s instanceof Box<? extends List<? super ArrayList<String>>>(var x)) {
+      x.add(t);
+      // :: error: [argument]
+      x.add(u);
+    }
+  }
+
+  /**
+   * The lower bounds are array types whose component types have different erasures. The array type
+   * gets the qualifier of the matched array type. The component type gets the default qualifier of
+   * a lower bound, {@code @Untainted}, as it does for a variable whose type is written explicitly.
+   */
+  static void lowerBoundWithOtherComponentType(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<? super String @Untainted []> explicit,
+      @Untainted String @Untainted [] u,
+      @Tainted String @Untainted [] taintedComponent,
+      @Untainted String @Tainted [] taintedArray) {
+    explicit.add(u);
+    // :: error: [argument]
+    explicit.add(taintedComponent);
+    // :: error: [argument]
+    explicit.add(taintedArray);
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(taintedComponent);
+      // :: error: [argument]
+      x.add(taintedArray);
+    }
+  }
+
+  /**
+   * An array of {@code @Tainted String} is not an array of {@code @Untainted Object}, so a client
+   * cannot store one in the matched list. The type of {@code x} is {@code List<? super @Untainted
+   * String @Untainted []>}, so a client can assign a list of {@code String[]} to {@code x}.
+   */
+  static void lowerBoundWithOtherUntaintedComponentType(
+      Supplier<List<@Untainted Object @Untainted []>> s,
+      @Untainted String @Untainted [] u,
+      @Tainted String @Untainted [] t) {
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x.add(u);
+      // :: error: [argument]
+      x.add(t);
+      x = new ArrayList<@Untainted String @Untainted []>();
+    }
+  }
+
+  /**
+   * Like {@code lowerBoundWithScopedDefault}, but the default that is in scope applies only to
+   * lower bounds.
+   */
+  @DefaultQualifier(value = Untainted.class, locations = TypeUseLocation.LOWER_BOUND)
+  static void lowerBoundWithScopedLowerBoundDefault(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<@Untainted String @Untainted []> u,
+      List<? super String[]> explicit) {
+    explicit = u;
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x = u;
+    }
+  }
+
+  /**
+   * The component type of the lower bound gets the default qualifier that is in scope, as it does
+   * for a variable whose type is written explicitly.
+   */
+  @DefaultQualifier(Untainted.class)
+  static void lowerBoundWithScopedDefault(
+      Supplier<List<@Tainted Object @Untainted []>> s,
+      List<@Untainted String @Untainted []> u,
+      List<? super String[]> explicit) {
+    explicit = u;
+    if (s instanceof Box<? extends List<? super String[]>>(var x)) {
+      x = u;
     }
   }
 }

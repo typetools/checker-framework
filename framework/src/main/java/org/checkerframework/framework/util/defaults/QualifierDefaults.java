@@ -429,10 +429,11 @@ public class QualifierDefaults {
    * Applies default annotations to a type obtained from an {@link
    * javax.lang.model.element.Element}.
    *
-   * @param elt the element from which the type was obtained
+   * @param elt the element from which the type was obtained, or null to use only the defaults that
+   *     apply everywhere
    * @param type the type to annotate
    */
-  public void annotate(Element elt, AnnotatedTypeMirror type) {
+  public void annotate(@Nullable Element elt, AnnotatedTypeMirror type) {
     if (elt != null) {
       switch (elt.getKind()) {
         case FIELD,
