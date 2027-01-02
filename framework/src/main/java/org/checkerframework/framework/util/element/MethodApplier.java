@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.Element;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -165,7 +167,7 @@ public class MethodApplier extends TargetedElementAnnotationApplier {
   protected void handleTargeted(List<TypeCompound> targeted)
       throws UnexpectedAnnotationLocationException {
     List<TypeCompound> unmatched = new ArrayList<>();
-    Map<TargetType, List<TypeCompound>> targetTypeToAnno =
+    Map<TargetType, @Growable @IteratorPolyMod List<TypeCompound>> targetTypeToAnno =
         ElementAnnotationUtil.partitionByTargetType(
             targeted,
             unmatched,
@@ -205,7 +207,8 @@ public class MethodApplier extends TargetedElementAnnotationApplier {
       return;
     }
 
-    Map<AnnotatedTypeMirror, List<TypeCompound>> typeToAnnos = new LinkedHashMap<>();
+    Map<AnnotatedTypeMirror, @Growable @IteratorPolyMod List<TypeCompound>> typeToAnnos =
+        new LinkedHashMap<>();
     for (AnnotatedTypeMirror thrownType : thrown) {
       typeToAnnos.put(thrownType, new ArrayList<>());
     }
@@ -228,7 +231,8 @@ public class MethodApplier extends TargetedElementAnnotationApplier {
       }
     }
 
-    for (Map.Entry<AnnotatedTypeMirror, List<TypeCompound>> typeToAnno : typeToAnnos.entrySet()) {
+    for (Map.Entry<AnnotatedTypeMirror, @Growable @IteratorPolyMod List<TypeCompound>> typeToAnno :
+        typeToAnnos.entrySet()) {
       ElementAnnotationUtil.annotateViaTypeAnnoPosition(typeToAnno.getKey(), typeToAnno.getValue());
     }
   }

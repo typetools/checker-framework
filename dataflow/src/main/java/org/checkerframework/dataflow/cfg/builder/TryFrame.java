@@ -2,6 +2,7 @@ package org.checkerframework.dataflow.cfg.builder;
 
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 
 /** A TryFrame maps a thrown exception type to a set of possible control-flow successors. */
 /*package-private*/ interface TryFrame {
@@ -16,5 +17,5 @@ import javax.lang.model.type.TypeMirror;
    * @return true if the exception is known to be caught by one of those labels, false if it might
    *     propagate still further
    */
-  public boolean possibleLabels(TypeMirror thrown, Set<Label> labels);
+  public boolean possibleLabels(TypeMirror thrown, @Growable Set<Label> labels);
 }

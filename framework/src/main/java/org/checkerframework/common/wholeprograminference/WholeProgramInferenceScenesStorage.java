@@ -34,6 +34,8 @@ import org.checkerframework.afu.scenelib.el.TypePathEntry;
 import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.checkerframework.afu.scenelib.util.JVMNames;
 import org.checkerframework.checker.index.qual.Positive;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -77,7 +79,7 @@ public class WholeProgramInferenceScenesStorage
   private final WholeProgramInferenceRedundancyRemover redundancyRemover;
 
   /** Annotations that should not be output to a .jaif or stub file. */
-  private final AnnotationsInContexts annosToIgnore = new AnnotationsInContexts();
+  private final @Modifiable AnnotationsInContexts annosToIgnore = new AnnotationsInContexts();
 
   /**
    * Maps each type element of a scene that represents the type of a declaration to the type that
@@ -89,8 +91,8 @@ public class WholeProgramInferenceScenesStorage
    *
    * <p>Like {@link AnnotationsInContexts}, this map compares type elements by identity.
    */
-  private final IdentityHashMap<ATypeElement, @Nullable AnnotatedTypeMirror> defaultedTypes =
-      new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<ATypeElement, @Nullable AnnotatedTypeMirror>
+      defaultedTypes = new IdentityHashMap<>();
 
   /**
    * Type elements none of whose annotations can be treated as redundant, because whole-program
@@ -101,7 +103,8 @@ public class WholeProgramInferenceScenesStorage
    *
    * <p>Like {@link AnnotationsInContexts}, this set compares type elements by identity.
    */
-  private final Set<ATypeElement> neverIgnore = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final @Growable Set<ATypeElement> neverIgnore =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
    * The binary names of the type qualifiers supported by {@link #atypeFactory}. It is lazily
@@ -111,7 +114,7 @@ public class WholeProgramInferenceScenesStorage
   private @MonotonicNonNull Set<@BinaryName String> supportedAnnoNames = null;
 
   /** Maps .jaif file paths (Strings) to Scenes. Relative to inferOutputDirectory. */
-  private final Map<String, ASceneWrapper> scenes = new HashMap<>();
+  private final @Modifiable Map<String, ASceneWrapper> scenes = new HashMap<>();
 
   /**
    * Scenes that were modified since the last time all Scenes were written into .jaif files. Each
@@ -126,7 +129,7 @@ public class WholeProgramInferenceScenesStorage
    * <p>Every element of this set is a key in {@link #scenes}; {@link #setFileModified} maintains
    * that invariant.
    */
-  private final Set<String> modifiedScenes = new HashSet<>();
+  private final @Modifiable Set<String> modifiedScenes = new HashSet<>();
 
   /**
    * This map relates inferred preconditions to the declared types of the expressions to which the
@@ -137,7 +140,8 @@ public class WholeProgramInferenceScenesStorage
    * stored by {@link AMethod} to which the precondition applies and the expression to which the
    * precondition applies.
    */
-  private final Map<String, AnnotatedTypeMirror> preconditionsToDeclaredTypes = new HashMap<>();
+  private final @Modifiable Map<String, AnnotatedTypeMirror> preconditionsToDeclaredTypes =
+      new HashMap<>();
 
   /**
    * This map relates inferred postconditions to the declared types of the expressions to which the
@@ -148,7 +152,8 @@ public class WholeProgramInferenceScenesStorage
    * stored by {@link AMethod} to which the postcondition applies and the expression to which the
    * postcondition applies.
    */
-  private final Map<String, AnnotatedTypeMirror> postconditionsToDeclaredTypes = new HashMap<>();
+  private final @Modifiable Map<String, AnnotatedTypeMirror> postconditionsToDeclaredTypes =
+      new HashMap<>();
 
   /** The directory for reading and writing .jaif files. */
   private final Path inferOutputDirectory;
@@ -877,11 +882,12 @@ public class WholeProgramInferenceScenesStorage
    * inferred for them), so a hash map keyed by ATypeElements would conflate elements that need to
    * be distinguished.
    */
-  public static class AnnotationsInContexts extends IdentityHashMap<ATypeElement, Set<String>> {
+  public static class AnnotationsInContexts
+      extends IdentityHashMap<ATypeElement, @Growable Set<String>> {
     /** UID for serialization. */
     private static final long serialVersionUID = 20200321L;
 
     /** Creates a new, empty AnnotationsInContexts. */
-    public AnnotationsInContexts() {}
+    public @Modifiable AnnotationsInContexts() {}
   }
 }

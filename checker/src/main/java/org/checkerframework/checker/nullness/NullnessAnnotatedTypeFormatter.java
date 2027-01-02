@@ -1,6 +1,8 @@
 package org.checkerframework.checker.nullness;
 
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
@@ -27,7 +29,8 @@ public class NullnessAnnotatedTypeFormatter extends DefaultAnnotatedTypeFormatte
     }
 
     @Override
-    public String visitNull(AnnotatedNullType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitNull(
+        AnnotatedNullType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       if (type.getPrimaryAnnotation(Nullable.class) != null) {
         // The null type will be understood as nullable by readers (I hope), therefore omit
         // the annotations if they are @Nullable.

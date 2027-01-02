@@ -1,6 +1,7 @@
 package org.checkerframework.framework.type.visitor;
 
 import java.util.IdentityHashMap;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -159,8 +160,19 @@ public abstract class AnnotatedTypeScanner<R, P> implements AnnotatedTypeVisitor
     this(null, null);
   }
 
-  // To prevent infinite loops
-  protected final IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes = new IdentityHashMap<>();
+  /**
+   * Maps some visited types to the result of visiting them, to prevent infinite loops. This map is
+   * not a complete record of visited types.
+   *
+   * <p>The visit methods of this class record only types that might be recursive: declared types
+   * with type arguments, intersection types, union types, type variables, and wildcard types.
+   * Before scanning the components of a recorded type, they store a provisional result ({@link
+   * #defaultResult}) for it. Subclasses that override visit methods may record different types or
+   * store different provisional results (such as {@code null}), so these are not invariants of the
+   * map.
+   */
+  protected final @Modifiable IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes =
+      new IdentityHashMap<>();
 
   /**
    * Resets the scanner to allow reuse of the same instance. Subclasses should override this method

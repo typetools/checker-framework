@@ -33,6 +33,7 @@ import com.sun.source.tree.WhileLoopTree;
 import com.sun.source.tree.YieldTree;
 import java.util.HashSet;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -46,7 +47,10 @@ import org.checkerframework.javacutil.TreeUtils;
  */
 public class ExpectedTreesVisitor extends TreeScannerWithDefaults {
   /** The set of trees that should be matched to a JavaParser node when visiting both. */
-  private Set<Tree> trees = new HashSet<>();
+  private @Modifiable Set<Tree> trees = new HashSet<>();
+
+  /** Creates an ExpectedTreesVisitor. */
+  public ExpectedTreesVisitor() {}
 
   /**
    * Returns the visited trees that should match to some JavaParser node.

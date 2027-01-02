@@ -3,6 +3,8 @@ package org.checkerframework.checker.optional;
 import java.util.NavigableSet;
 import java.util.Optional;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.common.aliasing.AliasingChecker;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.qual.RelevantJavaTypes;
@@ -26,7 +28,7 @@ public class OptionalImplChecker extends BaseTypeChecker {
   public OptionalImplChecker() {}
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> subcheckers = super.getImmediateSubcheckerClasses();
     subcheckers.add(AliasingChecker.class);
     return subcheckers;
@@ -34,7 +36,7 @@ public class OptionalImplChecker extends BaseTypeChecker {
 
   /** Use "optional", rather than "optionalimpl", as the {@link SuppressWarnings} prefix. */
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     NavigableSet<String> prefixes = super.getSuppressWarningsPrefixes();
     prefixes.add("optional");
     return prefixes;

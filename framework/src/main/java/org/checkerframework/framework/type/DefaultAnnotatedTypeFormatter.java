@@ -10,6 +10,9 @@ import java.util.StringJoiner;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -95,7 +98,7 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
    * differ between Checker Framework runs if the different runs print different values (say, one of
    * them prints more type variables than the other).
    */
-  protected static final Map<TypeVariable, Integer> captureConversionIds =
+  protected static final @Modifiable Map<TypeVariable, Integer> captureConversionIds =
       new WeakIdentityHashMap<>();
 
   /** The last deterministic capture conversion ID that was used. */
@@ -125,7 +128,7 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
 
   /** A scanning visitor that prints the entire AnnotatedTypeMirror passed to visit. */
   protected static class FormattingVisitor
-      implements AnnotatedTypeVisitor<String, Set<AnnotatedTypeMirror>> {
+      implements AnnotatedTypeVisitor<String, @Growable @Shrinkable Set<AnnotatedTypeMirror>> {
 
     /** The object responsible for converting annotations to strings. */
     protected final AnnotationFormatter annoFormatter;
@@ -198,7 +201,7 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     protected void printBound(
         String keyWord,
         AnnotatedTypeMirror field,
-        Set<AnnotatedTypeMirror> visiting,
+        @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting,
         StringBuilder sb) {
       if (!currentPrintVerboseGenerics && (field == null || field.getKind() == TypeKind.NULL)) {
         return;
@@ -227,12 +230,15 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     }
 
     @Override
-    public String visit(AnnotatedTypeMirror type, Set<AnnotatedTypeMirror> annotatedTypeVariables) {
+    public String visit(
+        AnnotatedTypeMirror type,
+        @Growable @Shrinkable Set<AnnotatedTypeMirror> annotatedTypeVariables) {
       return type.accept(this, annotatedTypeVariables);
     }
 
     @Override
-    public String visitDeclared(AnnotatedDeclaredType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitDeclared(
+        AnnotatedDeclaredType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (type.isDeclaration() && currentPrintInvisibleSetting) {
         sb.append("/*DECL*/ ");
@@ -287,7 +293,7 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
 
     @Override
     public String visitIntersection(
-        AnnotatedIntersectionType type, Set<AnnotatedTypeMirror> visiting) {
+        AnnotatedIntersectionType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       if (type.bounds == null) {
         return "/*Intersection not initialized*/";
       }
@@ -306,7 +312,8 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     }
 
     @Override
-    public String visitUnion(AnnotatedUnionType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitUnion(
+        AnnotatedUnionType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       if (type.alternatives == null) {
         return "/*Union not initialized*/";
       }
@@ -325,7 +332,8 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     }
 
     @Override
-    public String visitExecutable(AnnotatedExecutableType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitExecutable(
+        AnnotatedExecutableType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (type.typeVarTypes == null || !type.typeVarTypes.isEmpty()) {
         StringJoiner sj = new StringJoiner(", ", "<", "> ");
@@ -384,7 +392,8 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     }
 
     @Override
-    public String visitArray(AnnotatedArrayType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitArray(
+        AnnotatedArrayType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
 
       AnnotatedArrayType array = type;
@@ -439,7 +448,8 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     }
 
     @Override
-    public String visitTypeVariable(AnnotatedTypeVariable type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitTypeVariable(
+        AnnotatedTypeVariable type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (TypesUtils.isCapturedTypeVariable(type.underlyingType)) {
         sb.append(formatCapturedTypeVariableName((TypeVariable) type.underlyingType));
@@ -472,26 +482,30 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
 
     @SideEffectFree
     @Override
-    public String visitPrimitive(AnnotatedPrimitiveType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitPrimitive(
+        AnnotatedPrimitiveType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       return formatFlatType(type);
     }
 
     @SideEffectFree
     @Override
-    public String visitNoType(AnnotatedNoType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitNoType(
+        AnnotatedNoType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       return formatFlatType(type);
     }
 
     @SideEffectFree
     @Override
-    public String visitNull(AnnotatedNullType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitNull(
+        AnnotatedNullType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       return annoFormatter.formatAnnotationString(
               type.getPrimaryAnnotations(), currentPrintInvisibleSetting)
           + "NullType";
     }
 
     @Override
-    public String visitWildcard(AnnotatedWildcardType type, Set<AnnotatedTypeMirror> visiting) {
+    public String visitWildcard(
+        AnnotatedWildcardType type, @Growable @Shrinkable Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (type.isTypeArgOfRawType()) {
         if (currentlyPrintingRaw) {

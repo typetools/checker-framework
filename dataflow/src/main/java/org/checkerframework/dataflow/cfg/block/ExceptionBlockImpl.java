@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.javacutil.BugInCF;
@@ -19,7 +20,7 @@ public class ExceptionBlockImpl extends SingleSuccessorBlockImpl implements Exce
   protected @Nullable Node node;
 
   /** Set of exceptional successors. */
-  protected final Map<TypeMirror, Set<Block>> exceptionalSuccessors;
+  protected final @Growable Map<TypeMirror, @Growable Set<Block>> exceptionalSuccessors;
 
   /** Creates an empty exceptional block. */
   public ExceptionBlockImpl() {

@@ -9,6 +9,9 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
@@ -43,7 +46,8 @@ public class ForwardAnalysisImpl<
    * Number of times each block has been analyzed since the last time widening was applied. Null if
    * maxCountBeforeWidening is -1, which implies widening isn't used for this analysis.
    */
-  protected final @Nullable IdentityHashMap<Block, Integer> blockCount;
+  protected final @Nullable @Growable @Shrinkable @Replaceable IdentityHashMap<Block, Integer>
+      blockCount;
 
   /**
    * Number of times a block can be analyzed before widening. -1 implies that widening shouldn't be
@@ -52,13 +56,15 @@ public class ForwardAnalysisImpl<
   protected final int maxCountBeforeWidening;
 
   /** Then stores before every basic block (assumed to be 'no information' if not present). */
-  protected final IdentityHashMap<Block, S> thenStores;
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<Block, S> thenStores;
 
   /** Else stores before every basic block (assumed to be 'no information' if not present). */
-  protected final IdentityHashMap<Block, S> elseStores;
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<Block, S> elseStores;
 
   /** The stores after every return statement. */
-  protected final IdentityHashMap<ReturnNode, TransferResult<V, S>> storesAtReturnStatements;
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<
+          ReturnNode, TransferResult<V, S>>
+      storesAtReturnStatements;
 
   // `@code`, not `@link`, because dataflow module doesn't depend on framework module.
   /**
@@ -202,8 +208,10 @@ public class ForwardAnalysisImpl<
       Analysis.BeforeOrAfter preOrPost,
       TransferInput<V, S> blockTransferInput,
       IdentityHashMap<Node, V> nodeValues,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     Block block = node.getBlock();
     assert block != null : "@AssumeAssertion(nullness): invariant";
     Node oldCurrentNode = currentNode;

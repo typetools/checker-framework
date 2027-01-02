@@ -14,6 +14,7 @@ import javax.tools.JavaFileObject;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
 import org.checkerframework.checker.index.qual.GTENegativeOne;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
@@ -92,7 +93,8 @@ public final class JavaDiagnosticReader implements Iterator<TestDiagnosticLine>,
    * @param list where to put the diagnostics
    * @param reader the file (Java or Diagnostics format) to read
    */
-  private static void readDiagnostics(List<TestDiagnostic> list, JavaDiagnosticReader reader) {
+  private static void readDiagnostics(
+      @Growable List<TestDiagnostic> list, JavaDiagnosticReader reader) {
     diagnosticLinesToDiagnostics(list, readDiagnosticLines(reader));
   }
 
@@ -122,7 +124,7 @@ public final class JavaDiagnosticReader implements Iterator<TestDiagnosticLine>,
    * @param lines the TestDiagnosticLines
    */
   private static void diagnosticLinesToDiagnostics(
-      List<TestDiagnostic> list, List<TestDiagnosticLine> lines) {
+      @Growable List<TestDiagnostic> list, List<TestDiagnosticLine> lines) {
     for (TestDiagnosticLine line : lines) {
       list.addAll(line.getDiagnostics());
     }
@@ -224,13 +226,6 @@ public final class JavaDiagnosticReader implements Iterator<TestDiagnosticLine>,
   @Pure
   public boolean hasNext() {
     return nextLine != null;
-  }
-
-  @Override
-  @SideEffectsOnly("this")
-  public void remove() {
-    throw new UnsupportedOperationException(
-        "Cannot remove elements using JavaDiagnosticFileReader.");
   }
 
   @Override

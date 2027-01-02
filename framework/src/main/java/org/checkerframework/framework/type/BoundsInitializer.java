@@ -21,6 +21,7 @@ import javax.lang.model.type.TypeVisitor;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
@@ -106,19 +107,22 @@ public final class BoundsInitializer {
      * A map from a Java type variable to its {@link AnnotatedTypeVariable}. Used to set up
      * recursive type variables.
      */
-    private final Map<TypeVariable, AnnotatedTypeVariable> typeVarToAtm = new HashMap<>();
+    private final @Modifiable Map<TypeVariable, AnnotatedTypeVariable> typeVarToAtm =
+        new HashMap<>();
 
     /**
      * A map from a Java wildcard to its {@link AnnotatedWildcardType}. Used to set up recursive
      * wildcards.
      */
-    private final Map<WildcardType, AnnotatedWildcardType> wildcardToAtm = new HashMap<>();
+    private final @Modifiable Map<WildcardType, AnnotatedWildcardType> wildcardToAtm =
+        new HashMap<>();
 
     /**
      * A map from a Java type variable in a raw type to an {@link AnnotatedWildcardType}. Used to
      * set up recursive type variables.
      */
-    private final Map<TypeVariable, AnnotatedWildcardType> typeParamToWildcard = new HashMap<>();
+    private final @Modifiable Map<TypeVariable, AnnotatedWildcardType> typeParamToWildcard =
+        new HashMap<>();
 
     /**
      * Creates a {@link BoundInitializerVisitor}.

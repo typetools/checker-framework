@@ -6,6 +6,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * A data structure to hold the dependencies between variables. Dependencies are defined in <a
@@ -18,7 +21,8 @@ public class Dependencies {
   public Dependencies() {}
 
   /** A map from a variable to the variables, including itself, on which it depends. */
-  private final Map<Variable, LinkedHashSet<Variable>> map = new LinkedHashMap<>();
+  private final @Modifiable Map<Variable, @Growable LinkedHashSet<Variable>> map =
+      new LinkedHashMap<>();
 
   /**
    * Adds {@code value} as a dependency of {@code key}.
@@ -53,7 +57,7 @@ public class Dependencies {
     boolean changed = true;
     while (changed) {
       changed = false;
-      for (Map.Entry<Variable, LinkedHashSet<Variable>> entry : map.entrySet()) {
+      for (Map.Entry<Variable, @Growable LinkedHashSet<Variable>> entry : map.entrySet()) {
         Variable alpha = entry.getKey();
         LinkedHashSet<Variable> gammas = entry.getValue();
         LinkedHashSet<Variable> betas = new LinkedHashSet<>();
@@ -92,7 +96,7 @@ public class Dependencies {
    * @param alpha a variable
    * @return the set of dependencies of {@code alpha}
    */
-  public Set<Variable> get(Variable alpha) {
+  public @Modifiable @IteratorPolyMod Set<Variable> get(Variable alpha) {
     LinkedHashSet<Variable> alphaDependencies = map.get(alpha);
     LinkedHashSet<Variable> result =
         alphaDependencies == null ? new LinkedHashSet<>() : new LinkedHashSet<>(alphaDependencies);
@@ -111,7 +115,7 @@ public class Dependencies {
    * @param variables list of variables
    * @return the set of dependencies for all variables in {@code variables}
    */
-  public Set<Variable> get(List<Variable> variables) {
+  public @Modifiable @IteratorPolyMod Set<Variable> get(List<Variable> variables) {
     LinkedHashSet<Variable> set = new LinkedHashSet<>();
     for (Variable v : variables) {
       Set<Variable> get = get(v);

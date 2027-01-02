@@ -16,6 +16,10 @@ import java.util.function.Supplier;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -125,9 +129,9 @@ public class ProperType extends AbstractType {
    */
   private record PartCache(
       long version,
-      Map<PartKind, AbstractType> parts,
-      Map<PartKind, List<AbstractType>> listParts,
-      Map<TypeMirror, AbstractType> asSuper) {
+      @Growable @Replaceable Map<PartKind, AbstractType> parts,
+      @Growable @Replaceable Map<PartKind, List<AbstractType>> listParts,
+      @Growable @Replaceable Map<TypeMirror, AbstractType> asSuper) {
 
     /**
      * Creates an empty cache.
@@ -389,7 +393,7 @@ public class ProperType extends AbstractType {
    *     null
    */
   private static <K extends @NonNull Object, V> @Nullable V getOrCompute(
-      Map<K, V> map, K key, Supplier<@Nullable V> compute) {
+      @Growable @Replaceable Map<K, V> map, K key, Supplier<@Nullable V> compute) {
     // This is `Map.computeIfAbsent`, but the Nullness Checker rejects a mapping function passed to
     // `computeIfAbsent` that may return null.
     @Nullable V result = map.get(key);
@@ -444,7 +448,7 @@ public class ProperType extends AbstractType {
    *     taken from the corresponding type in the part computed from {@link #type}
    * @return the part of this type
    */
-  private @Nullable List<AbstractType> listPartFromOrigin(
+  private @Nullable @Modifiable @IteratorPolyMod List<AbstractType> listPartFromOrigin(
       PartKind key,
       Function<AbstractType, @Nullable List<AbstractType>> part,
       Supplier<@Nullable List<AbstractType>> fromType,
@@ -550,7 +554,7 @@ public class ProperType extends AbstractType {
   }
 
   @Override
-  public @Nullable List<AbstractType> getFunctionTypeParameterTypes() {
+  public @Nullable @Modifiable @IteratorPolyMod List<AbstractType> getFunctionTypeParameterTypes() {
     return listPartFromOrigin(
         PartKind.FUNCTION_TYPE_PARAMETER_TYPES,
         AbstractType::getFunctionTypeParameterTypes,

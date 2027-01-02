@@ -10,6 +10,8 @@ import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -146,7 +148,7 @@ public class TypeVariableSubstitutor {
     @Override
     public AnnotatedTypeMirror visitTypeVariable(
         AnnotatedTypeVariable original,
-        IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+        @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
 
       if (visitingExecutableTypeParam) {
         // AnnotatedExecutableType differs from AnnotatedDeclaredType in that its list of

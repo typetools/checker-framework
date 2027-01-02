@@ -13,6 +13,9 @@ import java.util.Map;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.ElementAnnotationApplier;
@@ -186,10 +189,11 @@ public class ParamApplier extends IndexedElementAnnotationApplier {
   }
 
   @Override
-  protected Map<TargetClass, List<TypeCompound>> sift(
+  protected Map<TargetClass, @Modifiable @IteratorPolyMod List<TypeCompound>> sift(
       Iterable<Attribute.TypeCompound> typeCompounds) {
     // this will sift out the annotations that do not have the right position index
-    Map<TargetClass, List<Attribute.TypeCompound>> targetClassToAnnos = super.sift(typeCompounds);
+    Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>> targetClassToAnnos =
+        super.sift(typeCompounds);
 
     List<Attribute.TypeCompound> targeted = targetClassToAnnos.get(TargetClass.TARGETED);
     List<Attribute.TypeCompound> valid = targetClassToAnnos.get(TargetClass.VALID);
@@ -228,7 +232,7 @@ public class ParamApplier extends IndexedElementAnnotationApplier {
       throws UnexpectedAnnotationLocationException {
 
     List<TypeCompound> formalParams = new ArrayList<>();
-    Map<TargetType, List<TypeCompound>> targetToAnnos =
+    Map<TargetType, @Growable @IteratorPolyMod List<TypeCompound>> targetToAnnos =
         ElementAnnotationUtil.partitionByTargetType(
             targeted, formalParams, TargetType.METHOD_RECEIVER);
 

@@ -42,6 +42,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.stubifier.JavaStubifier;
@@ -229,7 +232,7 @@ public final class RemoveAnnotationsForInference {
       return;
     }
 
-    List<String> lines;
+    @Shrinkable @Replaceable @IteratorPolyMod List<String> lines;
     try {
       // Copy the list, because Files.readAllLines() does not promise a modifiable list.
       lines = new ArrayList<>(Files.readAllLines(absolutePath));
@@ -294,7 +297,8 @@ public final class RemoveAnnotationsForInference {
    * @param lineno the index of the line to be removed or replaced
    * @param newLine the new line for index {@code lineno}
    */
-  static void replaceLine(List<String> lines, int lineno, String newLine) {
+  static void replaceLine(
+      @Shrinkable @Replaceable @IteratorPolyMod List<String> lines, int lineno, String newLine) {
     if (newLine.isBlank()) {
       lines.remove(lineno);
     } else {

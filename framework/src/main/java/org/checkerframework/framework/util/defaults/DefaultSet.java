@@ -1,6 +1,11 @@
 package org.checkerframework.framework.util.defaults;
 
 import java.util.TreeSet;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.SeqUngrowable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.plumelib.util.StringsP;
 
 /**
@@ -8,10 +13,10 @@ import org.plumelib.util.StringsP;
  * and a better toString over TreeSet.
  */
 @SuppressWarnings("serial")
-class DefaultSet extends TreeSet<Default> {
+@SeqUngrowable class DefaultSet extends TreeSet<Default> {
 
   /** Creates a DefaultSet. */
-  public DefaultSet() {
+  public @Growable @Shrinkable @Replaceable @IteratorPolyMod DefaultSet() {
     super(Default::compareTo);
   }
 

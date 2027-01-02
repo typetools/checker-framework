@@ -13,6 +13,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.SameLen;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
@@ -283,8 +284,8 @@ public class SameLenTransfer extends CFTransfer {
       Node side,
       Node ownOperand,
       Node otherOperand,
-      List<JavaExpression> exprs,
-      List<AnnotationMirror> annos) {
+      @Growable List<JavaExpression> exprs,
+      @Growable List<AnnotationMirror> annos) {
     for (Node internal : splitAssignments(side)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
       boolean stale =

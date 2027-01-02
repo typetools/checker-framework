@@ -26,7 +26,16 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
  *
  * <p>AnnotationMirror is an interface and not all implementing classes provide a correct equals
  * method; therefore, existing implementations of Map cannot be used.
+ *
+ * @param <V> the type of the values
  */
+// The Modifiability Checker cannot track that makeUnmodifiable() makes a modifiable map
+// unmodifiable, so this class does not annotate its receivers and results.
+@SuppressWarnings({
+  "modifiability:method.invocation", // shadowMap is unmodifiable after makeUnmodifiable()
+  "modifiability:override.receiver", // the mutators throw after makeUnmodifiable(), as Map permits
+  "modifiability:override.return", // the views are not tracked
+})
 public class AnnotationMirrorMap<V> implements Map<@KeyFor("this") AnnotationMirror, V> {
 
   /** The actual map to which all work is delegated. */

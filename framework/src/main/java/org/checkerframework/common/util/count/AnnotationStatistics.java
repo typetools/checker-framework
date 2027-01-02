@@ -26,6 +26,7 @@ import javax.annotation.processing.SupportedSourceVersion;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Name;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.source.SourceVisitor;
 import org.checkerframework.framework.source.SupportedOptions;
@@ -81,7 +82,7 @@ public class AnnotationStatistics extends SourceChecker {
    * Map from annotation name (as the {@code toString()} of its Name representation) to number of
    * times the annotation was written in source code.
    */
-  final Map<String, Integer> annotationCount = new HashMap<>();
+  final @Modifiable Map<String, Integer> annotationCount = new HashMap<>();
 
   /** Creates an AnnotationStatistics. */
   public AnnotationStatistics() {

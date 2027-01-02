@@ -16,6 +16,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -84,7 +85,7 @@ public final class AnnotatedTypeProjection {
    * projection of one of these type variables again would not terminate, because its upper bound
    * mentions the type variable.
    */
-  private final List<TypeVariable> typeVariablesBeingProjected = new ArrayList<>();
+  private final @Modifiable List<TypeVariable> typeVariablesBeingProjected = new ArrayList<>();
 
   /**
    * Creates an {@code AnnotatedTypeProjection}.

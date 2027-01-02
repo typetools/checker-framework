@@ -30,6 +30,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.Elements;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.accumulation.AccumulationChecker.AliasAnalysis;
@@ -530,7 +532,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @return the list of values the annotation has accumulated; it is a new list, so it is safe for
    *     clients to side-effect
    */
-  public List<String> getAccumulatedValues(AnnotationMirror anno) {
+  public @Modifiable @IteratorPolyMod List<String> getAccumulatedValues(AnnotationMirror anno) {
     if (!isAccumulatorAnnotation(anno)) {
       throw new BugInCF(anno + " isn't an accumulator annotation");
     }

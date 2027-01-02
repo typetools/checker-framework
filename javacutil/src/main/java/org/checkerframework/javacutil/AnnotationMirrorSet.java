@@ -8,6 +8,7 @@ import java.util.NavigableSet;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.SeqUngrowable;
 import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
@@ -33,7 +34,14 @@ import org.plumelib.util.DeepCopyable;
  * method; therefore, the existing implementations of Set cannot be used.
  */
 // TODO: Could extend AbstractSet to eliminate the need to implement a few methods.
-public class AnnotationMirrorSet
+// The Modifiability Checker cannot track that makeUnmodifiable() makes a modifiable set
+// unmodifiable, so this class does not annotate its receivers and results.
+@SuppressWarnings({
+  "modifiability:method.invocation", // shadowSet is unmodifiable after makeUnmodifiable()
+  "modifiability:override.receiver", // the mutators throw after makeUnmodifiable(), as Set permits
+  "modifiability:override.return", // views and iterators are not implemented or not tracked
+})
+public @SeqUngrowable class AnnotationMirrorSet
     implements NavigableSet<@KeyFor("this") AnnotationMirror>, DeepCopyable<AnnotationMirrorSet> {
 
   /** Backing set. */
@@ -197,44 +205,41 @@ public class AnnotationMirrorSet
   public boolean addAll(
       @UnknownInitialization(AnnotationMirrorSet.class) AnnotationMirrorSet this,
       Collection<? extends AnnotationMirror> c) {
-    boolean result = true;
+    boolean changed = false;
     for (AnnotationMirror a : c) {
-      if (!add(a)) {
-        result = false;
-      }
+      changed |= add(a);
     }
-    return result;
+    return changed;
   }
 
   @Override
   @SideEffectsOnly("this")
   public boolean retainAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
-    AnnotationMirrorSet newSet = new AnnotationMirrorSet();
+    // `c.contains()` might use `equals()`, so copy the elements to retain to a set that uses
+    // `AnnotationUtils.areSame()`.
+    AnnotationMirrorSet toRetain = new AnnotationMirrorSet();
     for (Object o : c) {
       if (contains(o)) {
         assert o != null
             : "@AssumeAssertion(nullness): after contains, the argument should have"
                 + " the element type of the set";
-        newSet.add((AnnotationMirror) o);
+        toRetain.add((AnnotationMirror) o);
       }
     }
-    if (newSet.size() != shadowSet.size()) {
-      shadowSet = newSet;
-      return true;
-    }
-    return false;
+    // Modify `shadowSet` rather than reassigning it, so that this method throws an exception if
+    // this set is unmodifiable.
+    return shadowSet.retainAll(toRetain);
   }
 
   @Override
   @SideEffectsOnly("this")
   public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
-    boolean result = true;
-    for (Object a : c) {
-      if (!remove(a)) {
-        result = false;
-      }
+    boolean changed = false;
+    // Iterate over a copy, to avoid ConcurrentModificationException if `c` is this set.
+    for (Object a : c.toArray()) {
+      changed |= remove(a);
     }
-    return result;
+    return changed;
   }
 
   @Override

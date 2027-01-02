@@ -1,6 +1,8 @@
 package org.checkerframework.framework.type;
 
 import java.util.IdentityHashMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 
 /** Duplicates annotated types and replaces components according to a replacement map. */
@@ -54,7 +56,7 @@ public class AnnotatedTypeCopierWithReplacement {
     @Override
     public AnnotatedTypeMirror visitTypeVariable(
         AnnotatedTypeVariable original,
-        IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+        @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
       // AnnotatedTypeCopier will visit the type parameters of a method and copy them.
       // Without this flag, any mappings in originalToCopy would replace the type parameters.
       // However, we do not replace the type parameters in an AnnotatedExecutableType.  Also,

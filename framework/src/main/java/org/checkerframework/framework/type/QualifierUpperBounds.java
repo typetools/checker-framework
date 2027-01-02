@@ -10,6 +10,8 @@ import javax.lang.model.element.Element;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.framework.qual.UpperBoundFor;
 import org.checkerframework.javacutil.AnnotationBuilder;
@@ -21,10 +23,10 @@ import org.checkerframework.javacutil.TypesUtils;
 public class QualifierUpperBounds {
 
   /** Map from {@link TypeKind} to annotations. */
-  private final Map<TypeKind, AnnotationMirrorSet> typeKinds;
+  private final @Growable @Replaceable Map<TypeKind, AnnotationMirrorSet> typeKinds;
 
   /** Map from canonical class name strings to annotations. */
-  private final Map<@CanonicalName String, AnnotationMirrorSet> types;
+  private final @Growable @Replaceable Map<@CanonicalName String, AnnotationMirrorSet> types;
 
   /** The {@link QualifierHierarchy}. */
   private final QualifierHierarchy qualHierarchy;

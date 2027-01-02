@@ -4,6 +4,8 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.StringJoiner;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
@@ -23,7 +25,7 @@ import org.plumelib.util.ArraySet;
 public class LiveVarStore implements Store<LiveVarStore> {
 
   /** The set of live variables in this store. */
-  private final Set<LiveVarNode> liveVarNodeSet;
+  private final @Growable @Shrinkable Set<LiveVarNode> liveVarNodeSet;
 
   /** Creates a new LiveVarStore. */
   public LiveVarStore() {
@@ -36,7 +38,7 @@ public class LiveVarStore implements Store<LiveVarStore> {
    * @param liveVarNodeSet the set of live variable nodes. The parameter is captured and the caller
    *     should not retain an alias.
    */
-  public LiveVarStore(Set<LiveVarNode> liveVarNodeSet) {
+  public LiveVarStore(@Growable @Shrinkable Set<LiveVarNode> liveVarNodeSet) {
     this.liveVarNodeSet = liveVarNodeSet;
   }
 
@@ -104,7 +106,7 @@ public class LiveVarStore implements Store<LiveVarStore> {
 
   @Override
   public LiveVarStore leastUpperBound(LiveVarStore other) {
-    Set<LiveVarNode> liveVarNodeSetLub =
+    @Growable Set<LiveVarNode> liveVarNodeSetLub =
         ArraySet.newArraySetOrLinkedHashSet(
             this.liveVarNodeSet.size() + other.liveVarNodeSet.size());
     liveVarNodeSetLub.addAll(this.liveVarNodeSet);

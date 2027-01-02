@@ -8,6 +8,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -43,8 +45,13 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
    * Call {@link #visited(AnnotatedTypeMirror)} to check if the type has been visited, so that
    * reference equality is used rather than {@link #equals(Object)}.
    */
-  private final List<AnnotatedTypeMirror> visited = new ArrayList<>();
+  private final @Modifiable @IteratorPolyMod List<AnnotatedTypeMirror> visited = new ArrayList<>();
 
+  /**
+   * Creates an AtmLubVisitor.
+   *
+   * @param atypeFactory the type factory
+   */
   AtmLubVisitor(AnnotatedTypeFactory atypeFactory) {
     this.atypeFactory = atypeFactory;
     this.qualHierarchy = atypeFactory.getQualifierHierarchy();

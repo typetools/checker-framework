@@ -38,6 +38,8 @@ import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.NotOnlyInitialized;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.NullnessAnnotatedTypeFactory;
 import org.checkerframework.checker.nullness.NullnessChecker;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -571,7 +573,8 @@ public abstract class InitializationAnnotatedTypeFactory<
    *     annotation
    */
   public record UninitializedFields(
-      List<VariableTree> withInvariantAnno, List<VariableTree> withoutInvariantAnno) {}
+      @Modifiable @IteratorPolyMod List<VariableTree> withInvariantAnno,
+      @Modifiable @IteratorPolyMod List<VariableTree> withoutInvariantAnno) {}
 
   /**
    * Returns the fields that are not yet initialized in a given store, partitioned by whether they

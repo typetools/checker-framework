@@ -25,6 +25,9 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.MustCall;
@@ -99,7 +102,7 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
    * shared in the same way that subcheckers share CFG structure; see {@link
    * #getSharedCFGForTree(Tree)}.
    */
-  /*package-private*/ final IdentityHashMap<Tree, LocalVariableNode> tempVars =
+  /*package-private*/ final @Modifiable IdentityHashMap<Tree, LocalVariableNode> tempVars =
       new IdentityHashMap<>(100);
 
   /** The MustCall.value field/element. */
@@ -192,7 +195,7 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
         anno, "org.checkerframework.checker.mustcall.qual.MustCall")) {
       return anno;
     }
-    List<String> values =
+    @Shrinkable @IteratorPolyMod List<String> values =
         AnnotationUtils.getElementValueArray(anno, mustCallValueElement, String.class);
     // Use `removeAll` because `remove` only removes the first occurrence.
     if (values.removeAll(Collections.singletonList("close"))) {
@@ -420,7 +423,8 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
    * Cache of the MustCall annotations that have actually been created. Most programs require few
    * distinct MustCall annotations (e.g., MustCall() and MustCall("close")).
    */
-  private final Map<List<String>, AnnotationMirror> mustCallAnnotations = new HashMap<>(10);
+  private final @Modifiable Map<List<String>, AnnotationMirror> mustCallAnnotations =
+      new HashMap<>(10);
 
   /**
    * Creates a {@link MustCall} annotation whose values are the given strings.

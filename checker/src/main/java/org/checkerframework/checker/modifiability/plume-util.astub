@@ -1,0 +1,76 @@
+// Modifiability annotations for plume-util and hashmap-util, which the Checker Framework itself uses.
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.function.Function;
+import java.util.Map;
+import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.PreservesModifiability;
+
+package org.plumelib.util;
+
+class ArrayMap<K, V> {
+  public @Modifiable ArrayMap(int initialCapacity);
+  public @Modifiable ArrayMap();
+  public @Modifiable ArrayMap(Map<? extends K, ? extends V> m);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrHashMap(int capacity);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrHashMap(Map<K, V> m);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrLinkedHashMap(int capacity);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrLinkedHashMap(Map<K, V> m);
+}
+
+class ArraySet<E> {
+  public @Modifiable @IteratorPolyMod ArraySet(int initialCapacity);
+  public @Modifiable @IteratorPolyMod ArraySet();
+  public @Modifiable @IteratorPolyMod ArraySet(Collection<? extends E> m);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrHashSet(int capacity);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrHashSet(Collection<E> s);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrLinkedHashSet(int capacity);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrLinkedHashSet(Collection<E> s);
+}
+
+class IdentityArraySet<E> {
+  public @Modifiable @IteratorPolyMod IdentityArraySet(int initialCapacity);
+  public @Modifiable @IteratorPolyMod IdentityArraySet();
+  public @Modifiable @IteratorPolyMod IdentityArraySet(Collection<? extends E> m);
+}
+
+class CollectionsP {
+  // Each of these methods returns a new ArrayList.
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, FROM[] a);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapListRemoveNull(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapListRemoveNull(Function<? super FROM, ? extends TO> f, FROM[] a);
+  public static <T> @Modifiable @IteratorPolyMod ArrayList<T> makeArrayList(Enumeration<T> e);
+  public static <T> @Modifiable @IteratorPolyMod List<T> append(Collection<T> c, T o);
+  public static <T> @Modifiable @IteratorPolyMod List<T> concatenate(Collection<T> c1, Collection<T> c2);
+  public static <T> @Modifiable @IteratorPolyMod List<T> listUnion(Collection<T> c1, Collection<T> c2);
+  public static <T> @Modifiable @IteratorPolyMod List<T> listIntersection(Collection<T> c1, Collection<T> c2);
+
+  // Each of these methods returns its argument or a new ArrayList.  None of them is
+  // `@PolyModifiable`, because each one returns a modifiable ArrayList even for some unmodifiable
+  // arguments.
+  @PreservesModifiability
+  public static <T> List<T> withoutDuplicates(Collection<T> values);
+  @PreservesModifiability
+  public static <T extends Comparable<T>> List<T> withoutDuplicatesSorted(Collection<T> values);
+  @PreservesModifiability
+  public static <T extends Comparable<T>> List<T> withoutDuplicatesComparable(Collection<T> values);
+}
+
+class MapsP {
+  // Returns a new LinkedHashMap.
+  public static <K, V> @Modifiable Map<K, V> createLruCache(int size);
+}
+
+// In hashmap-util.
+class WeakIdentityHashMap<K, V> {
+  public @Modifiable WeakIdentityHashMap(int initialCapacity, float loadFactor);
+  public @Modifiable WeakIdentityHashMap(int initialCapacity);
+  public @Modifiable WeakIdentityHashMap();
+  public @Modifiable WeakIdentityHashMap(Map<? extends K, ? extends V> m);
+}

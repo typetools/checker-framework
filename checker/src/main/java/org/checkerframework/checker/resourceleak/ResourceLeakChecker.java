@@ -7,6 +7,8 @@ import java.util.Set;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsChecker;
@@ -127,14 +129,14 @@ public class ResourceLeakChecker extends AggregateChecker {
    * The keys of the must-call obligations that were found. Populated only if the {@link
    * #COUNT_MUST_CALL} command-line option was supplied. See {@link #countFoundObligation}.
    */
-  private final Set<Object> foundObligations = new HashSet<>();
+  private final @Modifiable Set<Object> foundObligations = new HashSet<>();
 
   /**
    * The keys of the must-call obligations that the checker failed to verify. Populated only if the
    * {@link #COUNT_MUST_CALL} command-line option was supplied. A key in this set but not in {@link
    * #foundObligations} is ignored.
    */
-  private final Set<Object> failedObligations = new HashSet<>();
+  private final @Modifiable Set<Object> failedObligations = new HashSet<>();
 
   @Override
   protected Set<Class<? extends SourceChecker>> getSupportedCheckers() {
@@ -223,7 +225,7 @@ public class ResourceLeakChecker extends AggregateChecker {
   }
 
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     NavigableSet<String> result = super.getSuppressWarningsPrefixes();
     result.add("builder");
     return result;

@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -46,7 +47,7 @@ public final class AnnotatedContainsInferenceVariable {
     private final Collection<? extends TypeVariable> typeVariables;
 
     /** A set of types that have been visited. Used to prevent infinite recursion. */
-    private final Set<AnnotatedTypeMirror> visitedTypes = new HashSet<>();
+    private final @Modifiable Set<AnnotatedTypeMirror> visitedTypes = new HashSet<>();
 
     /**
      * Creates the visitor.

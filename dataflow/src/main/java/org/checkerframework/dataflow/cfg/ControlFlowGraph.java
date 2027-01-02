@@ -23,6 +23,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AnalysisResult;
 import org.checkerframework.dataflow.cfg.block.Block;
@@ -89,12 +92,12 @@ public class ControlFlowGraph implements UniqueId {
    * not reachable in the control flow graph. Dataflow will not compute abstract values for these
    * nodes.
    */
-  protected final IdentityHashMap<Tree, Set<Node>> treeLookup;
+  protected final IdentityHashMap<Tree, @Growable Set<Node>> treeLookup;
 
   /**
    * Map from AST {@link Tree}s to sets of {@link Node}s for their values after implicit conversion.
    */
-  protected final IdentityHashMap<Tree, Set<Node>> implicitlyConvertedTreeLookup;
+  protected final IdentityHashMap<Tree, @Growable Set<Node>> implicitlyConvertedTreeLookup;
 
   /**
    * Map from postfix increment or decrement trees that are AST {@link UnaryTree}s to the synthetic
@@ -125,8 +128,8 @@ public class ControlFlowGraph implements UniqueId {
       SpecialBlockImpl regularExitBlock,
       SpecialBlockImpl exceptionalExitBlock,
       UnderlyingAST underlyingAST,
-      IdentityHashMap<Tree, Set<Node>> treeLookup,
-      IdentityHashMap<Tree, Set<Node>> implicitlyConvertedTreeLookup,
+      IdentityHashMap<Tree, @Growable Set<Node>> treeLookup,
+      IdentityHashMap<Tree, @Growable Set<Node>> implicitlyConvertedTreeLookup,
       IdentityHashMap<UnaryTree, BinaryTree> postfixNodeLookup,
       List<ReturnNode> returnNodes,
       List<ClassTree> declaredClasses,
@@ -243,7 +246,7 @@ public class ControlFlowGraph implements UniqueId {
    *
    * @return the set of all basic blocks in this control flow graph
    */
-  public Set<Block> getAllBlocks(
+  public @Modifiable @IteratorPolyMod Set<Block> getAllBlocks(
       @UnknownInitialization(ControlFlowGraph.class) ControlFlowGraph this) {
     Set<Block> visited = new LinkedHashSet<>();
     // worklist is always a subset of visited; any block in worklist is also in visited.
@@ -288,7 +291,7 @@ public class ControlFlowGraph implements UniqueId {
    * @return the set of all basic blocks in this control flow graph, <b>except</b> those that are
    *     only reachable via an exception whose type is ignored by {@code shouldIgnoreException}
    */
-  public Set<Block> getAllBlocks(
+  public @Modifiable @IteratorPolyMod Set<Block> getAllBlocks(
       @UnknownInitialization(ControlFlowGraph.class) ControlFlowGraph this,
       Function<TypeMirror, Boolean> shouldIgnoreException) {
     // This is the return value of the method.
@@ -385,7 +388,7 @@ public class ControlFlowGraph implements UniqueId {
    *
    * @return the unmodifiable tree-lookup map
    */
-  public UnmodifiableIdentityHashMap<Tree, Set<Node>> getTreeLookup() {
+  public UnmodifiableIdentityHashMap<Tree, @Growable Set<Node>> getTreeLookup() {
     return UnmodifiableIdentityHashMap.wrap(treeLookup);
   }
 

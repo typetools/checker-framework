@@ -19,6 +19,8 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
@@ -67,7 +69,9 @@ public final class Resolution {
    * @return bound set where {@code as} have instantiations
    */
   public static BoundSet resolve(
-      Collection<Variable> as, BoundSet boundSet, Java8InferenceContext context) {
+      @Shrinkable @IteratorPolyMod Collection<Variable> as,
+      BoundSet boundSet,
+      Java8InferenceContext context) {
     return resolve(as, boundSet, context, false);
   }
 
@@ -85,7 +89,9 @@ public final class Resolution {
    * @return bound set where {@code as} have instantiations
    */
   public static BoundSet resolveWithFreshTypeVariablesOnly(
-      Collection<Variable> as, BoundSet boundSet, Java8InferenceContext context) {
+      @Shrinkable @IteratorPolyMod Collection<Variable> as,
+      BoundSet boundSet,
+      Java8InferenceContext context) {
     return resolve(as, boundSet, context, true);
   }
 
@@ -106,7 +112,7 @@ public final class Resolution {
    * @return bound set where {@code as} have instantiations
    */
   private static BoundSet resolve(
-      Collection<Variable> as,
+      @Shrinkable @IteratorPolyMod Collection<Variable> as,
       BoundSet boundSet,
       Java8InferenceContext context,
       boolean freshTypeVariablesOnly) {
@@ -490,7 +496,8 @@ public final class Resolution {
    * @param unresolvedVars a set of unresolved variables that includes all dependencies
    * @return the bound set with the resolved bounds
    */
-  private BoundSet resolve(BoundSet boundSet, Queue<Variable> unresolvedVars) {
+  private BoundSet resolve(
+      BoundSet boundSet, @Shrinkable @IteratorPolyMod Queue<Variable> unresolvedVars) {
     List<Variable> resolvedVars = boundSet.getInstantiatedVariables();
 
     while (!unresolvedVars.isEmpty()) {
@@ -634,7 +641,8 @@ public final class Resolution {
    *
    * @param variables a list of variables; side-effected by this method
    */
-  private static void applyAndRemoveInstantiations(List<Variable> variables) {
+  private static void applyAndRemoveInstantiations(
+      @Shrinkable @IteratorPolyMod List<Variable> variables) {
     boolean changed;
     do {
       changed = false;
@@ -722,7 +730,8 @@ public final class Resolution {
    * @param variable a variable to resolve
    * @param upperBounds {@code variable}'s nonempty set of proper upper bounds
    */
-  private void resolveWithUpperBounds(Variable variable, Set<ProperType> upperBounds) {
+  private void resolveWithUpperBounds(
+      Variable variable, @Shrinkable @IteratorPolyMod Set<ProperType> upperBounds) {
     ProperType ti = null;
     // Per JLS 18.4, use RuntimeException only if the bound set contains "throws `variable`" and
     // *each* proper upper bound of `variable` is a supertype of RuntimeException.

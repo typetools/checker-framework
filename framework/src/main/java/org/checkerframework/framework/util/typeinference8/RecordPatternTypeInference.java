@@ -8,6 +8,7 @@ import java.util.List;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -289,7 +290,7 @@ public class RecordPatternTypeInference {
    * @param capturedTypes the list to add to
    */
   private void addCapturedParameterizedTypes(
-      AnnotatedTypeMirror type, List<AnnotatedDeclaredType> capturedTypes) {
+      AnnotatedTypeMirror type, @Growable List<AnnotatedDeclaredType> capturedTypes) {
     switch (type.getKind()) {
       case TYPEVAR ->
           addCapturedParameterizedTypes(
