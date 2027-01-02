@@ -1,11 +1,14 @@
 package org.checkerframework.afu.annotator.find;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ImportTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
@@ -106,6 +109,27 @@ public class IsSigMethodCriterion implements Criterion {
   }
 
   /**
+   * Returns the source code of a type, without its annotations and type arguments. For example,
+   * given the tree for {@code java.util.@A List<@B String> @C []}, returns "java.util.List[]".
+   *
+   * @param type a type
+   * @return the source code of {@code type}, without annotations and type arguments
+   */
+  private static String erasedTypeName(Tree type) {
+    if (type instanceof AnnotatedTypeTree att) {
+      return erasedTypeName(att.getUnderlyingType());
+    } else if (type instanceof ParameterizedTypeTree ptt) {
+      return erasedTypeName(ptt.getType());
+    } else if (type instanceof ArrayTypeTree att) {
+      return erasedTypeName(att.getType()) + "[]";
+    } else if (type instanceof MemberSelectTree mst) {
+      return erasedTypeName(mst.getExpression()) + "." + mst.getIdentifier();
+    } else {
+      return type.toString();
+    }
+  }
+
+  /**
    * Abstracts out the inner loop of matchTypeParams.
    *
    * @param goalType the actual type argument
@@ -119,7 +143,7 @@ public class IsSigMethodCriterion implements Criterion {
       Tree type,
       Map<String, String> typeParamToClassMap,
       Context context) {
-    String simpleType = type.toString();
+    String simpleType = erasedTypeName(type);
 
     boolean haveMatch = matchSimpleType(goalType, simpleType, context);
     if (!haveMatch) {
@@ -182,22 +206,14 @@ public class IsSigMethodCriterion implements Criterion {
    * Matches simple types.
    *
    * @param fullType the fully-qualified type, in Java (not JVML) format
-   * @param simpleType the name as it appeared in the source code, in Java (not JVML) format
+   * @param simpleType the name as it appeared in the source code, in Java (not JVML) format,
+   *     without annotations or type arguments
    * @param context the context
    * @return true if this criterion matches
    */
   private boolean matchSimpleType(String fullType, String simpleType, Context context) {
     if (Criteria.dbug.isEnabled()) {
       Criteria.dbug.debug("matchSimpleType(%s, %s, %s)%n", fullType, simpleType, context);
-    }
-
-    // must strip off generics, is all of this necessary, though?
-    // do you ever have generics anywhere but at the end?
-    while (simpleType.contains("<")) {
-      int bracketIndex = simpleType.lastIndexOf('<');
-      String beforeBracket = simpleType.substring(0, bracketIndex);
-      String afterBracket = simpleType.substring(simpleType.indexOf('>', bracketIndex) + 1);
-      simpleType = beforeBracket + afterBracket;
     }
 
     // TODO: arrays?
@@ -375,11 +391,7 @@ public class IsSigMethodCriterion implements Criterion {
       String paramClass = "Object";
       List<? extends Tree> paramBounds = param.getBounds();
       if (paramBounds != null && !paramBounds.isEmpty()) {
-        Tree boundZero = paramBounds.get(0);
-        if (boundZero instanceof AnnotatedTypeTree) {
-          boundZero = ((AnnotatedTypeTree) boundZero).getUnderlyingType();
-        }
-        paramClass = boundZero.toString();
+        paramClass = erasedTypeName(paramBounds.get(0));
       }
       typeParamToClassMap.put(paramName, paramClass);
     }
@@ -397,11 +409,7 @@ public class IsSigMethodCriterion implements Criterion {
           String paramClass = "Object";
           List<? extends Tree> paramBounds = param.getBounds();
           if (paramBounds != null && !paramBounds.isEmpty()) {
-            Tree pb = paramBounds.get(0);
-            if (pb instanceof AnnotatedTypeTree) {
-              pb = ((AnnotatedTypeTree) pb).getUnderlyingType();
-            }
-            paramClass = pb.toString();
+            paramClass = erasedTypeName(paramBounds.get(0));
           }
           typeParamToClassMap.put(paramName, paramClass);
         }
