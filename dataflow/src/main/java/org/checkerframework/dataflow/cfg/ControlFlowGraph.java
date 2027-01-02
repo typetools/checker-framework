@@ -20,7 +20,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
+import java.util.function.BiPredicate;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -280,17 +280,16 @@ public class ControlFlowGraph implements UniqueId {
 
   /**
    * Returns the set of all basic blocks in this control flow graph, <b>except</b> those that are
-   * only reachable via an exception whose type is ignored by parameter {@code
-   * shouldIgnoreException}.
+   * only reachable via an exceptional edge that is ignored by parameter {@code shouldIgnoreEdge}.
    *
-   * @param shouldIgnoreException returns true if it is passed a {@code TypeMirror} that should be
-   *     ignored
+   * @param shouldIgnoreEdge given a node and an exception type, returns true if the exceptional
+   *     edges of the node that are labeled by the exception type should be ignored
    * @return the set of all basic blocks in this control flow graph, <b>except</b> those that are
-   *     only reachable via an exception whose type is ignored by {@code shouldIgnoreException}
+   *     only reachable via an exceptional edge that is ignored by {@code shouldIgnoreEdge}
    */
   public Set<Block> getAllBlocks(
       @UnknownInitialization(ControlFlowGraph.class) ControlFlowGraph this,
-      Function<TypeMirror, Boolean> shouldIgnoreException) {
+      BiPredicate<Node, TypeMirror> shouldIgnoreEdge) {
     // This is the return value of the method.
     Set<Block> visited = new LinkedHashSet<>();
     // `worklist` is always a subset of `visited`; any block in `worklist` is also in `visited`.
@@ -304,7 +303,7 @@ public class ControlFlowGraph implements UniqueId {
       if (cur instanceof ExceptionBlock exceptionBlock) {
         for (Map.Entry<TypeMirror, Set<Block>> entry :
             exceptionBlock.getExceptionalSuccessors().entrySet()) {
-          if (!shouldIgnoreException.apply(entry.getKey())) {
+          if (!shouldIgnoreEdge.test(exceptionBlock.getNode(), entry.getKey())) {
             for (Block b : entry.getValue()) {
               if (visited.add(b)) {
                 worklist.add(b);
@@ -331,18 +330,18 @@ public class ControlFlowGraph implements UniqueId {
 
   /**
    * Returns the list of all nodes in this control flow graph, <b>except</b> those that are only
-   * reachable via an exception whose type is ignored by parameter {@code shouldIgnoreException}.
+   * reachable via an exceptional edge that is ignored by parameter {@code shouldIgnoreEdge}.
    *
-   * @param shouldIgnoreException returns true if it is passed a {@code TypeMirror} that should be
-   *     ignored
+   * @param shouldIgnoreEdge given a node and an exception type, returns true if the exceptional
+   *     edges of the node that are labeled by the exception type should be ignored
    * @return the list of all nodes in this control flow graph, <b>except</b> those that are only
-   *     reachable via an exception whose type is ignored by {@code shouldIgnoreException}
+   *     reachable via an exceptional edge that is ignored by {@code shouldIgnoreEdge}
    */
   public List<Node> getAllNodes(
       @UnknownInitialization(ControlFlowGraph.class) ControlFlowGraph this,
-      Function<TypeMirror, Boolean> shouldIgnoreException) {
+      BiPredicate<Node, TypeMirror> shouldIgnoreEdge) {
     List<Node> result = new ArrayList<>();
-    getAllBlocks(shouldIgnoreException).forEach(b -> result.addAll(b.getNodes()));
+    getAllBlocks(shouldIgnoreEdge).forEach(b -> result.addAll(b.getNodes()));
     return result;
   }
 

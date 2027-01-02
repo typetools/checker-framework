@@ -1,6 +1,8 @@
 package org.checkerframework.dataflow.cfg.builder;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.type.TypeKind;
@@ -92,6 +94,33 @@ import org.plumelib.util.ArraySet;
     }
     labels.add(exitLabel);
     return labels;
+  }
+
+  /**
+   * Returns the value of {@link TryFinallyFrame#getCopyDiscriminator} on the given type of
+   * exception, for each finally block that an exception of that type might reach, from the
+   * innermost to the outermost. The result stops at the first frame that is not a finally block and
+   * that is certain to catch the exception.
+   *
+   * @param thrown a type of exception, such as {@code java.io.IOException}; not a union type,
+   *     because it is a type that reaches a {@link TryFinallyFrame}
+   * @return the value of the copy discriminator of each finally block that {@code thrown} might
+   *     reach
+   */
+  public List<Boolean> copyDiscriminatorsPastFinally(TypeMirror thrown) {
+    assert thrown.getKind() != TypeKind.UNION
+        : "union type passed to copyDiscriminatorsPastFinally: " + thrown;
+    List<Boolean> result = new ArrayList<>();
+    // possibleLabels requires a set, but this method does not use the labels.
+    Set<Label> unusedLabels = new ArraySet<>(1);
+    for (TryFrame frame : frames) {
+      if (frame instanceof TryFinallyFrame finallyFrame) {
+        result.add(finallyFrame.getCopyDiscriminator().test(thrown));
+      } else if (frame.possibleLabels(thrown, unusedLabels)) {
+        break;
+      }
+    }
+    return result;
   }
 
   @Override

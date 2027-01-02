@@ -44,6 +44,26 @@ public class RLCCalledMethodsChecker extends CalledMethodsChecker {
    * @see MustCallChecker#getIgnoredExceptions()
    */
   public SetOfTypes getIgnoredExceptions() {
+    return getMustCallChecker().getIgnoredExceptions();
+  }
+
+  /**
+   * Returns true if the ignored exceptions include {@link
+   * MustCallChecker#DEFAULT_IGNORED_EXCEPTIONS}, as {@link
+   * MustCallChecker#ignoresDefaultExceptions} computes it.
+   *
+   * @return true if the ignored exceptions include the default ones
+   */
+  public boolean ignoresDefaultExceptions() {
+    return getMustCallChecker().ignoresDefaultExceptions();
+  }
+
+  /**
+   * Returns the Must Call Checker that is a subchecker of this checker.
+   *
+   * @return the Must Call Checker that is a subchecker of this checker
+   */
+  private MustCallChecker getMustCallChecker() {
     MustCallChecker mustCallChecker = getSubchecker(MustCallChecker.class);
     if (mustCallChecker == null) {
       mustCallChecker = getSubchecker(MustCallNoCreatesMustCallForChecker.class);
@@ -51,7 +71,7 @@ public class RLCCalledMethodsChecker extends CalledMethodsChecker {
     if (mustCallChecker == null) {
       throw new TypeSystemError("No Must Call Checker is a subchecker of " + this);
     }
-    return mustCallChecker.getIgnoredExceptions();
+    return mustCallChecker;
   }
 
   /**
