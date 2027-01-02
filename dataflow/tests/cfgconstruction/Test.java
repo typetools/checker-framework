@@ -479,10 +479,21 @@ public class Test {
 
   // Neither of E and F is a subtype of the other, so javac requires no handler for the implicit
   // close() call.  But E and F might denote the same subclass of IOException, so the call can throw
-  // IOException.
+  // IOException, and it has an edge for the erasure IOException to the catch block for Exception.
+  // The unchecked exceptions go to the catch block for RuntimeException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
     try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but for the captured type variables of a wildcard-parameterized type, whose bound is
+  // Exception.
+  public void closeOfTwoUnboundedCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<?, ?> resource) {
+    try (CloseThrowsBothTypeVariables<?, ?> r = resource) {
     } catch (RuntimeException e) {
     } catch (Exception e) {
     }
