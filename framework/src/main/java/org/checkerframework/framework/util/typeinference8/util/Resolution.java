@@ -112,6 +112,9 @@ public final class Resolution {
       boolean freshTypeVariablesOnly) {
     List<Variable> originalAs = new ArrayList<>(as);
 
+    // Resolution depends on all the bounds, including those that deferred constraints imply.
+    boundSet.reduceDeferred();
+
     // Remove any variables that already have instantiations
     List<Variable> resolvedVars = boundSet.getInstantiatedVariables();
     as.removeAll(resolvedVars);
@@ -157,6 +160,8 @@ public final class Resolution {
    * @return bound set where {@code a} is instantiated
    */
   public static BoundSet resolve(Variable a, BoundSet boundSet, Java8InferenceContext context) {
+    // Resolution depends on all the bounds, including those that deferred constraints imply.
+    boundSet.reduceDeferred();
     if (a.getBounds().hasInstantiation()) {
       return resolveIgnoredAnnotations(
           withDependenciesIfIgnoring(Collections.singletonList(a), boundSet), boundSet, context);
@@ -251,6 +256,7 @@ public final class Resolution {
     }
     if (added) {
       boundSet.reachFixedPoint();
+      boundSet.reduceDeferred();
       checkNoFalse(boundSet, "after resolving ignored annotations of", vars);
     }
     return boundSet;
@@ -712,6 +718,7 @@ public final class Resolution {
       resolvedBoundSet.addFalse();
     }
     boundSet.incorporateToFixedPoint(resolvedBoundSet);
+    boundSet.reduceDeferred();
     return boundSet;
   }
 
@@ -976,6 +983,7 @@ public final class Resolution {
     }
 
     boundSet.reachFixedPoint();
+    boundSet.reduceDeferred();
     return boundSet;
   }
 
