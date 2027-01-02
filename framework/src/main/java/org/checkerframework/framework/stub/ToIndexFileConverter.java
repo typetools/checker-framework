@@ -1365,6 +1365,62 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns the type declaration of the stub file that {@code fqName} names. The first identifiers
+   * of {@code fqName} are found as for {@link #declaredInStubFile}. Each later identifier names a
+   * member type that the stub file declares in the type that the preceding identifiers name. Unlike
+   * {@link #declaredInStubFile}, this method ignores an inherited member type, and it never
+   * guesses: it returns null if the stub file does not declare a type whose canonical name is
+   * {@code fqName}.
+   *
+   * @param cu the stub file's compilation unit in which the name is written
+   * @param fqName a fully qualified type name
+   * @return the type declaration of the stub file whose canonical name is {@code fqName}, or null
+   *     if there is none
+   */
+  @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
+  private @Nullable TypeDeclaration<?> stubDeclarationOfName(
+      CompilationUnit cu, @FullyQualifiedName String fqName) {
+    // This loop finds the same top-level type as `declaredInStubFile` does.
+    if (importContext(cu).pkgName() == null) {
+      @Identifier String[] identifiers = identifiers(fqName);
+      TypeDeclaration<?> topLevel = stubTopLevelType(cu, null, identifiers[0]);
+      if (topLevel != null) {
+        return stubMemberDeclaration(topLevel, identifiers);
+      }
+    }
+    for (int dot = fqName.indexOf('.'); dot != -1; dot = fqName.indexOf('.', dot + 1)) {
+      @Identifier String[] identifiers = identifiers(fqName.substring(dot + 1));
+      TypeDeclaration<?> topLevel = stubTopLevelType(cu, fqName.substring(0, dot), identifiers[0]);
+      if (topLevel != null) {
+        return stubMemberDeclaration(topLevel, identifiers);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
+   * topLevel} is the type that its first element names. Each later identifier names a member type
+   * that the stub file declares in the type that the preceding identifiers name.
+   *
+   * @param topLevel the type declaration that the first element of {@code identifiers} names
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @return the type declaration that {@code identifiers} names, or null if the stub file does not
+   *     declare one of the member types
+   */
+  private @Nullable TypeDeclaration<?> stubMemberDeclaration(
+      TypeDeclaration<?> topLevel, @Identifier String[] identifiers) {
+    TypeDeclaration<?> result = topLevel;
+    for (int i = 1; i < identifiers.length; i++) {
+      result = memberTypeDeclaration(result, identifiers[i]);
+      if (result == null) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
    * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
    * considers only {@code cu} for a type in the unnamed package, because no other compilation unit
@@ -1998,8 +2054,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param cu the stub file's compilation unit in which the import is written
    * @return the type that the first element of {@code identifiers} names via the import, or null if
    *     it names no type that the stub file declares in {@code prefix}
-   * @throws UndeterminedNameException if whether an identifier of {@code prefix} names a member
-   *     type cannot be determined
    */
   private @Nullable OnDemandStubType onDemandImportStubType(
       @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
@@ -2011,9 +2065,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
     TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
     if (first == null) {
-      String prefixBinaryName = declaredInStubFile(cu, prefix);
-      TypeDeclaration<?> prefixDecl =
-          prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
+      // `prefix` must be a canonical name (JLS 7.5.2), so it cannot name an inherited member type.
+      // Do not read back the binary name that `declaredInStubFile` yields, because it might be that
+      // of an inherited member type, or it might be a guess, which might be the name of an
+      // unrelated top-level type whose name contains `$`.
+      TypeDeclaration<?> prefixDecl = stubDeclarationOfName(cu, prefix);
       first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }
     if (first == null) {

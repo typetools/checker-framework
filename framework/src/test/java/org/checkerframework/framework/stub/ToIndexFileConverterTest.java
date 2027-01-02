@@ -1408,6 +1408,84 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type that the stub file does not declare does not import from an
+   * unrelated stub type whose binary name is the guessed binary name of the imported type. Here,
+   * the top-level type {@code p.Outer$Base} is not the member type {@code p.Outer.Base}, which
+   * neither the stub file nor the classpath declares.
+   */
+  @Test
+  public void testOnDemandImportOfUndeclaredMemberTypeAndDollarTopLevelType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {}",
+            "public class Outer$Base {",
+            "  public static class Entry {}",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lr/Entry;)V");
+  }
+
+  /**
+   * An import on demand of a member type of a member type makes available the member types that the
+   * stub file declares in the imported type.
+   */
+  @Test
+  public void testOnDemandImportOfNestedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {",
+            "  public static class Base {",
+            "    public static class Entry {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lp/Outer$Base$Entry;)V");
+  }
+
+  /**
+   * An import on demand must use the canonical name of a type (JLS 7.5.2), so an import whose name
+   * passes through an inherited member type makes no type available. Here, {@code Sub} inherits
+   * {@code Entry} from {@code Base}, so {@code p.Sub.Entry} is not a canonical name.
+   */
+  @Test
+  public void testOnDemandImportOfInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.Entry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(N n) {}",
+            "}",
+            "package p;",
+            "public class Base {",
+            "  public static class Entry {",
+            "    public static class N {}",
+            "  }",
+            "}",
+            "public class Sub extends Base {}",
+            "package r;",
+            "public class N {}");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
