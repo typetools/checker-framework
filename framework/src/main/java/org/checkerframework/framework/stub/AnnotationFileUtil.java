@@ -447,7 +447,9 @@ public class AnnotationFileUtil {
   /**
    * An entry in a JAR or ZIP archive, whose contents are read only when {@link #getInputStream} is
    * called. The entry is identified by its position in the archive, rather than only by its name,
-   * because an archive may contain several entries with the same name.
+   * because an archive may contain several entries with the same name. If the archive has been
+   * rewritten so that the entry at that position has a different name, then the entry is identified
+   * by its name, provided that exactly one entry has that name.
    */
   private static class LazyArchiveEntryResource implements AnnotationFileResource {
     /** The JAR or ZIP archive. */
@@ -483,18 +485,31 @@ public class AnnotationFileUtil {
       // to `position` adds no more than a constant factor to the cost of each read.  A client
       // reads an ajava file once per compilation unit, so the archive's entries are not kept.
       try (JarFile jarFile = new JarFile(archive)) {
+        // An entry named `entryName` that is not at `position`, and the number of such entries.
+        JarEntry movedEntry = null;
+        int numMovedEntries = 0;
         Iterator<JarEntry> entries = jarFile.entries().asIterator();
         for (int i = 0; entries.hasNext(); i++) {
           JarEntry entry = entries.next();
+          if (!entry.getName().equals(entryName)) {
+            continue;
+          }
           if (i == position) {
-            if (!entry.getName().equals(entryName)) {
-              break;
-            }
             return new ByteArrayInputStream(readEntry(jarFile, entry));
           }
+          movedEntry = entry;
+          numMovedEntries++;
         }
+        // The archive was rewritten after its entries were listed.
+        if (movedEntry != null && numMovedEntries == 1) {
+          return new ByteArrayInputStream(readEntry(jarFile, movedEntry));
+        }
+        throw new IOException(
+            (numMovedEntries == 0 ? "no entry " : "multiple entries ")
+                + entryName
+                + " in "
+                + archive.getPath());
       }
-      throw new IOException("no entry " + entryName + " in " + archive.getPath());
     }
   }
 

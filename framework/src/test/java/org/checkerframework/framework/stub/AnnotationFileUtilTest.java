@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
@@ -491,6 +492,54 @@ public class AnnotationFileUtilTest {
 
     AnnotationFileResource foo = entries.get("p/Foo-checker.ajava").get(0);
     Assert.assertThrows(IOException.class, foo::getInputStream);
+  }
+
+  /**
+   * Tests that an entry is found by its name if the archive is rewritten, before the entry is read,
+   * so that the entry is at a later or earlier position.
+   */
+  @Test
+  public void archiveEntryMovedBeforeReading() throws IOException {
+    File zip = new File(tmp.getRoot(), "ajava.zip");
+    Map<String, String> fooOnly = Map.of("p/Foo-checker.ajava", "package foo;");
+    Map<String, String> barThenFoo = new LinkedHashMap<>();
+    barThenFoo.put("p/Bar-checker.ajava", "package bar;");
+    barThenFoo.put("p/Foo-checker.ajava", "package foo;");
+
+    for (boolean insert : new boolean[] {true, false}) {
+      AnnotationFileTestUtil.writeJar(zip, insert ? fooOnly : barThenFoo);
+      AnnotationFileResource foo =
+          AnnotationFileUtil.archiveEntries(zip, "-checker.ajava")
+              .get("p/Foo-checker.ajava")
+              .get(0);
+      AnnotationFileTestUtil.writeJar(zip, insert ? barThenFoo : fooOnly);
+
+      try (InputStream in = foo.getInputStream()) {
+        Assert.assertEquals("package foo;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+      }
+    }
+  }
+
+  /**
+   * Tests that reading an entry throws an exception if the archive is rewritten, before the entry
+   * is read, so that a different entry is at its position and multiple entries have its name.
+   */
+  @Test
+  public void archiveEntryMovedAndDuplicatedBeforeReading() throws IOException {
+    File zip = new File(tmp.getRoot(), "ajava.zip");
+    AnnotationFileTestUtil.writeJar(zip, "p/Foo-checker.ajava", "package before;");
+    AnnotationFileResource foo =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava").get("p/Foo-checker.ajava").get(0);
+
+    AnnotationFileTestUtil.writeStubJar(
+        zip, "p/Bar-checker.ajava", "p/Foo-checker.ajava", "p/Fox-checker.ajava");
+    // JarOutputStream does not permit duplicate entries, so create one by renaming an entry.
+    // ISO_8859_1 maps each byte to one character and back.
+    String bytes = Files.readString(zip.toPath(), StandardCharsets.ISO_8859_1);
+    Files.writeString(zip.toPath(), bytes.replace("p/Fox-", "p/Foo-"), StandardCharsets.ISO_8859_1);
+
+    IOException e = Assert.assertThrows(IOException.class, foo::getInputStream);
+    Assert.assertTrue(e.getMessage(), e.getMessage().startsWith("multiple entries "));
   }
 
   /** Tests the normalization of archive entry names. */
