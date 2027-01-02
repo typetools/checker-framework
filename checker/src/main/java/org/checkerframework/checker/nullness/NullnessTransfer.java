@@ -33,8 +33,13 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -442,9 +447,63 @@ public class NullnessTransfer
     // The receiver of an instance method access is non-null. A static method access does not
     // ensure that the receiver is non-null.
     if (!n.isStatic()) {
-      makeNonNull(result, n.getReceiver());
+      Node receiver = n.getReceiver();
+      makeNonNull(result, receiver);
+      // If the receiver is a reference cast, as in `((Boolean) b).booleanValue()` or the unboxing
+      // of `(Boolean) b` in `((Boolean) b) && flag`, then the cast's operand is non-null too:  a
+      // reference cast does not change the reference, and the method access immediately follows
+      // the cast.
+      // Do this only for a method without parameters, such as an unboxing method.  Java evaluates
+      // a call's arguments before it checks that the receiver is non-null, so for a call with
+      // arguments, as in `((C) x).m(x.hashCode())`, the arguments must not see the refinement.
+      // Refine a cast's operand only if evaluating the operand cannot change what it denotes, as
+      // evaluating the operand of `(Boolean) h.values[(h = other).ZERO]` does.
+      if (n.getMethod().getParameters().isEmpty()) {
+        while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
+          receiver = cast.getOperand();
+          if (isVariableOrFieldPath(JavaExpression.fromNode(receiver))) {
+            makeNonNull(result, receiver);
+          }
+        }
+      }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code cast} converts a reference to a reference type, so that its value is the
+   * same reference as its operand.
+   *
+   * @param cast a cast
+   * @return true if {@code cast} is a reference cast
+   */
+  private static boolean isReferenceCast(TypeCastNode cast) {
+    return !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if {@code je} is a local variable, a static field, or a (possibly nested) field of
+   * a local variable, a static field, {@code this}, or {@code super}, as in {@code p.next.flag}.
+   * Evaluating such an expression only reads variables, so it does not change what the expression
+   * denotes.
+   *
+   * @param je an expression
+   * @return true if {@code je} is a variable or a sequence of field accesses that starts at a
+   *     variable, {@code this}, {@code super}, or a class name
+   */
+  private static boolean isVariableOrFieldPath(JavaExpression je) {
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName
+          || isVariableOrFieldPath(fieldReceiver);
+    }
+    return false;
   }
 
   @Override
