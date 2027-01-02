@@ -278,7 +278,7 @@ final class IgnoredAnnotations {
         ignoredPositions(upToDateSub, subATM, qh);
     List<AnnotatedTypeMirror> boundATMs = new ArrayList<>(upToDateBounds.size());
     Replacements replacements =
-        new Replacements(false, false, arrayComponentsAreCovariant(atypeFactory));
+        new Replacements(false, CombinationKind.NONE, arrayComponentsAreCovariant(atypeFactory));
     TypeHierarchy typeHierarchy = atypeFactory.getTypeHierarchy();
     for (AbstractType bound : upToDateBounds) {
       AnnotatedDeclaredType boundATM = (AnnotatedDeclaredType) bound.getAnnotatedType().deepCopy();
@@ -764,7 +764,10 @@ final class IgnoredAnnotations {
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1 = ignoredPositions(asSuper1, atm1, qh);
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = ignoredPositions(asSuper2, atm2, qh);
     Replacements replacements =
-        new Replacements(true, forGlb, arrayComponentsAreCovariant(upToDate1.typeFactory));
+        new Replacements(
+            true,
+            forGlb ? CombinationKind.GLB : CombinationKind.NONE,
+            arrayComponentsAreCovariant(upToDate1.typeFactory));
     for (PartPair part : parts) {
       replacements.collect(part.part1(), part.part2(), ignored1, ignored2, types);
     }
@@ -775,6 +778,59 @@ final class IgnoredAnnotations {
     return new ReplacedTypes(
         isTypeVariable(upToDate1) ? upToDate1.getAnnotatedType() : atm1,
         isTypeVariable(upToDate2) ? upToDate2.getAnnotatedType() : atm2);
+  }
+
+  /**
+   * Returns the annotated type of {@code type}, in which each ignored position that corresponds to
+   * an ignored position of {@code other} has the greatest lower bound or least upper bound of the
+   * annotations of the two positions, in each hierarchy in which the annotations of both are
+   * ignored. Other annotations are unchanged. See {@link Replacements} for exceptions.
+   *
+   * <p>Positions correspond as in {@link #replaceIgnoredForLubOrGlb}, where the class of the result
+   * is that of {@code type}: {@code other}, or its upper bound if it is a type variable, is viewed
+   * as the class of {@code type} if possible, and otherwise its positions can still correspond, as
+   * when {@code type} is an {@code ArrayList} and {@code other} is a {@code List}. No annotations
+   * are combined if the positions cannot correspond, as for unrelated classes, or if {@code type}
+   * is a type variable.
+   *
+   * @param type a type
+   * @param other a type
+   * @param forGlb true to use the greatest lower bound, false to use the least upper bound
+   * @param qh the qualifier hierarchy
+   * @param types the type utilities
+   * @return the annotated type of {@code type}, with the annotations that both types ignore
+   *     combined
+   */
+  static AnnotatedTypeMirror combineBothIgnored(
+      AbstractType type, AbstractType other, boolean forGlb, QualifierHierarchy qh, Types types) {
+    AbstractType upToDate = upToDate(type);
+    AbstractType upToDateOther = upToDate(other);
+    if (upToDate.getOrigin() == null
+        || upToDateOther.getOrigin() == null
+        || isTypeVariable(upToDate)) {
+      return upToDate.getAnnotatedType();
+    }
+    AbstractType otherAsSuper =
+        asSuper(upperBoundIfTypeVariable(upToDateOther), upToDate.getJavaType(), types);
+    AnnotatedTypeMirror atm = upToDate.getAnnotatedType().deepCopy();
+    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType().deepCopy();
+    List<PartPair> parts = correspondingParts(atm, otherATM, types);
+    if (parts.isEmpty()) {
+      return upToDate.getAnnotatedType();
+    }
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(upToDate, atm, qh);
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherIgnored =
+        ignoredPositions(otherAsSuper, otherATM, qh);
+    Replacements replacements =
+        new Replacements(
+            true,
+            forGlb ? CombinationKind.GLB : CombinationKind.LUB,
+            arrayComponentsAreCovariant(upToDate.typeFactory));
+    for (PartPair part : parts) {
+      replacements.collect(part.part1(), part.part2(), ignored, otherIgnored, types);
+    }
+    replacements.applyCombinationsOnly(upToDate.typeFactory);
+    return atm;
   }
 
   /**
@@ -1858,9 +1914,26 @@ final class IgnoredAnnotations {
       AnnotatedTypeFactory atypeFactory,
       Types types) {
     Replacements replacements =
-        new Replacements(keepBothIgnored, false, arrayComponentsAreCovariant(atypeFactory));
+        new Replacements(
+            keepBothIgnored, CombinationKind.NONE, arrayComponentsAreCovariant(atypeFactory));
     replacements.collect(atm1, atm2, ignored1, ignored2, covariant2, types);
     replacements.apply(atypeFactory);
+  }
+
+  /**
+   * How {@link Replacements} combines the annotations at two corresponding positions, in a
+   * hierarchy in which the annotations at both are ignored.
+   */
+  private enum CombinationKind {
+    /** The annotations are not combined. */
+    NONE,
+    /** Each position gets the greatest lower bound of the annotations. */
+    GLB,
+    /**
+     * Each position gets the least upper bound of the annotations, or their greatest lower bound if
+     * either position is the lower bound of a wildcard.
+     */
+    LUB
   }
 
   /**
@@ -1883,14 +1956,18 @@ final class IgnoredAnnotations {
    *   <li>A <em>copy</em> into an ignored position, from a corresponding position of the other type
    *       whose annotations are not ignored in a hierarchy (or, if {@link #keepBothIgnored} is
    *       false, from any corresponding position); see {@link #replaceIgnoredWithCorresponding}.
-   *   <li>A <em>meet</em>, if {@link #forGlb} is true: in a hierarchy in which the annotations at
-   *       both of two corresponding positions are ignored, each gets the greatest lower bound of
-   *       their annotations. A meet applies to a position only in a hierarchy in which no copy
-   *       does: an ignored annotation must not override an annotation that is not ignored. Nothing
-   *       is met at a pair of positions of which either is a type variable, because a type
-   *       variable's annotations are not a single qualifier. Such a pair keeps its annotations, so
-   *       the greatest lower bound takes the annotations there from one of its arguments (see
-   *       {@link #replaceIgnoredForLubOrGlb}).
+   *   <li>A <em>combination</em>, if {@link #combinationKind} is not {@link CombinationKind#NONE}:
+   *       in a hierarchy in which the annotations at both of two corresponding positions are
+   *       ignored, each gets the greatest lower bound or least upper bound of their annotations. A
+   *       combination applies to a position only in a hierarchy in which no copy does: an ignored
+   *       annotation must not override an annotation that is not ignored. Nothing is combined at a
+   *       pair of positions of which either is a type variable, because a type variable's
+   *       annotations are not a single qualifier. Such a pair keeps its annotations, so the
+   *       greatest lower bound takes the annotations there from one of its arguments (see {@link
+   *       #replaceIgnoredForLubOrGlb}). For a least upper bound, if either position is the lower
+   *       bound of a wildcard, then both get the greatest lower bound of their annotations. {@link
+   *       org.checkerframework.framework.util.AtmLubVisitor} combines the lower bounds of wildcards
+   *       that are type arguments in the same way.
    * </ul>
    */
   private static final class Replacements {
@@ -1901,8 +1978,11 @@ final class IgnoredAnnotations {
      */
     private final boolean keepBothIgnored;
 
-    /** True if the replacements include meets; implies {@link #keepBothIgnored}. */
-    private final boolean forGlb;
+    /**
+     * How to combine annotations that are ignored at both of two corresponding positions. If it is
+     * not {@link CombinationKind#NONE}, then {@link #keepBothIgnored} is true.
+     */
+    private final CombinationKind combinationKind;
 
     /**
      * True if the type hierarchy compares array component types covariantly, that is, if the {@code
@@ -1914,8 +1994,9 @@ final class IgnoredAnnotations {
     /** The copies into each position. */
     private final IdentityHashMap<AnnotatedTypeMirror, List<Copy>> copies = new IdentityHashMap<>();
 
-    /** The meets of each position. */
-    private final IdentityHashMap<AnnotatedTypeMirror, List<Meet>> meets = new IdentityHashMap<>();
+    /** The combinations of each position. */
+    private final IdentityHashMap<AnnotatedTypeMirror, List<Combination>> combinations =
+        new IdentityHashMap<>();
 
     /**
      * A snapshot of each position that is read, taken before any annotation is replaced. A position
@@ -1929,12 +2010,15 @@ final class IgnoredAnnotations {
      *
      * @param keepBothIgnored true if, in a hierarchy in which the annotations at both of two
      *     corresponding positions are ignored, neither is copied into the other
-     * @param forGlb true if the replacements include meets; requires {@code keepBothIgnored}
+     * @param combinationKind how to combine annotations that are ignored at both of two
+     *     corresponding positions; a value other than {@link CombinationKind#NONE} requires {@code
+     *     keepBothIgnored}
      * @param covariantArrays true if the type hierarchy compares array component types covariantly
      */
-    Replacements(boolean keepBothIgnored, boolean forGlb, boolean covariantArrays) {
+    Replacements(
+        boolean keepBothIgnored, CombinationKind combinationKind, boolean covariantArrays) {
       this.keepBothIgnored = keepBothIgnored;
-      this.forGlb = forGlb;
+      this.combinationKind = combinationKind;
       this.covariantArrays = covariantArrays;
     }
 
@@ -2008,6 +2092,12 @@ final class IgnoredAnnotations {
           }
         }
       }
+      // The lower bounds of wildcards, which a least upper bound combines by greatest lower bound.
+      Set<AnnotatedTypeMirror> lowerBounds = Collections.newSetFromMap(new IdentityHashMap<>());
+      if (combinationKind == CombinationKind.LUB) {
+        addWildcardLowerBounds(atm1, lowerBounds);
+        addWildcardLowerBounds(atm2, lowerBounds);
+      }
       PerHierarchyTest test =
           (position1, position2, into1, into2, isCompared) -> {
             if (withinCovariantLower.contains(position2)) {
@@ -2049,7 +2139,7 @@ final class IgnoredAnnotations {
                   .computeIfAbsent(position2, k -> new ArrayList<>())
                   .add(Copy.from(position1, direction2, hierarchiesInto2, snapshots));
             }
-            if (forGlb) {
+            if (combinationKind != CombinationKind.NONE) {
               AnnotationMirrorSet bothIgnored = new AnnotationMirrorSet(hierarchies1);
               bothIgnored.retainAll(hierarchies2);
               AnnotatedTypeMirror bound1 = boundOf(position1);
@@ -2059,12 +2149,16 @@ final class IgnoredAnnotations {
                   && bound2.getKind() != TypeKind.TYPEVAR) {
                 AnnotatedTypeMirror snapshot1 = snapshot(bound1);
                 AnnotatedTypeMirror snapshot2 = snapshot(bound2);
-                meets
+                boolean useGlb =
+                    combinationKind == CombinationKind.GLB
+                        || lowerBounds.contains(position1)
+                        || lowerBounds.contains(position2);
+                combinations
                     .computeIfAbsent(position1, k -> new ArrayList<>())
-                    .add(new Meet(snapshot1, snapshot2, bothIgnored));
-                meets
+                    .add(new Combination(snapshot1, snapshot2, bothIgnored, useGlb));
+                combinations
                     .computeIfAbsent(position2, k -> new ArrayList<>())
-                    .add(new Meet(snapshot2, snapshot1, bothIgnored));
+                    .add(new Combination(snapshot2, snapshot1, bothIgnored, useGlb));
               }
             }
             return true;
@@ -2089,10 +2183,32 @@ final class IgnoredAnnotations {
      * @param atypeFactory the type factory
      */
     void apply(AnnotatedTypeFactory atypeFactory) {
+      apply(atypeFactory, true);
+    }
+
+    /**
+     * Applies the collected combinations, but not the collected copies. As in {@link
+     * #apply(AnnotatedTypeFactory)}, a combination does not apply to a position in a hierarchy in
+     * which there is a copy into that position.
+     *
+     * @param atypeFactory the type factory
+     */
+    void applyCombinationsOnly(AnnotatedTypeFactory atypeFactory) {
+      apply(atypeFactory, false);
+    }
+
+    /**
+     * Applies the collected combinations, and the collected copies if {@code applyCopies} is true.
+     *
+     * @param atypeFactory the type factory
+     * @param applyCopies true to apply the copies; if false, a position keeps its annotation in a
+     *     hierarchy in which there is a copy into it
+     */
+    private void apply(AnnotatedTypeFactory atypeFactory, boolean applyCopies) {
       QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
       Set<AnnotatedTypeMirror> targetSet = Collections.newSetFromMap(new IdentityHashMap<>());
       targetSet.addAll(copies.keySet());
-      targetSet.addAll(meets.keySet());
+      targetSet.addAll(combinations.keySet());
       // Replacing an annotation of a wildcard also replaces the annotations of its bounds (see
       // AnnotatedWildcardType#fixupBoundAnnotations).  So that the result does not depend on the
       // order of the targets, replace those of wildcards first:  then a bound that is itself a
@@ -2110,10 +2226,15 @@ final class IgnoredAnnotations {
       }
       for (AnnotatedTypeMirror target : targets) {
         List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
-        List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
+        List<Combination> targetCombinations =
+            combinations.getOrDefault(target, Collections.emptyList());
         for (AnnotationMirror top : qh.getTopAnnotations()) {
-          if (!combineCopies(target, targetCopies, top, qh)) {
-            applyMeets(target, targetMeets, top, atypeFactory);
+          boolean hasCopy =
+              applyCopies
+                  ? combineCopies(target, targetCopies, top, qh)
+                  : targetCopies.stream().anyMatch(copy -> copy.hierarchies().contains(top));
+          if (!hasCopy) {
+            applyCombinations(target, targetCombinations, top, atypeFactory);
           }
         }
       }
@@ -2121,73 +2242,84 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * A meet of an ignored position with a corresponding ignored position of the other type; see
-   * {@link Replacements}.
+   * A combination of the annotations of an ignored position with those of a corresponding ignored
+   * position of the other type; see {@link Replacements}.
    *
    * @param own a snapshot of the position, or of its bound (see {@link #boundOf}) if it is a
    *     wildcard
    * @param other a snapshot of the corresponding position of the other type, or of its bound
    * @param hierarchies the top annotations of the hierarchies in which the annotations at both
    *     positions are ignored
+   * @param useGlb true to use the greatest lower bound, false to use the least upper bound
    */
-  private record Meet(
-      AnnotatedTypeMirror own, AnnotatedTypeMirror other, AnnotationMirrorSet hierarchies) {}
+  private record Combination(
+      AnnotatedTypeMirror own,
+      AnnotatedTypeMirror other,
+      AnnotationMirrorSet hierarchies,
+      boolean useGlb) {}
 
   /**
-   * Gives {@code target} the greatest lower bound of its annotation and the annotations of the
-   * other positions of {@code meets}, in the hierarchy of {@code top}. Does nothing if no meet is
-   * in that hierarchy, or if a greatest lower bound cannot be computed.
+   * Gives {@code target} the greatest lower bound or least upper bound of its annotation and the
+   * annotations of the other positions of {@code combinations}, in the hierarchy of {@code top}.
+   * Uses the greatest lower bound if any of the combinations in that hierarchy does, so that the
+   * result does not depend on the order of {@code combinations}. Does nothing if no combination is
+   * in that hierarchy, or if the bound cannot be computed.
    *
-   * <p>{@link QualifierHierarchy#greatestLowerBoundShallow} keeps only the qualifier on a Java type
-   * that is relevant to the checker (see {@code GenericAnnotatedTypeFactory#isRelevant}) when the
-   * other Java type is not relevant. So the greatest lower bound accumulated so far is passed with
-   * the Java type of a relevant position that contributed to it, if any; otherwise, if {@code
-   * target}'s Java type were not relevant, each relevant position would replace the accumulated
-   * qualifier rather than combine with it, and the result would depend on the order of {@code
-   * meets}.
+   * <p>{@link QualifierHierarchy#greatestLowerBoundShallow} and {@link
+   * QualifierHierarchy#leastUpperBoundShallow} keep only the qualifier on a Java type that is
+   * relevant to the checker (see {@code GenericAnnotatedTypeFactory#isRelevant}) when the other
+   * Java type is not relevant. So the bound accumulated so far is passed with the Java type of a
+   * relevant position that contributed to it, if any; otherwise, if {@code target}'s Java type were
+   * not relevant, each relevant position would replace the accumulated qualifier rather than
+   * combine with it, and the result would depend on the order of {@code combinations}.
    *
    * @param target an ignored position; side-effected by this method
-   * @param meets the meets of {@code target}
+   * @param combinations the combinations of {@code target}
    * @param top the top annotation of the hierarchy
    * @param atypeFactory the type factory
    */
-  private static void applyMeets(
+  private static void applyCombinations(
       AnnotatedTypeMirror target,
-      List<Meet> meets,
+      List<Combination> combinations,
       AnnotationMirror top,
       AnnotatedTypeFactory atypeFactory) {
     QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
-    AnnotationMirror glb = null;
-    // The Java type that `glb` is on, for the purpose of relevance.
-    TypeMirror glbType = null;
-    for (Meet meet : meets) {
-      if (!meet.hierarchies().contains(top)) {
+    boolean useGlb =
+        combinations.stream().anyMatch(c -> c.useGlb() && c.hierarchies().contains(top));
+    AnnotationMirror combined = null;
+    // The Java type that `combined` is on, for the purpose of relevance.
+    TypeMirror combinedType = null;
+    for (Combination combination : combinations) {
+      if (!combination.hierarchies().contains(top)) {
         continue;
       }
-      if (glb == null || glbType == null) {
-        // `meet.own()` is the same snapshot for every meet of `target`.
-        AnnotatedTypeMirror own = meet.own();
-        glb = own.getAnnotationInHierarchy(top);
-        glbType = own.getUnderlyingType();
-        if (glb == null) {
+      if (combined == null || combinedType == null) {
+        // `combination.own()` is the same snapshot for every combination of `target`.
+        AnnotatedTypeMirror own = combination.own();
+        combined = own.getAnnotationInHierarchy(top);
+        combinedType = own.getUnderlyingType();
+        if (combined == null) {
           return;
         }
       }
-      AnnotationMirror other = meet.other().getAnnotationInHierarchy(top);
+      AnnotationMirror other = combination.other().getAnnotationInHierarchy(top);
       if (other == null) {
         return;
       }
-      TypeMirror otherType = meet.other().getUnderlyingType();
-      glb = qh.greatestLowerBoundShallow(glb, glbType, other, otherType);
-      if (glb == null) {
+      TypeMirror otherType = combination.other().getUnderlyingType();
+      combined =
+          useGlb
+              ? qh.greatestLowerBoundShallow(combined, combinedType, other, otherType)
+              : qh.leastUpperBoundShallow(combined, combinedType, other, otherType);
+      if (combined == null) {
         return;
       }
-      if (!isRelevant(atypeFactory, glbType) && isRelevant(atypeFactory, otherType)) {
-        glbType = otherType;
+      if (!isRelevant(atypeFactory, combinedType) && isRelevant(atypeFactory, otherType)) {
+        combinedType = otherType;
       }
     }
-    if (glb != null) {
-      target.replaceAnnotation(glb);
+    if (combined != null) {
+      target.replaceAnnotation(combined);
     }
   }
 
@@ -2622,6 +2754,24 @@ final class IgnoredAnnotations {
         Direction into1,
         Direction into2,
         Predicate<AnnotationMirror> isCompared);
+  }
+
+  /**
+   * Adds to {@code result} the lower bound of each wildcard that {@code type} contains.
+   *
+   * @param type a type
+   * @param result the identity set to which to add the lower bounds; side-effected by this method
+   */
+  private static void addWildcardLowerBounds(
+      AnnotatedTypeMirror type, Set<AnnotatedTypeMirror> result) {
+    new SimpleAnnotatedTypeScanner<Void, Set<AnnotatedTypeMirror>>(
+            (t, lowerBounds) -> {
+              if (t instanceof AnnotatedWildcardType wildcard) {
+                lowerBounds.add(wildcard.getSuperBound());
+              }
+              return null;
+            })
+        .visit(type, result);
   }
 
   /**
