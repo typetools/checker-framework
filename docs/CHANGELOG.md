@@ -74,6 +74,12 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `CFAbstractStore.updateForDeferredExecution()` discards each
+refinement that might not hold when a method of an anonymous or local class
+runs, because the method can run long after the class declaration.  A store that
+overrides `updateForMethodCall()` to discard more information should also
+override `updateForDeferredExecution()`.
+
 New method `Store.canAliasConservatively()` returns a conservative aliasing
 judgment, even when `Store.canAlias()` does not.  Its default implementation
 calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative

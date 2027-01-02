@@ -292,6 +292,62 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Discards each refinement that might not hold when arbitrary code has run since the program
+   * point that this store describes. For example, a method of an anonymous class can run at any
+   * time after the class declaration, so the method body cannot use the refinement of a non-final
+   * field that holds at the class declaration.
+   *
+   * <p>This method treats the arbitrary code like a call to a method that has side effects (see
+   * {@link #updateForMethodCall}), with two differences:
+   *
+   * <ul>
+   *   <li>Rather than removing the value of a field, this method replaces the value by the least
+   *       upper bound of the value and the field's declared type. The presence of the value can
+   *       indicate that the field has been initialized, and an initialized field remains
+   *       initialized no matter what other code runs.
+   *   <li>This method discards the refinement of every expression that contains a method call. Even
+   *       a call whose receiver and arguments no other code can modify, such as a call to a static
+   *       method with no arguments, can read state that the arbitrary code changes.
+   * </ul>
+   *
+   * <p>A subclass that overrides {@link #updateForMethodCall} to discard more information should
+   * also override this method.
+   */
+  public void updateForDeferredExecution() {
+    @SuppressWarnings("unchecked")
+    GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory = analysis.atypeFactory;
+
+    Map<FieldAccess, V> oldFieldValues = new HashMap<>(fieldValues);
+    if (atypeFactory.sideEffectsUnrefineAliases) {
+      localVariableValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+      iteratedCollectionElements.keySet().removeIf(e -> isSideEffected(e, null, null));
+      thisValue = null;
+      // This removes the value of a final field, such as one that holds a mutable collection.
+      fieldValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+    } else {
+      updateFieldValuesForMethodCall(atypeFactory, null, null);
+    }
+    // A method call in the receiver might return a different object, even if the field is final.
+    fieldValues.keySet().removeIf(e -> e.containsOfClass(MethodCall.class));
+    for (Map.Entry<FieldAccess, V> e : oldFieldValues.entrySet()) {
+      FieldAccess fieldAccess = e.getKey();
+      if (!fieldValues.containsKey(fieldAccess)) {
+        V declaredValue =
+            analysis.createAbstractValue(atypeFactory.getAnnotatedType(fieldAccess.getField()));
+        if (declaredValue != null) {
+          fieldValues.put(fieldAccess, declaredValue.leastUpperBound(e.getValue()));
+        }
+      }
+    }
+
+    arrayValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+    methodCallExpressions.clear();
+    iteratedCollectionElements
+        .keySet()
+        .removeIf(ice -> ice.reference.containsOfClass(MethodCall.class));
+  }
+
+  /**
    * Returns true if a method call might change the abstract value of the given expression, so its
    * refinement should be discarded.
    *
