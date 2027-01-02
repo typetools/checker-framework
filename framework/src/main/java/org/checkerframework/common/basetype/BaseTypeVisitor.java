@@ -559,8 +559,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 StringToJavaExpression.atMethodDecl(stringExpr, accessor, checker),
                 receiver,
                 Collections.emptyList());
-    @SuppressWarnings("nullness:assignment") // the record pattern is reachable, so it has a store
+    @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
     CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(recordPattern);
+    assert store != null : "@AssumeAssertion(nullness): a reachable record pattern has a store";
     if (earlierAccessorsMightHaveSideEffects(recordPattern, accessor)) {
       store = store.copy();
       store.updateForArbitrarySideEffects();
@@ -3391,6 +3392,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
     CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(tree);
+    assert store != null : "@AssumeAssertion(nullness): a reachable method invocation has a store";
     checkPreconditions(
         tree,
         tree.getMethodSelect().toString(),
@@ -3409,7 +3411,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     hold true; errors are reported at it
    * @param methodName the name of the invoked method, for error messages
    * @param stringToJavaExpr converts a precondition expression, as written at the declaration of
-   *     the invoked method, to a {@code JavaExpression} at {@code tree}
+   *     the invoked method, to a {@code JavaExpression} at {@code tree}; never returns null
    * @param receiverType returns the type of the receiver of the invocation, or null if it is
    *     unknown. It is used only if {@code store} has no value for the receiver, because it might
    *     not reflect side effects that occur after the receiver is evaluated.
@@ -3440,11 +3442,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         checker.report(tree, new DiagMessage(e));
         return;
       }
+      assert exprJe != null : "@AssumeAssertion(nullness): stringToJavaExpr never returns null";
 
-      CFAbstractValue<?> value = null;
-      if (CFAbstractStore.canInsertJavaExpression(exprJe)) {
-        value = store.getValue(exprJe);
-      }
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
+      CFAbstractValue<?> value =
+          CFAbstractStore.canInsertJavaExpression(exprJe) ? store.getValue(exprJe) : null;
       AnnotationMirror inferredAnno = null;
       if (value != null) {
         AnnotationMirrorSet annos = value.getAnnotations();
@@ -3491,9 +3493,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         inferredAnno = qualHierarchy.getTopAnnotation(anno);
       }
       if (!checkContract(exprJe, anno, inferredAnno, store)) {
-        if (exprJe != null) {
-          expressionString = exprJe.toString();
-        }
+        expressionString = exprJe.toString();
         checker.reportError(
             tree,
             "contracts.precondition",
@@ -3513,14 +3513,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param expr an expression
    * @param necessaryAnnotation the annotation that is required for the expression
-   * @param inferredAnnotation the annotation that is inferred for the expression
+   * @param inferredAnnotation the annotation that is inferred for the expression, or null if no
+   *     annotation is inferred for it
    * @param store the store
    * @return true if {@code inferredAnnotation} is a subtype of {@code necessaryAnnotation}
    */
   protected boolean checkContract(
       JavaExpression expr,
       AnnotationMirror necessaryAnnotation,
-      AnnotationMirror inferredAnnotation,
+      @Nullable AnnotationMirror inferredAnnotation,
       CFAbstractStore<?, ?> store) {
     if (inferredAnnotation == null) {
       return false;

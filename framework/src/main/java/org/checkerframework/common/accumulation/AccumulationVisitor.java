@@ -4,6 +4,7 @@ import com.sun.source.tree.AnnotationTree;
 import java.util.ArrayList;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -50,7 +51,7 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
   protected boolean checkContract(
       JavaExpression expr,
       AnnotationMirror necessaryAnnotation,
-      AnnotationMirror inferredAnnotation,
+      @Nullable AnnotationMirror inferredAnnotation,
       CFAbstractStore<?, ?> store) {
     if (super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store)) {
       return true;

@@ -1218,6 +1218,12 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     checkLock(tree, gbAnno);
   }
 
+  /**
+   * Reports an error at {@code tree} if a lock that guards the implicit {@code this} is not held.
+   *
+   * @param tree a tree that uses the implicit {@code this}
+   * @param gbAnno the {@code @GuardedBy} annotation of the implicit {@code this}
+   */
   private void checkLockOfImplicitThis(Tree tree, AnnotationMirror gbAnno) {
     checkLockOfThisOrTree(tree, true, null, null, gbAnno);
   }
@@ -1303,6 +1309,13 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     return result;
   }
 
+  /**
+   * Returns true if {@code lockExpr} is held according to {@code store}.
+   *
+   * @param lockExpr a lock expression
+   * @param store a store, or null if no lock is known to be held
+   * @return true if {@code store} contains the information that {@code lockExpr} is held
+   */
   private boolean isLockHeld(JavaExpression lockExpr, @Nullable LockStore store) {
     // An Unknown expression denotes no particular value, so the store has no information about it.
     if (store == null || lockExpr instanceof Unknown) {
@@ -1319,6 +1332,16 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     return lockAnno != null && atypeFactory.areSameByClass(lockAnno, LockHeld.class);
   }
 
+  /**
+   * Returns the lock expressions of {@code gbAnno}, parsed at the current path.
+   *
+   * @param implicitThis true if {@code gbAnno} is the annotation of the implicit {@code this}
+   * @param gbAnno a {@code @GuardedBy} annotation
+   * @param tree a tree whose lock to check
+   * @param selfExpression the expression whose value {@code <self>} denotes in {@code gbAnno}, or
+   *     null if no expression denotes it; ignored if {@code implicitThis} is true
+   * @return the lock expressions of {@code gbAnno}
+   */
   private List<LockExpression> getLockExpressions(
       boolean implicitThis,
       AnnotationMirror gbAnno,
