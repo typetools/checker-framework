@@ -4,12 +4,15 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
@@ -48,6 +51,7 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.MapsP;
@@ -340,7 +344,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // field that hides `f`.
       JavaExpression exprWithThis = JavaExpression.superToThis(expr);
       if (sideEffectsOnlyExpressions.stream()
-          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly))) {
+          .anyMatch(seOnly ->
+              mightReadWrittenField(exprWithThis, seOnly)
+                  && mayChangeValue(exprWithThis, seOnly, new IdentityHashMap<>()))) {
         return true;
       }
       // `mayChangeValue` compares expressions syntactically, but `A.f` and `B.f` denote the same
@@ -352,20 +358,64 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return sideEffectsOnlyExpressions.stream()
           .map(seOnly ->
               JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
-          .anyMatch(seOnly -> mayChangeValue(exprWithDeclaringClass, seOnly));
+          .anyMatch(seOnly ->
+              mightReadWrittenField(exprWithDeclaringClass, seOnly)
+                  && mayChangeValue(exprWithDeclaringClass, seOnly, new IdentityHashMap<>()));
     }
     return true;
   }
 
   /**
-   * Returns true if modifying {@code seOnlyExpr}, or anything reached through it, might change the
-   * value of {@code expr}.
+   * Returns false if {@code seOnlyExpr} is an access of a field {@code f}, and {@code expr} neither
+   * accesses {@code f} (the same element, not merely the same name) nor calls a method. Otherwise,
+   * returns true.
+   *
+   * <p>A method that side-effects only {@code seOnlyExpr} writes field {@code f} of some object, so
+   * it cannot change the value of an expression that reads no field {@code f}, directly or through
+   * a method call. This test keeps {@link #mayChangeValueThroughCallResult} from discarding such an
+   * expression merely because it contains the receiver or an argument of a call: for example, a
+   * call to a {@code @SideEffectsOnly("this.get().content")} method keeps the refinement of {@code
+   * this.label}, though it discards that of {@code this.box.content}.
+   *
+   * <p>This test is applied only to a stored expression, not within {@link #mayChangeValue}. There,
+   * {@link #mayReach} uses {@link #mayChangeValue} to approximate whether the receiver or an
+   * argument of a stored method call reaches {@code seOnlyExpr}, and a receiver that reaches the
+   * object whose field {@code f} is written need not itself access {@code f}.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @return false if {@code seOnlyExpr} is a field access and {@code expr} contains neither an
+   *     access of that field nor a method call
+   */
+  private static boolean mightReadWrittenField(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)
+        || expr.containsOfClass(MethodCall.class)) {
+      return true;
+    }
+    VariableElement seOnlyField = seOnlyFieldAccess.getField();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(seOnlyField)) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if modifying {@code seOnlyExpr}, or anything that it {@linkplain JavaExpression
+   * reaches}, might change the value of {@code expr}.
    *
    * <p>That is the case when {@code expr} contains {@code seOnlyExpr} as a subexpression: modifying
    * {@code x} can change {@code x.f}.
    *
-   * <p>It is also the case when {@code expr} contains a method call through which {@code
-   * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
+   * <p>It is also the case when {@code expr} contains a method call whose receiver or one of whose
+   * arguments might {@linkplain JavaExpression reach} {@code seOnlyExpr}; see {@link
+   * #mayChangeValueOfCallIn}.
    *
    * <p>This method is unsound for two array accesses that might denote the same element without
    * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
@@ -380,14 +430,141 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
+   * <p>Finally, it is the case when the chain of receivers and arrays of {@code seOnlyExpr}
+   * contains a method call {@code r.m(a1, ...)}, and modifying {@code r} or one of its arguments
+   * might change the value of {@code expr}: the call might return an object that {@code r} or an
+   * argument {@linkplain JavaExpression reaches}; see {@link #mayChangeValueThroughCallResult}.
+   *
+   * <p>{@link #mayChangeValueOfCallIn} shortens {@code expr}, and {@link
+   * #mayChangeValueThroughCallResult} shortens {@code seOnlyExpr}. Both recurse, so they can reach
+   * the same pair of expressions in either order; without {@code visited}, a comparison of two long
+   * chains of calls would take time exponential in their length.
+   *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
+   * @param visited the pairs of expressions, compared by identity, that this comparison has already
+   *     visited. A visited pair need not be visited again: every call that returns true makes the
+   *     whole comparison return true, so a visited pair either returned false or is not yet
+   *     finished. This method reads and updates it.
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean mayChangeValue(
+      JavaExpression expr,
+      JavaExpression seOnlyExpr,
+      Map<JavaExpression, Set<JavaExpression>> visited) {
+    if (!visited
+        .computeIfAbsent(expr, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+        .add(seOnlyExpr)) {
+      return false;
+    }
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsAliasedFieldAccess(expr, seOnlyExpr)
-        || callMayChangeValue(expr, seOnlyExpr);
+        || mayChangeValueOfCallIn(expr, seOnlyExpr, visited)
+        || mayChangeValueThroughCallResult(expr, seOnlyExpr, visited);
+  }
+
+  /**
+   * Returns true if modifying {@code seOnlyExpr} might change the value of {@code expr} because
+   * {@code seOnlyExpr} is part of what a method call returns.
+   *
+   * <p>Let {@code c} be the first method call {@code r.m(a1, ...)} in the chain of receivers and
+   * arrays of {@code seOnlyExpr}: {@code seOnlyExpr} itself, its receiver or array, that
+   * expression's receiver or array, and so on. For example, for {@code x.get().f[i]}, {@code c} is
+   * {@code x.get()}. This method returns true if {@code c} exists and modifying {@code r}, or an
+   * argument {@code ai} that {@link MethodCall#getArgumentsThatMightReachResult} returns, might
+   * change the value of {@code expr}. It also returns true if {@code c} exists and its method is
+   * not side-effect-free: such a method might return any object, such as the value of a static
+   * field.
+   *
+   * <p>The store does not know which object a method call returns. A side-effect-free method might
+   * return an object that its receiver or one of its arguments {@linkplain JavaExpression reaches},
+   * such as a field of its receiver or the argument itself. So modifying what {@code x.get()}
+   * returns might modify {@code x.box}, and modifying what {@code x.pick(b)} returns might modify
+   * {@code b}. Neither {@code x.box.content} nor {@code b.content} contains the call, so the other
+   * tests of {@link #mayChangeValue} do not discard their refinements. This test is the counterpart
+   * of {@link #mayChangeValueOfCallIn}, which handles a method call in {@code expr} rather than in
+   * {@code seOnlyExpr}.
+   *
+   * <p>A side-effect-free method might also return an object that neither its receiver nor its
+   * arguments reach, such as the value of a static field: if {@code x.get()} returns {@code
+   * GLOBAL}, then modifying what {@code x.get()} returns might modify {@code GLOBAL.content}. So
+   * this method also returns true if {@code c} exists and {@code expr} dereferences a static field,
+   * as {@link #dereferencesStaticField} determines. It does not return true merely because {@code
+   * expr} is a static field: modifying the object that a call returns changes no variable that
+   * refers to that object.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @param visited the pairs of expressions already visited; see {@link #mayChangeValue}
+   * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr} through the
+   *     result of a method call in the chain of receivers and arrays of {@code seOnlyExpr}
+   */
+  private boolean mayChangeValueThroughCallResult(
+      JavaExpression expr,
+      JavaExpression seOnlyExpr,
+      Map<JavaExpression, Set<JavaExpression>> visited) {
+    JavaExpression e = seOnlyExpr;
+    while (true) {
+      if (e instanceof MethodCall methodCall) {
+        if (!methodCall.isSideEffectFree(analysis.getTypeFactory())) {
+          return true;
+        }
+        // A side-effect-free method might return an object that a static field reaches, which
+        // neither its receiver nor its arguments need reach.
+        if (dereferencesStaticField(expr)) {
+          return true;
+        }
+        // The receiver of a static method is a class name, which reaches no object, so only the
+        // arguments can reach the result.
+        if (!ElementUtils.isStatic(methodCall.getElement())
+            && mayChangeValue(expr, methodCall.getReceiver(), visited)) {
+          return true;
+        }
+        for (JavaExpression argument : methodCall.getArgumentsThatMightReachResult()) {
+          if (mayChangeValue(expr, argument, visited)) {
+            return true;
+          }
+        }
+        return false;
+      } else if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code expr} contains an access of a static field that might reach a mutable
+   * object as a proper subexpression, such as {@code GLOBAL.content}, {@code GLOBAL[i]}, or {@code
+   * GLOBAL.size()}. Modifying an object that the static field reaches might change the value of
+   * such an expression, but it cannot change the value of the static field itself.
+   *
+   * <p>This method ignores a static field whose type reaches no mutable object, as {@link
+   * MethodCall#typeReachesNoMutableObject} determines, such as the {@code int} field {@code INDEX}
+   * in {@code values[INDEX]}: modifying an object cannot change what such a field reaches.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} contains an access of a static field, other than {@code expr}
+   *     itself, that might reach a mutable object
+   */
+  private static boolean dereferencesStaticField(JavaExpression expr) {
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @SuppressWarnings("interning:not.interned") // is fieldAccess the expression being scanned?
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess != expr
+            && fieldAccess.isStatic()
+            && !MethodCall.typeReachesNoMutableObject(fieldAccess.getType())) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -425,21 +602,24 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if {@code expr} contains a method call such that modifying {@code seOnlyExpr}
    * might change the method call's value.
    *
-   * <p>The value of a call to a {@code @Pure} method depends on the state that the method reads,
-   * which no annotation declares; this method approximates the read state by what is reachable from
-   * the call's receiver and arguments. If {@code getF()} returns {@code this.f}, then a call to a
+   * <p>The value of a call to a {@code @Pure} method depends on the state that the call reads. The
+   * state that a call <em>reads</em> is each variable, field, and array element whose value
+   * evaluating the call fetches, including those that the method body fetches. No annotation
+   * declares that state; this method approximates it by what the call's receiver and arguments
+   * {@linkplain JavaExpression reach}. If {@code getF()} returns {@code this.f}, then a call to a
    * {@code @SideEffectsOnly("x.f")} method can change the value of {@code x.getF()}, even though
    * {@code x.getF()} does not contain {@code x.f}.
    *
-   * <p>The approximation misses state that a call reads but does not reach through its receiver or
-   * arguments. Static state is the main such case: the receiver of a static call is a class name,
-   * which reaches nothing, so only the arguments contribute. If {@code Util.getField()} returns
-   * {@code Other.field}, this method returns false for {@code Util.getField()} and {@code
-   * Other.field}, even though a call to a {@code @SideEffectsOnly("Other.field")} method can change
-   * the call's value. (For a static call with no modifiable argument, the omission is masked by
-   * {@link #isSideEffected}, which returns false before reaching this method because such a call is
-   * not {@link JavaExpression#isModifiableByOtherCode}; its refinement survives every call, not
-   * just a {@code @SideEffectsOnly} one.)
+   * <p>The approximation misses state that a call reads but that neither its receiver nor its
+   * arguments {@linkplain JavaExpression reach}. Static state is the main such case: the receiver
+   * of a static call is a class name, which {@linkplain JavaExpression reaches} nothing, so only
+   * the arguments contribute. If {@code Util.getField()} returns {@code Other.field}, this method
+   * returns false for {@code Util.getField()} and {@code Other.field}, even though a call to a
+   * {@code @SideEffectsOnly("Other.field")} method can change the call's value. (For a static call
+   * with no modifiable argument, the omission is masked by {@link #isSideEffected}, which returns
+   * false before reaching this method because such a call is not {@link
+   * JavaExpression#isModifiableByOtherCode}; its refinement survives every call, not just a
+   * {@code @SideEffectsOnly} one.)
    *
    * <p>The call need not be {@code expr} itself: the value of {@code x.getF().g} and of {@code
    * x.getArr()[0]} also changes when the value of the call within them does. Such an expression
@@ -449,42 +629,50 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
+   * @param visited the pairs of expressions already visited; see {@link #mayChangeValue}
    * @return true if modifying {@code seOnlyExpr} might change the value of expr, by changing the
    *     value of a call within {@code expr}
    */
-  private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean mayChangeValueOfCallIn(
+      JavaExpression expr,
+      JavaExpression seOnlyExpr,
+      Map<JavaExpression, Set<JavaExpression>> visited) {
     if (expr instanceof MethodCall methodCall) {
-      if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
+      if (mayReach(methodCall.getReceiver(), seOnlyExpr, visited)) {
         return true;
       }
       for (JavaExpression argument : methodCall.getArguments()) {
-        if (mayReach(argument, seOnlyExpr)) {
+        if (mayReach(argument, seOnlyExpr, visited)) {
           return true;
         }
       }
       return false;
     } else if (expr instanceof FieldAccess fieldAccess) {
-      return callMayChangeValue(fieldAccess.getReceiver(), seOnlyExpr);
+      return mayChangeValueOfCallIn(fieldAccess.getReceiver(), seOnlyExpr, visited);
     } else if (expr instanceof ArrayAccess arrayAccess) {
-      return callMayChangeValue(arrayAccess.getArray(), seOnlyExpr)
-          || callMayChangeValue(arrayAccess.getIndex(), seOnlyExpr);
+      return mayChangeValueOfCallIn(arrayAccess.getArray(), seOnlyExpr, visited)
+          || mayChangeValueOfCallIn(arrayAccess.getIndex(), seOnlyExpr, visited);
     } else {
       return false;
     }
   }
 
   /**
-   * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
+   * Returns true if {@code input} might {@linkplain JavaExpression reach} {@code seOnlyExpr}.
    *
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code seOnlyExpr} might be reached through {@code input}
+   * @param visited the pairs of expressions already visited; see {@link #mayChangeValue}
+   * @return true if {@code input} might {@linkplain JavaExpression reach} {@code seOnlyExpr}
    */
-  private boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
+  private boolean mayReach(
+      JavaExpression input,
+      JavaExpression seOnlyExpr,
+      Map<JavaExpression, Set<JavaExpression>> visited) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
     return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(input, seOnlyExpr);
+        || mayChangeValue(input, seOnlyExpr, visited);
   }
 
   /**
@@ -775,7 +963,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if the given (expression, value) pair can be inserted in the store, namely if the
    * value is non-null and the expression does not contain an unknown or a nondeterministic
-   * expression.
+   * expression, nor both a method call and a cast of {@code null}.
    *
    * <p>This method returning true does not guarantee that the value will be inserted; the
    * implementation of {@link #insertValue(JavaExpression, CFAbstractValue, boolean)} might still
@@ -803,6 +991,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // Nondeterministic expressions may not be stored.
       // (They are likely to be quickly evicted, as soon as a side-effecting method is
       // called.)
+      return false;
+    }
+    if (expr.containsOfClass(MethodCall.class) && expr.containsCastNull()) {
+      // The value of a call such as `lookup((Box) null)` might depend on state that the store does
+      // not know that the call reads, such as a static field.  If `lookup` is static, then the
+      // call is not modifiable by other code, so no side effect would discard its refinement.
+      // TODO: A call such as `lookup(null)` has the same problem, but its refinement is stored.
       return false;
     }
     return true;

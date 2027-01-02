@@ -1,6 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
 import com.sun.tools.javac.code.Symbol;
+import java.util.List;
 import java.util.Objects;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
@@ -145,8 +146,14 @@ public class FieldAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return syntacticEquals(other) || receiver.containsAsReceiver(provider, other);
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    // The value of a static field does not depend on the receiver, even if the receiver is written
+    // as an expression such as `p` in `p.staticField`.  However, listing a class, as in `C.class`,
+    // covers the class's static fields.
+    return syntacticEqualsAny(reachers)
+        || ((!isStatic() || receiver instanceof ClassName)
+            && receiver.isDefinitelyReachedThrough(provider, reachers));
   }
 
   @Override

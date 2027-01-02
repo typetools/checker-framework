@@ -12,6 +12,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.SimpleTreeVisitor;
 import com.sun.source.util.TreePath;
@@ -19,6 +20,7 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
 import com.sun.tools.javac.code.Symbol.PackageSymbol;
+import com.sun.tools.javac.code.Symbol.VarSymbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Type.ArrayType;
 import com.sun.tools.javac.code.Type.ClassType;
@@ -27,13 +29,17 @@ import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.PrimitiveType;
@@ -427,11 +433,14 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   /**
    * If {@code identifier} is the simple class name of any inner class of {@code type}, returns the
-   * {@link ClassName} for the inner class. If not, returns null.
+   * {@link ClassName} for the inner class. If not, returns null. The inner class may be declared in
+   * {@code type} or inherited from a supertype.
    *
    * @param type the type in which to search for {@code identifier}
    * @param identifier possible simple class name
    * @return the {@code ClassName} for {@code identifier}, or null if it is not a simple class name
+   * @throws JavaExpressionParseExceptionUnchecked if {@code type} inherits multiple classes named
+   *     {@code identifier}, so the name is ambiguous
    */
   /*package-private*/ @Nullable ClassName getIdentifierAsInnerClassName(
       TypeMirror type, String identifier) {
@@ -439,48 +448,183 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       return null;
     }
 
-    Element outerClass = ((DeclaredType) type).asElement();
-    for (Element memberElement : outerClass.getEnclosedElements()) {
-      if (!(memberElement.getKind().isClass() || memberElement.getKind().isInterface())) {
-        continue;
+    Set<Element> memberClasses =
+        findMemberClasses(((DeclaredType) type).asElement(), identifier, new HashMap<>());
+    if (memberClasses.isEmpty()) {
+      return null;
+    }
+    if (memberClasses.size() > 1) {
+      // JLS 8.5:  it is an error to refer to an ambiguously inherited class by its simple name.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              identifier,
+              String.format(
+                  "%s is ambiguous in %s, which inherits multiple classes of that name: %s",
+                  identifier, type, memberClasses)));
+    }
+    return new ClassName(ElementUtils.getType(memberClasses.iterator().next()));
+  }
+
+  /**
+   * Returns the member classes and interfaces of {@code outerClass} whose simple name is {@code
+   * identifier}. A member is either declared in {@code outerClass} or inherited from a supertype. A
+   * declared member hides all inherited ones (JLS 8.5). The result has multiple elements if {@code
+   * outerClass} inherits different classes of the same name, in which case the name is ambiguous. A
+   * class that is inherited via multiple paths appears only once in the result.
+   *
+   * @param outerClass the class or interface in which to search for {@code identifier}
+   * @param identifier possible simple class name
+   * @param cache maps each class or interface that has been searched for {@code identifier} to the
+   *     result; is side-effected by this method. It ensures that this method searches each
+   *     supertype only once, even if {@code outerClass} inherits from it via many paths.
+   * @return the member classes and interfaces named {@code identifier}
+   */
+  private Set<Element> findMemberClasses(
+      Element outerClass, String identifier, Map<Element, Set<Element>> cache) {
+    Set<Element> cached = cache.get(outerClass);
+    if (cached != null) {
+      return cached;
+    }
+    Set<Element> result = new LinkedHashSet<>();
+    Element declaredClass = findDeclaredMemberClass(outerClass, identifier);
+    if (declaredClass != null) {
+      result.add(declaredClass);
+    } else {
+      for (TypeMirror supertype : types.directSupertypes(outerClass.asType())) {
+        if (supertype.getKind() != TypeKind.DECLARED) {
+          continue;
+        }
+        Element superElement = ((DeclaredType) supertype).asElement();
+        for (Element memberClass : findMemberClasses(superElement, identifier, cache)) {
+          // For example, a private member class is not inherited.
+          if (((Symbol) memberClass).isInheritedIn((Symbol) outerClass, javacTypes)) {
+            result.add(memberClass);
+          }
+        }
       }
-      if (memberElement.getSimpleName().contentEquals(identifier)) {
-        return new ClassName(ElementUtils.getType(memberElement));
+    }
+    cache.put(outerClass, result);
+    return result;
+  }
+
+  /**
+   * Returns the class or interface named {@code identifier} that is declared in, not inherited by,
+   * {@code outerClass}. Returns null if there is none.
+   *
+   * @param outerClass the class or interface in which to search for {@code identifier}
+   * @param identifier possible simple class name
+   * @return the class or interface named {@code identifier} that is declared in {@code outerClass},
+   *     or null
+   */
+  private static @Nullable Element findDeclaredMemberClass(Element outerClass, String identifier) {
+    for (Element memberElement : outerClass.getEnclosedElements()) {
+      if ((memberElement.getKind().isClass() || memberElement.getKind().isInterface())
+          && memberElement.getSimpleName().contentEquals(identifier)) {
+        return memberElement;
       }
     }
     return null;
   }
 
   /**
-   * If {@code identifier} is a class name that can be referenced using only its simple name within
-   * {@code enclosingType}, returns the {@link ClassName} for the class. If not, returns null.
+   * Returns the type parameter of {@code typeElement} named {@code identifier}, or null if there is
+   * none.
+   *
+   * @param typeElement a class or interface
+   * @param identifier possible type parameter name
+   * @return the type parameter of {@code typeElement} named {@code identifier}, or null
+   */
+  private static @Nullable TypeParameterElement findTypeParameter(
+      TypeElement typeElement, String identifier) {
+    for (TypeParameterElement typeParameter : typeElement.getTypeParameters()) {
+      if (typeParameter.getSimpleName().contentEquals(identifier)) {
+        return typeParameter;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if code in {@code typeElement} is in a static context with respect to the class
+   * that encloses {@code typeElement}: {@code typeElement} is static, or it is a local or anonymous
+   * class that is declared in a static method, a static initializer, or the initializer of a static
+   * field.
+   *
+   * @param typeElement a class or interface
+   * @return true if {@code typeElement} has no enclosing instance of its enclosing class
+   */
+  private static boolean isDeclaredInStaticContext(TypeElement typeElement) {
+    if (ElementUtils.isStatic(typeElement)) {
+      return true;
+    }
+    // The owner of a local or anonymous class is a method, an initializer (which javac represents
+    // as a method), or a variable.
+    for (Symbol owner = ((Symbol) typeElement).owner;
+        owner instanceof MethodSymbol || owner instanceof VarSymbol;
+        owner = owner.owner) {
+      if (owner.isStatic()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * If {@code identifier} is a class name or type parameter that can be referenced using only its
+   * simple name within {@code enclosingType}, returns the {@link ClassName} for it. If not, returns
+   * null.
    *
    * <p>{@code identifier} might be
    *
    * <ol>
-   *   <li>the simple name of {@code type}.
-   *   <li>the simple name of a class declared in {@code type} or in an enclosing type of {@code
-   *       type}.
+   *   <li>the name of a type parameter of {@code enclosingType} or of an enclosing type of {@code
+   *       enclosingType}. (This method does not look for type parameters of methods.)
+   *   <li>the simple name of a class that is declared in or inherited by {@code enclosingType} or
+   *       an enclosing type of {@code enclosingType}.
+   *   <li>the simple name of {@code enclosingType} or of an enclosing type of {@code
+   *       enclosingType}.
    *   <li>the simple name of a class in the java.lang package.
    *   <li>the simple name of a class in the unnamed package.
    * </ol>
    *
    * @param identifier possible class name
    * @return the {@code ClassName} for {@code identifier}, or null if it is not a class name
+   * @throws JavaExpressionParseExceptionUnchecked if {@code identifier} is ambiguous, or is a type
+   *     parameter that is used in a static context
    */
   /*package-private*/ @Nullable ClassName getIdentifierAsUnqualifiedClassName(String identifier) {
-    // Is identifier an inner class of enclosingType or of any enclosing class of
-    // enclosingType?
+    // Is identifier a type parameter or an inner class of enclosingType or of any enclosing class
+    // of enclosingType?
     TypeMirror searchType = enclosingType;
+    // True if the expression is in a static context with respect to `searchType`.
+    boolean isStaticContext = thisReference == null;
     while (searchType.getKind() == TypeKind.DECLARED) {
       DeclaredType searchDeclaredType = (DeclaredType) searchType;
-      if (searchDeclaredType.asElement().getSimpleName().contentEquals(identifier)) {
-        return new ClassName(searchType);
+      TypeElement searchElement = (TypeElement) searchDeclaredType.asElement();
+      // A type parameter shadows an inherited member class, but a declared member class shadows a
+      // type parameter.
+      TypeParameterElement typeParameter = findTypeParameter(searchElement, identifier);
+      if (typeParameter != null && findDeclaredMemberClass(searchElement, identifier) == null) {
+        if (isStaticContext) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  identifier,
+                  String.format(
+                      "type parameter %s of %s cannot be referenced from a static context",
+                      identifier, searchElement)));
+        }
+        return new ClassName(typeParameter.asType());
       }
+      // Within a class, the name of a member class, even an inherited one, shadows the name of the
+      // class itself.
       ClassName className = getIdentifierAsInnerClassName(searchType, identifier);
       if (className != null) {
         return className;
       }
+      if (searchElement.getSimpleName().contentEquals(identifier)) {
+        return new ClassName(searchType);
+      }
+      isStaticContext = isStaticContext || isDeclaredInStaticContext(searchElement);
       searchType = getTypeOfEnclosingClass(searchDeclaredType);
     }
 
@@ -818,6 +962,17 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     if (name.equals("class")) {
       JavaExpression className = scope.accept(this, null);
       if (className instanceof ClassName) {
+        TypeMirror elementType = className.getType();
+        while (elementType instanceof ArrayType arrayType) {
+          elementType = arrayType.getComponentType();
+        }
+        if (elementType.getKind() == TypeKind.TYPEVAR) {
+          // JLS 15.8.2:  a class literal cannot name a type variable or an array of them.
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  exprTree.toString(),
+                  "a class literal cannot use the type variable " + elementType));
+        }
         return className;
       } else {
         throw new JavaExpressionParseExceptionUnchecked(
@@ -906,6 +1061,109 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
     }
     return new ArrayCreation(arrayType, dimensions, initializers);
+  }
+
+  // Converts a cast of the literal `null` to a reference type into the literal `null` of that type,
+  // which `ValueLiteral.toString()` prints as such a cast.  Keeping the cast type distinguishes,
+  // for example, `lookup((Object) null)` from `lookup((String) null)`.  There is no
+  // `JavaExpression` for any other cast, so this method throws an exception for it.
+  @Override
+  public JavaExpression visitTypeCast(TypeCastTree exprTree, Void unused) {
+    JavaExpression operand = exprTree.getExpression().accept(this, null);
+    if (operand instanceof ValueLiteral literal && literal.getValue() == null) {
+      // The cast's type is looked up only as a type, not as a variable.
+      TypeMirror type = typeTreeToType(exprTree.getType());
+      if (type != null && !type.getKind().isPrimitive() && type.getKind() != TypeKind.VOID) {
+        // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor.
+        return new ValueLiteral(type, (Object) null);
+      }
+    }
+    return defaultAction(exprTree, unused);
+  }
+
+  /**
+   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a type.
+   * A name in such a position names a type even if a variable of the same name is in scope, so this
+   * method, unlike visiting the tree with this visitor, looks the name up only as a type. For
+   * example, {@code String} in {@code (String) null} names a type even in a class that has a field
+   * named {@code String}.
+   *
+   * @param typeTree a tree that appears where Java expects a type
+   * @return the type that {@code typeTree} denotes, or null if it does not name a type
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} is a kind of type that this
+   *     visitor does not handle, such as a parameterized type
+   */
+  private @Nullable TypeMirror typeTreeToType(Tree typeTree) {
+    if (typeTree instanceof IdentifierTree idTree) {
+      String name = idTree.getName().toString();
+      if (localVarPath != null) {
+        setResolverField();
+        Element classElem = resolver.findClass(name, localVarPath);
+        // If no type is found, `classElem` is javac's error symbol.
+        if (ElementUtils.isTypeDeclaration(classElem)) {
+          return typeOfBareName(ElementUtils.getType(classElem), enclosingType);
+        }
+      }
+      ClassName className = getIdentifierAsUnqualifiedClassName(name);
+      return className == null ? null : typeOfBareName(className.getType(), enclosingType);
+    } else if (typeTree instanceof MemberSelectTree memberSelect) {
+      // A qualified name, such as `java.lang.String` or `Outer.Inner`.
+      setResolverField();
+      Tree scope = memberSelect.getExpression();
+      String name = memberSelect.getIdentifier().toString();
+      PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
+      if (packageSymbol != null) {
+        ClassSymbol classSymbol =
+            resolver.findClassInPackage(name, packageSymbol, pathToCompilationUnit);
+        return classSymbol == null ? null : types.erasure(classSymbol.asType());
+      }
+      TypeMirror outer = typeTreeToType(scope);
+      if (outer == null) {
+        return null;
+      }
+      ClassName inner = getIdentifierAsInnerClassName(outer, name);
+      return inner == null ? null : typeOfBareName(inner.getType(), outer);
+    } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+      TypeMirror elementType = typeTreeToType(arrayTypeTree.getType());
+      return elementType == null ? null : types.getArrayType(elementType);
+    } else {
+      // A primitive type, or a kind of type that this visitor does not handle.
+      JavaExpression result = typeTree.accept(this, null);
+      return result instanceof ClassName className ? className.getType() : null;
+    }
+  }
+
+  /**
+   * Returns the type that a name denotes when it is written without type arguments.
+   *
+   * <p>Looking up a name yields the type of its declaration, such as {@code G<T>} for {@code class
+   * G<T>}. But the bare name of a generic class denotes its raw type, {@code G}. The bare name of a
+   * non-generic inner class of a generic class denotes a member of a supertype of {@code site}. For
+   * example, if {@code C} extends {@code Base<Integer>}, then within {@code C}, {@code Inner}
+   * denotes {@code Base<Integer>.Inner}. javac uses the same rules.
+   *
+   * @param declaredType the type of the declaration that the name refers to
+   * @param site the type that qualifies the name; for a simple name, the type of the class that
+   *     encloses the name
+   * @return the type that the name denotes
+   */
+  private TypeMirror typeOfBareName(TypeMirror declaredType, TypeMirror site) {
+    if (declaredType.getKind() != TypeKind.DECLARED) {
+      // A type variable.
+      return declaredType;
+    }
+    TypeElement typeElement = (TypeElement) ((DeclaredType) declaredType).asElement();
+    TypeMirror outerType = ((DeclaredType) typeElement.asType()).getEnclosingType();
+    if (!typeElement.getTypeParameters().isEmpty() || outerType.getKind() != TypeKind.DECLARED) {
+      return types.erasure(declaredType);
+    }
+    Type outerAtSite = javacTypes.asEnclosingSuper((Type) site, ((Type) outerType).tsym);
+    if (outerAtSite == null || outerAtSite.getKind() != TypeKind.DECLARED) {
+      // For example, the class is imported.
+      return types.erasure(declaredType);
+    }
+    // If `outerAtSite` is raw, then the result is too.
+    return types.getDeclaredType((DeclaredType) outerAtSite, typeElement);
   }
 
   @Override

@@ -36,4 +36,18 @@ public class SideEffectsOnlyParseError {
   @SideEffectsOnly("alsonosuchfield")
   @SuppressWarnings("flowexpr.parse.error")
   void suppressedAtDeclaration() {}
+
+  static class Generic<T> {
+    // A class literal cannot name a type variable.
+    @SideEffectsOnly("T.class")
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    void typeVariableClassLiteral() {}
+
+    @SideEffectsOnly("T[].class")
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    void typeVariableArrayClassLiteral() {}
+
+    @SideEffectsOnly("Generic.class")
+    void classLiteral() {}
+  }
 }
