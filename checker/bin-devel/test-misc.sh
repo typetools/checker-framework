@@ -28,7 +28,9 @@ if [ "${JAVA_VER}" != "8" ] && [ "${JAVA_VER}" != "11" ]; then
   gradle_retry spotlessCheck --warning-mode=all
 fi
 # `git grep` skips ignored files, such as docs/manual/manual.html, which contains example code.
-if git grep -n --untracked '^\(import static \|import .*\*;$\)' -- \
+# `--no-pager`, `-G`, and `--no-recurse-submodules` override user configuration that would
+# make the command wait for a keypress, misinterpret the pattern, or fail.
+if git --no-pager grep -G --no-recurse-submodules -n --untracked '^\(import static \|import .*\*;$\)' -- \
   ':(exclude,glob)**/examples/**' ':(exclude,glob)**/jtreg/**' ':(exclude,glob)**/tests/**' \
   ':(exclude)*.astub' ':(exclude)*.tex'; then
   echo "Don't use static import or wildcard import"
