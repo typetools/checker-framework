@@ -1,6 +1,5 @@
 package org.checkerframework.common.value;
 
-import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -268,19 +267,12 @@ class ValueTreeAnnotator extends TreeAnnotator {
         return null;
       }
 
-      // I would like to call
-      //   ((AnnotatedTypeTree) castTree).hasPrimaryAnnotation(Unsigned.class),
-      // but `Unsigned` is in the checker package and this code is in the common package.
-      List<? extends AnnotationTree> annoTrees =
-          TreeUtils.getExplicitAnnotationTrees(null, tree.getType());
-      List<AnnotationMirror> annos = TreeUtils.annotationsFromTypeAnnotationTrees(annoTrees);
-      boolean isUnsigned =
-          AnnotationUtils.containsSameByName(
-              annos, "org.checkerframework.checker.signedness.qual.Unsigned");
-
       AnnotationMirror newAnno =
           atypeFactory.getCastResultAnnotation(
-              oldAnno, exprType.getUnderlyingType(), atm.getUnderlyingType(), isUnsigned);
+              oldAnno,
+              exprType.getUnderlyingType(),
+              atm.getUnderlyingType(),
+              ValueCheckerUtils.isUnsignedCast(tree));
       atm.addMissingAnnotations(Collections.singleton(newAnno));
     } else if (atm.getKind() == TypeKind.ARRAY) {
       if (tree.getExpression().getKind() == Tree.Kind.NULL_LITERAL) {

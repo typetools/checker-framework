@@ -29,6 +29,6 @@ public class ValueTest extends CheckerFrameworkPerDirectoryTest {
 
   @Parameters
   public static String[] getTestDirs() {
-    return new String[] {"value", "all-systems"};
+    return new String[] {"value", "all-systems", "value-range-overflow"};
   }
 }
