@@ -269,9 +269,16 @@ public class SameLenTransfer extends CFTransfer {
 
   /**
    * Adds to {@code exprs} the Java expression of each part of {@code side} (see {@link
-   * #splitAssignments}) that still denotes the sequence that was compared, and adds to {@code
-   * annos} the SameLen annotation of each part, without the expressions that might name a variable
-   * that an operand reassigns. See {@link #refineEq}.
+   * #nodesWithValueOf}) that still denotes the sequence that was compared, and adds to {@code
+   * annos} the SameLen annotation of each side of {@code side} (see {@link #sidesOf}), without the
+   * expressions that might name a variable that an operand reassigns or whose value a call in an
+   * operand might change. See {@link #refineEq}.
+   *
+   * <p>The annotation of a side describes the sequence that was compared even if the side's
+   * expression no longer denotes that sequence. For example, after {@code a = new int[c.length]},
+   * in {@code a.length == (b = pick(a = replacement)).length}, the left {@code a} is not a current
+   * expression, because the right operand reassigns it, but its annotation {@code @SameLen("c")}
+   * still shows that {@code b} has the same length as {@code c} if the comparison is true.
    *
    * @param side an argument to the equality operator, or its sequence
    * @param ownOperand the operand of the equality operator that contains {@code side}
@@ -285,7 +292,7 @@ public class SameLenTransfer extends CFTransfer {
       Node otherOperand,
       List<JavaExpression> exprs,
       List<AnnotationMirror> annos) {
-    for (Node internal : splitAssignments(side)) {
+    for (Node internal : nodesWithValueOf(side)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
       boolean stale =
           internal.isLValue()
@@ -295,37 +302,87 @@ public class SameLenTransfer extends CFTransfer {
       if (!stale) {
         exprs.add(expr);
       }
-      annos.add(withoutExpressionsAssignedIn(getAnno(internal), ownOperand, otherOperand));
+    }
+    for (Node part : sidesOf(side)) {
+      annos.add(withoutExpressionsAssignedIn(getAnno(part), ownOperand, otherOperand));
     }
   }
 
   /**
+   * Returns the sides of the given node: the targets of the chain of assignments that starts with
+   * it and the right-hand side of the last one, or just the node itself if it is not an assignment.
+   * For example, the sides of {@code a = (b = c)} are {@code a}, {@code b}, and {@code c}. Each
+   * side evaluates to the value of {@code node}, though a side's expression might denote a
+   * different value by the time an enclosing comparison completes (see {@link #nodesWithValueOf}).
+   *
+   * @param node a node, possibly an assignment
+   * @return the sides of {@code node}
+   */
+  private static List<Node> sidesOf(Node node) {
+    List<Node> result = new ArrayList<>(2);
+    Node current = node;
+    while (current instanceof AssignmentNode assignment) {
+      result.add(assignment.getTarget());
+      current = assignment.getExpression();
+    }
+    result.add(current);
+    return result;
+  }
+
+  /**
    * Returns {@code anno} without each expression that might name a variable that one of {@code
-   * operands} assigns. Returns {@code anno} itself if it is not a {@code @SameLen} annotation.
+   * operands} assigns, or whose value a call in one of {@code operands} might change. Returns
+   * {@code anno} itself if it is not a {@code @SameLen} annotation.
    *
    * @param anno an annotation from the SameLen hierarchy
    * @param operands the operands of an equality operator
-   * @return {@code anno} without each expression that might name a variable that one of {@code
-   *     operands} assigns
+   * @return {@code anno} without each expression whose value {@code operands} might change
    */
   private AnnotationMirror withoutExpressionsAssignedIn(AnnotationMirror anno, Node... operands) {
     if (!atypeFactory.areSameByClass(anno, SameLen.class)) {
       return anno;
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (!dependentTypesHelper.mightNameVariableAssignedIn(
-        Collections.singletonList(anno), operands)) {
-      return anno;
-    }
-    List<String> kept = new ArrayList<>();
-    for (String expr :
-        AnnotationUtils.getElementValueArray(
-            anno, atypeFactory.sameLenValueElement, String.class)) {
-      if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)) {
+    List<String> expressions =
+        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class);
+    List<String> kept = new ArrayList<>(expressions.size());
+    for (String expr : expressions) {
+      if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)
+          && !mightBeChangedByCallIn(expr, operands)) {
         kept.add(expr);
       }
     }
+    if (kept.size() == expressions.size()) {
+      return anno;
+    }
     return kept.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(kept);
+  }
+
+  /**
+   * Returns true if a call in one of {@code operands} might change the value of {@code expression}.
+   * For example, in {@code b.length == reset().length}, where {@code b} has the type
+   * {@code @SameLen("this.slot")}, the call {@code reset()} might reassign the field {@code slot}
+   * after {@code b} is evaluated.
+   *
+   * @param expression an expression from a {@code @SameLen} annotation
+   * @param operands the operands of an equality operator
+   * @return true if a call in one of {@code operands} might change the value of {@code expression}
+   */
+  private boolean mightBeChangedByCallIn(String expression, Node... operands) {
+    TreePath path = atypeFactory.getPath(operands[0].getTree());
+    if (path == null) {
+      // The expression cannot be parsed, so be conservative.
+      return true;
+    }
+    JavaExpression expr;
+    try {
+      expr = atypeFactory.parseJavaExpressionString(expression, path);
+    } catch (JavaExpressionParseException e) {
+      // As in `propagateCombinedSameLen`, do not report the error here.  No type is refined for an
+      // expression that cannot be parsed.
+      return false;
+    }
+    return mightBeChangedByCallIn(expr, operands);
   }
 
   /**
