@@ -12,6 +12,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
+import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.qual.GTENegativeOne;
 import org.checkerframework.checker.index.qual.LowerBoundUnknown;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -309,10 +310,22 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (!isNonNegative(leftAnno) || !isNonNegative(otherAnno)) {
       return;
     }
+    Tree leftTree = leftNode.getTree();
+    if (leftTree == null) {
+      // A node that a CFG builder inserted might have no tree, and then its @LessThan type is
+      // unknown.
+      return;
+    }
     JavaExpression otherJe = JavaExpression.fromNode(otherNode);
-    if (atypeFactory
-        .getLessThanAnnotatedTypeFactory()
-        .isLessThanOrEqual(leftNode.getTree(), otherJe.toString())) {
+    String other = otherJe.toString();
+    LessThanAnnotatedTypeFactory lessThanFactory = atypeFactory.getLessThanAnnotatedTypeFactory();
+    // `isLessThanOrEqual` assumes that `left < other + 1` implies `left <= other`.  That is not
+    // true of a floating-point value:  if `other` is 0, then `left` might be 0.5.
+    boolean otherIsGreater =
+        TypesUtils.isFloatingPoint(leftNode.getType())
+            ? lessThanFactory.isLessThan(leftTree, other)
+            : lessThanFactory.isLessThanOrEqual(leftTree, other);
+    if (otherIsGreater) {
       store.insertValue(otherJe, POS);
     }
   }
@@ -504,7 +517,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * getAnnotationForMinus handles the following cases:
+   * getAnnotationForMinus handles the following cases. For a floating-point subtraction, it always
+   * returns lbu.
    *
    * <pre>
    *      * - lit &rarr; call plus(*, -1 * the value of the lit)
@@ -519,6 +533,13 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    */
   private AnnotationMirror getAnnotationForMinus(
       BinaryOperationNode minusNode, TransferInput<CFValue, CFStore> p) {
+
+    if (TypesUtils.isFloatingPoint(minusNode.getType())) {
+      // The rules below are only for integers.  Subtracting 1 from a positive floating-point value
+      // such as 0.5 can yield a negative value.  Also, offset equations use algebraic identities,
+      // which floating-point arithmetic does not satisfy because it rounds.
+      return UNKNOWN;
+    }
 
     // Check if the right side's value is known at compile time.
     Long valRight =
@@ -548,7 +569,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
 
     OffsetEquation leftExpression =
         OffsetEquation.createOffsetFromNode(minusNode.getLeftOperand(), atypeFactory, '+');
-    if (leftExpression != null) {
+    // If the equation has an error, then its string representation omits part of the left operand.
+    if (!leftExpression.hasError()) {
       if (atypeFactory
           .getLessThanAnnotatedTypeFactory()
           .isLessThan(minusNode.getRightOperand().getTree(), leftExpression.toString())) {

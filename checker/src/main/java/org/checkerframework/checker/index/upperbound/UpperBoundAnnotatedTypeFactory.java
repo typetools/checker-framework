@@ -26,7 +26,7 @@ import org.checkerframework.checker.index.BaseAnnotatedTypeFactoryForIndexChecke
 import org.checkerframework.checker.index.IndexChecker;
 import org.checkerframework.checker.index.IndexMethodIdentifier;
 import org.checkerframework.checker.index.IndexUtil;
-import org.checkerframework.checker.index.OffsetDependentTypesHelper;
+import org.checkerframework.checker.index.IntegralOffsetDependentTypesHelper;
 import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.inequality.LessThanChecker;
 import org.checkerframework.checker.index.lowerbound.LowerBoundAnnotatedTypeFactory;
@@ -359,7 +359,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
 
   @Override
   protected DependentTypesHelper createDependentTypesHelper() {
-    return new OffsetDependentTypesHelper(this);
+    return new IntegralOffsetDependentTypesHelper(this);
   }
 
   /**

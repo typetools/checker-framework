@@ -29,15 +29,18 @@ import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 /** The type factory for the Less Than Checker. */
@@ -83,7 +86,54 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   @Override
   protected DependentTypesHelper createDependentTypesHelper() {
     // Allows + or - in a @LessThan.
-    return new OffsetDependentTypesHelper(this);
+    return new OffsetDependentTypesHelper(this) {
+      @Override
+      protected @Nullable JavaExpression transform(JavaExpression javaExpr) {
+        JavaExpression result = super.transform(javaExpr);
+        return result == null ? null : markFloatingPointArithmetic(result);
+      }
+    };
+  }
+
+  /**
+   * If {@code expression} is floating-point arithmetic, returns it with a unary plus operator
+   * applied to it; otherwise, returns {@code expression}. For example, transforms {@code d + 1},
+   * where {@code d} is a double, into {@code +(d + 1)}.
+   *
+   * <p>The unary plus does not change the value. It is a mark that prevents this checker from using
+   * algebraic identities, which floating-point arithmetic does not satisfy because it rounds. For
+   * example, {@code d + 1 - d} is 0 if {@code d} is 1e20. The mark is needed because an annotation
+   * contains strings, which lack type information. Every expression in a {@code @LessThan}
+   * annotation should be the result of this method. This method is idempotent even if its result is
+   * converted to a string and parsed, because the parser discards a unary plus that does not change
+   * the type of its operand.
+   *
+   * @param expression a Java expression
+   * @return an expression with the same value as {@code expression}, marked if it is floating-point
+   *     arithmetic
+   */
+  static JavaExpression markFloatingPointArithmetic(JavaExpression expression) {
+    boolean isArithmetic =
+        expression instanceof BinaryOperation
+            || (expression instanceof UnaryOperation unary
+                && unary.getOperationKind() == Tree.Kind.UNARY_MINUS);
+    if (isArithmetic && TypesUtils.isFloatingPoint(expression.getType())) {
+      return new UnaryOperation(expression.getType(), Tree.Kind.UNARY_PLUS, expression);
+    }
+    return expression;
+  }
+
+  /**
+   * Returns true if {@code expression} might have been marked by {@link
+   * #markFloatingPointArithmetic}. If so, it is equal only to an expression with the same text.
+   *
+   * @param expression a Java expression from a {@code @LessThan} annotation
+   * @return true if {@code expression} might be floating-point arithmetic
+   */
+  private static boolean isMarkedFloatingPoint(String expression) {
+    // An integral expression can also start with "+", as in "+b" where b is a byte.  Treating it as
+    // floating-point only loses precision.
+    return expression.startsWith("+");
   }
 
   @Override
@@ -116,7 +166,12 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
         return false;
       }
 
-      return subList.containsAll(superList);
+      for (String superExpression : superList) {
+        if (!containsExpression(subList, superExpression)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     @Override
@@ -129,7 +184,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
 
       List<String> a1List = getLessThanExpressions(a1);
       List<String> a2List = getLessThanExpressions(a2);
-      a1List.retainAll(a2List); // intersection
+      assert a1List != null && a2List != null
+          : "@AssumeAssertion(nullness): @LessThanBottom is a subtype of every qualifier";
+      a1List.removeIf(expression -> !containsExpression(a2List, expression)); // intersection
       return createLessThanQualifier(a1List);
     }
 
@@ -175,7 +232,48 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       // `left` is @LessThanBottom
       return true;
     }
-    return expressions.contains(right);
+    return containsExpression(expressions, right);
+  }
+
+  /**
+   * Returns true if some element of {@code expressions} is equal to {@code expression}, either
+   * textually or as an {@link OffsetEquation}. For example, {@code "n + m"} is equal to {@code "m +
+   * n"}. Compares floating-point arithmetic only textually.
+   *
+   * @param expressions a list of Java expressions
+   * @param expression a Java expression
+   * @return true if some element of {@code expressions} is equal to {@code expression}
+   */
+  private static boolean containsExpression(List<String> expressions, String expression) {
+    if (expressions.contains(expression)) {
+      return true;
+    }
+    if (expressions.isEmpty() || isMarkedFloatingPoint(expression)) {
+      return false;
+    }
+    return containsEquation(expressions, OffsetEquation.createOffsetFromJavaExpression(expression));
+  }
+
+  /**
+   * Returns true if some element of {@code expressions} is equal to {@code equation}, when parsed
+   * as an {@link OffsetEquation}. Returns false if {@code equation} has an error. Ignores elements
+   * that are floating-point arithmetic.
+   *
+   * @param expressions a list of Java expressions
+   * @param equation an offset equation
+   * @return true if some element of {@code expressions} is equal to {@code equation}
+   */
+  private static boolean containsEquation(List<String> expressions, OffsetEquation equation) {
+    if (equation.hasError()) {
+      return false;
+    }
+    for (String e : expressions) {
+      if (!isMarkedFloatingPoint(e)
+          && OffsetEquation.createOffsetFromJavaExpression(e).equals(equation)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -187,6 +285,10 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    * @return true if {@code smaller < bigger}, using information from the Value Checker
    */
   public boolean isLessThanByValue(Tree smaller, String bigger, TreePath path) {
+    if (isMarkedFloatingPoint(bigger)) {
+      // The computation below uses algebraic identities.
+      return false;
+    }
     Long smallerValue = ValueCheckerUtils.getMaxValue(smaller, getValueAnnotatedTypeFactory());
     if (smallerValue == null) {
       return false;
@@ -268,7 +370,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   /**
    * Returns true if left is less than or equal to right.
    *
-   * @param left the first value to compare
+   * @param left the first value to compare; its type must not be floating-point, because this
+   *     method assumes that {@code left < right + 1} implies {@code left <= right}
    * @param right the second value to compare
    * @return true if left is less than or equal to right
    */
@@ -279,7 +382,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   /**
    * Returns true if left is less than or equal to right.
    *
-   * @param left the first value to compare
+   * @param left the first value to compare (an annotation); it must not be from a floating-point
+   *     type, because this method assumes that {@code left < right + 1} implies {@code left <=
+   *     right}
    * @param right the second value to compare
    * @return true if left is less than or equal to right
    */
@@ -289,16 +394,16 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       // left is bottom so it is always less than right.
       return true;
     }
-    if (expressions.contains(right)) {
+    if (containsExpression(expressions, right)) {
       return true;
     }
-    for (String expression : expressions) {
-      if (expression.endsWith(" + 1")
-          && expression.substring(0, expression.length() - 4).equals(right)) {
-        return true;
-      }
+    if (isMarkedFloatingPoint(right)) {
+      return false;
     }
-    return false;
+    // `left < right + 1` implies `left <= right`.  This holds even if adding 1 overflows the int
+    // part of the equation, because then `left` is less than a value that is less than `right`.
+    OffsetEquation rightEquation = OffsetEquation.createOffsetFromJavaExpression(right);
+    return containsEquation(expressions, rightEquation.copyAdd('+', OffsetEquation.ONE));
   }
 
   /**
