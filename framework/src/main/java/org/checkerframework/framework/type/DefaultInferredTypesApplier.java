@@ -35,7 +35,8 @@ public class DefaultInferredTypesApplier {
 
   /**
    * For each top in the qualifier hierarchy, traverses inferred and copies the required annotations
-   * over to type.
+   * over to type. An inferred annotation is copied if it is a subtype of the annotation of {@code
+   * type}, or if the only common subtype of the two is the bottom qualifier.
    *
    * @param type the type to which annotations are being applied
    * @param inferredSet the type inferred by dataflow
@@ -82,6 +83,14 @@ public class DefaultInferredTypesApplier {
       TypeMirror inferredTypeMirror,
       AnnotationMirror top) {
     AnnotationMirror primary = type.getPrimaryAnnotationInHierarchy(top);
+    if (inferred != null
+        && primary != null
+        && hierarchy.onlyCommonSubtypeIsBottom(inferred, primary)) {
+      // Both annotations are true facts.  Dataflow has already determined that the inferred one
+      // takes precedence.
+      type.replaceAnnotation(hierarchy.combineFacts(inferred, primary));
+      return;
+    }
     if (inferred == null) {
 
       if (primary == null) {

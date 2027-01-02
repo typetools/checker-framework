@@ -574,6 +574,69 @@ public abstract class QualifierHierarchy {
   }
 
   /**
+   * Returns a qualifier for an expression whose value satisfies both {@code preferredQualifier} and
+   * {@code otherQualifier}, which are in the same hierarchy.
+   *
+   * <p>The result is usually the greatest lower bound of the two. However, a value can satisfy two
+   * qualifiers whose greatest lower bound is the bottom qualifier. For example, a value can satisfy
+   * both {@code @PolyRegex} and {@code @Regex(1)}, whose only common subtype is
+   * {@code @RegexBottom}. Using the bottom qualifier for such a value is unsound. Therefore, if the
+   * greatest lower bound is the bottom qualifier and neither argument is a subtype of the other,
+   * this implementation returns {@code preferredQualifier}.
+   *
+   * <p>A subclass can override this method to choose more precisely. The result must describe every
+   * value that satisfies both qualifiers.
+   *
+   * @param preferredQualifier a qualifier that the value satisfies; it is the result if no
+   *     qualifier expresses both facts
+   * @param otherQualifier another qualifier that the value satisfies, in the same hierarchy
+   * @return a qualifier for a value that satisfies both {@code preferredQualifier} and {@code
+   *     otherQualifier}
+   */
+  public AnnotationMirror combineFacts(
+      AnnotationMirror preferredQualifier, AnnotationMirror otherQualifier) {
+    AnnotationMirror glb = greatestLowerBoundQualifiers(preferredQualifier, otherQualifier);
+    if (glb == null) {
+      throw new BugInCF(
+          "combineFacts(%s, %s): unrelated qualifiers", preferredQualifier, otherQualifier);
+    }
+    // Handle comparable qualifiers without using `glb`, because in some type systems the greatest
+    // lower bound of a qualifier and itself is the bottom qualifier.
+    if (isSubtypeQualifiers(preferredQualifier, otherQualifier)) {
+      return preferredQualifier;
+    }
+    if (isSubtypeQualifiers(otherQualifier, preferredQualifier)) {
+      return otherQualifier;
+    }
+    return AnnotationUtils.areSame(glb, getBottomAnnotation(preferredQualifier))
+        ? preferredQualifier
+        : glb;
+  }
+
+  /**
+   * Returns true if the greatest lower bound of the two qualifiers is the bottom qualifier, and
+   * neither of them is a subtype of the other. For example, returns true for {@code @PolyRegex} and
+   * {@code @Regex(1)}. Returns false if the qualifiers are in different hierarchies.
+   *
+   * @param qualifier1 a qualifier
+   * @param qualifier2 another qualifier
+   * @return true if the only common subtype of the two qualifiers is the bottom qualifier, and
+   *     neither of them is a subtype of the other
+   */
+  public final boolean onlyCommonSubtypeIsBottom(
+      AnnotationMirror qualifier1, AnnotationMirror qualifier2) {
+    AnnotationMirror glb = greatestLowerBoundQualifiers(qualifier1, qualifier2);
+    if (glb == null) {
+      return false;
+    }
+    // Test subtyping rather than equality to bottom, because a qualifier that is not written as
+    // the bottom qualifier can be equivalent to it, such as @CalledMethodsPredicate("false").
+    return AnnotationUtils.areSame(glb, getBottomAnnotation(qualifier1))
+        && !isSubtypeQualifiers(qualifier1, qualifier2)
+        && !isSubtypeQualifiers(qualifier2, qualifier1);
+  }
+
+  /**
    * Returns the greatest lower bound for the qualifiers qualifier1 and qualifier2. Returns null if
    * the qualifiers are not from the same qualifier hierarchy.
    *

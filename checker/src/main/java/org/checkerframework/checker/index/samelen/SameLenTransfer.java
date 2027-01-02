@@ -34,6 +34,7 @@ import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationUtils;
 
@@ -91,6 +92,13 @@ public class SameLenTransfer extends CFTransfer {
 
     Node exprNode = node.getExpression();
     Node recNode = node.getTarget();
+
+    // If the assignment does not type-check, then the store might hold only @SameLenUnknown for the
+    // target.  Insert the declared type, so that propagateCombinedSameLen does not contradict the
+    // declared type.  This matters if the programmer suppressed the warning about the assignment.
+    result
+        .getRegularStore()
+        .insertValue(JavaExpression.fromNode(recNode), getDeclaredValue(recNode));
 
     // Handle b = new T[a.length]
     if (exprNode instanceof ArrayCreationNode acNode) {
@@ -150,7 +158,10 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
-   * Insert a @SameLen annotation into the store as the SameLen type of each array listed in it.
+   * Insert a @SameLen annotation into the store as the SameLen type of each array listed in it,
+   * except an array for which the store holds a fact that no {@code @SameLen} annotation can
+   * express together with the new one. For example, an array whose type is {@code @PolySameLen}
+   * keeps that type.
    *
    * @param sameLenAnno a {@code @SameLen} annotation. Not just an annotation in the SameLen
    *     hierarchy; this annotation must be {@code @SameLen(...)}.
@@ -162,6 +173,7 @@ public class SameLenTransfer extends CFTransfer {
     if (currentPath == null) {
       return;
     }
+    QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
     for (String exprString :
         AnnotationUtils.getElementValueArray(
             sameLenAnno, atypeFactory.sameLenValueElement, String.class)) {
@@ -173,6 +185,14 @@ public class SameLenTransfer extends CFTransfer {
         // issues for the `@SameLen` annotation, whose `value` element is a `@JavaExpression`.
         // Skipping the expression only loses precision.
         continue;
+      }
+      CFValue oldValue = CFStore.canInsertJavaExpression(je) ? store.getValue(je) : null;
+      if (oldValue != null) {
+        AnnotationMirror oldAnno =
+            qualHierarchy.findAnnotationInHierarchy(oldValue.getAnnotations(), UNKNOWN);
+        if (oldAnno != null && qualHierarchy.onlyCommonSubtypeIsBottom(oldAnno, sameLenAnno)) {
+          continue;
+        }
       }
       store.clearValue(je);
       store.insertValue(je, sameLenAnno);

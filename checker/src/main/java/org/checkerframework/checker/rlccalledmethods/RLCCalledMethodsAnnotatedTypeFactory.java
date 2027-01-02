@@ -46,6 +46,7 @@ import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.source.SourceChecker;
@@ -432,6 +433,25 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
     ExecutableElement decl = TreeUtils.elementFromUse(node.getTree());
     return getDeclAnnotation(decl, CreatesMustCallFor.class) != null
         || getDeclAnnotation(decl, CreatesMustCallFor.List.class) != null;
+  }
+
+  /**
+   * Returns the store before {@code invocation}, except that every fact about {@code field} comes
+   * from the postconditions of the invoked method. Use this to determine what the postconditions
+   * guarantee about {@code field}, ignoring what was known about it before the invocation.
+   *
+   * @param invocation a method invocation
+   * @param field a field access
+   * @return a store whose facts about {@code field} are those that the postconditions guarantee, or
+   *     null if there is no store before {@code invocation}
+   */
+  public @Nullable AccumulationStore getStoreWithOnlyPostconditionsAbout(
+      MethodInvocationNode invocation, JavaExpression field) {
+    AccumulationStore storeBefore = getStoreBefore(invocation);
+    return storeBefore == null
+        ? null
+        : ((RLCCalledMethodsTransfer) transfer)
+            .withOnlyPostconditionsAbout(invocation, storeBefore, field);
   }
 
   /**
