@@ -22,6 +22,9 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CaseNode` has a new boolean field, `sideEffectSinceSelector`, which its
+constructor takes as an argument.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.

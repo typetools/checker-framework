@@ -2289,6 +2289,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private @Nullable VariableTree switchExprVarTree;
 
     /**
+     * True if the CFG built so far contains code that might have side effects, such as a guard or a
+     * deconstruction pattern that calls a method that is not side-effect-free, after the evaluation
+     * of the selector expression. If so, the selector expression might no longer denote the value
+     * that the switch tests.
+     */
+    private boolean sideEffectSinceSelector = false;
+
+    /**
      * Constructs a SwitchBuilder.
      *
      * @param switchTree a {@link SwitchTree} or a {@code SwitchExpressionTree}
@@ -2504,10 +2512,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         ArrayList<Node> exprs = new ArrayList<>();
         for (Tree exprTree : CaseUtils.getLabels(caseTree)) {
           exprs.add(scan(exprTree, null));
+          if (SideEffectScanner.mightHaveSideEffects(exprTree, annotationProvider)) {
+            sideEffectSinceSelector = true;
+          }
         }
 
         if (!isLastCaseOfExhaustive) {
-          extendWithNode(new CaseNode(caseTree, selectorExprAssignment, exprs, env.getTypeUtils()));
+          extendWithNode(
+              new CaseNode(
+                  caseTree,
+                  selectorExprAssignment,
+                  exprs,
+                  sideEffectSinceSelector,
+                  env.getTypeUtils()));
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);
@@ -2517,6 +2534,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
           unbox(scan(guardTree, null));
+          if (SideEffectScanner.mightHaveSideEffects(guardTree, annotationProvider)) {
+            sideEffectSinceSelector = true;
+          }
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {

@@ -36,20 +36,34 @@ public class CaseNode extends Node {
   protected final List<Node> caseExprs;
 
   /**
+   * True if code that might have side effects can run between the evaluation of the switch selector
+   * expression and this node; see {@link #sideEffectSinceSelector()}.
+   */
+  protected final boolean sideEffectSinceSelector;
+
+  /**
    * Creates a new CaseNode.
    *
    * @param tree the tree for this node
    * @param selectorExprAssignment the Node for the assignment of the switch selector expression to
    *     a synthetic local variable
    * @param caseExprs the case expression(s) to match the switch expression against
+   * @param sideEffectSinceSelector true if code that might have side effects can run between the
+   *     evaluation of the switch selector expression and this node; see {@link
+   *     #sideEffectSinceSelector()}
    * @param types a factory of utility methods for operating on types
    */
   public CaseNode(
-      CaseTree tree, AssignmentNode selectorExprAssignment, List<Node> caseExprs, Types types) {
+      CaseTree tree,
+      AssignmentNode selectorExprAssignment,
+      List<Node> caseExprs,
+      boolean sideEffectSinceSelector,
+      Types types) {
     super(types.getNoType(TypeKind.NONE));
     this.tree = tree;
     this.selectorExprAssignment = selectorExprAssignment;
     this.caseExprs = caseExprs;
+    this.sideEffectSinceSelector = sideEffectSinceSelector;
   }
 
   /**
@@ -70,6 +84,21 @@ public class CaseNode extends Node {
    */
   public List<Node> getCaseOperands() {
     return caseExprs;
+  }
+
+  /**
+   * Returns true if code that might have side effects, such as a guard or a deconstruction pattern,
+   * can run between the evaluation of the switch selector expression and this node. If so, the
+   * selector expression (the right-hand side of {@link #getSwitchOperand()}) might no longer denote
+   * the value that the switch tests, for example if it is a field that a guard reassigned. The
+   * synthetic variable (the left-hand side of {@link #getSwitchOperand()}) always denotes that
+   * value.
+   *
+   * @return true if code that might have side effects can run between the evaluation of the switch
+   *     selector expression and this node
+   */
+  public boolean sideEffectSinceSelector() {
+    return sideEffectSinceSelector;
   }
 
   @Override
@@ -93,12 +122,13 @@ public class CaseNode extends Node {
       return false;
     }
     return getSwitchOperand().equals(other.getSwitchOperand())
-        && getCaseOperands().equals(other.getCaseOperands());
+        && getCaseOperands().equals(other.getCaseOperands())
+        && sideEffectSinceSelector == other.sideEffectSinceSelector;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(getSwitchOperand(), getCaseOperands());
+    return Objects.hash(getSwitchOperand(), getCaseOperands(), sideEffectSinceSelector);
   }
 
   @Override
