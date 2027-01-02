@@ -41,8 +41,8 @@ public class OffsetDependentTypesHelper extends DependentTypesHelper {
    * top, and every value could be assigned to it.
    *
    * <p>It checks only {@code offset} elements. Other elements are not necessarily offsets. For
-   * example, the {@code value} element of {@code @LTLengthOf} is a sequence, which might be a string
-   * concatenation such as {@code s + 2147483647 + 1}.
+   * example, the {@code value} element of {@code @LTLengthOf} is a sequence, which might be a
+   * string concatenation such as {@code s + 2147483647 + 1}.
    */
   @Override
   protected AnnotationMirror buildAnnotation(
