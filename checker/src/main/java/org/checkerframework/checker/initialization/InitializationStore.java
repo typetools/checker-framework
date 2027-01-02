@@ -116,7 +116,23 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     fieldValues.putAll(invariantFields);
   }
 
-  /** A copy constructor. */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
+   * the 'invariant' annotation.
+   */
+  @Override
+  public void updateForArbitrarySideEffects() {
+    super.updateForArbitrarySideEffects();
+    fieldValues.putAll(invariantFields);
+  }
+
+  /**
+   * Creates a copy of {@code other}.
+   *
+   * @param other a store to copy
+   */
   public InitializationStore(S other) {
     super(other);
     initializedFields = new HashSet<>(other.initializedFields);

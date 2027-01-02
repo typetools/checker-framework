@@ -88,6 +88,42 @@ public class RecordPatternNullableComponent {
     }
   }
 
+  // javac gives `xs` the Java type List<? super String>.  `xs` has that Java type with the upper
+  // and lower bound qualifiers of the inferred type argument: List<? super @Nullable String extends
+  // @Nullable Object>.
+  void varPatternKeepsJavacSuperWildcard(Supplier<List<@Nullable Object>> s) {
+    if (s instanceof Box<? extends List<? super String>>(var xs)) {
+      // :: error: [dereference.of.nullable]
+      xs.get(0).toString();
+      xs.add("hello");
+      xs.add(null);
+      // :: error: [assignment]
+      xs = new ArrayList<@NonNull CharSequence>();
+      xs = new ArrayList<@Nullable CharSequence>();
+    }
+  }
+
+  static class NullableStrings extends ArrayList<@Nullable String> {}
+
+  static class NonNullStrings extends ArrayList<@NonNull String> {}
+
+  // javac gives `xs` the Java type List<? super NullableStrings>.  NullableStrings with the
+  // qualifiers of List<@NonNull String> is not a subtype of List<@NonNull String>, so `xs` has the
+  // upward projection of the record component's type instead: List<List<@NonNull String>>.
+  void varPatternSuperWildcardWithTypeArguments(Supplier<List<List<@NonNull String>>> s) {
+    if (s instanceof Box<? extends List<? super NullableStrings>>(var xs)) {
+      // :: error: [argument]
+      xs.add(new NullableStrings());
+    }
+  }
+
+  // `xs` has the type List<? super @NonNull NonNullStrings extends @NonNull Object>.
+  void varPatternSuperWildcardWithTypeArgumentsNonNull(Supplier<List<List<@NonNull String>>> s) {
+    if (s instanceof Box<? extends List<? super NonNullStrings>>(var xs)) {
+      xs.add(new NonNullStrings());
+    }
+  }
+
   // javac gives `x` the type List<CAP#1>, which mentions a captured type variable.  `x` has the
   // upward projection of the record component's type instead: List<? extends @Nullable String>.
   void varPatternJavacCapture(Box<List<? extends @Nullable String>> box) {

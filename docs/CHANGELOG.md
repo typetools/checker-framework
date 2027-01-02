@@ -7,7 +7,12 @@
 
 ### User-visible changes
 
-The qualifiers of a record pattern's type are now inferred.
+The qualifiers of a record pattern's type are now inferred.  A type pattern
+with an explicit type (not `var`) that is nested in a record pattern is checked
+against the type of the record component: if the type pattern is unconditional
+for the component, it is checked as an assignment, so a mismatch yields an
+`assignment` error; otherwise, if the checker cannot verify the test, it issues
+a `nested.pattern.unsafe` warning.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
@@ -19,6 +24,13 @@ resource's `close()` method is not.
 Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
+
+A record pattern is checked as an invocation of the accessor of each record
+component, even if the nested pattern uses `var`.  If the matched value does not
+satisfy an accessor's receiver type or precondition, the checker issues a
+`method.invocation` or `contracts.precondition` error at the record pattern.
+If an accessor is not side-effect-free, the record pattern discards type
+refinements, as an explicit invocation does.
 
 ### Changes for type system implementers
 
@@ -206,7 +218,14 @@ New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `instanceof`, and the binding variable of a type pattern in an `instanceof` or a
 case label.  A subclass can override the new method
 `BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
-type pattern never matches, such as null.
+conditional type pattern never matches, such as null.  It applies to
+`instanceof` without a record pattern, to type patterns in case labels, to
+conditional nested type patterns, and to the receiver of each accessor that a
+record pattern invokes, but not to unconditional nested type patterns, which can
+match null, nor to inference of a record pattern's type.  A subclass can
+override the new method `AnnotatedTypeFactory.recordPatternMatchedType()` to
+exclude values that a record pattern, including one in an `instanceof`, never
+matches.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.
@@ -222,8 +241,9 @@ inferred types of the record components of a record pattern.  New class
 
 New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
 polymorphic qualifiers of a method invoked with no arguments on a receiver of a
-given type; a class that implements `QualifierPolymorphism` directly, rather
-than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+given type.  Its default implementation does nothing; a class that implements
+`QualifierPolymorphism` directly, rather than by extending
+`AbstractQualifierPolymorphism`, may override it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.

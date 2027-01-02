@@ -5,12 +5,14 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -23,6 +25,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.util.AnnotatedTypeProjection;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -208,9 +211,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * that has the erasure of {@code javacType}.
    *
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
-   * javacType} has a part that this method does not handle: a wildcard with a lower bound, a
-   * captured type variable, or any other part that differs from the corresponding part of {@code
-   * projected} and is not a declared type, an array type, or a wildcard.
+   * javacType} has a part that this method does not handle: a wildcard whose lower bound is not a
+   * declared type without type arguments, a wildcard whose lower bound with the copied qualifiers
+   * is not a subtype of the corresponding declared type in {@code projected} (because a supertype
+   * of the lower bound has other type arguments), a captured type variable, or any other part that
+   * differs from the corresponding part of {@code projected} and is not a declared type, an array
+   * type, or a wildcard.
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method
@@ -283,7 +289,16 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * changing the Java type of {@code javacTypeArg}. Like {@link #copyQualifiers}, but {@code
    * javacTypeArg} is a type argument, which can be a wildcard that contains {@code
    * projectedTypeArg}. The upper bound of such a wildcard gets the qualifiers of the upper bound of
-   * {@code projectedTypeArg}, and its lower bound gets the bottom qualifiers.
+   * {@code projectedTypeArg}. If the wildcard has an explicit lower bound, that lower bound gets
+   * the qualifiers of the lower bound of {@code projectedTypeArg}; otherwise, its lower bound gets
+   * the bottom qualifiers. For example, if {@code projectedTypeArg} is {@code @Nullable Object} and
+   * {@code javacTypeArg} is {@code ? super String}, the result is {@code ? super @Nullable String
+   * extends @Nullable Object}. The lower bound of a type that is not a wildcard or a type variable
+   * is the type itself. Every value whose qualifiers are those of the lower bound of {@code
+   * projectedTypeArg} can be stored in a container whose type argument is {@code projectedTypeArg}.
+   * If the wildcard's lower bound, with those qualifiers, is not a subtype of the lower bound of
+   * {@code projectedTypeArg}, which happens if a supertype of the wildcard's lower bound has type
+   * arguments with other qualifiers, this method returns false.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
@@ -299,9 +314,23 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       return copyQualifiers(projectedTypeArg, javacTypeArg, f);
     }
     AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
-    if (javacWildcard.getUnderlyingType().getSuperBound() != null) {
+    // Copying primary qualifiers to a lower bound such as the `List<String>` of `? super
+    // List<String>` would not make it a subtype of `projectedTypeArg`, because its type arguments
+    // are invariant.  Handle only a lower bound whose qualifiers are its primary qualifiers.
+    // Test the Java type before creating the annotated lower bound:  javac's type for a `var`
+    // binding can have a lower bound such as `Outer<CAP#1>.In` whose enclosing type has kind
+    // NULL, and the Checker Framework cannot create an annotated type for it.
+    TypeMirror javacLowerJava = javacWildcard.getUnderlyingType().getSuperBound();
+    if (javacLowerJava != null
+        && (javacLowerJava.getKind() != TypeKind.DECLARED
+            // A raw type has no type arguments, but its annotated type has wildcard type arguments.
+            || !((TypeElement) ((DeclaredType) javacLowerJava).asElement())
+                .getTypeParameters()
+                .isEmpty()
+            || ((DeclaredType) javacLowerJava).getEnclosingType().getKind() != TypeKind.NONE)) {
       return false;
     }
+    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
     AnnotatedTypeMirror projectedUpper =
         projectedTypeArg.getKind() == TypeKind.WILDCARD
             ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
@@ -310,9 +339,31 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     if (!copyQualifiers(projectedUpper, javacUpper, f)) {
       return false;
     }
-    javacWildcard
-        .getSuperBound()
-        .replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
+    javacLower.replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
+    if (javacLowerJava == null) {
+      return true;
+    }
+    AnnotatedTypeMirror projectedLower = projectedTypeArg;
+    while (true) {
+      if (projectedLower.getKind() == TypeKind.WILDCARD) {
+        projectedLower = ((AnnotatedWildcardType) projectedLower).getSuperBound();
+      } else if (projectedLower.getKind() == TypeKind.TYPEVAR) {
+        projectedLower = ((AnnotatedTypeVariable) projectedLower).getLowerBound();
+      } else {
+        break;
+      }
+    }
+    // A hierarchy in which `projectedLower` has no primary qualifier keeps the bottom qualifier.
+    javacLower.replaceAnnotations(projectedLower.getPrimaryAnnotations());
+    // The primary qualifiers do not suffice if a supertype of the lower bound has type arguments
+    // whose qualifiers differ from those of `projectedLower`.  For example, if `projectedLower` is
+    // `List<@NonNull String>` and the lower bound is `NullableStrings`, declared as
+    // `NullableStrings extends ArrayList<@Nullable String>`, then a value of the lower bound cannot
+    // be stored in a container whose type argument is `projectedLower`.
+    if (projectedLower.getKind() == TypeKind.DECLARED
+        && !f.getTypeHierarchy().isSubtype(javacLower, projectedLower)) {
+      return false;
+    }
     return true;
   }
 
@@ -360,16 +411,22 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Returns the bounds of {@code type}: the bounds of an intersection type are its bounds; the
-   * bounds of a type variable are the bounds of its upper bound; the only bound of any other type
-   * is the type itself.
+   * Returns the bounds of {@code type}: the bounds of an intersection type are the bounds of its
+   * members; the bounds of a type variable are the bounds of its upper bound; the only bound of any
+   * other type is the type itself.
    *
    * @param type a type
    * @return the bounds of {@code type}
    */
   private static List<? extends TypeMirror> bounds(TypeMirror type) {
     return switch (type.getKind()) {
-      case INTERSECTION -> ((IntersectionType) type).getBounds();
+      case INTERSECTION -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror member : ((IntersectionType) type).getBounds()) {
+          result.addAll(bounds(member));
+        }
+        yield result;
+      }
       case TYPEVAR -> bounds(((TypeVariable) type).getUpperBound());
       default -> List.of(type);
     };

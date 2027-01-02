@@ -67,6 +67,18 @@ public class RecordPatternIntersectionBound {
     }
   }
 
+  record CloneableCell<E extends Cloneable>(E value) {}
+
+  // The record component's type is an intersection that contains a type variable, and the binding
+  // variable's Java type is a supertype of a non-leftmost bound of that type variable.
+  <T extends CharSequence & Serializable> void typeVariableInIntersection(
+      CloneableCell<? extends T> c) {
+    if (c instanceof CloneableCell<? extends Serializable>(var x)) {
+      x.toString();
+      Serializable s = x;
+    }
+  }
+
   // The erasure of T[] is CharSequence[], which is not a subtype of Serializable[].
   <T extends CharSequence & Serializable> void nonLeftmostBoundArray(Cell<T[]> c) {
     if (c instanceof Cell<? extends Serializable[]>(var x)) {
