@@ -116,7 +116,7 @@ public class NullnessTransfer
       this.keyForTypeFactory = null;
     } else {
       // It is error-prone to put a type factory in a field.  It is OK here because
-      // keyForTypeFactory is used only to call methods isMapGet() and isKeyForMap().
+      // keyForTypeFactory is used only to call methods receiverMapName() and isKeyForMap().
       this.keyForTypeFactory =
           nullnessTypeFactory.getTypeFactoryOfSubchecker(KeyForSubchecker.class);
     }
@@ -561,8 +561,13 @@ public class NullnessTransfer
     if (nullnessTypeFactory.isMapGet(n)) {
       boolean isKeyFor;
       if (keyForTypeFactory != null) {
-        String mapName = JavaExpression.fromNode(receiver).toString();
-        isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
+        // `super` and `this` denote the same map.  So does `I.super`, for an interface `I`.  The
+        // KeyFor Checker writes the map `super` or `I.super` as `this`, both in a declared
+        // `@KeyFor` annotation and in a key that a call such as `super.containsKey(k)` refines, so
+        // a key for any of them is a key for the map, whichever of them is the receiver.  By
+        // contrast, `Outer.this` might be a different map than `this`.
+        String mapName = keyForTypeFactory.receiverMapName(n);
+        isKeyFor = mapName != null && keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
       } else {
         isKeyFor = assumeKeyFor;
       }

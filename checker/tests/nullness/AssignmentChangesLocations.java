@@ -1,13 +1,22 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 
-// An assignment discards the refinement of an expression if the expression might read the location
-// that is assigned.
+// An assignment discards the refinement of an expression if, and only if, the expression might read
+// the location that is assigned.
 public class AssignmentChangesLocations {
 
   static class C {
     @Nullable Object f;
     Object o = "";
+  }
+
+  // Assigning `x.o` changes neither the local variable `x` nor the field `x.f`, even though the
+  // value of `x` can be the same object as the value of `x.o`.
+  static void otherFieldOfObjectType(C x) {
+    if (x.f != null) {
+      x.o = "";
+      x.f.toString();
+    }
   }
 
   // Assigning `a[i]` changes `a[i][0]`, because `a[i][0]` reads `a[i]`.
@@ -105,7 +114,16 @@ public class AssignmentChangesLocations {
   }
 
   static class Named {
+    int count;
     String name = "";
+  }
+
+  // Assigning `n.count` does not change `s.length()`, because a string is immutable.
+  static void arrayIndexedByStringLengthFieldAssigned(@Nullable String[] a, Named n, String s) {
+    if (a[s.length() - 1] != null) {
+      n.count = 1;
+      a[s.length() - 1].toString();
+    }
   }
 
   // Assigning `n2.name` might change `n1.name`, and therefore `n1.name.length()`.

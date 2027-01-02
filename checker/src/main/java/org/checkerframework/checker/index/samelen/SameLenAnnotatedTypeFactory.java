@@ -149,6 +149,9 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   public static boolean mayAppearInSameLen(JavaExpression expr) {
     return !expr.containsUnknown()
+        // The Checker Framework cannot parse some casts, such as `(List<?>) null`, in an
+        // annotation.
+        && !expr.containsCastNull()
         && !(expr instanceof ArrayCreation)
         && !(expr instanceof ClassName)
         // avoid SameLen expressions with e.g. literal String constants

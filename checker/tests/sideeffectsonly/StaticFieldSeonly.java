@@ -89,4 +89,24 @@ public class StaticFieldSeonly {
   static void writeStaticFieldListedThroughParameter(Node p) {
     Node.global = SHARED;
   }
+
+  // Listing a class permits assigning to its static fields, however they are written.
+  @SideEffectsOnly("Node.class")
+  static void writeStaticFieldOfListedClass(Node p) {
+    Node.global = SHARED;
+    p.global = SHARED;
+    Node.global.value++;
+  }
+
+  @SideEffectsOnly("Node.class")
+  static void writeStaticFieldOfUnlistedClass() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    staticField = SHARED;
+  }
+
+  @SideEffectsOnly("Node.class")
+  static void writeInstanceFieldOfListedClass(Node p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.value++;
+  }
 }
