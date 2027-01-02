@@ -117,4 +117,15 @@ public class InferInvariantArrayComponent {
     // :: error: (argument)
     nonNullLists(narr, "x");
   }
+
+  static <U extends @Nullable Object, T extends @Nullable U> T[] annotatedUpperBound(T t, U[] us) {
+    throw new RuntimeException();
+  }
+
+  // T's upper bound is a use of U with a primary annotation, which determines the qualifier of that
+  // use, so a lower qualifier bound of T implies nothing about U.  U = @NonNull String and
+  // T = @Nullable String is a valid solution.
+  static void annotatedUpperBoundUse(@Nullable String ns, @NonNull String[] us) {
+    @Nullable String[] out = annotatedUpperBound(ns, us);
+  }
 }
