@@ -11,6 +11,12 @@ The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A constructor call discards type refinements that the constructor might
+invalidate, just as a method call does.  For example, after `new C(x)`, the
+Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
+non-null.  To retain the refinements, annotate the constructor as
+`@SideEffectFree`.
+
 Purity checking and purity inference account for the implicit call to `close()`
 at the end of a try-with-resources statement.  In a method or lambda that must
 be side-effect-free or deterministic, there is a `purity.call` error if a
@@ -53,10 +59,10 @@ cast.
 
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
-`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitMarker()`, `visitObjectCreation()`, `visitReturn()`,
+`visitTernaryExpression()`, `visitTypeCast()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
@@ -204,6 +210,11 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
+
+New method `CFAbstractStore.updateForObjectCreation()` is like
+`updateForMethodCall()`, but for a constructor call.  A subclass that overrides
+`updateForMethodCall()` should probably also override
+`updateForObjectCreation()`.
 
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
