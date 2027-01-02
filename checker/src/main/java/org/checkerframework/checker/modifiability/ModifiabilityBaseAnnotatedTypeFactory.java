@@ -517,7 +517,7 @@ public abstract class ModifiabilityBaseAnnotatedTypeFactory extends BaseAnnotate
     }
     // Keep a declared polymorphic result, which relates the iterator to the receiver.  Test the
     // declaration rather than `returnType`: `super.methodFromUse()` has already resolved the
-    // polymorphic qualifier when it infers type arguments, but not otherwise; see
+    // polymorphic qualifier when it infers type arguments, but not necessarily otherwise; see
     // `GenericAnnotatedTypeFactory.methodFromUsePreSubstitution()`.
     if (getAnnotatedType(methodType.getElement())
         .getReturnType()
