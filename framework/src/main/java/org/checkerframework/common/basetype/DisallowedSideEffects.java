@@ -999,8 +999,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the given declarations, omitting each default method that never runs on a value of
-   * type {@code type}, as {@link #isDefaultMethodBlockedByAbstractClassMethod} determines. Returns
+   * Returns the given declarations, omitting each default method that never runs on a value of type
+   * {@code type}, as {@link #isDefaultMethodBlockedByAbstractClassMethod} determines. Returns
    * {@code declarations} itself if that would omit all of them.
    *
    * @param type the type of the receiver of an implicit call
