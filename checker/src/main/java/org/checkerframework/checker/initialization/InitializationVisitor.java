@@ -22,6 +22,7 @@ import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.initialization.InitializationAnnotatedTypeFactory.UninitializedFields;
 import org.checkerframework.checker.nullness.NullnessChecker;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.wholeprograminference.WholeProgramInference;
@@ -167,7 +168,7 @@ public class InitializationVisitor<
   protected boolean checkContract(
       JavaExpression expr,
       AnnotationMirror necessaryAnnotation,
-      AnnotationMirror inferredAnnotation,
+      @Nullable AnnotationMirror inferredAnnotation,
       CFAbstractStore<?, ?> store) {
     // also use the information about initialized fields to check contracts
     AnnotationMirror invariantAnno = atypeFactory.getFieldInvariantAnnotation();
