@@ -9,13 +9,18 @@ import java.lang.annotation.Target;
 
 /**
  * A meta-annotation that indicates that an annotation R is a precondition annotation, i.e., R is a
- * type-specialized version of {@link RequiresQualifier}. The value {@code qualifier} that is
- * necessary for a precondition specified with {@link RequiresQualifier} is specified here with the
- * value {@code qualifier}.
+ * type-specialized version of {@link RequiresQualifier} or of {@link RequiresQualifier.List}. The
+ * value {@code qualifier} that is necessary for a precondition specified with {@link
+ * RequiresQualifier} is specified here with the value {@code qualifier}.
  *
- * <p>The annotation R that is meta-annotated as {@link PreconditionAnnotation} must have an element
- * called {@code value} that is an array of {@code String}s of the same format and with the same
- * meaning as the value {@code expression} in {@link RequiresQualifier}.
+ * <ul>
+ *   <li>If R is a type-specialized version of {@link RequiresQualifier}, its {@code value} element
+ *       must be an array of {@code String}s, analogous to {@link RequiresQualifier#expression()}.
+ *   <li>If R is a type-specialized version of {@link RequiresQualifier.List}, R must be named
+ *       {@code List} and be nested within a precondition annotation A. Its only element must be
+ *       {@code value}, which must be an array of A, analogous to {@link
+ *       RequiresQualifier.List#value()}.
+ * </ul>
  *
  * <p>The established precondition P has type specified by the {@code qualifier} field of this
  * annotation. If the annotation R has elements annotated by {@link QualifierArgument}, their values
@@ -57,6 +62,15 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.ANNOTATION_TYPE})
 public @interface PreconditionAnnotation {
-  /** The qualifier that must be established as a precondition. */
+  /**
+   * The qualifier that must be established as a precondition. There is no point in using the top
+   * qualifier, which would have no effect because every expression has the top type (and possibly
+   * some more refined type). Establishing more refined types is the point of a pre- or
+   * post-condition annotation.
+   *
+   * <p>This element is analogous to {@link RequiresQualifier#qualifier()}.
+   *
+   * @return the qualifier that must be established as a precondition
+   */
   Class<? extends Annotation> qualifier();
 }

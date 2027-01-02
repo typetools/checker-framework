@@ -7,6 +7,11 @@
 
 ### User-visible changes
 
+Under `-AwarnRedundantAnnotations`, the Checker Framework warns, with message
+key `contracts.toptype`, when a pre- or post-condition annotation (such as
+`@RequiresQualifier`, `@EnsuresQualifier`, or a contract annotation defined via
+`@PreconditionAnnotation`) uses the top qualifier, which has no effect.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.

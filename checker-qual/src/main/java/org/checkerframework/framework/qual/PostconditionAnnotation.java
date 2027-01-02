@@ -14,9 +14,9 @@ import java.lang.annotation.Target;
  * <ul>
  *   <li>If E is a type-specialized version of {@link EnsuresQualifier}, its {@code value} element
  *       must be an array of {@code String}s, analogous to {@link EnsuresQualifier#expression()}.
- *   <li>If E is a type-specialized version of {@link EnsuresQualifier.List}, its {@code value}
- *       element must be an array of postcondition annotations, analogous to {@link
- *       EnsuresQualifier.List#value()}.
+ *   <li>If E is a type-specialized version of {@link EnsuresQualifier.List}, E must be named {@code
+ *       List} and be nested within a postcondition annotation A. Its only element must be {@code
+ *       value}, which must be an array of A, analogous to {@link EnsuresQualifier.List#value()}.
  * </ul>
  *
  * <p>The established postcondition P has type specified by the {@code qualifier} field of this
@@ -62,9 +62,14 @@ import java.lang.annotation.Target;
 @Target({ElementType.ANNOTATION_TYPE})
 public @interface PostconditionAnnotation {
   /**
-   * The qualifier that will be established as a postcondition.
+   * The qualifier that will be established as a postcondition. There is no point in using the top
+   * qualifier, which would have no effect because every expression has the top type (and possibly
+   * some more refined type). Establishing more refined types is the point of a pre- or
+   * post-condition annotation.
    *
    * <p>This element is analogous to {@link EnsuresQualifier#qualifier()}.
+   *
+   * @return the qualifier that will be established as a postcondition
    */
   Class<? extends Annotation> qualifier();
 }
