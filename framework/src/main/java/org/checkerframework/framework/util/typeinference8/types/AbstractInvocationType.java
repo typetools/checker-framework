@@ -4,6 +4,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import java.util.List;
+import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.ExecutableType;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -56,6 +57,20 @@ public class AbstractInvocationType extends AbstractExecutableType {
       Element e = ElementUtils.enclosingTypeElement(TreeUtils.elementFromUse(invocation));
       assert e != null : "@AssumeAssertion(nullness): a constructor is in a class";
       annotatedReturnType = typeFactory.getAnnotatedType(e);
+      // `e`'s type lacks the annotations on the constructor's declaration (which might come from a
+      // stub file) and those written on the `new` expression.  The latter take precedence.
+      // Do not use the annotations of `annotatedExecutableType`'s return type, because they include
+      // defaults such as `@UnknownInitialization`, which do not describe the new object.
+      AnnotatedTypeMirror constructorReturnType =
+          typeFactory.fromElement(annotatedExecutableType.getElement()).getReturnType();
+      for (AnnotationMirror anno : constructorReturnType.getPrimaryAnnotations()) {
+        // An unresolved polymorphic qualifier would be confused with that of the enclosing method.
+        if (!typeFactory.getQualifierHierarchy().isPolymorphicQualifier(anno)) {
+          annotatedReturnType.replaceAnnotation(anno);
+        }
+      }
+      annotatedReturnType.replaceAnnotations(
+          typeFactory.getExplicitNewClassAnnos((NewClassTree) invocation));
     } else if (invocation instanceof MethodInvocationTree) {
       annotatedReturnType = annotatedExecutableType.getReturnType();
     } else {
