@@ -49,7 +49,7 @@ public class ReusedVariableName {
     }
     class L {
       void go(int[] a) {
-        // :: error: [array.access.unsafe.high]
+        // :: error: [array.access.unsafe.high.range]
         System.out.println(a[i]);
       }
     }
