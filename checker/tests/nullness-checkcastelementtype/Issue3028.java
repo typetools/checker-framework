@@ -1438,6 +1438,14 @@ public class Issue3028 {
     SharedEnclosingOnly<@NonNull String> e = (SharedEnclosingOnly<@NonNull String>) s;
   }
 
+  // Every `SharedEnclosingOnly` that is a
+  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is a
+  // `SharedEnclosingOnly<@NonNull String>`.
+  void safeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@NonNull String>.Inner> s) {
+    SharedEnclosingOnly<@NonNull String> e = (SharedEnclosingOnly<@NonNull String>) s;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]
