@@ -146,6 +146,9 @@ public class NonEmptyTransfer extends CFTransfer {
   public TransferResult<CFValue, CFStore> visitCase(
       CaseNode n, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitCase(n, in);
+    if (!selectorExpressionDenotesSwitchValue(n)) {
+      return result;
+    }
     List<Node> caseOperands = n.getCaseOperands();
     Node switchOpNode = n.getSwitchOperand().getExpression();
 
@@ -296,9 +299,10 @@ public class NonEmptyTransfer extends CFTransfer {
    * statements, where the test expression is of the form {@code container.size()} or {@code
    * container.indexOf(Object)}.
    *
-   * <p>For example, the "then" store of any case node with an integer value greater than 0 (or -1,
-   * in the case of the test expression being a call to {@code container.indexOf(Object)}) should
-   * refine the type of {@code container} to {@code @NonEmpty}.
+   * <p>For example, the "then" store of any case node all of whose labels are integers greater than
+   * 0 (or -1, in the case of the test expression being a call to {@code container.indexOf(Object)})
+   * should refine the type of {@code container} to {@code @NonEmpty}. The "else" store of any case
+   * node that has the label 0 (or -1) should do the same.
    *
    * @param testNode a node that is the test expression for a {@code switch} statement
    * @param caseOperands the operands within each case label
@@ -311,14 +315,23 @@ public class NonEmptyTransfer extends CFTransfer {
     if (emptyValue == null) {
       return;
     }
+    JavaExpression receiver = getReceiverJE(testNode);
+    // The "then" store is reached if any label matches, so every label must imply non-emptiness.
+    boolean allLabelsImplyNonEmpty = !caseOperands.isEmpty();
     for (Node caseOperand : caseOperands) {
-      if (!(caseOperand instanceof IntegerLiteralNode caseIntegerLiteral)) {
+      if (caseOperand instanceof IntegerLiteralNode caseIntegerLiteral
+          && caseIntegerLiteral.getValue() > (int) emptyValue) {
         continue;
       }
-      JavaExpression receiver = getReceiverJE(testNode);
-      CFStore storeToUpdate =
-          caseIntegerLiteral.getValue() > (int) emptyValue ? thenStore : elseStore;
-      storeToUpdate.insertValue(receiver, aTypeFactory.NON_EMPTY);
+      allLabelsImplyNonEmpty = false;
+      if (caseOperand instanceof IntegerLiteralNode caseIntegerLiteral
+          && caseIntegerLiteral.getValue() == (int) emptyValue) {
+        // The "else" store is reached only if no label matches.
+        elseStore.insertValue(receiver, aTypeFactory.NON_EMPTY);
+      }
+    }
+    if (allLabelsImplyNonEmpty) {
+      thenStore.insertValue(receiver, aTypeFactory.NON_EMPTY);
     }
   }
 

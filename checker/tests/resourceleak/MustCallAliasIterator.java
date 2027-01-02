@@ -40,6 +40,52 @@ class MustCallAliasIterator {
 
   static void process(String s) throws IOException {}
 
+  void tryWithResources(String filename) throws IOException {
+    try (LineReader lr = new LineReader(filename)) {
+      for (String line : lr) {
+        process(line);
+      }
+    }
+  }
+
+  void closeInFinally(String filename) throws IOException {
+    LineReader lr = new LineReader(filename);
+    try {
+      for (String line : lr) {
+        process(line);
+      }
+    } finally {
+      lr.close();
+    }
+  }
+
+  void leakInCatch(String filename) throws IOException {
+    // :: error: (required.method.not.called)
+    LineReader lr = new LineReader(filename);
+    try {
+      for (String line : lr) {
+        process(line);
+      }
+    } catch (IOException e) {
+      return;
+    }
+    lr.close();
+  }
+
+  // The loop body is empty, so only the implicit calls of the enhanced for loop could reach the
+  // handler.  Those calls declare no checked exceptions, and by default the Resource Leak Checker
+  // ignores the unchecked exceptions that they might throw.  So no path reaches the handler, and
+  // `lr` is closed on every path.
+  void noLeakViaImplicitIteratorCalls(String filename) throws IOException {
+    LineReader lr = new LineReader(filename);
+    try {
+      for (String line : lr) {}
+    } catch (Exception e) {
+      return;
+    }
+    lr.close();
+  }
+
   // Test case for https://github.com/typetools/checker-framework/issues/8578 .
   void leakExplicitIterator(String filename) throws IOException {
     // :: error: (required.method.not.called)

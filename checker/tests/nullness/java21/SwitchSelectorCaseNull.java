@@ -34,6 +34,15 @@ public class SwitchSelectorCaseNull {
     }
   }
 
+  @NonNull String string(@Nullable String s) {
+    switch (s) {
+      case null -> {}
+      default -> {}
+    }
+    // :: error: [return]
+    return s;
+  }
+
   @NonNull Integer boxedAfter(@Nullable Integer i) {
     switch (i) {
       case null -> {}

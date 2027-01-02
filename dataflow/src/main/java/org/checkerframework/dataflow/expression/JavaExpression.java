@@ -39,6 +39,7 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.NullChkNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
@@ -687,6 +688,9 @@ public abstract class JavaExpression {
     } else if (receiverNode instanceof NarrowingConversionNode narrowingConversionNode) {
       // ignore narrowing
       return fromNode(narrowingConversionNode.getOperand());
+    } else if (receiverNode instanceof NullChkNode nullChkNode) {
+      // ignore null check
+      return fromNode(nullChkNode.getOperand());
     } else if (receiverNode instanceof UnaryOperationNode uopn) {
       return new UnaryOperation(uopn, fromNode(uopn.getOperand()));
     } else if (receiverNode instanceof BinaryOperationNode bopn) {
@@ -703,22 +707,22 @@ public abstract class JavaExpression {
           CollectionsP.mapList(JavaExpression::fromNode, an.getInitializers());
       result = new ArrayCreation(an.getType(), dimensions, initializers);
     } else if (receiverNode instanceof MethodInvocationNode mn) {
-      MethodInvocationTree t = mn.getTree();
-      ExecutableElement invokedMethod;
-      if (t == null) {
-        // The method invocation node has no tree.
-        invokedMethod = mn.getTarget().getMethod();
-      } else {
-        assert TreeUtils.isUseOfElement(t) : "@AssumeAssertion(nullness): tree kind";
-        invokedMethod = TreeUtils.elementFromUse(t);
-      }
+      // Use the target rather than `mn.getTree()`, which is null for a call in a custom CFG that
+      // corresponds to no tree.
+      ExecutableElement invokedMethod = mn.getTarget().getMethod();
 
       // Note that the method might be nondeterministic.
       List<JavaExpression> parameters =
           CollectionsP.mapList(JavaExpression::fromNode, mn.getArguments());
       JavaExpression methodReceiver;
       if (ElementUtils.isStatic(invokedMethod)) {
-        methodReceiver = new ClassName(mn.getTarget().getReceiver().getType());
+        // Use the class that declares the method, as `fromTree` does.  A call of a static method
+        // means the same thing whatever its qualifier:  if class B extends A, which declares static
+        // method m, then A.m(), B.m(), and m() are the same call.
+        @SuppressWarnings(
+            "nullness:assignment") // enclosingTypeElement(ExecutableElement): @NonNull
+        @NonNull TypeElement methodType = ElementUtils.enclosingTypeElement(invokedMethod);
+        methodReceiver = new ClassName(methodType.asType());
       } else {
         methodReceiver = fromNode(mn.getTarget().getReceiver());
       }
@@ -869,6 +873,13 @@ public abstract class JavaExpression {
         JavaExpression left = fromTree(binaryTree.getLeftOperand());
         JavaExpression right = fromTree(binaryTree.getRightOperand());
         return new BinaryOperation(TreeUtils.typeOf(tree), tree.getKind(), left, right);
+      }
+      case OTHER -> {
+        if (TreeUtils.isNullCheck(tree)) {
+          // ignore null check
+          return fromTree(((UnaryTree) tree).getExpression());
+        }
+        result = null;
       }
       default -> result = null;
     }

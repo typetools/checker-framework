@@ -119,7 +119,8 @@ def testDataflowAnalysis(taskName, dirName, className, runDiff) {
     if (runDiff) {
       inputs.file("tests/${dirName}/Expected.txt")
     }
-    inputs.file("tests/${dirName}/Test.java")
+    // Every source file in the directory is an input; some tests read more than Test.java.
+    inputs.files(fileTree("tests/${dirName}") { include("*.java") })
 
     outputs.file("tests/${dirName}/Out.txt")
     outputs.file("tests/${dirName}/Test.class")
@@ -165,6 +166,7 @@ testDataflowAnalysis("constantPropagationTest", "constant-propagation", "constan
 testDataflowAnalysis("implicitThisTest", "implicit-this", "implicitthis.ImplicitThis", false)
 testDataflowAnalysis("issue3447Test", "issue3447", "livevar.LiveVariable", false)
 testDataflowAnalysis("liveVariableTest", "live-variable", "livevar.LiveVariable", true)
+testDataflowAnalysis("liveVariableSwitchTest", "live-variable-switch", "livevar.LiveVariable", true)
 testDataflowAnalysis("reachingDefinitionTest", "reachingdef", "reachingdef.ReachingDefinition", true)
 if (rootProject.ext.testJdkVersion >= 21) {
   testDataflowAnalysis("recordPatternTest", "java21/record-pattern", "reachingdef.ReachingDefinition", true)
