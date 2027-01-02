@@ -777,6 +777,13 @@ public final class Main {
         ExpressionTree pkgExp = cut.getPackageName();
         pkg = pkgExp == null ? "" : pkgExp.toString();
 
+        // Whether to generate a bound or "extends" depends on the Java file.
+        for (Insertion insertion : insertions) {
+          if (insertion instanceof AnnotationInsertion ai) {
+            ai.resetGenerateFlags();
+          }
+        }
+
         // Create a finder, and use it to get positions.
         TreeFinder finder = new TreeFinder(tree);
         SetMultimap<PositionAndASTPath, Insertion> positions =
