@@ -10,16 +10,15 @@ public class SwitchExpressionInvariant {
       List<@NonNull String> nonnullStrings, List<@Nullable String> nullableStrings, int fenum) {
 
     List<@NonNull String> list =
-        // :: error: [assignment]
         switch (fenum) {
-          // :: error: [switch.expression]
           case 1 -> nonnullStrings;
+          // :: error: [assignment]
           default -> nullableStrings;
         };
 
     List<@Nullable String> list2 =
         switch (fenum) {
-          // :: error: [switch.expression]
+          // :: error: [assignment]
           case 1 -> nonnullStrings;
           default -> nullableStrings;
         };

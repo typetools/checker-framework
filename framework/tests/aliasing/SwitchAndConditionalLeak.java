@@ -38,8 +38,8 @@ public class SwitchAndConditionalLeak {
 
   void inSwitchArgument(@Unique StringBuilder sb, int i) {
     take(
-        // :: error: [unique.leaked]
         switch (i) {
+          // :: error: [unique.leaked]
           default -> sb;
         });
   }
@@ -60,9 +60,9 @@ public class SwitchAndConditionalLeak {
 
   void inSwitchWithOtherResultArgument(@Unique StringBuilder sb, StringBuilder other, int i) {
     take(
-        // :: error: [unique.leaked]
         switch (i) {
           case 0 -> other;
+          // :: error: [unique.leaked]
           default -> sb;
         });
   }
@@ -75,9 +75,9 @@ public class SwitchAndConditionalLeak {
 
   void inSwitchYield(@Unique StringBuilder sb, StringBuilder other, int i) {
     take(
-        // :: error: [unique.leaked]
         switch (i) {
           case 0 -> {
+            // :: error: [unique.leaked]
             yield sb;
           }
           default -> other;

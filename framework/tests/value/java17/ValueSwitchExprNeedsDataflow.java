@@ -28,18 +28,18 @@ public class ValueSwitchExprNeedsDataflow {
   void method1(int selector) {
 
     @IntVal(3) int value1 =
-        // :: error: [assignment]
         switch (selector) {
           case 1:
             yield 1 + 2;
           default:
+            // :: error: [assignment]
             yield 1 + 1;
         };
 
     @IntVal(3) int value2 =
-        // :: error: [assignment]
         switch (selector) {
           case 1 -> 1 + 2;
+          // :: error: [assignment]
           default -> 1 + 1;
         };
   }

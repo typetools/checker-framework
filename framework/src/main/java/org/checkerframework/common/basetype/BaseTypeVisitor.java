@@ -3760,8 +3760,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * This method validates the type of the switch expression. It issues an error if the type of a
-   * value that the switch expression can result in is not a subtype of the switch type.
+   * This method validates the type of the switch expression. If the switch expression is a
+   * standalone expression, this method issues a "switch.expression" error at each result expression
+   * whose type is not a subtype of the type of the switch expression. If the switch expression is a
+   * poly expression, {@link #commonAssignmentCheck(AnnotatedTypeMirror, ExpressionTree, String,
+   * Object...)} checks each result expression against the target type instead.
    *
    * <p>If a subclass overrides this method, it must call {@code super.scan(switchExpressionTree,
    * null)} so that the blocks and statements in the cases are checked.
@@ -3778,7 +3781,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     Tree startSlowTypeCheckingTree = slowTypecheckingTree;
 
     boolean valid = validateTypeOf(switchExpressionTree);
-    if (valid) {
+    if (valid && !TreeUtils.isPolyExpression(switchExpressionTree)) {
       AnnotatedTypeMirror switchType = atypeFactory.getAnnotatedType(switchExpressionTree);
       SwitchExpressionScanner<Void, Void> scanner =
           new FunctionalSwitchExpressionScanner<>(
@@ -4987,8 +4990,35 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (shouldSkipUses(valueExpTree)) {
       return true;
     }
-    if (valueExpTree instanceof MemberReferenceTree
-        || valueExpTree instanceof LambdaExpressionTree) {
+    ExpressionTree valueWithoutParens = TreeUtils.withoutParens(valueExpTree);
+    if (valueWithoutParens instanceof ConditionalExpressionTree condExprTree
+        && TreeUtils.isPolyExpression(condExprTree)) {
+      // A poly conditional expression is compatible with a target type if each of its second and
+      // third operands is.  Do not compare the type of the conditional expression with `varType`:
+      // the type of an operand that is a lambda or method reference has only default qualifiers.
+      // Pass a copy of `varType` because an overriding method can side-effect it, as when the
+      // Nullness Checker replaces `@PolyNull` based on the operand.
+      boolean trueResult =
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getTrueExpression(), errorKey, extraArgs);
+      boolean falseResult =
+          commonAssignmentCheck(
+              varType.deepCopy(), condExprTree.getFalseExpression(), errorKey, extraArgs);
+      return trueResult && falseResult;
+    }
+    if (valueWithoutParens instanceof SwitchExpressionTree switchExprTree
+        && TreeUtils.isPolyExpression(switchExprTree)) {
+      // Likewise, a poly switch expression is compatible with a target type if each of its result
+      // expressions is.
+      SwitchExpressionScanner<Boolean, Void> scanner =
+          new FunctionalSwitchExpressionScanner<>(
+              (ExpressionTree resultTree, Void unused) ->
+                  commonAssignmentCheck(varType.deepCopy(), resultTree, errorKey, extraArgs),
+              (r1, r2) -> !Boolean.FALSE.equals(r1) && !Boolean.FALSE.equals(r2));
+      return scanner.scanSwitchExpression(switchExprTree, null);
+    }
+    if (valueWithoutParens instanceof MemberReferenceTree
+        || valueWithoutParens instanceof LambdaExpressionTree) {
       // Member references and lambda expressions are type checked separately
       // and do not need to be checked again as arguments.
       if (showchecks) {
