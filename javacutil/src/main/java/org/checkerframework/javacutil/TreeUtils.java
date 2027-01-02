@@ -2536,7 +2536,11 @@ public final class TreeUtils {
    * false on JDK 25 and JDK 26. To determine on every JDK version whether a variable's type is
    * written in source code, use {@link #isVariableTypeInferred(TreePath)}.
    *
-   * @param variableTree a variable declaration, including a binding variable
+   * <p>{@code variableTree} must have been attributed. Before javac 27, this method may return
+   * false for a binding variable declared using {@code var}, such as {@code x} in {@code case
+   * Box(var x)}, if the binding variable has not been attributed.
+   *
+   * @param variableTree an attributed variable declaration, including a binding variable
    * @return true if {@code variableTree} is declared using the {@code var} Java keyword; for a
    *     formal parameter of an implicitly typed lambda, a result that depends on the JDK version
    */
