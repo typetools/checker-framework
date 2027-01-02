@@ -63,11 +63,10 @@ that no CFG node represents.  `CFAbstractTransfer.visitCase()` and
 `instanceof` whose record pattern invokes a record accessor that is not
 side-effect-free.  A subclass of `CFAbstractStore` that overrides
 `updateForMethodCall()` to remove or keep additional information should
-override `updateForUnknownSideEffect()` in the same way, as
-`InitializationStore` and `LockStore` do.  New method
-`CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns true if such
-an accessor might change the operand of an `instanceof`; then a transfer
-function should not refine the operand from a successful match.
+override `updateForUnknownSideEffect()` in the same way, as `LockStore` does.
+New method `CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns
+true if such an accessor might change the operand of an `instanceof`; then a
+transfer function should not refine the operand from a successful match.
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass

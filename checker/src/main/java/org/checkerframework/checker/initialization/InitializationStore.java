@@ -121,37 +121,43 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
   /**
    * {@inheritDoc}
    *
-   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
-   * the 'invariant' annotation.
-   */
-  @Override
-  public void updateForUnknownSideEffect() {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
-    }
-
-    super.updateForUnknownSideEffect();
-
-    // Add invariant annotation again.
-    fieldValues.putAll(invariantFields);
-  }
-
-  /**
-   * {@inheritDoc}
-   *
-   * <p>If the side effect might change a field that has the 'invariant' annotation, then the
-   * field's new value is the invariant.
+   * <p>If the side effect might change a field that has the 'invariant' annotation, and the field's
+   * value before the call satisfies the invariant, then the field's new value is the invariant. If
+   * the value does not satisfy the invariant, then the receiver might not be initialized, and the
+   * call does not establish the invariant.
    */
   @Override
   protected V newFieldValueAfterMethodCall(
       FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
     V invariantValue = invariantFields.get(fieldAccess);
-    if (invariantValue != null && fieldAccess.isAssignableByOtherCode()) {
+    if (invariantValue != null
+        && fieldAccess.isAssignableByOtherCode()
+        && satisfiesInvariant(fieldAccess, value)) {
       // Not calling `super` avoids the performance issue reported in #1438.
       return invariantValue;
     }
     return super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns true if {@code value} satisfies the field invariant; that is, if it has an annotation
+   * that is a subtype of the 'invariant' annotation.
+   *
+   * @param fieldAccess a field access
+   * @param value the value of {@code fieldAccess}
+   * @return true if {@code value} satisfies the field invariant
+   */
+  private boolean satisfiesInvariant(FieldAccess fieldAccess, V value) {
+    InitializationAnnotatedTypeFactory<?, ?, ?, ?> atypeFactory =
+        (InitializationAnnotatedTypeFactory<?, ?, ?, ?>) analysis.getTypeFactory();
+    QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
+    AnnotationMirror invariantAnno = atypeFactory.getFieldInvariantAnnotation();
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (qualHierarchy.isSubtypeShallow(anno, invariantAnno, fieldAccess.getType())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -239,11 +245,15 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
       // Remove invariant annotated fields to avoid performance issue reported in #1438.
       for (FieldAccess invariantField : invariantFields.keySet()) {
         V v = fieldValues.remove(invariantField);
-        removedFieldValues.put(invariantField, v);
+        if (v != null) {
+          removedFieldValues.put(invariantField, v);
+        }
       }
       for (FieldAccess invariantField : other.invariantFields.keySet()) {
         V v = other.fieldValues.remove(invariantField);
-        removedOtherFieldValues.put(invariantField, v);
+        if (v != null) {
+          removedOtherFieldValues.put(invariantField, v);
+        }
       }
 
       return super.supersetOf(other);
@@ -274,11 +284,15 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     Map<FieldAccess, V> removedOtherFieldValues = new HashMap<>(other.invariantFields.size());
     for (FieldAccess invariantField : invariantFields.keySet()) {
       V v = fieldValues.remove(invariantField);
-      removedFieldValues.put(invariantField, v);
+      if (v != null) {
+        removedFieldValues.put(invariantField, v);
+      }
     }
     for (FieldAccess invariantField : other.invariantFields.keySet()) {
       V v = other.fieldValues.remove(invariantField);
-      removedOtherFieldValues.put(invariantField, v);
+      if (v != null) {
+        removedOtherFieldValues.put(invariantField, v);
+      }
     }
 
     S result = super.leastUpperBound(other);
