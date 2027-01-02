@@ -8,7 +8,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// A case label or a comparison does not refine an expression that names a variable that the selector
+// A case label or a comparison does not refine an expression that names a variable that the
+// selector
 // expression or an operand of the comparison reassigns:  afterward, the expression denotes a
 // different value than the one that was tested.
 public class SwitchSelectorReassigns {
@@ -85,6 +86,56 @@ public class SwitchSelectorReassigns {
   void comparisonDoesNotReassign(Link x, Link other) {
     @Nullable Link y;
     if ((y = x.next) == other) {
+      y.toString();
+      x.next.toString();
+    }
+  }
+
+  void caseNull(Link link) {
+    @Nullable Link x = link;
+    switch (x = x.next) {
+      case null -> {}
+      default -> {
+        x.toString();
+        // :: error: [dereference.of.nullable]
+        x.next.toString();
+      }
+    }
+  }
+
+  void caseNullDoesNotReassign(Link x) {
+    @Nullable Link y;
+    switch (y = x.next) {
+      case null -> {}
+      default -> {
+        y.toString();
+        x.next.toString();
+      }
+    }
+  }
+
+  void notEqualToNull(Link link) {
+    @Nullable Link x = link;
+    if ((x = x.next) != null) {
+      x.toString();
+      // :: error: [dereference.of.nullable]
+      x.next.toString();
+    }
+  }
+
+  void equalToNull(Link link) {
+    @Nullable Link x = link;
+    if (null == (x = x.next)) {
+      return;
+    }
+    x.toString();
+    // :: error: [dereference.of.nullable]
+    x.next.toString();
+  }
+
+  void notEqualToNullDoesNotReassign(Link x) {
+    @Nullable Link y;
+    if ((y = x.next) != null) {
       y.toString();
       x.next.toString();
     }
