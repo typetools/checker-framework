@@ -5784,28 +5784,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return methodExe.getReturnType();
       }
       case CONDITIONAL_EXPRESSION -> {
-        ConditionalExpressionTree conditionalExpressionTree =
-            (ConditionalExpressionTree) parentTree;
-        AnnotatedTypeMirror trueType =
-            getAnnotatedType(conditionalExpressionTree.getTrueExpression());
-        AnnotatedTypeMirror falseType =
-            getAnnotatedType(conditionalExpressionTree.getFalseExpression());
-        // Known cases where we must use LUB because falseType/trueType will not be equal:
-        // a) when one of the types is a type variable that extends a functional interface
-        //    or extends a type variable that extends a functional interface
-        // b) When one of the two sides of the expression is a reference to a sub-interface.
-        //   e.g.   interface ConsumeStr {
-        //              public void consume(String s)
-        //          }
-        //          interface SubConsumer extends ConsumeStr {
-        //              default void someOtherMethod() { ... }
-        //          }
-        //   SubConsumer s = ...;
-        //   ConsumeStr stringConsumer = (someCondition) ? s : System.out::println;
-        AnnotatedTypeMirror conditionalType =
-            AnnotatedTypes.leastUpperBound(this, trueType, falseType);
-        assertIsFunctionalInterface(conditionalType.getUnderlyingType(), parentTree, tree);
-        return conditionalType;
+        // The target type of an operand of a poly conditional expression is the target type of the
+        // conditional expression.  It is not the least upper bound of the types of the operands:
+        // the type of an operand that is a lambda or method reference has only default qualifiers.
+        return getFunctionalInterfaceType(parentTree);
       }
       case CASE -> {
         // Get the functional interface type of the whole switch expression.

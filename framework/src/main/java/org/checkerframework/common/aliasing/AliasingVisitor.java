@@ -209,6 +209,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
       return true;
     }
     boolean result = super.commonAssignmentCheck(varType, valueTree, errorKey, extraArgs);
+    if (TreeUtils.withoutParens(valueTree) instanceof ConditionalExpressionTree
+        && TreeUtils.isPolyExpression(valueTree)) {
+      // The superclass method has already called this method on each branch.
+      return result;
+    }
 
     // If we are visiting a pseudo-assignment, visitorLeafKind is either
     // Tree.Kind.NEW_CLASS or Tree.Kind.METHOD_INVOCATION.
