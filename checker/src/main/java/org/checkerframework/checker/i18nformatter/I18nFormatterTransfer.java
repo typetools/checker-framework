@@ -39,7 +39,8 @@ public class I18nFormatterTransfer extends CFTransfer {
       CFStore thenStore = result.getRegularStore();
       CFStore elseStore = thenStore.copy();
       ConditionalTransferResult<CFValue, CFStore> newResult =
-          new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+          new ConditionalTransferResult<>(
+              result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
       Result<I18nConversionCategory[]> cats = tu.getHasFormatCallCategories(node);
       if (cats.value() == null) {
         tu.failure(cats, "i18nformat.indirect.arguments");
@@ -56,7 +57,8 @@ public class I18nFormatterTransfer extends CFTransfer {
       CFStore thenStore = result.getRegularStore();
       CFStore elseStore = thenStore.copy();
       ConditionalTransferResult<CFValue, CFStore> newResult =
-          new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+          new ConditionalTransferResult<>(
+              result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
       JavaExpression firstParam = JavaExpression.fromNode(node.getArgument(0));
       AnnotationBuilder builder = new AnnotationBuilder(tu.processingEnv, I18nInvalidFormat.class);
       // No need to set a value of @I18nInvalidFormat
