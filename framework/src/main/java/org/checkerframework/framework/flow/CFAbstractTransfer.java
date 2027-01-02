@@ -4239,8 +4239,9 @@ public abstract class CFAbstractTransfer<
    * its alias {@code xs}, whose refinement is then stale.
    *
    * <p>The result is also null if an expression whose value is needed names a variable that the
-   * selector expression assigns, such as {@code x.next} in {@code switch (x = (b ? x.next : ys))},
-   * because afterward the expression denotes a different value than the one that the switch tests.
+   * selector expression assigns, such as {@code x.next} in {@code switch (x = (saved = x.next))} or
+   * in {@code switch (x = (b ? x.next : ys))}, because afterward the expression denotes a different
+   * value than the one that the switch tests.
    *
    * @param store the store before a case node, in which the switch temporary variable has no value
    * @param expr the switch selector expression, or a part of it
@@ -4266,6 +4267,8 @@ public abstract class CFAbstractTransfer<
       return null;
     }
     if (mightDenoteOtherValueAfter(expr, je, expr, selector)) {
+      // The selector expression assigns a variable that `expr` names, so `expr` might denote a
+      // different value than the one that the switch tests.
       return null;
     }
     return getCurrentSelectorPartValue(store, expr);
