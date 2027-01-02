@@ -22,6 +22,8 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CaseNode` has two new boolean fields, `labelsUntested` and `sideEffectSinceSelector`.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.
@@ -231,6 +233,30 @@ than by extending `AbstractQualifierPolymorphism`, must implement it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value that the case matches, instead of
+a `VariableTree` and the selector expression.  The value that the case matches
+is the value of the switch temporary variable, reconciled with the current value
+of the selector expression if code with side effects, such as a guard, might
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  The value is
+narrowed by the earlier cases that did not match, but its qualifiers can differ
+from the temporary variable's:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.  So an override should not assume that the value has the
+qualifiers of the switch temporary variable.
+
+Its new signature is `refineCaseLabelBindingVariable(S store, JavaExpression
+bindingExpr, @Nullable V matchedValue)`.
+
+`CFAbstractTransfer.refineBindingVariable()` takes the qualifiers of the
+matched value as an `AnnotationMirrorSet`, instead of an `AnnotatedTypeMirror`;
+the caller supplies the qualifiers directly.  Its new signature is
+`refineBindingVariable(S store, JavaExpression bindingExpr, AnnotationMirrorSet
+matchedAnnos)`.  The overload that takes an
+`AnnotatedTypeMirror` has been removed, so a subclass that overrides it must
+override the new signature instead, or the base transfer will not call it.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
