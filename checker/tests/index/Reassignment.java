@@ -1269,6 +1269,14 @@ public class Reassignment {
     @LTLengthOf("rows[0]") int checked = n;
   }
 
+  // The type of `n` names `a[0]`, which might be the assigned element.  Nonetheless, `n` is less
+  // than the length of the new `out[0]`.
+  void arrayElementTargetOperandBoundNamesElement(int @MinLen(1) [][] a, int @MinLen(1) [][] out) {
+    int n = a[0].length;
+    out[0] = new int[n + 1];
+    @LTLengthOf("out[0]") int checked = n;
+  }
+
   // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an
   // element of an `int[][][]`.
   void nestedArrayElementTargetStableSelector(
