@@ -222,21 +222,23 @@ public abstract class AbstractType {
 
   /**
    * Assuming the type is a declared type, this method returns the upper bounds of its type
-   * parameters. (A type parameter of a declared type can't refer to any type being inferred, so the
-   * bounds are proper types.)
+   * parameters, with this type's type arguments substituted for the type parameters. A bound that
+   * mentions a type parameter whose type argument contains an inference variable is not a proper
+   * type. For example, given {@code class Box<A, B extends A>}, the bounds for {@code Box<alpha,
+   * ?>} are {@code Object} and {@code alpha}.
    *
    * <p>This implementation always returns a list. The return type is {@code @Nullable} only because
    * {@link UseOfVariable#getTypeParameterBounds()} returns null.
    *
    * @return the upper bounds of the type parameters of this type
    */
-  public @Nullable List<ProperType> getTypeParameterBounds() {
+  public @Nullable List<AbstractType> getTypeParameterBounds() {
     TypeElement typeelem = (TypeElement) ((DeclaredType) getJavaType()).asElement();
-    List<ProperType> bounds = new ArrayList<>();
+    List<AbstractType> bounds = new ArrayList<>();
     List<AnnotatedTypeParameterBounds> typeVars =
         typeFactory.typeVariablesFromUse((AnnotatedDeclaredType) getAnnotatedType(), typeelem);
     for (AnnotatedTypeParameterBounds bound : typeVars) {
-      bounds.add(new ProperType(bound.getUpperBound(), context, false));
+      bounds.add(create(bound.getUpperBound(), false));
     }
     return bounds;
   }

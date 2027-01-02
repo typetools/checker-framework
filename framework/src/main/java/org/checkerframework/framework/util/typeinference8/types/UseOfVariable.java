@@ -92,7 +92,7 @@ public class UseOfVariable extends AbstractType {
    * @return null, because this type is a use of an inference variable
    */
   @Override
-  public @Nullable List<ProperType> getTypeParameterBounds() {
+  public @Nullable List<AbstractType> getTypeParameterBounds() {
     return null;
   }
 
