@@ -209,6 +209,38 @@ public class ConstructorSideEffects {
     }
   }
 
+  // The instance initializer runs after the superclass constructor, so it might invalidate the
+  // superclass constructor's postcondition.
+  void postconditionAnonymousClassInitializer(Node n) {
+    new Sets(n) {
+      {
+        n.next = null;
+      }
+    };
+    // :: error: (dereference.of.nullable)
+    n.next.toString();
+  }
+
+  void postconditionAnonymousClassInitializerBooleanLastArgument(Node n) {
+    new Sets(n, pureTest(n)) {
+      {
+        n.next = null;
+      }
+    };
+    // :: error: (dereference.of.nullable)
+    n.next.toString();
+  }
+
+  void postconditionAnonymousClass(Node n) {
+    new Sets(n) {};
+    n.next.toString();
+  }
+
+  void postconditionAnonymousClassBooleanLastArgument(Node n) {
+    new Sets(n, pureTest(n)) {};
+    n.next.toString();
+  }
+
   @Nullable Object outerField;
 
   class ModifiesOuter {
