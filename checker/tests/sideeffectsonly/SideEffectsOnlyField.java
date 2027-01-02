@@ -5,8 +5,11 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.EnsuresQualifier;
 
 public class SideEffectsOnlyField {
-  @Tainted Object a;
-  @Tainted Object b;
+  // Strings, which cannot be a SideEffectsOnlyField.  If `a` were an Object, then a call that
+  // side-effects `arg.a` might modify the object that it holds, which might be `arg`, and so might
+  // change `arg.b`.
+  @Tainted String a;
+  @Tainted String b;
 
   static void test(SideEffectsOnlyField arg) {
     method(arg);

@@ -6,6 +6,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
+import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.EnumConstantDeclaration;
@@ -16,6 +17,7 @@ import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
@@ -1269,7 +1271,10 @@ public final class JavaParserUtil {
   //
 
   /**
-   * Side-effects {@code node} by removing all annotations from anywhere inside its subtree.
+   * Side-effects {@code node} by removing all annotations from anywhere inside its subtree, except
+   * an annotation that is an element of an array initializer, such as {@code @B} in
+   * {@code @A({@B})}, or that is the default value of an annotation member, such as {@code @B} in
+   * {@code B value() default @B;}.
    *
    * @param node a JavaParser Node
    */
@@ -1293,8 +1298,21 @@ public final class JavaParserUtil {
     }
 
     @Override
+    public void visit(AnnotationMemberDeclaration node, Void p) {
+      // Do not call `defaultAction`, which would remove a default value that is an annotation.  The
+      // default value, such as `@B` in `B value() default @B;`, is a value rather than a modifier.
+      node.getAnnotations().clear();
+      node.getType().accept(this, p);
+      node.getDefaultValue().ifPresent(defaultValue -> defaultValue.accept(this, p));
+    }
+
+    @Override
     public void visit(ArrayInitializerExpr node, Void p) {
-      // Do not remove annotations that are array elements.
+      // Do not call `defaultAction`, which would remove an array element that is an annotation.
+      // The array element, such as `@B` in `@A({@B})`, is a value rather than a modifier.
+      for (Expression element : node.getValues()) {
+        element.accept(this, p);
+      }
     }
   }
 
