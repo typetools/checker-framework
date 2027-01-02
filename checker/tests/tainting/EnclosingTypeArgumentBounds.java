@@ -1,9 +1,6 @@
 // The type arguments of an enclosing type are type arguments of an inner class type, so two bounds
 // on an inference variable imply constraints between the enclosing types' type arguments, just as
 // they do between the inner class type's own type arguments.
-//
-// A qualifier written on the type argument of an enclosing type is dropped (issue #8170), so every
-// non-default qualifier below reaches an enclosing type argument through the type of a receiver.
 
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
