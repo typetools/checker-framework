@@ -453,6 +453,37 @@ public final class Range {
   }
 
   /**
+   * Returns the smallest range that contains each value of the given integral type that has the
+   * same low-order bits as a value in this range. For example, if this range is [200..250] and
+   * {@code typeKind} is {@code BYTE}, then the result is [-56..-6].
+   *
+   * <p>Unlike {@link #byteRange}, {@link #shortRange}, {@link #charRange}, and {@link #intRange},
+   * this method ignores {@link #ignoreOverflow}. It is for an operation that changes how the bits
+   * of a value are interpreted but does not change the bits, so it cannot overflow. An example is a
+   * cast from {@code @Unsigned byte} to {@code @Signed byte}.
+   *
+   * @param typeKind one of INT, SHORT, BYTE, CHAR, or LONG
+   * @return the smallest range that contains each value of the given type that has the same
+   *     low-order bits as a value in this range
+   */
+  public Range reinterpretedAs(TypeKind typeKind) {
+    Range everything = create(typeKind);
+    if (this.isNothing() || everything.contains(this)) {
+      return this;
+    }
+    // `typeKind` is not LONG, because the range for LONG contains every range.
+    long modulus = everything.to - everything.from + 1;
+    if (this.isWiderThan(modulus)) {
+      return everything;
+    }
+    // If a subtraction overflows, the result is still correct, because `modulus` divides 2^64.
+    return createOrElse(
+        everything.from + Math.floorMod(from - everything.from, modulus),
+        everything.from + Math.floorMod(to - everything.from, modulus),
+        everything);
+  }
+
+  /**
    * Returns x clipped to the given range; out-of-range values become extremal values. Appropriate
    * only when {@link #ignoreOverflow} is true.
    *
@@ -1209,12 +1240,17 @@ public final class Range {
    * </code>
    * </pre>
    *
+   * If this range and {@code right} contain the same single integer, the result is {@link
+   * #NOTHING}.
+   *
    * @param right the specified {@code Range} to compare with
    * @return the refined {@code Range}
    */
   public Range refineNotEqualTo(Range right) {
     if (right.isConstant()) {
-      if (this.to == right.to) {
+      if (this.isConstant() && this.from == right.from) {
+        return NOTHING;
+      } else if (this.to == right.to) {
         return create(this.from, this.to - 1);
       } else if (this.from == right.from) {
         return create(this.from + 1, this.to);
