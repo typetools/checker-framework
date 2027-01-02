@@ -48,6 +48,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -829,6 +830,18 @@ public class DependentTypesHelper {
         } else {
           try {
             result = stringToJavaExpr.toJavaExpression(expression);
+            FieldAccess hidden = result == null ? null : hiddenFieldAccess(result);
+            if (hidden != null) {
+              // The annotation will contain only the string representation of `result`, which
+              // denotes the hiding field.
+              VariableElement field = hidden.getField();
+              result =
+                  createError(
+                      result.toString(),
+                      String.format(
+                          "%s does not denote field %s of %s, which another field hides",
+                          hidden, field, field.getEnclosingElement()));
+            }
           } catch (JavaExpressionParseException e) {
             result = createError(expression, e);
           }
@@ -841,6 +854,73 @@ public class DependentTypesHelper {
       }
     }
     return buildAnnotation(anno, newElements);
+  }
+
+  /**
+   * Returns a subexpression of {@code expr} that accesses a hidden field, so that its string
+   * representation denotes the hiding field instead. Returns null if there is none.
+   *
+   * <p>For example, suppose that class {@code Child} declares a field {@code arr} that hides the
+   * field {@code arr} of its superclass {@code Base}. If a method {@code m} of {@code Child} has a
+   * parameter of type {@code @LTLengthOf("super.arr")}, then at a call {@code other.m(i)},
+   * viewpoint adaptation yields an access of {@code Base}'s field on {@code other}. Its string
+   * representation is {@code other.arr}, which denotes {@code Child}'s field.
+   *
+   * @param expr an expression
+   * @return a subexpression that accesses a hidden field, or null if there is none
+   */
+  private static @Nullable FieldAccess hiddenFieldAccess(JavaExpression expr) {
+    List<FieldAccess> found = new ArrayList<>(0);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        // The string representation of a static field access names the class that declares it.
+        if (!fieldAccess.isStatic()
+            && isHiddenIn(
+                fieldAccess.getField(), classOfType(fieldAccess.getReceiver().getType()))) {
+          found.add(fieldAccess);
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found.isEmpty() ? null : found.get(0);
+  }
+
+  /**
+   * Returns the class in which to start looking up a field of an expression of the given type.
+   *
+   * @param type a type
+   * @return the class in which to start looking up a field of an expression of type {@code type},
+   *     or null if there is none
+   */
+  protected static @Nullable TypeElement classOfType(TypeMirror type) {
+    TypeMirror bound = TypesUtils.upperBound(type);
+    while (bound instanceof IntersectionType intersection) {
+      // Only the first bound can be a class, and interfaces have no instance fields.
+      bound = TypesUtils.upperBound(intersection.getBounds().get(0));
+    }
+    return TypesUtils.getTypeElement(bound);
+  }
+
+  /**
+   * Returns true if looking up the name of {@code field} in {@code type} finds a different field.
+   *
+   * @param field an instance field
+   * @param type the class in which to start the lookup, or null
+   * @return true if {@code type}, or a superclass of it that precedes the class that declares
+   *     {@code field}, declares a field with the same name as {@code field}
+   */
+  protected static boolean isHiddenIn(VariableElement field, @Nullable TypeElement type) {
+    Element declaringClass = field.getEnclosingElement();
+    String name = field.getSimpleName().toString();
+    TypeElement current = type;
+    while (current != null && !current.equals(declaringClass)) {
+      if (ElementUtils.findFieldInType(current, name) != null) {
+        return true;
+      }
+      current = TypesUtils.getTypeElement(current.getSuperclass());
+    }
+    return false;
   }
 
   /**

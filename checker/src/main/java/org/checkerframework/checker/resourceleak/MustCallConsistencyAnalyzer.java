@@ -2345,10 +2345,13 @@ public class MustCallConsistencyAnalyzer {
     // `@EnsuresCalledMethods(value = "this.f", methods = "close")`, is about the value that the
     // assignment overwrites.  The store after the RHS reflects the postcondition.
     AccumulationStore cmStore;
+    boolean isAfterReset = false;
     // A cast of the invocation does not affect what the invocation resets.
     if (NodeUtils.removeCasts(rhs) instanceof MethodInvocationNode rhsInvocation) {
+      FieldReset reset = resetOfField(rhsInvocation, lhs, currentPath);
+      isAfterReset = reset == FieldReset.CONTAINING_OBJECT;
       cmStore =
-          switch (resetOfField(rhsInvocation, lhs, currentPath)) {
+          switch (reset) {
             case NONE -> cmAtf.getStoreBefore(rhs);
             case CONTAINING_OBJECT -> storeAfterReset(rhsInvocation, lhsExpr);
             case FIELD -> null;
@@ -2358,6 +2361,10 @@ public class MustCallConsistencyAnalyzer {
     }
     AccumulationValue cmValue =
         cmStore == null ? null : fieldValue(cmStore, lhsExpr, lhs, currentPath);
+    if (cmValue == null && cmStore != null && isAfterReset) {
+      // The postcondition might use a different expression for the field than the assignment does.
+      cmValue = valueOfEquivalentField(cmStore, lhs, currentPath);
+    }
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       cmAnno = calledMethodsAnnotationOf(cmValue);
@@ -2436,6 +2443,53 @@ public class MustCallConsistencyAnalyzer {
       }
     }
     return value;
+  }
+
+  /**
+   * Returns the store's value for an expression that denotes the same field as {@code field}, but
+   * that might differ in whether it uses {@code this} or a (possibly qualified) {@code super}. A
+   * store has separate entries for {@code this.f} and {@code Outer.super.f}, even if they are the
+   * same field. This method distinguishes the fields of different enclosing objects.
+   *
+   * @param store a store that contains no outdated fact about {@code field}, under any expression
+   * @param field a field access
+   * @param path a path to code in the class body that contains {@code field}
+   * @return the value of an expression in {@code store} that is equivalent to {@code field}, or
+   *     null if there is none
+   */
+  private @Nullable AccumulationValue valueOfEquivalentField(
+      AccumulationStore store, FieldAccessNode field, TreePath path) {
+    JavaExpression fieldExpr = fromNodeWithoutCasts(field, path);
+    for (Map.Entry<FieldAccess, AccumulationValue> entry : store.getFieldValues().entrySet()) {
+      if (areSameField(
+          superToThisInReceivers(entry.getKey(), path),
+          fieldExpr,
+          /* isOuterThis= */ false,
+          /* permitSubclass= */ false)) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns {@code expr}, but if it is a (possibly qualified) {@code super}, or is a field that is
+   * accessed through one, then the {@code super} is replaced by the {@code this} reference that
+   * denotes the same object.
+   *
+   * @param expr an expression
+   * @param path a path to code in the class body that contains {@code expr}
+   * @return {@code expr}, with {@code super} replaced by {@code this}
+   */
+  private static JavaExpression superToThisInReceivers(JavaExpression expr, TreePath path) {
+    JavaExpression converted = superToThisOfEnclosingClass(expr, path);
+    if (converted instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      return new FieldAccess(
+          superToThisInReceivers(fieldAccess.getReceiver(), path),
+          fieldAccess.getType(),
+          fieldAccess.getField());
+    }
+    return converted;
   }
 
   /**

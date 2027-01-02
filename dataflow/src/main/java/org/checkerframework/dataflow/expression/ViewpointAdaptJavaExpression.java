@@ -9,8 +9,8 @@ import org.checkerframework.dataflow.qual.Pure;
  * This class has methods to viewpoint-adapt {@link JavaExpression} by replacing {@link
  * ThisReference} and {@link FormalParameter} expressions with the given {@link JavaExpression}s.
  * When it replaces {@link ThisReference} by an expression other than {@code this} or {@code super},
- * it also replaces {@link SuperReference}, except as the receiver of a call to an overridable
- * method.
+ * it also replaces {@link SuperReference}, and it replaces a call on {@code super} of an
+ * overridable method by {@link Unknown}.
  */
 public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter {
 
@@ -150,21 +150,27 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
   /**
    * {@inheritDoc}
    *
-   * <p>The receiver {@code super} of a call {@code super.m()} is not replaced, unless {@code m} is
-   * final or private: {@code super.m()} invokes the superclass's {@code m} directly, whereas a call
-   * on the expression that replaces {@code this} dispatches on the run-time class of its receiver.
-   * The arguments are viewpoint-adapted.
+   * <p>If {@code super} is replaced, then a call {@code super.m()} becomes {@link Unknown}, unless
+   * {@code m} is final or private. No expression at the call site denotes its value: a call on the
+   * expression that replaces {@code this} dispatches on the run-time class of its receiver rather
+   * than invoking the superclass's {@code m} directly, and {@code super.m()} at the call site is a
+   * call on a different object.
    */
   @Override
   protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
     if (replacesSuper()
-        && methodCallExpr.getReceiver() instanceof SuperReference superRef
+        && methodCallExpr.getReceiver() instanceof SuperReference
         && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
-      return new MethodCall(
-          methodCallExpr.getType(),
-          methodCallExpr.getElement(),
-          superRef,
-          convert(methodCallExpr.getArguments()));
+      MethodCall superCall =
+          new MethodCall(
+              methodCallExpr.getType(),
+              methodCallExpr.getElement(),
+              methodCallExpr.getReceiver(),
+              convert(methodCallExpr.getArguments()));
+      // The string is not a Java expression, so it differs from that of every expression that a
+      // programmer can write.
+      return new Unknown(
+          methodCallExpr.getType(), "(" + superCall + " on object " + thisReference + ")");
     }
     return super.visitMethodCall(methodCallExpr, unused);
   }

@@ -21,7 +21,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
@@ -283,7 +282,7 @@ public class KeyForAnnotatedTypeFactory
    * unmodifiable.
    *
    * <p>If a map expression is erroneous because its string representation would denote a different
-   * map at the call site, then only the primary qualifier becomes {@code @UnknownKeyFor}. Other
+   * map at the call site, then the map expression is removed from the primary qualifier. Other
    * erroneous qualifiers remain, so a client cannot add a non-key to a returned collection.
    */
   static class KeyForDependentTypesHelper extends DependentTypesHelper {
@@ -316,7 +315,8 @@ public class KeyForAnnotatedTypeFactory
         return;
       }
 
-      // True if the string representation of some map expression would denote a different map.
+      // True if the string representation of some map expression would denote a different map, or
+      // if a map expression that contains `super` has no representation at the call site.
       boolean[] isMisnamed = {false};
       StringToJavaExpression adaptToCall =
           stringExpr -> {
@@ -325,6 +325,13 @@ public class KeyForAnnotatedTypeFactory
                     stringExpr, methodInvocationTree, factory.getChecker());
             Unknown unknown = result.containedOfClass(Unknown.class);
             if (unknown != null) {
+              if (StringToJavaExpression.atMethodDecl(
+                      stringExpr, (ExecutableElement) methodElt, factory.getChecker())
+                  .containsOfClass(SuperReference.class)) {
+                // The unknown expression might be a call on the callee's `super`, which has no
+                // representation at the call site.
+                isMisnamed[0] = true;
+              }
               throw JavaExpressionParseException.construct(
                   result.toString(), "Expression " + unknown.toString() + " is unparsable.");
             }
@@ -338,11 +345,11 @@ public class KeyForAnnotatedTypeFactory
       this.viewpointAdaptedCopier.visit(declaredMethodType, methodType);
       AnnotatedTypeMirror returnType = methodType.getReturnType();
       if (isMisnamed[0]) {
-        // Replace only the primary annotation.  An error expression that remains within the type
+        // Change only the primary annotation.  An error expression that remains within the type
         // names no map, so a client cannot add a non-key to a returned collection of keys.
         AnnotationMirror keyForAnno = returnType.getPrimaryAnnotation(KeyFor.class);
-        if (keyForAnno != null && containsErrorExpression(keyForAnno)) {
-          returnType.replaceAnnotation(((KeyForAnnotatedTypeFactory) factory).UNKNOWNKEYFOR);
+        if (keyForAnno != null) {
+          returnType.replaceAnnotation(withoutErrorExpressions(keyForAnno));
         }
       } else {
         this.errorAnnoReplacer.visit(returnType);
@@ -350,15 +357,24 @@ public class KeyForAnnotatedTypeFactory
     }
 
     /**
-     * Returns true if some map expression of the given annotation is an error expression.
+     * Returns the given annotation, without its map expressions that are error expressions.
      *
      * @param keyForAnno a {@code @KeyFor} annotation
-     * @return true if some map expression of {@code keyForAnno} is an error expression
+     * @return {@code keyForAnno} without its error expressions, or {@code @UnknownKeyFor} if every
+     *     map expression is an error expression
      */
-    private boolean containsErrorExpression(AnnotationMirror keyForAnno) {
-      ExecutableElement valueElement = ((KeyForAnnotatedTypeFactory) factory).keyForValueElement;
-      return AnnotationUtils.getElementValueArray(keyForAnno, valueElement, String.class).stream()
-          .anyMatch(DependentTypesError::isExpressionError);
+    private AnnotationMirror withoutErrorExpressions(AnnotationMirror keyForAnno) {
+      KeyForAnnotatedTypeFactory keyForFactory = (KeyForAnnotatedTypeFactory) factory;
+      Set<String> maps =
+          new LinkedHashSet<>(
+              AnnotationUtils.getElementValueArray(
+                  keyForAnno, keyForFactory.keyForValueElement, String.class));
+      if (!maps.removeIf(DependentTypesError::isExpressionError)) {
+        return keyForAnno;
+      }
+      return maps.isEmpty()
+          ? keyForFactory.UNKNOWNKEYFOR
+          : keyForFactory.createKeyForAnnotationMirrorWithValue(maps);
     }
 
     /**
@@ -677,9 +693,24 @@ public class KeyForAnnotatedTypeFactory
           return fieldAccess;
         }
 
+        TypeMirror lookupType = receiver.getType();
+        if (currentClass != null && receiver instanceof ThisReference) {
+          // The type of `receiver` might be a class that is unrelated to `currentClass`, such as an
+          // inner class whose constructor is being invoked.  Use the innermost class that has the
+          // field.
+          TypeMirror declaringType = field.getEnclosingElement().asType();
+          TypeElement enclosing = currentClass;
+          while (enclosing != null) {
+            if (TypesUtils.isErasedSubtype(enclosing.asType(), declaringType, factory.types)) {
+              lookupType = enclosing.asType();
+              break;
+            }
+            enclosing = ElementUtils.enclosingTypeElement(enclosing.getEnclosingElement());
+          }
+        }
         TypeMirror type = fieldAccess.getType();
-        TypeMirror receiverType = TypesUtils.upperBound(receiver.getType());
-        if (!factory.types.isSameType(receiver.getType(), fieldAccess.getReceiver().getType())
+        TypeMirror receiverType = TypesUtils.upperBound(lookupType);
+        if (!factory.types.isSameType(lookupType, fieldAccess.getReceiver().getType())
             && receiverType instanceof DeclaredType declaredType
             && receiverType.getKind() == TypeKind.DECLARED
             && TypesUtils.isErasedSubtype(
@@ -747,10 +778,17 @@ public class KeyForAnnotatedTypeFactory
         }
 
         if (named.equals(method)) {
+          // For `this` and `super`, use the type in which the method was looked up.  The type of
+          // `receiver` might be a class that is unrelated to `currentClass`, such as an inner class
+          // whose constructor is being invoked.
+          TypeMirror lookupType =
+              receiver instanceof ThisReference || receiver instanceof SuperReference
+                  ? receiverType
+                  : receiver.getType();
           // Prefer the stored type, which might reflect inference of method type arguments.
           if (ElementUtils.isStatic(method)
               || !method.getTypeParameters().isEmpty()
-              || factory.types.isSameType(receiver.getType(), methodCall.getReceiver().getType())) {
+              || factory.types.isSameType(lookupType, methodCall.getReceiver().getType())) {
             return withStoredType;
           }
         } else {
@@ -789,43 +827,6 @@ public class KeyForAnnotatedTypeFactory
         }
       }
     }
-  }
-
-  /**
-   * Returns the class in which to start looking up a field of an expression of the given type.
-   *
-   * @param type a type
-   * @return the class in which to start looking up a field of an expression of type {@code type},
-   *     or null if there is none
-   */
-  private static @Nullable TypeElement classOfType(TypeMirror type) {
-    TypeMirror bound = TypesUtils.upperBound(type);
-    while (bound instanceof IntersectionType intersection) {
-      // Only the first bound can be a class, and interfaces have no instance fields.
-      bound = TypesUtils.upperBound(intersection.getBounds().get(0));
-    }
-    return TypesUtils.getTypeElement(bound);
-  }
-
-  /**
-   * Returns true if looking up the name of {@code field} in {@code type} finds a different field.
-   *
-   * @param field an instance field
-   * @param type the class in which to start the lookup, or null
-   * @return true if {@code type}, or a superclass of it that precedes the class that declares
-   *     {@code field}, declares a field with the same name as {@code field}
-   */
-  private static boolean isHiddenIn(VariableElement field, @Nullable TypeElement type) {
-    Element declaringClass = field.getEnclosingElement();
-    String name = field.getSimpleName().toString();
-    TypeElement current = type;
-    while (current != null && !current.equals(declaringClass)) {
-      if (ElementUtils.findFieldInType(current, name) != null) {
-        return true;
-      }
-      current = TypesUtils.getTypeElement(current.getSuperclass());
-    }
-    return false;
   }
 
   /**
