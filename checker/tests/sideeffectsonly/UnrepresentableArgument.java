@@ -12,6 +12,8 @@ public class UnrepresentableArgument {
 
   @Tainted Object a;
   @Tainted Object b;
+  // `this` is not a String, so modifying the object that `s` refers to does not modify `this.a`.
+  @Tainted String s;
 
   @EnsuresQualifier(expression = "#1", qualifier = Untainted.class)
   // :: error: contracts.postcondition
@@ -36,8 +38,9 @@ public class UnrepresentableArgument {
 
   void otherArgumentIsModified() {
     makeUntainted(a);
-    // The call modifies only `this.b`, so the refinement of `this.a` survives.
-    modifies(b);
+    // The call modifies only the object that `this.s` refers to, which is not `this`, so the
+    // refinement of `this.a` survives.
+    modifies(s);
     @Untainted Object y = a;
   }
 }
