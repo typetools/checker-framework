@@ -1,0 +1,25 @@
+package org.checkerframework.afu.annotator.tests;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
+
+// This is version 1 of the class.  See ../Makefile.
+public class Versions {
+
+  class UnboundedThenInterface<T extends @org.checkerframework.afu.annotator.tests.VersionsA Object> {}
+
+  class UnboundedThenClass<T extends @org.checkerframework.afu.annotator.tests.VersionsA Object> {}
+
+  class InterfaceThenUnbounded<T extends @org.checkerframework.afu.annotator.tests.VersionsA Object & Comparable<T>> {}
+
+  class InterfaceThenInterface<T extends @org.checkerframework.afu.annotator.tests.VersionsA Object & Comparable<T>> {}
+
+  class InterfaceThenClass<T extends @org.checkerframework.afu.annotator.tests.VersionsA Object & Comparable<T>> {}
+
+  class ClassThenUnbounded<T extends @org.checkerframework.afu.annotator.tests.VersionsA Number> {}
+
+  class ClassThenInterface<T extends @org.checkerframework.afu.annotator.tests.VersionsA Number> {}
+}
+
+@Target(ElementType.TYPE_USE)
+@interface VersionsA {}

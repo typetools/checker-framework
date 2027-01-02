@@ -34,7 +34,7 @@ DEBUG :=
 default : all
 
 .PHONY: all test clean default
-all : $(DIFFS) abbreviated converted enum-imports ad-hoc issue155 system-test source-extension showdiffs results
+all : $(DIFFS) abbreviated converted enum-imports ad-hoc issue155 multiple-versions system-test source-extension showdiffs results
 
 test: all
 
@@ -57,6 +57,10 @@ ad-hoc:
 .PHONY: issue155
 issue155:
 	${MAKE} -C issue155
+
+.PHONY: multiple-versions
+multiple-versions:
+	${MAKE} -C multiple-versions
 
 .PHONY: source-extension
 source-extension:
@@ -126,5 +130,6 @@ clean :
 	@${MAKE} -C enum-imports --quiet clean
 	@${MAKE} -C ad-hoc --quiet clean
 	@${MAKE} -C issue155 --quiet clean
+	@${MAKE} -C multiple-versions --quiet clean
 	@${MAKE} -C source-extension --quiet clean
 	@${MAKE} -C system-test --quiet clean
