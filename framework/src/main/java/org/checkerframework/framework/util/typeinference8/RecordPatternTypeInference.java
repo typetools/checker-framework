@@ -80,19 +80,23 @@ public class RecordPatternTypeInference {
 
   /**
    * The result of inferring the type of a record pattern: the matched type, why inference failed
-   * (if it did), and the types of the record components as members of the inferred type.
+   * (if it did), the inferred type, and the types of the record components as members of the
+   * inferred type.
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @param failure why inference failed, or null if it did not fail
-   * @param componentTypes the types of the record components as members of the inferred
-   *     parameterization of the record class, before upward projection, in declaration order; if
-   *     inference failed, they are members of the Java type of the record pattern with default
-   *     annotations, except that its primary qualifiers are those of {@code matchedType}, limited
-   *     to the qualifier upper bound of the record class
+   * @param patternType the inferred parameterization of the record class, before upward projection;
+   *     if inference failed, the Java type of the record pattern with default annotations. In
+   *     either case, its primary qualifiers are those of {@code matchedType}, limited to the
+   *     qualifier upper bound of the record class. It is the type of the receiver of each accessor
+   *     invocation that the record pattern performs, before capture conversion.
+   * @param componentTypes the types of the record components as members of {@code patternType}, in
+   *     declaration order
    */
   public record Result(
       AnnotatedTypeMirror matchedType,
       @Nullable Failure failure,
+      AnnotatedDeclaredType patternType,
       List<AnnotatedTypeMirror> componentTypes) {}
 
   /**
@@ -164,7 +168,10 @@ public class RecordPatternTypeInference {
             .getQualifierUpperBounds()
             .limitToBound(patternType.getUnderlyingType(), matchedType.getAnnotations()));
     return new Result(
-        matchedType.deepCopy(), failure, typeFactory.getRecordComponentTypes(patternType));
+        matchedType.deepCopy(),
+        failure,
+        patternType,
+        typeFactory.getRecordComponentTypes(patternType));
   }
 
   /**

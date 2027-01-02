@@ -20,6 +20,13 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+A record pattern is checked as an invocation of the accessor of each record
+component, even if the nested pattern uses `var`.  If the matched value does not
+satisfy an accessor's receiver type or precondition, the checker issues a
+`method.invocation` or `contracts.precondition` error at the record pattern.
+If an accessor is not side-effect-free, the record pattern discards type
+refinements, as an explicit invocation does.
+
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
