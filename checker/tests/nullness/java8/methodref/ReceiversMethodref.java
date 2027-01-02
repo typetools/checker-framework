@@ -60,7 +60,7 @@ class MyClass {
     class Nested {
       // :: error: [nullness.on.receiver]
       void context1(@Nullable Nested this) {
-        // :: error: [methodref.receiver.bound]
+        // The receiver is MySubClass.this, which is non-null, not the @Nullable Nested.this.
         Bound b = MySubClass.super::take;
       }
 
