@@ -22,34 +22,24 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 # The directory into which a script clones each downstream project (a project that the script
 # type-checks, such as Daikon or Guava).  It is not the parent directory of this clone, because that
 # directory can contain a developer's own clone of the project, which the script would update and
-# build.  To type-check your own clones, set DOWNSTREAM_DIR to the directory that contains them.
-# Do not edit a clone that is in the default directory, because the next run of a script deletes it.
+# build.
+# Do not edit a clone that is in this directory, because the next run of a script deletes it.  For
+# the same reason, do not run two scripts for the same downstream project at the same time in one
+# working copy.
 # Each downstream project that uses Gradle must have a settings file; otherwise, Gradle would use
 # the one in this clone.
-if [ -n "${DOWNSTREAM_DIR:-}" ]; then
-  DOWNSTREAM_DIR_IS_DEFAULT=
-else
-  DOWNSTREAM_DIR_IS_DEFAULT=1
-  # Do not export DOWNSTREAM_DIR, because a script that this one runs would treat DOWNSTREAM_DIR as
-  # set by the user.
-  DOWNSTREAM_DIR="$(cd -- "$SCRIPT_DIR"/../.. && pwd -P)/build/downstream"
-fi
+DOWNSTREAM_DIR="$(cd -- "$SCRIPT_DIR"/../.. && pwd -P)/build/downstream"
 echo "DOWNSTREAM_DIR=$DOWNSTREAM_DIR"
 
 # Clones a downstream project into "$DOWNSTREAM_DIR/REPO_NAME", using the fork and branch that match
 # this clone if they exist.  Run this function from this clone.
-# If DOWNSTREAM_DIR is the default, first deletes any existing clone.  In an existing directory,
-# "git-clone-related" would only run "git pull".  That would not change to a matching branch that was
-# created since the last run.  Also, if the directory lacked a valid ".git", "git pull" would update
-# this clone.
-# If the user set DOWNSTREAM_DIR, pulls an existing clone rather than deleting it.
+# First deletes any existing clone, because "git-clone-related" would only run "git pull" in it.
+# That would not change to a matching branch that was created since the last run.
 # The first argument is the GitHub organization of the upstream repository, such as "typetools".
 # The second argument is the repository name, such as "guava".
 clone_downstream() {
   local upstream_org="$1" repo_name="$2"
-  if [ -n "$DOWNSTREAM_DIR_IS_DEFAULT" ]; then
-    rm -rf "${DOWNSTREAM_DIR:?}/${repo_name:?}"
-  fi
+  rm -rf "${DOWNSTREAM_DIR:?}/${repo_name:?}"
   "$GIT_SCRIPTS/git-clone-related" "$upstream_org" "$repo_name" "$DOWNSTREAM_DIR/$repo_name"
 }
 
