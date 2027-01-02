@@ -26,8 +26,8 @@ fi
 
 gradle_retry assembleForJavac -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.internal.http.connectionTimeout=60000
 
-"$SCRIPT_DIR/.git-scripts/git-clone-related" typetools beam
-cd ../beam
+clone_downstream typetools beam
+cd "$DOWNSTREAM_DIR/beam"
 
 # typecheck.sh retries Gradle runs that fail for network reasons.
 ./typecheck.sh "$GROUPARG"

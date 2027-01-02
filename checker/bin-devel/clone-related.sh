@@ -19,6 +19,30 @@ export CHECKERFRAMEWORK="${CHECKERFRAMEWORK:-$(pwd -P)}"
 echo "CHECKERFRAMEWORK=$CHECKERFRAMEWORK"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 
+# The directory into which a script clones each downstream project (a project that the script
+# type-checks, such as Daikon or Guava).  It is not the parent directory of this clone, because that
+# directory can contain a developer's own clone of the project, which the script would update and
+# build.
+# Do not edit a clone that is in this directory, because the next run of a script deletes it.  For
+# the same reason, do not run two scripts for the same downstream project at the same time in one
+# working copy.
+# Each downstream project that uses Gradle must have a settings file; otherwise, Gradle would use
+# the one in this clone.
+DOWNSTREAM_DIR="$(cd -- "$SCRIPT_DIR"/../.. && pwd -P)/build/downstream"
+echo "DOWNSTREAM_DIR=$DOWNSTREAM_DIR"
+
+# Clones a downstream project into "$DOWNSTREAM_DIR/REPO_NAME", using the fork and branch that match
+# this clone if they exist.  Run this function from this clone.
+# First deletes any existing clone, because "git-clone-related" would only run "git pull" in it.
+# That would not change to a matching branch that was created since the last run.
+# The first argument is the GitHub organization of the upstream repository, such as "typetools".
+# The second argument is the repository name, such as "guava".
+clone_downstream() {
+  local upstream_org="$1" repo_name="$2"
+  rm -rf "${DOWNSTREAM_DIR:?}/${repo_name:?}"
+  "$GIT_SCRIPTS/git-clone-related" "$upstream_org" "$repo_name" "$DOWNSTREAM_DIR/$repo_name"
+}
+
 IS_CI="$("$SCRIPT_DIR"/is-ci.sh)"
 export IS_CI
 if [ -n "$IS_CI" ]; then

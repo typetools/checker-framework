@@ -43,9 +43,8 @@ failing_packages=""
 echo "PACKAGES=" "${PACKAGES[@]}"
 for PACKAGE in "${PACKAGES[@]}"; do
   echo "PACKAGE=${PACKAGE}"
-  PACKAGEDIR="/tmp/${PACKAGE}"
-  rm -rf "${PACKAGEDIR}"
-  "$SCRIPT_DIR/.git-scripts/git-clone-related" plume-lib "${PACKAGE}" "${PACKAGEDIR}"
+  PACKAGEDIR="$DOWNSTREAM_DIR/${PACKAGE}"
+  clone_downstream plume-lib "${PACKAGE}"
   # Uses "compileJava" target instead of "assemble" to avoid the javadoc error "Error fetching URL:
   # https://docs.oracle.com/en/java/javase/25/docs/api/" due to network problems.
   echo "About to call ./gradlew -PcfVersion=local compileJava"

@@ -14,8 +14,8 @@ source "$SCRIPT_DIR"/clone-related.sh
 echo "running \"./gradlew assembleForJavac\" for checker-framework"
 gradle_retry assembleForJavac -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.internal.http.connectionTimeout=60000
 
-"$SCRIPT_DIR/.git-scripts/git-clone-related" codespecs daikon
-cd ../daikon
+clone_downstream codespecs daikon
+cd "$DOWNSTREAM_DIR/daikon"
 git log | head -n 5
 
 # Under CI, there are two CPUs, but limit to 1 to avoid out-of-memory error.
