@@ -1394,10 +1394,25 @@ public class ValueTransfer extends CFTransfer {
     // The range of a floating-point operand encloses its values, which is what == and != and the
     // strict comparisons need.  A non-strict comparison of an integral operand against it uses a
     // tighter bound: for an int i, i <= 5.5 implies i <= 5, and i >= 5.5 implies i >= 6.
-    Range rightUpperForLeft = integralBound(rightRange, rightAnno, leftNode, true);
-    Range rightLowerForLeft = integralBound(rightRange, rightAnno, leftNode, false);
-    Range leftUpperForRight = integralBound(leftRange, leftAnno, rightNode, true);
-    Range leftLowerForRight = integralBound(leftRange, leftAnno, rightNode, false);
+    //
+    // Promotion of an integral operand to a floating-point type can round it.  Therefore, an
+    // operand is refined by the other operand's promoted values.  Furthermore, ==, <=, and >=
+    // permit an integral operand to have any value that rounds to a permitted value.  For example,
+    // if i is 16777217 and f is 16777216, then i == f is true.  A strict comparison does not need
+    // the latter adjustment, because rounding is monotonic:  if i < f, then the exact value of i is
+    // less than f.
+    Range leftPromoted = roundByPromotion(leftRange, leftNode);
+    Range rightPromoted = roundByPromotion(rightRange, rightNode);
+    Range rightEqualForLeft = undoPromotion(rightPromoted, leftNode);
+    Range leftEqualForRight = undoPromotion(leftPromoted, rightNode);
+    Range rightUpperForLeft =
+        undoPromotion(integralBound(rightPromoted, rightAnno, leftNode, true), leftNode);
+    Range rightLowerForLeft =
+        undoPromotion(integralBound(rightPromoted, rightAnno, leftNode, false), leftNode);
+    Range leftUpperForRight =
+        undoPromotion(integralBound(leftPromoted, leftAnno, rightNode, true), rightNode);
+    Range leftLowerForRight =
+        undoPromotion(integralBound(leftPromoted, leftAnno, rightNode, false), rightNode);
 
     if (mightExceedLongRange(leftNode, leftRange) || mightExceedLongRange(rightNode, rightRange)) {
       // Refining the other operand would be unsound.  For example, `l < Double.POSITIVE_INFINITY`
@@ -1425,18 +1440,18 @@ public class ValueTransfer extends CFTransfer {
 
     switch (op) {
       case EQUAL -> {
-        thenLeftRange = leftRange.refineEqualTo(rightRange);
-        thenRightRange = thenLeftRange; // Equality only needs to be computed once.
-        elseLeftRange = leftRange.refineNotEqualTo(rightRange);
-        elseRightRange = rightRange.refineNotEqualTo(leftRange);
+        thenLeftRange = leftRange.refineEqualTo(rightEqualForLeft);
+        thenRightRange = rightRange.refineEqualTo(leftEqualForRight);
+        elseLeftRange = leftRange.refineNotEqualTo(rightPromoted);
+        elseRightRange = rightRange.refineNotEqualTo(leftPromoted);
       }
       case GREATER_THAN -> {
         if (rightIsLoopBoundLiteral) {
           thenLeftRange = Range.createOrNothing(rightRange.from + 1, leftRange.to);
           thenRightRange = rightRange;
         } else {
-          thenLeftRange = leftRange.refineGreaterThan(rightRange);
-          thenRightRange = rightRange.refineLessThan(leftRange);
+          thenLeftRange = leftRange.refineGreaterThan(rightPromoted);
+          thenRightRange = rightRange.refineLessThan(leftPromoted);
         }
         elseLeftRange = leftRange.refineLessThanEq(rightUpperForLeft);
         elseRightRange = rightRange.refineGreaterThanEq(leftLowerForRight);
@@ -1449,16 +1464,16 @@ public class ValueTransfer extends CFTransfer {
           thenLeftRange = leftRange.refineGreaterThanEq(rightLowerForLeft);
           thenRightRange = rightRange.refineLessThanEq(leftUpperForRight);
         }
-        elseLeftRange = leftRange.refineLessThan(rightRange);
-        elseRightRange = rightRange.refineGreaterThan(leftRange);
+        elseLeftRange = leftRange.refineLessThan(rightPromoted);
+        elseRightRange = rightRange.refineGreaterThan(leftPromoted);
       }
       case LESS_THAN -> {
         if (rightIsLoopBoundLiteral) {
           thenLeftRange = Range.createOrNothing(leftRange.from, rightRange.to - 1);
           thenRightRange = rightRange;
         } else {
-          thenLeftRange = leftRange.refineLessThan(rightRange);
-          thenRightRange = rightRange.refineGreaterThan(leftRange);
+          thenLeftRange = leftRange.refineLessThan(rightPromoted);
+          thenRightRange = rightRange.refineGreaterThan(leftPromoted);
         }
         elseLeftRange = leftRange.refineGreaterThanEq(rightLowerForLeft);
         elseRightRange = rightRange.refineLessThanEq(leftUpperForRight);
@@ -1471,14 +1486,14 @@ public class ValueTransfer extends CFTransfer {
           thenLeftRange = leftRange.refineLessThanEq(rightUpperForLeft);
           thenRightRange = rightRange.refineGreaterThanEq(leftLowerForRight);
         }
-        elseLeftRange = leftRange.refineGreaterThan(rightRange);
-        elseRightRange = rightRange.refineLessThan(leftRange);
+        elseLeftRange = leftRange.refineGreaterThan(rightPromoted);
+        elseRightRange = rightRange.refineLessThan(leftPromoted);
       }
       case NOT_EQUAL -> {
-        thenLeftRange = leftRange.refineNotEqualTo(rightRange);
-        thenRightRange = rightRange.refineNotEqualTo(leftRange);
-        elseLeftRange = leftRange.refineEqualTo(rightRange);
-        elseRightRange = elseLeftRange; // Equality only needs to be computed once.
+        thenLeftRange = leftRange.refineNotEqualTo(rightPromoted);
+        thenRightRange = rightRange.refineNotEqualTo(leftPromoted);
+        elseLeftRange = leftRange.refineEqualTo(rightEqualForLeft);
+        elseRightRange = rightRange.refineEqualTo(leftEqualForRight);
       }
       default -> throw new TypeSystemError("ValueTransfer: unsupported operation: " + op);
     }
@@ -1487,7 +1502,7 @@ public class ValueTransfer extends CFTransfer {
       if (rightIsLoopBoundLiteral) {
         // Replace current annotation in store, don't LUB.
         AnnotationMirror thenLeftAnno =
-            clampToType(atypeFactory.createIntRangeAnnotation(thenLeftRange), leftJe.getType());
+            atypeFactory.createIntRangeAnnotation(clampToType(thenLeftRange, leftJe.getType()));
         thenStore.replaceValue(leftJe, thenLeftAnno);
       } else {
         createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
@@ -1517,6 +1532,65 @@ public class ValueTransfer extends CFTransfer {
   private static boolean mightExceedLongRange(Node node, Range range) {
     return (range.contains(Long.MIN_VALUE) || range.contains(Long.MAX_VALUE))
         && TypesUtils.isFloatingPoint(JavaExpression.fromNode(node).getType());
+  }
+
+  /**
+   * Returns the range of {@code node}'s value after the value is rounded to {@code node}'s type.
+   *
+   * <p>The result differs from {@code range} only if {@code node}'s type is a floating-point type
+   * that cannot represent a bound of {@code range}.
+   *
+   * @param range the range of {@code node}'s value, before promotion
+   * @param node an operand of a comparison, after promotion
+   * @return the range of {@code node}'s value, after promotion
+   */
+  private static Range roundByPromotion(Range range, Node node) {
+    if (range.isNothing()) {
+      return range;
+    }
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+    if (kind == TypeKind.FLOAT) {
+      return Range.create((long) (float) range.from, (long) (float) range.to);
+    } else if (kind == TypeKind.DOUBLE) {
+      return Range.create((long) (double) range.from, (long) (double) range.to);
+    } else {
+      return range;
+    }
+  }
+
+  /**
+   * Returns a range that contains every integer that promotion might round to a value in {@code
+   * range}. Returns {@code range} itself if {@code node} is not an integral value that is promoted
+   * to a floating-point type.
+   *
+   * @param range a range of values of {@code node}'s type
+   * @param node an operand of a comparison, after promotion
+   * @return a range that contains the values, before promotion, that promotion might round to a
+   *     value in {@code range}
+   */
+  private static Range undoPromotion(Range range, Node node) {
+    // JavaExpression.fromNode ignores the widening conversion.
+    if (range.isNothing()
+        || !TypesUtils.isIntegralPrimitiveOrBoxed(JavaExpression.fromNode(node).getType())) {
+      return range;
+    }
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+    double below;
+    double above;
+    if (kind == TypeKind.FLOAT) {
+      below = Math.nextDown((float) range.from);
+      above = Math.nextUp((float) range.to);
+    } else if (kind == TypeKind.DOUBLE) {
+      below = Math.nextDown((double) range.from);
+      above = Math.nextUp((double) range.to);
+    } else {
+      return range;
+    }
+    // If the adjacent floating-point number is at most 1 away, then no integer beyond the bound
+    // rounds to the bound.
+    return Range.create(
+        (double) range.from - below > 1 ? (long) below : range.from,
+        above - (double) range.to > 1 ? (long) above : range.to);
   }
 
   /**
@@ -1550,27 +1624,23 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns {@code anno}, without the values that {@code type} cannot represent, if {@code anno} is
-   * an {@code @IntRange} annotation and {@code type} is integral; otherwise returns {@code anno}.
+   * Returns {@code range}, without the values that {@code type} cannot represent, if {@code type}
+   * is integral; otherwise returns {@code range}.
    *
    * <p>A comparison promotes its operands, so it can refine a {@code char} to a range such as
    * [48..2147483647]. If the store contained that range, then {@link #writesAsUnsigned} would treat
    * the upper bound as a negative value that is written as an unsigned number.
    *
-   * @param anno an annotation that writes each value as the run-time value
-   * @param type the type of the expression that {@code anno} describes
-   * @return an annotation for the values of type {@code type} that {@code anno} permits
+   * @param range a range of run-time values
+   * @param type the type of the expression that {@code range} describes
+   * @return the values of type {@code type} that {@code range} contains
    */
-  private AnnotationMirror clampToType(AnnotationMirror anno, TypeMirror type) {
+  private static Range clampToType(Range range, TypeMirror type) {
     TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(type);
-    if (kind == null || !TypeKindUtils.isIntegral(kind) || !atypeFactory.isIntRange(anno)) {
-      return anno;
+    if (kind == null || !TypeKindUtils.isIntegral(kind)) {
+      return range;
     }
-    Range range = atypeFactory.getRange(anno);
-    if (range == null) {
-      return anno;
-    }
-    return atypeFactory.createIntRangeAnnotation(range.intersect(Range.create(kind)));
+    return range.intersect(Range.create(kind));
   }
 
   /**
@@ -1584,7 +1654,10 @@ public class ValueTransfer extends CFTransfer {
    */
   private void createAnnotationFromResultsAndAddToStore(CFStore store, List<?> results, Node node) {
     AnnotationMirror anno = atypeFactory.createResultingAnnotation(node.getType(), results);
-    addAnnotationToStore(store, anno, node);
+    // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
+    for (Node internal : splitAssignments(node)) {
+      addAnnotationToStore(store, anno, node, internal);
+    }
   }
 
   /**
@@ -1597,8 +1670,13 @@ public class ValueTransfer extends CFTransfer {
    * annotation is {@code @IntRange} or {@code @IntVal} is an integer, so it is refined. The operand
    * of a widening conversion, such as an int that is compared to a double, is refined too.
    *
+   * <p>If the node is an assignment, its parts can have different types. Does not refine a part
+   * whose own annotation writes a negative value as an unsigned number. For example, in {@code (i =
+   * b) < 225}, {@code i} is an int but {@code b} might be a byte whose values are written as 200
+   * through 250.
+   *
    * @param store the store
-   * @param range the range to create an annotation for
+   * @param range the range to create an annotation for; it contains run-time values
    * @param node a node whose existing annotation to refine
    * @param nodeAnno the Constant Value Checker annotation of {@code node}'s value before the
    *     refinement
@@ -1610,8 +1688,34 @@ public class ValueTransfer extends CFTransfer {
         && !AnnotationUtils.areSameByName(nodeAnno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
       return;
     }
-    AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(range);
-    addAnnotationToStore(store, anno, node);
+    // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
+    for (Node internal : splitAssignments(node)) {
+      TypeMirror type = JavaExpression.fromNode(internal).getType();
+      if (writesAsUnsigned(
+          TypeKindUtils.primitiveOrBoxedToTypeKind(type), getCurrentAnnotation(store, internal))) {
+        continue;
+      }
+      AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(clampToType(range, type));
+      addAnnotationToStore(store, anno, node, internal);
+    }
+  }
+
+  /**
+   * Returns the Constant Value Checker annotation of a part of a comparison operand. Uses the store
+   * if it contains a value for the part, and otherwise the value that dataflow computed for the
+   * part. For example, the store might not contain a value for a field that has not been assigned.
+   *
+   * @param store the store
+   * @param part an element of the result of {@link #splitAssignments}
+   * @return the annotation of {@code part}, or null if it is not known
+   */
+  private @Nullable AnnotationMirror getCurrentAnnotation(CFStore store, Node part) {
+    JavaExpression je = JavaExpression.fromNode(part);
+    CFValue value = CFAbstractStore.canInsertJavaExpression(je) ? store.getValue(je) : null;
+    if (value == null && !part.isLValue()) {
+      value = analysis.getValue(part);
+    }
+    return value == null ? null : getValueAnnotation(value);
   }
 
   /**
@@ -1619,37 +1723,36 @@ public class ValueTransfer extends CFTransfer {
    * current value and the new one are simultaneously true after this method call.
    *
    * @param store the store to side-effect
-   * @param anno the new value for the node; it writes each value as the run-time value
-   * @param node the node whose value to update in the store
+   * @param anno the new value for {@code internal}
+   * @param node a comparison operand
+   * @param internal the node whose value to update in the store; it is an element of the result of
+   *     calling {@link #splitAssignments} on {@code node}
    */
-  private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
-    // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
-    for (Node internal : splitAssignments(node)) {
-      JavaExpression je = JavaExpression.fromNode(internal);
-      CFValue currentValueFromStore;
-      if (CFAbstractStore.canInsertJavaExpression(je)) {
-        currentValueFromStore = store.getValue(je);
-      } else {
-        // Don't just `continue;` which would skip the calls to refine{Array,String}...
-        currentValueFromStore = null;
-      }
-      AnnotationMirror currentAnno =
-          (currentValueFromStore == null
-              ? atypeFactory.UNKNOWNVAL
-              : getValueAnnotation(currentValueFromStore));
-      // Combine the new annotations based on the results of the comparison with the existing
-      // type.
-      @SuppressWarnings("nullness:assignment") // both annotations are in the same hierarchy
-      @NonNull AnnotationMirror newAnno =
-          qualHierarchy.greatestLowerBoundShallow(
-              clampToType(anno, je.getType()), je.getType(), currentAnno, je.getType());
-      store.insertValue(je, newAnno);
+  private void addAnnotationToStore(
+      CFStore store, AnnotationMirror anno, Node node, Node internal) {
+    JavaExpression je = JavaExpression.fromNode(internal);
+    CFValue currentValueFromStore;
+    if (CFAbstractStore.canInsertJavaExpression(je)) {
+      currentValueFromStore = store.getValue(je);
+    } else {
+      // Don't just `return;` which would skip the calls to refine{Array,String}...
+      currentValueFromStore = null;
+    }
+    AnnotationMirror currentAnno =
+        (currentValueFromStore == null
+            ? atypeFactory.UNKNOWNVAL
+            : getValueAnnotation(currentValueFromStore));
+    // Combine the new annotations based on the results of the comparison with the existing
+    // type.
+    @SuppressWarnings("nullness:assignment") // both annotations are in the same hierarchy
+    @NonNull AnnotationMirror newAnno =
+        qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
+    store.insertValue(je, newAnno);
 
-      if (node instanceof FieldAccessNode) {
-        refineArrayAtLengthAccess((FieldAccessNode) internal, store);
-      } else if (node instanceof MethodInvocationNode miNode) {
-        refineAtLengthInvocation(miNode, store);
-      }
+    if (node instanceof FieldAccessNode) {
+      refineArrayAtLengthAccess((FieldAccessNode) internal, store);
+    } else if (node instanceof MethodInvocationNode miNode) {
+      refineAtLengthInvocation(miNode, store);
     }
   }
 
