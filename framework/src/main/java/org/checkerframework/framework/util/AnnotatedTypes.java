@@ -918,7 +918,8 @@ public final class AnnotatedTypes {
    *       replacements.
    *   <li>If the underlying types of {@code type1} and {@code type2} are not in a subtyping
    *       relationship, then return an annotated intersection type whose bounds are {@code type1}
-   *       and {@code type2}.
+   *       and {@code type2}. If either of them is itself an intersection type, then its bounds
+   *       appear in place of it.
    * </ol>
    *
    * @param atypeFactory the AnnotatedTypeFactory
@@ -982,24 +983,28 @@ public final class AnnotatedTypes {
     AnnotatedIntersectionType glb =
         (AnnotatedIntersectionType) AnnotatedTypeMirror.createType(glbJava, atypeFactory, false);
 
+    // The bounds of type1 and type2, for each of them that is an intersection type.  Javac's glb
+    // contains these bounds rather than the intersection type.
+    List<AnnotatedTypeMirror> nestedBounds = new ArrayList<>();
+    if (type1 instanceof AnnotatedIntersectionType intersection1) {
+      nestedBounds.addAll(intersection1.getBounds());
+    }
+    if (type2 instanceof AnnotatedIntersectionType intersection2) {
+      nestedBounds.addAll(intersection2.getBounds());
+    }
+
     List<AnnotatedTypeMirror> newBounds = new ArrayList<>(2);
     for (AnnotatedTypeMirror bound : glb.getBounds()) {
       if (types.isSameType(bound.getUnderlyingType(), tm1)) {
         newBounds.add(type1.deepCopy());
       } else if (types.isSameType(bound.getUnderlyingType(), tm2)) {
         newBounds.add(type2.deepCopy());
-      } else if (type1.getKind() == TypeKind.INTERSECTION) {
-        AnnotatedIntersectionType intertype1 = (AnnotatedIntersectionType) type1;
-        for (AnnotatedTypeMirror otherBound : intertype1.getBounds()) {
-          if (types.isSameType(bound.getUnderlyingType(), otherBound.getUnderlyingType())) {
-            newBounds.add(otherBound.deepCopy());
-          }
-        }
-      } else if (type2.getKind() == TypeKind.INTERSECTION) {
-        AnnotatedIntersectionType intertype2 = (AnnotatedIntersectionType) type2;
-        for (AnnotatedTypeMirror otherBound : intertype2.getBounds()) {
-          if (types.isSameType(bound.getUnderlyingType(), otherBound.getUnderlyingType())) {
-            newBounds.add(otherBound.deepCopy());
+      } else if (!nestedBounds.isEmpty()) {
+        for (AnnotatedTypeMirror nestedBound : nestedBounds) {
+          if (types.isSameType(bound.getUnderlyingType(), nestedBound.getUnderlyingType())) {
+            newBounds.add(nestedBound.deepCopy());
+            // Both type1 and type2 might have this bound.
+            break;
           }
         }
       } else {

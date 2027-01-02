@@ -5852,8 +5852,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 .getLowerBound()
                 .replaceAnnotations(wildcardType.getSuperBound().getPrimaryAnnotations());
           } else {
-            newArg = this.toAnnotatedType(correctArgType, false);
-            newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
+            // The ground type argument is the greatest lower bound of the declared bound of the
+            // type parameter and the wildcard's bound (JLS 9.9), nested qualifiers included.
+            TypeElement typeElement = (TypeElement) declaredType.asElement();
+            // `typeVariablesFromUse` viewpoint-adapts the dependent type qualifiers in the declared
+            // bound.  Its first argument is the declaration rather than `functionalType`.  If it
+            // were `functionalType`, then a declared bound such as `T` in `R extends T` could
+            // become a wildcard, which `annotatedGLB` cannot handle.
+            AnnotatedTypeMirror declaredBound =
+                typeVariablesFromUse(getAnnotatedType(typeElement), typeElement)
+                    .get(i)
+                    .getUpperBound();
+            AnnotatedTypeMirror glb =
+                AnnotatedTypes.annotatedGLB(this, declaredBound, wildcardType.getExtendsBound());
+            if (types.isSameType(glb.getUnderlyingType(), correctArgType)) {
+              newArg = glb;
+            } else {
+              // For example, javac inferred correctArgType from the parameter types of an
+              // explicitly typed lambda (JLS 18.5.3).
+              newArg = this.toAnnotatedType(correctArgType, false);
+              newArg.replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
+            }
           }
 
           typeVarToTypeArg.put(typeVariable, newArg);
