@@ -46,8 +46,7 @@ import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.Unknown;
-import org.checkerframework.dataflow.qual.Deterministic;
-import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.ParameterizedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -297,6 +296,47 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       MethodInvocationTree methodInvocationTree,
       AnnotatedTypeMirror methodDefinitionReceiver,
       AnnotatedTypeMirror methodCallReceiver) {
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(methodInvocationTree);
+    return receiverTree == null
+        ? skipReceiverSubtypeCheck(
+            methodInvocationTree, true, null, null, methodDefinitionReceiver, methodCallReceiver)
+        : skipReceiverSubtypeCheck(
+            receiverTree,
+            false,
+            JavaExpression.fromTree(receiverTree),
+            null,
+            methodDefinitionReceiver,
+            methodCallReceiver);
+  }
+
+  /**
+   * If the receiver formal parameter has type @GuardSatisfied and the receiver actual parameter has
+   * type @GuardedBy(...), this method issues a {@code lock.not.held} error at {@code lockTree} if
+   * the guard is not satisfied, and it returns true, indicating that the receiver subtype check
+   * should be skipped. If both have type @GuardSatisfied, this method simply returns true without
+   * performing any other actions. The method returns false otherwise.
+   *
+   * @param lockTree the tree whose lock to check: the receiver expression of a method invocation, a
+   *     method invocation whose receiver is the implicit {@code this}, or a record pattern, which
+   *     invokes accessors on the matched value
+   * @param implicitThis true if {@code lockTree} is a method invocation whose receiver is the
+   *     implicit {@code this}
+   * @param self the expression whose value {@code <self>} denotes in the guard, or null if no
+   *     expression denotes it; ignored if {@code implicitThis} is true
+   * @param accessor the accessor that is invoked, if {@code lockTree} is a record pattern;
+   *     otherwise null
+   * @param methodDefinitionReceiver the ATM of the formal receiver parameter of the method being
+   *     called
+   * @param methodCallReceiver the ATM of the receiver argument of the method call
+   * @return true if the caller can skip the receiver subtype check
+   */
+  private boolean skipReceiverSubtypeCheck(
+      Tree lockTree,
+      boolean implicitThis,
+      @Nullable JavaExpression self,
+      @Nullable ExecutableElement accessor,
+      AnnotatedTypeMirror methodDefinitionReceiver,
+      AnnotatedTypeMirror methodCallReceiver) {
 
     AnnotationMirror primaryGb =
         methodCallReceiver.getPrimaryAnnotationInHierarchy(atypeFactory.GUARDEDBYUNKNOWN);
@@ -320,17 +360,28 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       AnnotationMirror guardSatisfied =
           atypeFactory.getAnnotationByClass(annos, checkerGuardSatisfiedClass);
       if (guardSatisfied != null) {
-        ExpressionTree receiverTree = TreeUtils.getReceiverTree(methodInvocationTree);
-        if (receiverTree == null) {
-          checkLockOfImplicitThis(methodInvocationTree, effectiveGb);
-        } else {
-          checkLock(receiverTree, effectiveGb);
-        }
+        checkLockOfThisOrTree(lockTree, implicitThis, self, accessor, effectiveGb);
         return true;
       }
     }
 
     return false;
+  }
+
+  @Override
+  protected void checkRecordAccessorReceiver(
+      Tree recordPattern, AnnotatedExecutableType accessorType, AnnotatedTypeMirror receiverType) {
+    AnnotatedTypeMirror accessorReceiverType = accessorType.getReceiverType();
+    assert accessorReceiverType != null : "@AssumeAssertion(nullness): an accessor is not static";
+    if (!skipReceiverSubtypeCheck(
+        recordPattern,
+        false,
+        getRecordPatternMatchedExpression(recordPattern),
+        accessorType.getElement(),
+        accessorReceiverType,
+        receiverType)) {
+      super.checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
+    }
   }
 
   @Override
@@ -873,13 +924,14 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
   /**
    * Ensures that each variable accessed in an expression is final or effectively final and that
-   * each called method in the expression is @Deterministic. Issues an error otherwise. Recursively
+   * each called method in the expression is deterministic (annotated {@code @Deterministic} or
+   * {@code @Pure}, or an auto-generated record accessor). Issues an error otherwise. Recursively
    * performs this check on method arguments. Only intended to be used on the expression of a
    * synchronized block.
    *
    * <p>Example: given the expression var1.field1.method1(var2.method2()).field2, var1, var2, field1
    * and field2 are enforced to be final or effectively final, and method1 and method2 are enforced
-   * to be @Deterministic.
+   * to be deterministic.
    *
    * @param lockExpressionTree the expression tree of a synchronized block
    * @return true if the check succeeds, false if an error message was issued
@@ -914,14 +966,12 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
           return result;
         }
         case METHOD_INVOCATION -> {
-          Element elem = TreeUtils.elementFromUse(tree);
-          if (atypeFactory.getDeclAnnotationNoAliases(elem, Deterministic.class) == null
-              && atypeFactory.getDeclAnnotationNoAliases(elem, Pure.class) == null) {
+          MethodInvocationTree methodInvocationTree = (MethodInvocationTree) tree;
+          if (!PurityUtils.isDeterministic(
+              atypeFactory, TreeUtils.elementFromUse(methodInvocationTree))) {
             checker.reportError(tree, "lock.expression.not.final", lockExpressionTree);
             return false;
           }
-
-          MethodInvocationTree methodInvocationTree = (MethodInvocationTree) tree;
 
           for (ExpressionTree argTree : methodInvocationTree.getArguments()) {
             result = ensureExpressionIsEffectivelyFinal(argTree) && result;
@@ -1168,8 +1218,14 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     checkLock(tree, gbAnno);
   }
 
+  /**
+   * Reports an error at {@code tree} if a lock that guards the implicit {@code this} is not held.
+   *
+   * @param tree a tree that uses the implicit {@code this}
+   * @param gbAnno the {@code @GuardedBy} annotation of the implicit {@code this}
+   */
   private void checkLockOfImplicitThis(Tree tree, AnnotationMirror gbAnno) {
-    checkLockOfThisOrTree(tree, true, gbAnno);
+    checkLockOfThisOrTree(tree, true, null, null, gbAnno);
   }
 
   /**
@@ -1180,18 +1236,32 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    * @return true if the check succeeds, false if an error message was issued
    */
   private boolean checkLock(Tree tree, AnnotationMirror gbAnno) {
-    return checkLockOfThisOrTree(tree, false, gbAnno);
+    return checkLockOfThisOrTree(
+        tree,
+        false,
+        TreeUtils.isExpressionTree(tree) ? JavaExpression.fromTree((ExpressionTree) tree) : null,
+        null,
+        gbAnno);
   }
 
   /**
    * Helper method that checks the lock of either the implicit {@code this} or the given tree.
    *
-   * @param tree a tree whose lock to check
+   * @param tree a tree whose lock to check; errors are reported at it
    * @param implicitThis true if checking the lock of the implicit {@code this}
+   * @param self the expression whose value {@code <self>} denotes in {@code gbAnno}, or null if no
+   *     expression denotes it; ignored if {@code implicitThis} is true
+   * @param accessor the accessor that is invoked, if {@code tree} is a record pattern; otherwise
+   *     null
    * @param gbAnno a {@code @GuardedBy} annotation
    * @return true if the check succeeds, false if an error message was issued
    */
-  private boolean checkLockOfThisOrTree(Tree tree, boolean implicitThis, AnnotationMirror gbAnno) {
+  private boolean checkLockOfThisOrTree(
+      Tree tree,
+      boolean implicitThis,
+      @Nullable JavaExpression self,
+      @Nullable ExecutableElement accessor,
+      AnnotationMirror gbAnno) {
     if (gbAnno == null) {
       throw new TypeSystemError("LockVisitor.checkLock: gbAnno cannot be null");
     }
@@ -1203,13 +1273,20 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       return true;
     }
 
-    List<LockExpression> expressions = getLockExpressions(implicitThis, gbAnno, tree);
+    List<LockExpression> expressions = getLockExpressions(implicitThis, gbAnno, tree, self);
     if (expressions.isEmpty()) {
       return true;
     }
 
     boolean result = true;
-    LockStore store = atypeFactory.getStoreBefore(tree);
+    // The CFG contains no invocation of a record pattern's accessors, so the store before a record
+    // pattern does not account for an accessor of the same outermost record pattern that releases
+    // locks.  Conservatively assume that no lock is held if such an accessor that is invoked before
+    // `accessor` might release locks.
+    LockStore store =
+        accessor != null && earlierAccessorsMightHaveSideEffects(tree, accessor)
+            ? null
+            : atypeFactory.getStoreBefore(tree);
     for (LockExpression expression : expressions) {
       if (expression.error != null) {
         checker.reportError(tree, "expression.unparsable", expression.error.toString());
@@ -1232,8 +1309,16 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     return result;
   }
 
-  private boolean isLockHeld(JavaExpression lockExpr, LockStore store) {
-    if (store == null) {
+  /**
+   * Returns true if {@code lockExpr} is held according to {@code store}.
+   *
+   * @param lockExpr a lock expression
+   * @param store a store, or null if no lock is known to be held
+   * @return true if {@code store} contains the information that {@code lockExpr} is held
+   */
+  private boolean isLockHeld(JavaExpression lockExpr, @Nullable LockStore store) {
+    // An Unknown expression denotes no particular value, so the store has no information about it.
+    if (store == null || lockExpr instanceof Unknown) {
       return false;
     }
     CFAbstractValue<?> value = store.getValue(lockExpr);
@@ -1247,8 +1332,21 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     return lockAnno != null && atypeFactory.areSameByClass(lockAnno, LockHeld.class);
   }
 
+  /**
+   * Returns the lock expressions of {@code gbAnno}, parsed at the current path.
+   *
+   * @param implicitThis true if {@code gbAnno} is the annotation of the implicit {@code this}
+   * @param gbAnno a {@code @GuardedBy} annotation
+   * @param tree a tree whose lock to check
+   * @param selfExpression the expression whose value {@code <self>} denotes in {@code gbAnno}, or
+   *     null if no expression denotes it; ignored if {@code implicitThis} is true
+   * @return the lock expressions of {@code gbAnno}
+   */
   private List<LockExpression> getLockExpressions(
-      boolean implicitThis, AnnotationMirror gbAnno, Tree tree) {
+      boolean implicitThis,
+      AnnotationMirror gbAnno,
+      Tree tree,
+      @Nullable JavaExpression selfExpression) {
 
     List<String> expressions =
         AnnotationUtils.getElementValueArray(
@@ -1266,8 +1364,8 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     JavaExpression self;
     if (implicitThis) {
       self = pseudoReceiver;
-    } else if (TreeUtils.isExpressionTree(tree)) {
-      self = JavaExpression.fromTree((ExpressionTree) tree);
+    } else if (selfExpression != null) {
+      self = selfExpression;
     } else {
       self = new Unknown(tree);
     }

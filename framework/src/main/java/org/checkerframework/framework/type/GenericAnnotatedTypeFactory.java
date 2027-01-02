@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -730,6 +731,12 @@ public abstract class GenericAnnotatedTypeFactory<
     return dependentTypesHelper;
   }
 
+  @Override
+  protected void viewpointAdaptRecordComponent(
+      AnnotatedTypeMirror type, ExecutableElement accessor, JavaExpression receiver) {
+    dependentTypesHelper.atRecordComponentAccess(type, accessor, receiver);
+  }
+
   /**
    * Creates a {@link ContractsFromMethod} and returns it.
    *
@@ -1093,17 +1100,17 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
-   * Returns true if the {@code exprTree} is unreachable. This is a conservative estimate and might
-   * return {@code false} even though the {@code exprTree} is unreachable.
+   * Returns true if {@code tree} is unreachable. This is a conservative estimate and might return
+   * {@code false} even though {@code tree} is unreachable.
    *
-   * @param exprTree an expression tree
-   * @return true if the {@code exprTree} is unreachable
+   * @param tree an expression or a pattern
+   * @return true if {@code tree} is unreachable
    */
-  public boolean isUnreachable(ExpressionTree exprTree) {
+  public boolean isUnreachable(Tree tree) {
     if (!everUseFlow) {
       return false;
     }
-    Set<Node> nodes = getNodesForTree(exprTree);
+    Set<Node> nodes = getNodesForTree(tree);
     if (nodes == null) {
       // Dataflow has no any information about the tree, so conservatively consider the tree
       // reachable.
@@ -1134,7 +1141,7 @@ public abstract class GenericAnnotatedTypeFactory<
 
   /**
    * A set of trees whose corresponding nodes are reachable. This is not an exhaustive set of
-   * reachable trees. Use {@link #isUnreachable(ExpressionTree)} instead of this set directly.
+   * reachable trees. Use {@link #isUnreachable(Tree)} instead of this set directly.
    *
    * <p>This cannot be a set of Nodes, because two LocalVariableNodes are equal if they have the
    * same name but represent different uses of the variable. So instead of storing Nodes, it stores

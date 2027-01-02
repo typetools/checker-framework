@@ -28,6 +28,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -398,6 +399,161 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Viewpoint-adapts the Java expressions in annotations written on a record component to an access
+   * of that component of {@code receiver}, as in a deconstruction pattern.
+   *
+   * <p>{@code type} is the type of the component as a member of the type of {@code receiver}, so it
+   * might contain annotations from the type arguments of {@code receiver}'s type. Those annotations
+   * are written in the scope of the deconstruction pattern, not of the record, so they are not
+   * viewpoint-adapted. Only annotations from the declaration of the record component are adapted.
+   *
+   * <p>If {@code receiver} is not deterministic or contains a local variable that is not
+   * effectively final, a field that is not final, an array access, or a call to a method other than
+   * a compiler-generated record accessor, then an expression that depends on the receiver could
+   * refer to a different record than the one that was deconstructed. Therefore, an annotation on
+   * the component's declared type that contains such an expression is replaced by the top qualifier
+   * of its hierarchy. Removing just the expression would be unsound for some qualifiers, such as
+   * {@code @GuardedBy}. Annotations whose expressions do not depend on the receiver, such as static
+   * fields, are adapted as usual.
+   *
+   * @param type the type of the record component; is side-effected by this method
+   * @param accessor the accessor method of the record component
+   * @param receiver the record whose component is accessed
+   */
+  public void atRecordComponentAccess(
+      AnnotatedTypeMirror type, ExecutableElement accessor, JavaExpression receiver) {
+    if (!hasDependentAnnotations()) {
+      return;
+    }
+
+    // As in atInvocation, adapt the declared type of the component, then copy the adapted
+    // annotations to `type`, except at locations where type variables have been substituted.
+    AnnotatedTypeMirror declaredType = factory.getRecordAccessorType(accessor).getReturnType();
+    if (!hasDependentType(declaredType)) {
+      return;
+    }
+
+    boolean isStableReceiver = isDeterministicAndUnassignable(receiver);
+    // Set to true when `stringToJavaExpr` drops an expression from the current annotation.
+    boolean[] dropped = {false};
+    StringToJavaExpression stringToJavaExpr =
+        stringExpr -> {
+          JavaExpression declExpr =
+              StringToJavaExpression.atMethodDecl(stringExpr, accessor, factory.getChecker());
+          if (!isStableReceiver
+              && (declExpr.containsOfClass(ThisReference.class)
+                  || declExpr.containsOfClass(SuperReference.class))) {
+            dropped[0] = true;
+            return null;
+          }
+          return declExpr.atFieldAccess(receiver);
+        };
+    if (debugStringToJavaExpression) {
+      System.out.printf(
+          "atRecordComponentAccess(%s, %s, %s) created %s%n",
+          type, accessor, receiver, stringToJavaExpr);
+    }
+    // Removing an expression from an annotation does not, in general, yield a supertype.  For
+    // example, removing a lock from @GuardedBy yields a qualifier that requires fewer locks, and
+    // removing a sequence from @LTLengthOf leaves its offsets misaligned.  Therefore, if any
+    // expression would be removed, use the top qualifier of the annotation's hierarchy instead.
+    QualifierHierarchy qualHierarchy = factory.getQualifierHierarchy();
+    // The names of the top qualifiers that replaced annotations in `declaredType`.  A top
+    // qualifier usually has no expression elements, so `viewpointAdaptedCopier` would not copy it.
+    Set<String> topNames = new HashSet<>();
+    this.annotatedTypeReplacer.visit(
+        declaredType,
+        anno -> {
+          dropped[0] = false;
+          AnnotationMirror result = convertAnnotationMirror(stringToJavaExpr, anno);
+          if (dropped[0]) {
+            AnnotationMirror top = qualHierarchy.getTopAnnotation(anno);
+            topNames.add(AnnotationUtils.annotationName(top));
+            return top;
+          }
+          return result;
+        });
+    if (topNames.isEmpty()) {
+      this.viewpointAdaptedCopier.visit(declaredType, type);
+    } else {
+      new ViewpointAdaptedCopier(topNames).visit(declaredType, type);
+    }
+  }
+
+  /**
+   * Returns true if {@code expr} always refers to the same value: {@code expr} and all of its
+   * subexpressions are deterministic, every local variable in {@code expr} is effectively final,
+   * every field in {@code expr} is final, every method call in {@code expr} is a call to a
+   * compiler-generated record accessor, and {@code expr} contains no array accesses.
+   *
+   * <p>A deterministic method other than a compiler-generated record accessor, such as a {@code
+   * Pure} getter, can read a non-final field. Its result changes when that field is reassigned,
+   * even though the field does not appear in {@code expr}. A compiler-generated record accessor
+   * reads a final field, so its result depends only on its receiver.
+   *
+   * <p>A class file does not record whether a record accessor was generated by the compiler (see
+   * {@link ElementUtils#isAutoGeneratedRecordMember}), so this method conservatively treats a call
+   * to an accessor of a record that was read from bytecode as a call to a user-written accessor. As
+   * a result, in a record pattern nested in a record pattern for such a record, a qualifier that
+   * depends on the receiver is replaced by the top qualifier rather than adapted.
+   *
+   * <p>{@link MethodCall#isDeterministic} does not check the receiver of the call. For a record
+   * pattern nested in another one, the receiver is an accessor call on the value matched by the
+   * enclosing pattern, as in {@code getOuter().inner()}. That value is the same on each evaluation
+   * only if every receiver in the chain is deterministic.
+   *
+   * <p>A variable, field, or array element that is reassigned after the record pattern refers to a
+   * different record than the one that was deconstructed. The declared type of a binding variable
+   * is not invalidated when such an assignment occurs, so a binding variable's qualifier must not
+   * mention a receiver path that can be reassigned.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is deterministic and contains no reassignable local variable,
+   *     field, or array element and calls no method other than a compiler-generated record accessor
+   */
+  private boolean isDeterministicAndUnassignable(JavaExpression expr) {
+    if (!expr.isDeterministic(factory)) {
+      return false;
+    }
+    boolean[] result = {true};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        ExecutableElement method = methodCallExpr.getElement();
+        if (!methodCallExpr.isDeterministic(factory)
+            || !ElementUtils.isRecordAccessor(method)
+            || !ElementUtils.isAutoGeneratedRecordMember(method)) {
+          result[0] = false;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+
+      @Override
+      protected Void visitLocalVariable(LocalVariable localVarExpr, Void p) {
+        if (!ElementUtils.isEffectivelyFinal(localVarExpr.getElement())) {
+          result[0] = false;
+        }
+        return super.visitLocalVariable(localVarExpr, p);
+      }
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        if (!fieldAccessExpr.isFinal()) {
+          result[0] = false;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        result[0] = false;
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+    }.scan(expr, null);
+    return result[0];
+  }
+
+  /**
    * Viewpoint-adapts the Java expressions in annotations written on the signature of the method
    * declaration (for example, a return type) to the body of the method. This means the parameter
    * syntax, e.g., "#2", is converted to the name of the parameter.
@@ -509,6 +665,17 @@ public class DependentTypesHelper {
         }
       }
       case BINDING_VARIABLE, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
+        if (variableElt.getKind() == ElementKind.BINDING_VARIABLE
+            && declarationTree instanceof VariableTree variableTree
+            && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+          // The type of a binding variable declared by a `var` pattern comes from the type of its
+          // record component, whose annotations `atRecordComponentAccess` has already
+          // viewpoint-adapted to the matched value.  Parsing them again in the scope of the
+          // binding variable could fail: in `o instanceof R(var k)`, an annotation adapted to
+          // "o.m" is unparsable if the static type of `o` is Object.  The programmer cannot write
+          // a type annotation on `var`, so there are no other annotations to standardize.
+          return;
+        }
         StringToJavaExpression stringToJavaExprVar =
             stringExpr ->
                 StringToJavaExpression.atPath(stringExpr, pathToVariableDecl, factory.getChecker());
@@ -1276,8 +1443,27 @@ public class DependentTypesHelper {
    */
   protected final class ViewpointAdaptedCopier extends DoubleAnnotatedTypeScanner<Void> {
 
+    /**
+     * The names of annotations, other than those with expression elements, that might have been
+     * changed and so are copied.
+     */
+    private final Set<String> additionalAnnotationNames;
+
     /** Creates a ViewpointAdaptedCopier. */
-    private ViewpointAdaptedCopier() {}
+    private ViewpointAdaptedCopier() {
+      this(Collections.emptySet());
+    }
+
+    /**
+     * Creates a ViewpointAdaptedCopier that also copies annotations with the given names, such as
+     * top qualifiers that replaced annotations with expression elements.
+     *
+     * @param additionalAnnotationNames the names of annotations, other than those with expression
+     *     elements, that might have been changed and so are copied
+     */
+    private ViewpointAdaptedCopier(Set<String> additionalAnnotationNames) {
+      this.additionalAnnotationNames = additionalAnnotationNames;
+    }
 
     @Override
     protected Void scan(AnnotatedTypeMirror from, AnnotatedTypeMirror to) {
@@ -1289,6 +1475,12 @@ public class DependentTypesHelper {
         AnnotationMirror anno = from.getPrimaryAnnotation(vpa);
         if (anno != null) {
           // Only replace annotations that might have been changed.
+          replacements.add(anno);
+        }
+      }
+      for (String name : additionalAnnotationNames) {
+        AnnotationMirror anno = from.getPrimaryAnnotation(name);
+        if (anno != null) {
           replacements.add(anno);
         }
       }

@@ -528,6 +528,14 @@ This uses Java's existing syntax for specifying a method call's type arguments.
 
 \subsectionAndLabel{Record patterns}{record-patterns}
 
+A record pattern invokes the accessor of each record component on the matched
+value.  The Checker Framework checks the receiver type and the preconditions of
+each accessor, as for an explicit invocation, even if the nested pattern uses
+\<var>.  It reports a violation as a \<method.invocation> or
+\<contracts.precondition> error at the record pattern.  If an accessor is not
+side-effect-free, the record pattern discards type refinements, as an explicit
+invocation does.
+
 The Checker Framework infers the qualifiers of a record pattern's type in the
 same way that javac infers its type arguments:  given
 \code{record Box<T>(T value) \{\}} and
@@ -536,6 +544,19 @@ succeeds, the pattern variable \<s> is known to be \<@Untainted>.  A type
 pattern with an explicit type that is nested in a record pattern, such as
 \<String s> in \<Box(String s)>, is checked like an assignment if it always
 matches, and like the type pattern of an \<instanceof> otherwise.
+
+A Java expression in a dependent type annotation
+(Section~\ref{java-expressions-as-arguments}) on a record component is
+viewpoint-adapted to the value that the record pattern matches:  given
+\code{record KeyedMap(Map<String, Integer> m, @KeyFor("m") String k)}, in
+\<km instanceof KeyedMap(var mm, var k)> the pattern variable \<k> is
+\<@KeyFor("km.m")>.  If the matched expression might refer to a different
+record later, such as a non-final field or a method call other than a
+compiler-generated record accessor, then an annotation with an expression that
+refers to the record is replaced by the top qualifier of its hierarchy, even if
+the annotation also has other expressions.  An accessor of a record that is
+read from a class file is treated as hand-written, because a class file does
+not indicate whether the compiler generated the accessor.
 
 
 \subsectionAndLabel{The bottom type}{bottom-type}

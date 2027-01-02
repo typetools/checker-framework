@@ -2253,6 +2253,15 @@ public abstract class CFAbstractTransfer<
     // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
     // new store, so call it just once and return a result that contains that store.
     S store = in.getRegularStore();
+    // The CFG contains no invocation of the accessors, so account for their side effects here.  The
+    // node for a nested record pattern precedes the node for the record pattern that encloses it,
+    // whose first accessor is invoked earlier.  Therefore, account for the side effects of all the
+    // accessors at the outermost record pattern, so that they do not affect the store before any
+    // of the record patterns.
+    if (isOutermostRecordPattern(recordPattern)
+        && analysis.atypeFactory.patternMightHaveSideEffects(recordPattern)) {
+      store.updateForArbitrarySideEffects();
+    }
     List<Node> nestedPatterns = n.getNestedPatterns();
     for (int i = 0; i < nestedPatterns.size(); i++) {
       if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
@@ -2273,10 +2282,31 @@ public abstract class CFAbstractTransfer<
             continue;
           }
         }
-        refineBindingVariable(store, bindingExpr, componentType);
+        if (bindingVar.getTree() instanceof VariableTree bindingVarTree) {
+          // As for a top-level type pattern, treat the binding variable as if it were assigned a
+          // cast of the record component to its declared type.
+          refineBindingVariable(
+              store,
+              bindingExpr,
+              analysis.atypeFactory.getBindingVariableRefinement(bindingVarTree, componentType));
+        } else {
+          refineBindingVariable(store, bindingExpr, componentType);
+        }
       }
     }
     return new RegularTransferResult<>(finishValue(null, store), store);
+  }
+
+  /**
+   * Returns true if the record pattern {@code recordPattern} is not nested in another record
+   * pattern.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return true if {@code recordPattern} is not nested in another record pattern
+   */
+  private boolean isOutermostRecordPattern(Tree recordPattern) {
+    TreePath path = analysis.atypeFactory.getPath(recordPattern);
+    return path == null || !TreeUtils.isDeconstructionPatternTree(path.getParentPath().getLeaf());
   }
 
   @Override
