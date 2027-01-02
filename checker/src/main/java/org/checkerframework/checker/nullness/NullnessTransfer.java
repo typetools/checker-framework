@@ -245,6 +245,7 @@ public class NullnessTransfer
       for (Node secondPart : secondParts) {
         JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
         // In `(x = x.next) != null`, do not refine `x.next`, which now denotes a different value.
+        // In `(a.next = b.next) != null`, do refine `b.next`, which still denotes the tested value.
         if (CFAbstractStore.canInsertJavaExpression(secondInternal)
             && !mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
           thenStore = thenStore == null ? res.getThenStore() : thenStore;

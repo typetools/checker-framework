@@ -1610,6 +1610,10 @@ public abstract class CFAbstractTransfer<
    * might reassign a variable that determines which variable or element it denotes, such as {@code
    * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
    *
+   * <p>Likewise, in the field copy {@code (a.f = b.f) == c}, the assignment does not make {@code
+   * b.f} denote a different value than the one that was compared, even if {@code a} and {@code b}
+   * are the same object: the assignment stores the value of {@code b.f}.
+   *
    * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
    * @param partExpr the Java expression for {@code part}
    * @param firstNode an operand of a comparison
@@ -1621,8 +1625,19 @@ public abstract class CFAbstractTransfer<
       Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     if (!part.isLValue()) {
-      return dependentTypesHelper.mightNameVariableAssignedIn(
-          partExpr.toString(), firstNode, secondNode);
+      if (!dependentTypesHelper.mightNameVariableAssignedIn(
+          partExpr.toString(), firstNode, secondNode)) {
+        return false;
+      }
+      // An operand might assign a variable that `partExpr` names.  That is harmless if `part` is a
+      // field access whose receiver is unchanged, and the only assignments that might assign the
+      // field are those that store the value of `part`, as in `a.f = b.f`.
+      return !(part instanceof FieldAccessNode
+          && partExpr instanceof FieldAccess fieldAccess
+          && !dependentTypesHelper.mightNameVariableAssignedIn(
+              fieldAccess.getReceiver().toString(), firstNode, secondNode)
+          && !mightAssignOtherValue(part, partExpr, firstNode)
+          && !mightAssignOtherValue(part, partExpr, secondNode));
     }
     // `part` is the target of an assignment within one operand.  Examine the variables that
     // determine which variable or element it denotes:  the assignment to the target itself does not
@@ -1645,6 +1660,34 @@ public abstract class CFAbstractTransfer<
     // The other operand might reassign the target after the comparison has read it.
     Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
     return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
+  }
+
+  /**
+   * Returns true if {@code operand} might assign a variable that {@code partExpr} names, other than
+   * by an assignment that stores the value of {@code part}. If {@code part} is the final right-hand
+   * side of {@code operand}, as {@code b.f} is in {@code a.f = (c.f = b.f)}, then each of the
+   * assignments that {@link #splitAssignments} splits stores the value of {@code part}.
+   *
+   * @param part a part of an operand of a comparison, which is not an assignment target
+   * @param partExpr the Java expression for {@code part}
+   * @param operand an operand of the comparison
+   * @return true if {@code operand} might assign a variable that {@code partExpr} names, other than
+   *     by an assignment that stores the value of {@code part}
+   */
+  private boolean mightAssignOtherValue(Node part, JavaExpression partExpr, Node operand) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    String partString = partExpr.toString();
+    Node rest = operand;
+    if (containsNode(operand, part)) {
+      while (rest instanceof AssignmentNode assignment) {
+        // Evaluating the target might itself perform assignments, as in `pick(c.f = d).f = b.f`.
+        if (dependentTypesHelper.mightNameVariableAssignedIn(partString, assignment.getTarget())) {
+          return true;
+        }
+        rest = assignment.getExpression();
+      }
+    }
+    return dependentTypesHelper.mightNameVariableAssignedIn(partString, rest);
   }
 
   /**
@@ -2555,9 +2598,7 @@ public abstract class CFAbstractTransfer<
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
     AssignmentNode assign = n.getSwitchOperand();
-    List<Node> selectorPartsToRefine =
-        getSelectorPartsToRefine(
-            n, assign.getExpression(), selectorExpressionDenotesSwitchValue(n));
+    List<Node> selectorPartsToRefine = getSelectorPartsToRefine(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
@@ -2609,13 +2650,17 @@ public abstract class CFAbstractTransfer<
    * final right-hand side that names a variable that the selector expression assigns, such as
    * {@code x.next} in {@code switch (x = (this.saved = x.next))}.
    *
+   * <p>{@link #visitCase} refines each returned node separately. A subclass whose annotations
+   * relate expressions to one another can override {@link #visitCase} to relate the parts of all
+   * the returned nodes, which hold the same value.
+   *
    * @param n a case node
-   * @param selector the switch selector expression of {@code n}
-   * @param refineSelectorExpression true if the whole selector expression denotes the tested value
-   * @return readable nodes whose parts are the parts of {@code selector} to refine
+   * @return readable nodes whose parts are the parts of the switch selector expression to refine
    */
-  private List<Node> getSelectorPartsToRefine(
-      CaseNode n, Node selector, boolean refineSelectorExpression) {
+  protected List<Node> getSelectorPartsToRefine(CaseNode n) {
+    Node selector = n.getSwitchOperand().getExpression();
+    // True if the whole selector expression denotes the tested value.
+    boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
     // The assignments in the selector expression, outermost first, and the final right-hand side.
     List<AssignmentNode> assignments = new ArrayList<>();
     Node rhs = selector;
