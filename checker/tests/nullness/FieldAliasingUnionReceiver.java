@@ -1,8 +1,11 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // A multi-catch exception parameter can be the same object as an expression whose type is related
-// to one of the alternatives, but not as an expression whose type is unrelated to every
-// alternative.
+// to one of the alternatives.  The checker judges aliasing of a union type by its erasure, which is
+// the erasure of the alternatives' least upper bound, because an expression of a union type, such
+// as an element of an array whose component type javac inferred from a multi-catch exception
+// parameter, can evaluate to an object of a sibling class of the alternatives (see
+// UnionTypeArrayElementAliasing.java).
 public class FieldAliasingUnionReceiver {
 
   static class Base extends Exception {
@@ -42,7 +45,10 @@ public class FieldAliasingUnionReceiver {
     } catch (E1 | E2 e) {
       if (x.f != null) {
         e.f = null;
-        // `e` is an `E1` or an `E2`, so it is not the same object as `x`, which is an `E3`.
+        // `e` is an `E1` or an `E2`, so it is not the same object as `x`, which is an `E3`.  But
+        // the checker conservatively judges an expression of type `E1 | E2` by the least upper
+        // bound `Base`, so it issues a false positive warning.
+        // :: error: [dereference.of.nullable]
         x.f.length();
       }
     }
