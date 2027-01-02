@@ -157,6 +157,73 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `h.count` does not change `s.indexOf(t)`, because a string is immutable.
+  static void arrayIndexedByIndexOfFieldAssignment(
+      @Nullable Object[] a, Holder h, String s, String t) {
+    if (a[s.indexOf(t)] != null) {
+      h.count = 1;
+      a[s.indexOf(t)].toString();
+    }
+  }
+
+  static class Digits {
+    int[] elements = {0};
+    @Nullable Object f;
+
+    @Pure
+    @Override
+    public String toString() {
+      return f == null || elements[0] == 0 ? "0" : "1";
+    }
+  }
+
+  // Assigning `d.elements[0]` might change `"" + d`, because the concatenation calls
+  // `d.toString()`.
+  static void arrayIndexedByConcatenationArgument(@Nullable Object[] a, Digits d) {
+    if (a[Integer.parseInt("" + d)] != null) {
+      d.elements[0] = 1;
+      // :: error: [dereference.of.nullable]
+      a[Integer.parseInt("" + d)].toString();
+    }
+  }
+
+  // Assigning `d.elements[0]` might change `"" + d`, because the concatenation calls
+  // `d.toString()`.
+  static void arrayIndexedByConcatenationReceiver(@Nullable Object[] a, Digits d) {
+    if (a[("" + d).length()] != null) {
+      d.elements[0] = 1;
+      // :: error: [dereference.of.nullable]
+      a[("" + d).length()].toString();
+    }
+  }
+
+  // Assigning `d.f` might change `"" + d`, because the concatenation calls `d.toString()`.
+  static void arrayIndexedByConcatenationFieldAssignment(@Nullable Object[] a, Digits d) {
+    if (a[Integer.parseInt("" + d)] != null) {
+      d.f = null;
+      // :: error: [dereference.of.nullable]
+      a[Integer.parseInt("" + d)].toString();
+    }
+  }
+
+  // The assignment might change `"" + d`, and therefore which element of `ds` the second statement
+  // reads, because the concatenation calls `d.toString()`.
+  static void assignedFieldIndexedByConcatenation(Digits[] ds, Digits d) {
+    ds[Integer.parseInt("" + d)].f = "";
+    // :: error: [dereference.of.nullable]
+    ds[Integer.parseInt("" + d)].f.toString();
+  }
+
+  // Assigning `flags[0]` does not change `s + i`, because the concatenation does not call a
+  // `toString()` method that reads an assignable location.
+  static void arrayIndexedByConcatenationOfImmutables(
+      @Nullable Object[] a, boolean[] flags, String s, int i) {
+    if (a[Integer.parseInt(s + i)] != null) {
+      flags[0] = true;
+      a[Integer.parseInt(s + i)].toString();
+    }
+  }
+
   static class Named {
     String name = "";
   }

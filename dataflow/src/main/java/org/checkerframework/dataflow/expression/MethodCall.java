@@ -82,7 +82,7 @@ public class MethodCall extends JavaExpression {
    *
    * @return true if the called method is known to read no assignable field or array element
    */
-  private boolean methodReadsNoAssignableLocation() {
+  public boolean methodReadsNoAssignableLocation() {
     TypeMirror type;
     if (ElementUtils.isStatic(method)) {
       TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
@@ -123,7 +123,7 @@ public class MethodCall extends JavaExpression {
    * @return true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
    *     primitive type
    */
-  private static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
+  static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
     TypeMirror upperBound = TypesUtils.upperBound(type);
     return TypesUtils.isString(upperBound) || TypesUtils.isPrimitiveOrBoxed(upperBound);
   }
