@@ -456,6 +456,75 @@ public class Issue3028 {
     PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
   }
 
+  interface UpperBoundChild<T> extends Shared<List<? extends T>> {}
+
+  // The subtype check compares the type argument of Shared by structural equality, which compares
+  // the erasures of the upper bounds of wildcards, so it compares the qualifier of T.
+  void downcastThroughWildcardUpperBound(
+      Shared<List<? extends @NonNull String>> s, Shared<List<? extends @Nullable String>> s2) {
+    UpperBoundChild<@NonNull String> u = (UpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    UpperBoundChild<@NonNull String> u2 = (UpperBoundChild<@NonNull String>) s2;
+  }
+
+  interface ArrayUpperBoundChild<T> extends Shared<List<? extends T[]>> {}
+
+  // The erasure of an array type retains the qualifiers of its components.
+  void downcastThroughArrayWildcardUpperBound(
+      Shared<List<? extends @NonNull String[]>> s, Shared<List<? extends @Nullable String[]>> s2) {
+    ArrayUpperBoundChild<@NonNull String> a = (ArrayUpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    ArrayUpperBoundChild<@NonNull String> a2 = (ArrayUpperBoundChild<@NonNull String>) s2;
+  }
+
+  // The erasure of the wildcard's upper bound omits the type argument of the inner List.
+  void unsafeDowncastThroughErasedArrayWildcardUpperBound(
+      Shared<List<? extends List<@Nullable String>[]>> s) {
+    ArrayUpperBoundChild<List<@NonNull String>> a =
+        // :: warning: [cast.unsafe]
+        (ArrayUpperBoundChild<List<@NonNull String>>) s;
+  }
+
+  // The erasure of the wildcard's upper bound omits the type argument of the inner List.
+  void unsafeDowncastThroughErasedWildcardUpperBound(
+      Shared<List<? extends List<@Nullable String>>> s) {
+    UpperBoundChild<List<@NonNull String>> u =
+        // :: warning: [cast.unsafe]
+        (UpperBoundChild<List<@NonNull String>>) s;
+  }
+
+  interface ClassUpperBoundChild<T> extends Shared<List<? extends Class<T>>> {}
+
+  // The erasure of the wildcard's upper bound omits T.
+  void unsafeDowncastThroughClassInWildcardUpperBound(
+      Shared<List<? extends Class<@Nullable String>>> s) {
+    ClassUpperBoundChild<@NonNull String> c =
+        // :: warning: [cast.unsafe]
+        (ClassUpperBoundChild<@NonNull String>) s;
+  }
+
+  interface LowerBoundChild<T> extends Shared<List<? super T>> {}
+
+  // Structural equality does not compare the lower bounds of wildcards.
+  void unsafeDowncastThroughWildcardLowerBound(Shared<List<? super @Nullable String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
+  // The checker permits this assignment, because structural equality does not compare the lower
+  // bounds of wildcards.
+  void upcastThroughWildcardLowerBound(LowerBoundChild<@Nullable String> l) {
+    Shared<List<? super @NonNull String>> s = l;
+  }
+
+  // The type of `s` is identical to the supertype of the cast type, but the cast is unsafe:  as
+  // upcastThroughWildcardLowerBound shows, the value of `s` can be a
+  // `LowerBoundChild<@Nullable String>`.
+  void unsafeDowncastThroughIdenticalWildcardLowerBound(Shared<List<? super @NonNull String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
   interface SharedPair<A, B> {}
 
   interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
@@ -480,6 +549,27 @@ public class Issue3028 {
   void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
     // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
+  interface EnclosingOnly<T> extends SharedPair<@NonNull String, Outer<T>.Inner> {}
+
+  // The subtype check does not compare the type argument of the enclosing type of a type argument,
+  // so Outer<T>.Inner does not determine T.  The value of `s` can be an
+  // `EnclosingOnly<@Nullable String>`.
+  void unsafeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@Nullable String>.Inner> s) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
+  }
+
+  // TODO: This warning is a false positive.  Every `EnclosingOnly` that is a
+  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is an
+  // `EnclosingOnly<@NonNull String>`, but the subtype check does not compare the type argument of
+  // `Outer`, so the checker cannot distinguish this cast from the unsafe cast above.
+  void safeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@NonNull String>.Inner> s) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
   }
 
   @SuppressWarnings("unchecked")
