@@ -232,7 +232,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * @param method the method being invoked
    * @param exceptionalStores the stores to update
    */
-  private void handleEnsuresCalledMethodsOnException(
+  protected void handleEnsuresCalledMethodsOnException(
       MethodInvocationNode node,
       ExecutableElement method,
       Map<TypeMirror, AccumulationStore> exceptionalStores) {
