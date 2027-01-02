@@ -8,16 +8,16 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.VariableElement;
-import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -100,23 +100,63 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
   /**
    * {@inheritDoc}
    *
-   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
-   * the 'invariant' annotation.
+   * <p>If the side effect might change a field that has the 'invariant' annotation, and the field's
+   * value before the call satisfies the invariant, then the field's new value is the invariant. If
+   * the value does not satisfy the invariant, then the receiver might not be initialized, and the
+   * call does not establish the invariant.
    */
   @Override
-  public void updateForMethodCall(MethodInvocationNode n, @Nullable V val) {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
+  protected V newFieldValueAfterMethodCall(
+      FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
+    V invariantValue = invariantFields.get(fieldAccess);
+    if (invariantValue != null
+        && fieldAccess.isAssignableByOtherCode()
+        && satisfiesInvariant(fieldAccess, value)) {
+      // Not calling `super` avoids the performance issue reported in #1438.
+      return invariantValue;
     }
-
-    super.updateForMethodCall(n, val);
-
-    // Add invariant annotation again.
-    fieldValues.putAll(invariantFields);
+    return super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
   }
 
-  /** A copy constructor. */
+  /**
+   * Returns true if {@code value} satisfies the field invariant; that is, if it has an annotation
+   * that is a subtype of the 'invariant' annotation.
+   *
+   * @param fieldAccess a field access
+   * @param value the value of {@code fieldAccess}
+   * @return true if {@code value} satisfies the field invariant
+   */
+  private boolean satisfiesInvariant(FieldAccess fieldAccess, V value) {
+    InitializationAnnotatedTypeFactory<?, ?, ?, ?> atypeFactory =
+        (InitializationAnnotatedTypeFactory<?, ?, ?, ?>) analysis.getTypeFactory();
+    QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
+    AnnotationMirror invariantAnno = atypeFactory.getFieldInvariantAnnotation();
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (qualHierarchy.isSubtypeShallow(anno, invariantAnno, fieldAccess.getType())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Additionally, this forgets the invariant of each field access that contains {@code var},
+   * because the field access now denotes a field of a different object, which might not be
+   * initialized.
+   */
+  @Override
+  protected void removeConflicting(LocalVariable var) {
+    super.removeConflicting(var);
+    invariantFields.keySet().removeIf(fa -> fa.containsSyntacticEqualJavaExpression(var));
+  }
+
+  /**
+   * Creates a copy of the given store.
+   *
+   * @param other a store to copy
+   */
   public InitializationStore(S other) {
     super(other);
     initializedFields = new HashSet<>(other.initializedFields);
@@ -178,59 +218,12 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
       }
     }
 
-    Map<FieldAccess, V> removedFieldValues = new HashMap<>(invariantFields.size());
-    Map<FieldAccess, V> removedOtherFieldValues = new HashMap<>(other.invariantFields.size());
-    try {
-      // Remove invariant annotated fields to avoid performance issue reported in #1438.
-      for (FieldAccess invariantField : invariantFields.keySet()) {
-        V v = fieldValues.remove(invariantField);
-        removedFieldValues.put(invariantField, v);
-      }
-      for (FieldAccess invariantField : other.invariantFields.keySet()) {
-        V v = other.fieldValues.remove(invariantField);
-        removedOtherFieldValues.put(invariantField, v);
-      }
-
-      return super.supersetOf(other);
-    } finally {
-      // Restore removed values.
-      fieldValues.putAll(removedFieldValues);
-      other.fieldValues.putAll(removedOtherFieldValues);
-    }
-  }
-
-  @Override
-  protected int fieldValuesKeysHashCode() {
-    // `supersetOf` ignores the entries of `fieldValues` whose key is an invariant field, so two
-    // equal stores may disagree about which invariant fields have an entry in `fieldValues`.
-    int result = 0;
-    for (FieldAccess fieldAccess : fieldValues.keySet()) {
-      if (!invariantFields.containsKey(fieldAccess)) {
-        result += fieldAccess.hashCode();
-      }
-    }
-    return result;
+    return super.supersetOf(other);
   }
 
   @Override
   public S leastUpperBound(S other) {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    Map<FieldAccess, V> removedFieldValues = new HashMap<>(invariantFields.size());
-    Map<FieldAccess, V> removedOtherFieldValues = new HashMap<>(other.invariantFields.size());
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      V v = fieldValues.remove(invariantField);
-      removedFieldValues.put(invariantField, v);
-    }
-    for (FieldAccess invariantField : other.invariantFields.keySet()) {
-      V v = other.fieldValues.remove(invariantField);
-      removedOtherFieldValues.put(invariantField, v);
-    }
-
     S result = super.leastUpperBound(other);
-
-    // Restore removed values.
-    fieldValues.putAll(removedFieldValues);
-    other.fieldValues.putAll(removedOtherFieldValues);
 
     // Set intersection for initializedFields.
     result.initializedFields.addAll(other.initializedFields);
@@ -245,8 +238,6 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
         result.invariantFields.put(key, e.getValue());
       }
     }
-    // Add invariant annotation.
-    result.fieldValues.putAll(result.invariantFields);
 
     return result;
   }
