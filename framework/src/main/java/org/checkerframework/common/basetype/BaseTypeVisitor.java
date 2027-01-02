@@ -4133,13 +4133,57 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // the Java type of its second argument, so compare exprBound to the supertype of castType
         // that has the same erasure as exprBound.
         AnnotatedTypeMirror castTypeAsExprBound =
-            AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
+            AnnotatedTypes.castedAsSuper(
+                atypeFactory, withPermissiveLowerBounds(castType), exprBound);
         if (!typeHierarchy.isSubtype(exprBound, castTypeAsExprBound)) {
           return false;
         }
       }
     }
     return uncheckedTypeArgumentsContainAllPermittedTypes(castType, exprType.getUnderlyingType());
+  }
+
+  /**
+   * Returns {@code castType}, but with a bottom lower bound for each wildcard type argument whose
+   * lower bound is implicit and is no more restrictive than that of its type parameter. Every type
+   * argument is within the bounds of its type parameter, so the result has the same values as
+   * {@code castType}.
+   *
+   * <p>A type parameter of a supertype can have a lower lower bound than the type parameter of the
+   * class does. For example, in the Map Key Checker, the lower bound of {@code T} in {@code class
+   * MyList<T> extends ArrayList<T>} defaults to {@code @UnknownKeyFor}, but that of the type
+   * parameter of {@code Collection} is {@code @KeyForBottom}. If this method did not change the
+   * lower bound of the wildcard in {@code MyList<?>}, then {@code Collection<?>} would not be a
+   * subtype of the supertype {@code Collection<? super @UnknownKeyFor Void>} of {@code MyList<?>}.
+   *
+   * @param castType an annotated type that an expression is cast to; not side-effected
+   * @return {@code castType}, but with bottom lower bounds where they make no difference
+   */
+  private AnnotatedTypeMirror withPermissiveLowerBounds(AnnotatedTypeMirror castType) {
+    AnnotatedTypeMirror result = castType.deepCopy();
+    AnnotatedTypeMirror component = result;
+    while (component.getKind() == TypeKind.ARRAY) {
+      component = ((AnnotatedArrayType) component).getComponentType();
+    }
+    if (!(component instanceof AnnotatedDeclaredType declaredType)
+        || declaredType.isUnderlyingTypeRaw()) {
+      return result;
+    }
+    List<AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
+    List<AnnotatedTypeMirror> typeParameters =
+        atypeFactory
+            .getAnnotatedType((TypeElement) declaredType.getUnderlyingType().asElement())
+            .getTypeArguments();
+    for (int i = 0; i < typeArgs.size(); i++) {
+      if (typeArgs.get(i) instanceof AnnotatedWildcardType wildcard
+          && wildcard.getSuperBound().getKind() == TypeKind.NULL
+          && typeHierarchy.isSubtype(
+              wildcard.getSuperBound(),
+              ((AnnotatedTypeVariable) typeParameters.get(i)).getLowerBound())) {
+        wildcard.getSuperBound().replaceAnnotations(qualHierarchy.getBottomAnnotations());
+      }
+    }
+    return result;
   }
 
   /**
