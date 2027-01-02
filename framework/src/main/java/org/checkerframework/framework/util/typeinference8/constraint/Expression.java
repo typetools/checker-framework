@@ -19,6 +19,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.types.AbstractExecutableType;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
@@ -95,7 +96,16 @@ public class Expression extends TypeConstraint {
     if (getT().isProper()) {
       return reduceProperType(context);
     } else if (TreeUtils.isStandaloneExpression(expression)) {
-      AbstractType s = new ProperType(expression, context);
+      ProperType s = new ProperType(expression, context);
+      if (s.getJavaType().getKind().isPrimitive()) {
+        // T is not proper, so it is not primitive, and the typing constraint boxes S (JLS 18.2.2).
+        // Box it here, where the boxing can depend on the expression, as for a cached constant.
+        s =
+            new ProperType(
+                context.typeFactory.getBoxedType(
+                    expression, (AnnotatedPrimitiveType) s.getAnnotatedType()),
+                context);
+      }
       return new Typing(this, s, T, TypeConstraint.Kind.TYPE_COMPATIBILITY);
     }
     switch (expression.getKind()) {

@@ -1,11 +1,15 @@
 package org.checkerframework.checker.interning;
 
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -51,6 +55,31 @@ public class InterningTransfer extends CFTransfer {
     } finally {
       inVisitCase = false;
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The value of a boxing conversion that yields a cached object, such as the boxing of the
+   * constant {@code 5}, is @Interned. The superclass method uses {@link
+   * InterningAnnotatedTypeFactory#getBoxedAnnotations}, which does not know what value is boxed.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitMethodInvocation(
+      MethodInvocationNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitMethodInvocation(n, in);
+    // The boxed element of an enhanced for loop is not a constant.
+    if (n.isBoxing() && n.getIterableExpression() == null) {
+      InterningAnnotatedTypeFactory factory =
+          (InterningAnnotatedTypeFactory) analysis.getTypeFactory();
+      TypeMirror boxedType = n.getType();
+      TypeKind primitiveKind = analysis.getTypes().unboxedType(boxedType).getKind();
+      if (n.getArgument(0).getTree() instanceof ExpressionTree operand
+          && factory.isCachedWhenBoxed(operand, primitiveKind)) {
+        result.setResultValue(analysis.createSingleAnnotationValue(factory.INTERNED, boxedType));
+      }
+    }
+    return result;
   }
 
   @Override
