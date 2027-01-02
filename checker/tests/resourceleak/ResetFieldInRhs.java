@@ -348,6 +348,46 @@ class ResetFieldInRhs {
     void cleanupAfterResetThroughQualifiedSuper() {
       this.f = makeFoo(SubOfSub.super.resetF(), cleanup(this.f));
     }
+
+    // A postcondition about `this.f` is also about `SubOfSub.super.f`, and vice versa.
+
+    @CreatesMustCallFor("this")
+    void refillAndCleanInRhsAssignThroughQualifiedSuper() {
+      SubOfSub.super.f.a();
+      SubOfSub.super.f = this.refillAndClean();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillAndCleanThroughSuperInRhsAssignThroughQualifiedSuper() {
+      SubOfSub.super.f.a();
+      SubOfSub.super.f = super.refillAndClean();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillAndCleanThroughQualifiedSuperInRhs() {
+      this.f.a();
+      this.f = SubOfSub.super.refillAndClean();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillInRhsAssignThroughQualifiedSuper() {
+      SubOfSub.super.f.a();
+      // :: error: (required.method.not.called)
+      SubOfSub.super.f = this.refillAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void finishInRhsAssignThroughQualifiedSuper() {
+      SubOfSub.super.f = this.finishAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetWithoutPostconditionInRhsAssignThroughQualifiedSuper() {
+      // This call is before the reset, so it does not satisfy the obligation.
+      this.f.a();
+      // :: error: (required.method.not.called)
+      SubOfSub.super.f = this.resetWithoutPostcondition();
+    }
   }
 
   static class QualifiedOuter extends Sub {
@@ -454,6 +494,33 @@ class ResetFieldInRhs {
         other.f = this.resetOuterF();
         other.b();
       }
+
+      void overwriteLocalAfterNestedReset(@Owning Outer outer) {
+        outer.f.a();
+        // `outer` might be `Outer.this`.
+        // :: error: (required.method.not.called)
+        outer.f = Sub.makeFoo(this.resetOuterFAndInt(), 0);
+        outer.b();
+      }
+
+      void overwriteLocalThroughCastAfterNestedReset(@Owning Outer outer) {
+        outer.f.a();
+        // :: error: (required.method.not.called)
+        ((Outer) outer).f = Sub.makeFoo(this.resetOuterFAndInt(), 0);
+        outer.b();
+      }
+
+      void cleanupLocalAfterNestedReset(@Owning Outer outer) {
+        outer.f = Sub.makeFoo(this.resetOuterFAndInt(), Sub.cleanup(outer.f));
+        outer.b();
+      }
+
+      void overwriteUnrelatedLocalAfterNestedReset(@Owning Sub other) {
+        other.f.a();
+        // `other` cannot be `Outer.this`.
+        other.f = Sub.makeFoo(this.resetOuterFAndInt(), 0);
+        other.b();
+      }
     }
 
     class InheritsResetsOuter extends ResetsOuter {
@@ -541,6 +608,26 @@ class ResetFieldInRhs {
         // field of `this`.
         this.finishOuterAndInt();
         this.f = new Foo();
+      }
+
+      // Exceptional postconditions about the enclosing object.
+
+      @EnsuresCalledMethodsOnException(value = "Outer.this.f", methods = "a")
+      void finishOuterOnException(Exception ex) throws Exception {
+        Outer.this.f.a();
+        throw ex;
+      }
+
+      @EnsuresCalledMethodsOnException(value = "Outer.this.f", methods = "a")
+      void forwardFinishOuterOnException(Exception ex) throws Exception {
+        this.finishOuterOnException(ex);
+      }
+
+      @EnsuresCalledMethodsOnException(value = "Outer.this.f", methods = "a")
+      // :: error: (contracts.exceptional.postcondition)
+      void finishOuterOfOtherOnException(FinishesOuter other, Exception ex) throws Exception {
+        // The enclosing object of `other` might not be the enclosing object of `this`.
+        other.finishOuterOnException(ex);
       }
     }
 

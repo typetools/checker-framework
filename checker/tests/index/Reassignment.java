@@ -2065,11 +2065,34 @@ public class Reassignment {
     @LTEqLengthOf("out") int k = sf.length;
   }
 
+  interface Left {}
+
+  interface Right {}
+
+  static class LeftAndRight implements Left, Right {}
+
+  // `lefts` and `rights` might be the same `LeftAndRight[][]`.  Then the assignment changes
+  // `rights[0]`, and afterward `rights[0].length` equals `lefts[0].length`.
+  void arrayElementTargetDimensionReadsInterfaceAlias(
+      Left @MinLen(1) [][] lefts, Right @MinLen(1) [][] rights) {
+    lefts[0] = new LeftAndRight[rights[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("lefts[0]") int checked = rights[0].length;
+  }
+
   // `n` does not depend on the assigned element, so it is less than the length of the new
   // `rows[0]`.
   void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
     rows[0] = new int[n + 1];
     @LTLengthOf("rows[0]") int checked = n;
+  }
+
+  // The type of `n` names `a[0]`, which might be the assigned element.  Nonetheless, `n` is less
+  // than the length of the new `out[0]`.
+  void arrayElementTargetOperandBoundNamesElement(int @MinLen(1) [][] a, int @MinLen(1) [][] out) {
+    int n = a[0].length;
+    out[0] = new int[n + 1];
+    @LTLengthOf("out[0]") int checked = n;
   }
 
   // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an

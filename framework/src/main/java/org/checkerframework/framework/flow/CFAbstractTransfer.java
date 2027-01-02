@@ -20,6 +20,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +49,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGLambda;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGMethod;
+import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
@@ -1171,10 +1173,14 @@ public abstract class CFAbstractTransfer<
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
       return new ConditionalTransferResult<>(
-          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+          finishValue(value, thenStore, elseStore),
+          thenStore,
+          elseStore,
+          in.getExceptionalStores());
     } else {
       S store = in.getRegularStore();
-      return new RegularTransferResult<>(finishValue(value, store), store);
+      return new RegularTransferResult<>(
+          finishValue(value, store), store, in.getExceptionalStores());
     }
   }
 
@@ -2272,6 +2278,16 @@ public abstract class CFAbstractTransfer<
               resValue);
     }
 
+    // Create the exceptional stores before `store` is updated with facts that hold only if the
+    // method returns normally, such as its postconditions and the value of the method call.
+    S exceptionalStore = store.copy();
+    if (!analysis.atypeFactory.isSideEffectFree(method)) {
+      // The method might have side effects before it throws an exception.  The method call has no
+      // value on the exceptional paths.
+      exceptionalStore.updateForMethodCall(n, null);
+    }
+    Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, exceptionalStore);
+
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
@@ -2284,7 +2300,28 @@ public abstract class CFAbstractTransfer<
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
 
     return new ConditionalTransferResult<>(
-        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore, exceptionalStores);
+  }
+
+  /**
+   * Returns a store for each exceptional path out of the block that contains {@code node}.
+   *
+   * @param node a method invocation
+   * @param store the store that holds if {@code node} throws an exception
+   * @return a map from each exception type that {@code node} might throw to a copy of {@code
+   *     store}. The keys are those of {@link ExceptionBlock#getExceptionalSuccessors()}.
+   */
+  private Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S store) {
+    if (!(node.getBlock() instanceof ExceptionBlock block)) {
+      // This can happen in some weird (buggy?) cases:
+      // see https://github.com/typetools/checker-framework/issues/3585
+      return Collections.emptyMap();
+    }
+    Map<TypeMirror, S> result = new LinkedHashMap<>();
+    for (TypeMirror exceptionType : block.getExceptionalSuccessors().keySet()) {
+      result.put(exceptionType, store.copy());
+    }
+    return result;
   }
 
   @Override
@@ -2527,15 +2564,53 @@ public abstract class CFAbstractTransfer<
    * <p>A subclass can override this method to adapt the Java expressions within the annotation
    * differently than the expression that the postcondition is about.
    *
+   * <p>This implementation returns null if the postcondition is that of a constructor and a Java
+   * expression within the annotation refers to the new object, because no expression at the
+   * invocation denotes that object. Viewpoint adaptation would yield an expression about the
+   * caller's {@code this} or about the enclosing instance.
+   *
    * @param postcondition a postcondition of the invoked method or constructor
    * @param stringToJavaExpr a function that viewpoint-adapts an expression to the invocation
    * @param invocationNode a method call node or an object creation node
-   * @return the annotation of {@code postcondition}, viewpoint-adapted to the invocation
+   * @return the annotation of {@code postcondition}, viewpoint-adapted to the invocation, or null
+   *     if the postcondition should be ignored
    */
-  protected AnnotationMirror viewpointAdaptPostconditionAnnotation(
+  protected @Nullable AnnotationMirror viewpointAdaptPostconditionAnnotation(
       Contract postcondition, StringToJavaExpression stringToJavaExpr, Node invocationNode) {
-    return postcondition.viewpointAdaptDependentTypeAnnotation(
-        analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+    if (!(invocationNode instanceof ObjectCreationNode ocn)) {
+      return postcondition.viewpointAdaptDependentTypeAnnotation(
+          analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+    }
+
+    boolean[] refersToNewObject = {false};
+    StringToJavaExpression checkingStringToJavaExpr =
+        stringExpr -> {
+          if (refersToNewObject(stringExpr, ocn)) {
+            refersToNewObject[0] = true;
+          }
+          return stringToJavaExpr.toJavaExpression(stringExpr);
+        };
+    AnnotationMirror result =
+        postcondition.viewpointAdaptDependentTypeAnnotation(
+            analysis.atypeFactory, checkingStringToJavaExpr, /* errorTree= */ null);
+    return refersToNewObject[0] ? null : result;
+  }
+
+  /**
+   * Returns true if an expression that is written in a contract of a constructor refers to the new
+   * object. No expression at the invocation of the constructor denotes that object.
+   *
+   * @param expressionString an expression in a contract of the constructor that {@code ocn} invokes
+   * @param ocn an object creation node
+   * @return true if {@code expressionString} refers to the new object
+   * @throws JavaExpressionParseException if {@code expressionString} cannot be parsed
+   */
+  private boolean refersToNewObject(String expressionString, ObjectCreationNode ocn)
+      throws JavaExpressionParseException {
+    // For an anonymous class, the contract is written on the super constructor.
+    ExecutableElement constructor = TreeUtils.getSuperConstructor(ocn.getTree());
+    return StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
+        .containsObjectUnderConstruction(constructor);
   }
 
   /**
@@ -2583,20 +2658,17 @@ public abstract class CFAbstractTransfer<
 
       String expressionString = p.expressionString;
       try {
-        if (invocationNode instanceof ObjectCreationNode ocn) {
-          // For an anonymous class, the contract is written on the super constructor.
-          ExecutableElement constructor = TreeUtils.getSuperConstructor(ocn.getTree());
-          if (StringToJavaExpression.atMethodDecl(expressionString, constructor, analysis.checker)
-              .containsObjectUnderConstruction(constructor)) {
-            // No expression at the call site denotes the new object.  Viewpoint adaptation would
-            // yield an expression about the caller's `this` or about the enclosing instance.
-            continue;
-          }
+        if (invocationNode instanceof ObjectCreationNode ocn
+            && refersToNewObject(expressionString, ocn)) {
+          // No expression at the call site denotes the new object.  Viewpoint adaptation would
+          // yield an expression about the caller's `this` or about the enclosing instance.
+          continue;
         }
 
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
 
         if (je == null
+            || anno == null
             || postconditionExpressionMightHaveBeenReassigned(
                 je, expressionString, invocationTree)) {
           continue;
@@ -2677,8 +2749,8 @@ public abstract class CFAbstractTransfer<
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
    * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value, or null
-   * @param value2 another abstract value, or null
+   * @param value1 an abstract value, or null if no information is available
+   * @param value2 another abstract value, or null if no information is available
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
    *     value1}; null if both parameters are null
    */
