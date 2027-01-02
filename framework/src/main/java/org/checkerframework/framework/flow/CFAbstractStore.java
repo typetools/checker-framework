@@ -45,7 +45,9 @@ import org.checkerframework.framework.qual.MonotonicQualifier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.AnnotationWithMetaAnnotation;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypesUtils;
@@ -276,9 +278,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
 
       // Update array values.
-      arrayValues
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+      while (arrayValuesIterator.hasNext()) {
+        Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
+        if (isSideEffected(entry.getKey(), unrefinableReceiverJe, seOnlyExpressions)) {
+          V newValue =
+              sideEffectsUnrefineAliases
+                  ? null
+                  : newValueAfterPossibleAssignment(entry.getKey(), entry.getValue());
+          if (newValue == null) {
+            arrayValuesIterator.remove();
+          } else {
+            entry.setValue(newValue);
+          }
+        }
+      }
 
       // Update information about method calls.
       methodCallExpressions
@@ -502,7 +516,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return the field's value after the method call, or {@code null} if the field should be removed
    *     from the store
    */
-  protected V newFieldValueAfterMethodCall(
+  protected @Nullable V newFieldValueAfterMethodCall(
       FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
     // Handle unassignable fields.
     if (!fieldAccess.isAssignableByOtherCode()) {
@@ -511,6 +525,56 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
     // Handle fields with monotonic annotations.
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns the value of {@code expr} after a side effect that might or might not assign {@code
+   * expr} or a part of it, or {@code null} if {@code expr} should be removed from the store. An
+   * example is the value of {@code a[0]} after the assignment {@code b[i] = x} or after a method
+   * call.
+   *
+   * <p>This default implementation returns {@code null}.
+   *
+   * @param expr a field access or an array access
+   * @param value the value of {@code expr} before the side effect
+   * @return the value of {@code expr} after the side effect, or {@code null} if {@code expr} should
+   *     be removed from the store
+   */
+  protected @Nullable V newValueAfterPossibleAssignment(JavaExpression expr, V value) {
+    return null;
+  }
+
+  /**
+   * Updates or removes a store entry after an assignment to {@code assigned} that might change the
+   * value of the entry's expression. If the expression contains {@code assigned}, as {@code a[0].f}
+   * contains {@code a[0]}, then the assignment does change what the expression denotes, so this
+   * method removes the entry. Accesses of a static field through different qualifiers are the same
+   * expression for this purpose. Otherwise, this method uses {@link
+   * #newValueAfterPossibleAssignment}.
+   *
+   * @param <E> the type of the entry's expression
+   * @param entry an entry for a field access or an array access
+   * @param iterator the iterator that most recently returned {@code entry}
+   * @param assigned the target of the assignment
+   */
+  private <E extends JavaExpression> void updateOrRemove(
+      Map.Entry<E, V> entry, Iterator<Map.Entry<E, V>> iterator, JavaExpression assigned) {
+    E expr = entry.getKey();
+    // `A.f` and `B.f` denote the same location if the classes `A` and `B` inherit the static field
+    // `f`, so compare the expressions with each static field qualified by its declaring class.
+    JavaExpression exprWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(expr, analysis.getTypes());
+    JavaExpression assignedWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(assigned, analysis.getTypes());
+    V newValue =
+        exprWithDeclaringClass.containsSyntacticEqualJavaExpression(assignedWithDeclaringClass)
+            ? null
+            : newValueAfterPossibleAssignment(expr, entry.getValue());
+    if (newValue == null) {
+      iterator.remove();
+    } else {
+      entry.setValue(newValue);
+    }
   }
 
   /**
@@ -610,10 +674,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy other than {@code a}'s hierarchy, that
-   * information is preserved.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code a}. However, if the only common subtype of the two
+   * is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy other than
+   * {@code a}'s hierarchy, that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code a} into the store.
    *
@@ -646,8 +712,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the greatest lower
-   * bound of the new and old value is inserted into the store.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code newAnno}. However, if the only common subtype of
+   * the two is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is {@code newAnno}. That is the only
+   * difference from {@link #insertValue(JavaExpression, AnnotationMirror)}: this method prefers the
+   * new qualifier, because a programmer wrote it, for example in a postcondition.
    *
    * <p>Note that this happens per hierarchy, and if the store already contains information about a
    * hierarchy other than {@code newAnno}'s hierarchy, that information is preserved.
@@ -688,31 +758,46 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
-    if (!canInsertJavaExpression(expr)) {
-      return;
-    }
-    if (!(permitNondeterministic || expr.isDeterministic(analysis.getTypeFactory()))) {
-      return;
-    }
-
     V newValue = analysis.createSingleAnnotationValue(newAnno, expr.getType());
-    V oldValue = getValue(expr);
-    if (oldValue == null) {
-      insertValue(
-          expr,
-          analysis.createSingleAnnotationValue(newAnno, expr.getType()),
-          permitNondeterministic);
+    V oldValue = canInsertJavaExpression(expr) ? getValue(expr) : null;
+    if (oldValue == null || !onlyCommonSubtypeIsBottom(oldValue, newAnno)) {
+      insertValue(expr, newValue, permitNondeterministic);
       return;
     }
     computeNewValueAndInsert(
         expr,
         newValue,
-        (previousValue, value) -> {
-          assert previousValue != null
-              : "@AssumeAssertion(nullness): oldValue, checked above, is non-null";
-          return previousValue.greatestLowerBound(value);
+        (old, value) -> {
+          assert value != null
+              : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
+          return combineFacts(old, value, /* preferNew= */ true);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns true if {@code value} has an annotation in the hierarchy of {@code anno}, neither of
+   * the two annotations is the bottom qualifier, and their greatest lower bound is the bottom
+   * qualifier.
+   *
+   * @param value an abstract value
+   * @param anno an annotation
+   * @return true if the bottom qualifier is the only common subtype of {@code anno} and the
+   *     annotation of {@code value} in the same hierarchy, and neither is the bottom qualifier
+   */
+  private boolean onlyCommonSubtypeIsBottom(V value, AnnotationMirror anno) {
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirror valueAnno =
+        qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
+    if (valueAnno == null) {
+      return false;
+    }
+    AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(anno);
+    AnnotationMirror glb = qualHierarchy.greatestLowerBoundQualifiersOnly(valueAnno, anno);
+    return glb != null
+        && AnnotationUtils.areSame(glb, bottom)
+        && !AnnotationUtils.areSame(valueAnno, bottom)
+        && !AnnotationUtils.areSame(anno, bottom);
   }
 
   /** Returns true if {@code expr} can be stored in this store. */
@@ -737,10 +822,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy for which {@code value} does not
-   * contain information, then that information is preserved.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code value}. However, in a hierarchy where the only
+   * common subtype of the two is the bottom qualifier, this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy for which {@code
+   * value} does not contain information, then that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code value} into the
    * store.
@@ -833,9 +920,84 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return newValue.mostSpecific(old, null);
+          return combineFacts(old, newValue, /* preferNew= */ false);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns a value for an expression that both {@code old} and {@code newValue} describe. The
+   * result is the greatest lower bound of the two, except in these hierarchies:
+   *
+   * <ul>
+   *   <li>In each hierarchy where {@code newValue} has no annotation but {@code old} does, the
+   *       result has the annotation of {@code old}. The greatest lower bound alone might have no
+   *       annotation in such a hierarchy: if {@code newValue} is an unannotated type variable, then
+   *       a primary annotation of {@code old} that lies strictly between the bounds of the type
+   *       variable does not yield a type that is a subtype of both. Both values describe the
+   *       expression, however, so the annotation of {@code old} still holds.
+   *   <li>In each hierarchy where the greatest lower bound is the bottom qualifier but neither
+   *       {@code old} nor {@code newValue} has the bottom qualifier, the result has the annotation
+   *       that {@link QualifierHierarchy#combineFacts} returns. A value can satisfy two qualifiers
+   *       whose only common subtype is the bottom qualifier.
+   * </ul>
+   *
+   * @param old the previous value, or null
+   * @param newValue the new value
+   * @param preferNew true if the preferred argument to {@link QualifierHierarchy#combineFacts} is
+   *     the annotation of {@code newValue}; false if it is the annotation of {@code old}
+   * @return a value for an expression that both {@code old} and {@code newValue} describe
+   */
+  private V combineFacts(@Nullable V old, V newValue, boolean preferNew) {
+    V glb = newValue.greatestLowerBound(old);
+    if (old == null) {
+      return glb;
+    }
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet glbAnnos = glb.getAnnotations();
+    // The annotations of `old` in hierarchies where neither `newValue` nor `glb` has an annotation.
+    AnnotationMirrorSet retained = null;
+    // `glbAnnos`, with each unsound bottom annotation replaced; null if there is none.
+    AnnotationMirrorSet withoutUnsoundBottom = null;
+    for (AnnotationMirror oldAnno : old.getAnnotations()) {
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(oldAnno);
+      AnnotationMirror newAnno =
+          qualHierarchy.findAnnotationInHierarchy(newValue.getAnnotations(), top);
+      AnnotationMirror glbAnno = qualHierarchy.findAnnotationInHierarchy(glbAnnos, top);
+      if (glbAnno == null) {
+        if (newAnno == null) {
+          if (retained == null) {
+            retained = new AnnotationMirrorSet();
+          }
+          retained.add(oldAnno);
+        }
+        continue;
+      }
+      AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(oldAnno);
+      if (newAnno != null
+          && AnnotationUtils.areSame(glbAnno, bottom)
+          && !AnnotationUtils.areSame(oldAnno, bottom)
+          && !AnnotationUtils.areSame(newAnno, bottom)) {
+        if (withoutUnsoundBottom == null) {
+          withoutUnsoundBottom = new AnnotationMirrorSet(glbAnnos);
+        }
+        withoutUnsoundBottom.remove(glbAnno);
+        withoutUnsoundBottom.add(
+            preferNew
+                ? qualHierarchy.combineFacts(newAnno, oldAnno)
+                : qualHierarchy.combineFacts(oldAnno, newAnno));
+      }
+    }
+    if (withoutUnsoundBottom != null) {
+      V replacement = analysis.createAbstractValue(withoutUnsoundBottom, glb.getUnderlyingType());
+      // If the replacement cannot be created, then `old` is sound.
+      glb = replacement == null ? old : replacement;
+    }
+    if (retained == null) {
+      return glb;
+    }
+    V result = glb.withAnnotationsInMissingHierarchies(retained);
+    return result == null ? glb : result;
   }
 
   /**
@@ -1188,14 +1350,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
    * precise in every case, and removing the whole value is simpler.
    *
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @param replacement returns a supertype of its argument that does not name {@code variable}, or
    *     null to remove the value
    */
   public void removeValuesThatMightName(
-      VariableElement variable,
+      @Nullable VariableElement variable,
       @Nullable TreePath path,
       Function<? super V, ? extends @Nullable V> replacement) {
     Function<V, @Nullable V> newValue =
@@ -1253,7 +1416,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // denote a different element than the one whose field was assigned.  Likewise if an index
     // contains a method call, which might read the field.  removeConflicting has removed any value
     // for `fieldAccess`; do not store a new one.
-    if (indexInReceiverReadsField(fieldAccess, fieldAccess)) {
+    if (assignmentChangesIndexInReceiver(fieldAccess)) {
       return;
     }
     if (!fieldAccess.containsUnknown() && val != null) {
@@ -1268,77 +1431,36 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
-   * the field that {@code written} accesses, as {@code boxes[holder.arr.length].arr} does if {@code
-   * written} is {@code boxes[holder.arr.length].arr}, or a method call (which might read the
-   * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
-   * value of such an index, and so which variable {@code fieldAccess} denotes. An access of the
-   * field through a receiver that cannot be an alias of the receiver of {@code written} (see {@link
-   * #canAliasConservatively}) does not count: if {@code boxes} is a {@code Left[]} and {@code
-   * holder} is a {@code Right}, where {@code Left} and {@code Right} are unrelated final classes
-   * that inherit the field {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does
-   * not change {@code holder.arr}.
+   * Returns true if assigning {@code fieldAccess} might change the value of an array index within
+   * the receiver of {@code fieldAccess}, and so which variable {@code fieldAccess} denotes. For
+   * example, returns true for {@code boxes[holder.arr.length].arr} if {@code holder} might be an
+   * element of {@code boxes}, and for {@code boxes[holder.index()].arr}, because {@code index()}
+   * might read the field {@code arr}.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
    * than the one that was assigned. Not storing a value for such a common pattern would cause many
    * false positive warnings.
    *
-   * @param fieldAccess a field access
-   * @param written the target of a field assignment
-   * @return true if an array index within the receiver of {@code fieldAccess} accesses the field
-   *     that {@code written} accesses, or contains a method call
+   * @param fieldAccess the target of a field assignment
+   * @return true if assigning {@code fieldAccess} might change the value of an array index within
+   *     the receiver of {@code fieldAccess}
    */
-  private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
-    return indexReadsField(fieldAccess.getReceiver(), written);
-  }
-
-  /**
-   * Returns true if an array index within {@code expr} contains an access of the field that {@code
-   * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
-   * (see {@link #canAliasConservatively}), or a method call (which might read the field). Assigning
-   * {@code written} might change the value of such an index. For example, {@code arr[idx()]}
-   * denotes a different element after the assignment if {@code idx()} reads the field.
-   *
-   * @param expr a Java expression
-   * @param written the target of a field assignment
-   * @return true if an array index within {@code expr} accesses the field that {@code written}
-   *     accesses, or contains a method call
-   */
-  private boolean indexReadsField(JavaExpression expr, FieldAccess written) {
-    VariableElement field = written.getField();
-    JavaExpression writtenReceiver = written.getReceiver();
+  private boolean assignmentChangesIndexInReceiver(FieldAccess fieldAccess) {
     boolean[] found = {false};
-    JavaExpressionScanner<Boolean> scanner =
-        new JavaExpressionScanner<Boolean>() {
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
           @Override
-          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
-            visit(arrayAccessExpr.getArray(), inIndex);
-            visit(arrayAccessExpr.getIndex(), true);
-            return null;
-          }
-
-          @Override
-          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
-            if (inIndex
-                && fieldAccessExpr.getField().equals(field)
-                && canAliasConservatively(fieldAccessExpr.getReceiver(), writtenReceiver)) {
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+            if (arrayAccessExpr
+                .getIndex()
+                .containsModifiableAliasOf(CFAbstractStore.this, fieldAccess)) {
               found[0] = true;
             }
-            return super.visitFieldAccess(fieldAccessExpr, inIndex);
-          }
-
-          @Override
-          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
-            // A method call might read the field, as `h.index()` does if it returns
-            // `value == null ? 0 : 1`.
-            if (inIndex) {
-              found[0] = true;
-            }
-            return super.visitMethodCall(methodCallExpr, inIndex);
+            return super.visitArrayAccess(arrayAccessExpr, p);
           }
         };
-    scanner.scan(expr, false);
+    scanner.scan(fieldAccess.getReceiver(), null);
     return found[0];
   }
 
@@ -1385,25 +1507,25 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in this store that might not be true any more after {@code fieldAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code fieldAccess} is of the form <em>a.f</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Update the abstract value of other field accesses <em>b.g</em> where the field
-   *                 is equal (that is, <em>f=g</em>), and the receiver <em>b</em> might alias the
-   *                 receiver of {@code fieldAccess}, <em>a</em>, or the field is static. This
-   *                 update will raise the abstract value for such field accesses to at least {@code
-   *                 val} (or the old value, if that was less precise). However, this is only
-   *                 necessary if the field <em>g</em> is not final.
-   *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where {@code
-   *                 fieldAccess} might alias any expression in the receiver <em>b</em>, or where an
-   *                 array index in <em>b</em> might read the field <em>f</em>, as {@code
-   *                 boxes[index()].g} does if {@code index()} reads <em>f</em>.
+   *                 is equal (that is, <em>f=g</em>), and either the field is static or the
+   *                 receiver <em>b</em> might alias the receiver of {@code fieldAccess},
+   *                 <em>a</em>. This update will raise the abstract value for such field accesses
+   *                 to at least {@code val} (or the old value, if that was less precise). However,
+   *                 this is only necessary if the field <em>g</em> is not final.
+   *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where the receiver
+   *                 <em>b</em> reads a location that {@code fieldAccess} might denote, as {@code
+   *                 boxes[index()].g} does if {@code index()} might read <em>f</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
-   *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where {@code
-   *                 fieldAccess} might alias any expression in the receiver <em>a</em> or index
-   *                 <em>i</em>, or where an array index might read the field <em>f</em>, as {@code
-   *                 arr[idx()]} does if {@code idx()} reads <em>f</em>.
+   *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where the array
+   *                 <em>b</em> or the index <em>i</em> reads a location that {@code fieldAccess}
+   *                 might denote, as {@code arr[idx()]} does if {@code idx()} might read
+   *                 <em>f</em>.
    * </ol>
    *
    * @param fieldAccess the field access that is assigned
@@ -1417,27 +1539,20 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess otherFieldAccess = entry.getKey();
       V otherVal = entry.getValue();
       // case 2:
-      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)
-          // The assignment might change an index in the receiver, and so which variable
-          // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
-          || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
-        fieldValuesIterator.remove(); // remove information completely
+      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)) {
+        updateOrRemove(entry, fieldValuesIterator, fieldAccess);
       }
-      // case 1:
-      else if (fieldAccess.getField().equals(otherFieldAccess.getField())) {
-        // A static field is the same location regardless of the receiver, whose type might not be
-        // related to the other receiver's type, as for `Left.f` and `Right.f` where `Left` and
-        // `Right` inherit `f`.
-        if (fieldAccess.isStatic()
-            || canAliasConservatively(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
-          if (!otherFieldAccess.isFinal()) {
-            if (val != null) {
-              V newVal = val.leastUpperBound(otherVal);
-              entry.setValue(newVal);
-            } else {
-              // remove information completely
-              fieldValuesIterator.remove();
-            }
+      // case 1:  Because case 2 does not apply, `otherFieldAccess` contains a modifiable alias of
+      // `fieldAccess` only if the two might be the same location.  A static field is the same
+      // location regardless of the receiver, whose type might not be related to the other
+      // receiver's type, as for `Left.f` and `Right.f` where `Left` and `Right` inherit `f`.
+      else if (otherFieldAccess.containsModifiableAliasOf(this, fieldAccess)) {
+        if (!otherFieldAccess.isFinal()) {
+          if (val != null) {
+            V newVal = val.leastUpperBound(otherVal);
+            entry.setValue(newVal);
+          } else {
+            updateOrRemove(entry, fieldValuesIterator, fieldAccess);
           }
         }
       }
@@ -1447,12 +1562,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
-      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)
-          // The assignment might change an index, and so which element `otherArrayAccess`
-          // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
-          || indexReadsField(otherArrayAccess, fieldAccess)) {
-        // remove information completely
-        arrayValuesIterator.remove();
+      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)) {
+        updateOrRemove(entry, arrayValuesIterator, fieldAccess);
       }
     }
 
@@ -1474,16 +1585,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in the store that might not be true any more after {@code arrayAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code arrayAccess} is of the form <em>a[i]</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Remove any abstract value for other array access <em>b[j]</em> where <em>a</em>
-   *                 and <em>b</em> can be aliases, or where either <em>b</em> or <em>j</em>
-   *                 contains a modifiable alias of <em>a[i]</em>.
-   *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where <em>a[i]</em>
-   *                 might alias any expression in the receiver <em>b</em> and there is an array
-   *                 access or a method call (which might read an array element) somewhere in the
-   *                 receiver.
+   *                 and <em>b</em> can be aliases, or where either <em>b</em> or <em>j</em> reads a
+   *                 location that <em>a[i]</em> might denote.
+   *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where the receiver
+   *                 <em>b</em> reads a location that <em>a[i]</em> might denote.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    * </ol>
@@ -1501,7 +1611,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // TODO: When the arrays can be aliases, this code could be less strict:  rather than removing
       // the abstract value of the other array access, it could raise that abstract value.
       if (otherArrayAccess.containsModifiableAliasOf(this, arrayAccess)) {
-        arrayValuesIterator.remove(); // remove information completely
+        updateOrRemove(entry, arrayValuesIterator, arrayAccess);
       }
     }
 
@@ -1511,11 +1621,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       Map.Entry<FieldAccess, V> entry = fieldValuesIterator.next();
       FieldAccess otherFieldAccess = entry.getKey();
       JavaExpression otherReceiver = otherFieldAccess.getReceiver();
-      if (otherReceiver.containsModifiableAliasOf(this, arrayAccess)
-          && (otherReceiver.containsOfClass(ArrayAccess.class)
-              || otherReceiver.containsOfClass(MethodCall.class))) {
-        // remove information completely
-        fieldValuesIterator.remove();
+      if (otherReceiver.containsModifiableAliasOf(this, arrayAccess)) {
+        updateOrRemove(entry, fieldValuesIterator, arrayAccess);
       }
     }
 
@@ -1530,9 +1637,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <ol>
    *   <li value="1">Remove any abstract values for field accesses <em>b.g</em> where {@code var}
-   *                 might alias any expression in the receiver <em>b</em>.
+   *                 appears in the receiver <em>b</em>.
    *   <li value="2">Remove any abstract values for array accesses <em>a[i]</em> where {@code var}
-   *                 might alias the receiver <em>a</em>.
+   *                 appears in the array <em>a</em> or the index <em>i</em>.
    *   <li value="3">Remove any information about method calls where the receiver or any of the
    *                 parameters contains {@code var}, including about iterated collection elements
    *                 whose reference is such a method call, such as {@code list.get(i)}.

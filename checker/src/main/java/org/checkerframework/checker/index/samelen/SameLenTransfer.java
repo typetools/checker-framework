@@ -1,12 +1,14 @@
 package org.checkerframework.checker.index.samelen;
 
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
@@ -92,6 +94,18 @@ public class SameLenTransfer extends CFTransfer {
     Node exprNode = node.getExpression();
     Node recNode = node.getTarget();
 
+    // targetRec is the receiver for the left-hand side of the assignment.
+    JavaExpression targetRec = JavaExpression.fromNode(recNode);
+    if (atypeFactory.getDependentTypesHelper().mightChangeSelector(targetRec, node)) {
+      // Afterward, the target's text might denote a different variable than the one that was
+      // assigned, so store no fact about it.  For example, in `rows[rows[0][0]] = b` and
+      // `rows[index()] = b`, the index might read the assigned element.  But `cube[0][0] = b` does
+      // not change which element its target denotes.  Also remove the value of the right-hand side,
+      // which `super.visitAssignment` stored for the target.
+      result.getRegularStore().clearValue(targetRec);
+      return result;
+    }
+
     // Handle b = new T[a.length]
     if (exprNode instanceof ArrayCreationNode acNode) {
       if (acNode.getDimensions().size() == 1) {
@@ -105,8 +119,6 @@ public class SameLenTransfer extends CFTransfer {
           // lengthNode is known to be "lengthNodeReceiver.length" or
           // "lengthNodeReceiver.length()"
 
-          // targetRec is the receiver for the left-hand side of the assignment.
-          JavaExpression targetRec = JavaExpression.fromNode(recNode);
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
           AnnotationMirror lengthNodeAnnotation =
@@ -116,7 +128,11 @@ public class SameLenTransfer extends CFTransfer {
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
-                  Arrays.asList(targetRec, otherRec), Arrays.asList(UNKNOWN, lengthNodeAnnotation));
+                  Arrays.asList(targetRec, otherRec),
+                  Arrays.asList(
+                      UNKNOWN, lengthNodeAnnotation == null ? UNKNOWN : lengthNodeAnnotation));
+          combinedSameLen =
+              removeNamesOfOldValue(combinedSameLen, targetRec, otherRec, lengthNode, node);
 
           propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
           return result;
@@ -130,8 +146,6 @@ public class SameLenTransfer extends CFTransfer {
     // If the left side of the assignment is an array or a string, then have both the right and
     // left side be SameLen of each other.
 
-    JavaExpression targetRec = JavaExpression.fromNode(recNode);
-
     JavaExpression exprRec = JavaExpression.fromNode(exprNode);
 
     if (IndexUtil.isSequenceType(recNode.getType())
@@ -142,11 +156,133 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
+      combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, exprNode, node);
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
 
     return result;
+  }
+
+  /**
+   * Returns a copy of {@code sameLenAnno}, which describes the values before the assignment {@code
+   * node}, without the expressions that might not denote the same sequences after the assignment.
+   * For example, after {@code m = x}, where {@code x} is {@code @SameLen("m[0]")}, the result does
+   * not contain "m[0]", because after the assignment "m[0]" denotes an element of the new value of
+   * {@code m}. The expressions are:
+   *
+   * <ul>
+   *   <li>{@code target}, which denotes the new value. It is removed only if it is not
+   *       deterministic and side-effect-free (see {@link DependentTypesHelper#isPureThroughout}).
+   *       The caller has already determined that {@code node} does not change which variable it
+   *       denotes (see {@link DependentTypesHelper#mightChangeSelector}).
+   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If it
+   *       is a variable access, it is kept even if it names the variable that {@code node} assigns,
+   *       if the assignment does not change which variable {@code source} denotes. For example,
+   *       after {@code h1.arr = new int[h2.arr.length]}, {@code h2.arr} denotes either an unchanged
+   *       array (if {@code h1} and {@code h2} differ) or the new array (if they are the same), and
+   *       both have the same length as the new array. Any other {@code source}, such as a method
+   *       call {@code choose(h.arr)}, is removed if it might name the variable that {@code node}
+   *       assigns, because its value might depend on that variable.
+   *   <li>Any other expression, such as one from an annotation. It is removed if it might name the
+   *       variable that {@code node} assigns.
+   * </ul>
+   *
+   * <p>Also removed is each expression other than {@code target} that might name a variable that
+   * {@code rhs} reassigns: the expression was evaluated, or the annotation that contains it was
+   * computed, before the reassignment. For example, in {@code out = new int[box.rows[(box =
+   * other).index].length]} or {@code out = box.rows[(box = other).index]}, where {@code index} is a
+   * static field, {@code rhs} reads {@code box.rows} before it reassigns {@code box}, but {@code
+   * source} is "box.rows[Box.index]", because a Java expression omits the qualifier of a static
+   * field.
+   *
+   * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it
+   * removes no expression.
+   *
+   * @param sameLenAnno a {@code @SameLen} annotation that describes the values before {@code node}
+   * @param target the left-hand side of {@code node}
+   * @param source the right-hand side of {@code node}, or the receiver of the length access in its
+   *     dimension, as {@code a} in {@code b = new int[a.length]}
+   * @param rhs the right-hand side of {@code node}, or the dimension of the array creation that is
+   *     the right-hand side of {@code node}
+   * @param node an assignment
+   * @return a copy of {@code sameLenAnno} without the expressions that might not denote the same
+   *     sequences after {@code node}
+   */
+  private AnnotationMirror removeNamesOfOldValue(
+      AnnotationMirror sameLenAnno,
+      JavaExpression target,
+      JavaExpression source,
+      Node rhs,
+      AssignmentNode node) {
+    if (isSelfAssignment(target, node.getTarget(), node.getExpression())) {
+      return sameLenAnno;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    Predicate<String> namesVariable = expr -> mightNameVariableAssignedBy(expr, node);
+    Predicate<String> namesVariableAssignedInRhs =
+        expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, rhs);
+    String targetString = target.toString();
+    String sourceString = source.toString();
+    // Only a variable access keeps the length of the sequence that the assignment might replace.  A
+    // method call, for example, might return a sequence of a different length when the assignment
+    // changes its argument.
+    boolean sourceIsVariableAccess =
+        source instanceof LocalVariable
+            || source instanceof FieldAccess
+            || source instanceof ArrayAccess;
+    boolean keepSource =
+        dependentTypesHelper.isPureThroughout(source)
+            && (sourceIsVariableAccess
+                ? !IndexUtil.selectorMightName(source, namesVariable)
+                : !namesVariable.test(sourceString))
+            && !namesVariableAssignedInRhs.test(sourceString);
+    List<String> exprs =
+        AnnotationUtils.getElementValueArray(
+            sameLenAnno, atypeFactory.sameLenValueElement, String.class);
+    List<String> result = new ArrayList<>(exprs.size());
+    for (String expr : exprs) {
+      boolean keep;
+      if (expr.equals(targetString)) {
+        keep = dependentTypesHelper.isPureThroughout(target);
+      } else if (keepSource && expr.equals(sourceString)) {
+        keep = true;
+      } else {
+        keep = !namesVariable.test(expr) && !namesVariableAssignedInRhs.test(expr);
+      }
+      if (keep) {
+        result.add(expr);
+      }
+    }
+    if (result.size() == exprs.size()) {
+      return sameLenAnno;
+    }
+    // Removing elements preserves the alphabetical order that createSameLen requires.
+    return atypeFactory.createSameLen(result);
+  }
+
+  /**
+   * Returns true if {@code expr} might name the variable or array element that {@code assignment}
+   * assigns. Ignores the assignments within the right-hand side of {@code assignment}.
+   *
+   * @param expr a Java expression
+   * @param assignment an assignment
+   * @return true if {@code expr} might name the variable or array element that {@code assignment}
+   *     assigns
+   */
+  private boolean mightNameVariableAssignedBy(String expr, AssignmentNode assignment) {
+    JavaExpression target = JavaExpression.fromNode(assignment.getTarget());
+    if (!(target instanceof LocalVariable
+        || target instanceof FieldAccess
+        || target instanceof ArrayAccess)) {
+      return false;
+    }
+    Tree targetTree = assignment.getTarget().getTree();
+    TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    // The assigned variable is null for an array element.
+    return atypeFactory
+        .getDependentTypesHelper()
+        .mightName(expr, IndexUtil.assignedVariable(target), targetPath);
   }
 
   /**
@@ -190,7 +326,7 @@ public class SameLenTransfer extends CFTransfer {
    */
   @Override
   protected @Nullable CFValue valueNotNaming(
-      CFValue value, VariableElement variable, @Nullable TreePath path) {
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     AnnotationMirror anno =
         atypeFactory
             .getQualifierHierarchy()
@@ -244,10 +380,10 @@ public class SameLenTransfer extends CFTransfer {
    * expression that was evaluated after the reassignment, because the order of evaluation is not
    * known. An assignment target is not omitted merely because its own operand assigns it, as {@code
    * a} in {@code (a = saved) == b}, whose new value is the one that was compared; but it is omitted
-   * if its operand might reassign a variable that determines which element it denotes, as {@code k}
-   * does in {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link
-   * #mightChangeAssignedTarget}). Expressions that cannot appear in a {@code @SameLen} annotation,
-   * such as array creations, are not checked.
+   * if its operand might change which element it denotes, as {@code k = 1} does in {@code (rows[k]
+   * = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link #mightChangeAssignedTarget}).
+   * Expressions that cannot appear in a {@code @SameLen} annotation, such as array creations, are
+   * not checked.
    *
    * @param left the first argument to the equality operator, or its sequence
    * @param right the second argument to the equality operator, or its sequence
@@ -269,9 +405,10 @@ public class SameLenTransfer extends CFTransfer {
 
   /**
    * Adds to {@code exprs} the Java expression of each part of {@code side} (see {@link
-   * #splitAssignments}) that still denotes the sequence that was compared, and adds to {@code
-   * annos} the SameLen annotation of each part, without the expressions that might name a variable
-   * that an operand reassigns. See {@link #refineEq}.
+   * #splitAssignments}), such as {@code a}, {@code b}, and {@code c} for {@code a = b = c}, that
+   * still denotes the sequence that was compared, and adds to {@code annos} the SameLen annotation
+   * of each part, without the expressions that might name a variable that an operand reassigns. See
+   * {@link #refineEq}.
    *
    * @param side an argument to the equality operator, or its sequence
    * @param ownOperand the operand of the equality operator that contains {@code side}
@@ -285,18 +422,51 @@ public class SameLenTransfer extends CFTransfer {
       Node otherOperand,
       List<JavaExpression> exprs,
       List<AnnotationMirror> annos) {
-    for (Node internal : splitAssignments(side)) {
-      JavaExpression expr = JavaExpression.fromNode(internal);
+    Node[] evaluatedOutsideSide = evaluatedOutsideSide(side, ownOperand, otherOperand);
+    Node rest = side;
+    while (rest instanceof AssignmentNode assignment) {
+      Node target = assignment.getTarget();
+      JavaExpression expr = JavaExpression.fromNode(target);
+      // Examine the whole chain of assignments, not only `assignment`:  after an inner assignment
+      // of a chain, the outer assignments write their targets, as `cube[0] = ...` does after
+      // `cube[0][0] = x` in `cube[0] = cube[0][0] = x`.
       boolean stale =
-          internal.isLValue()
-              ? mightChangeAssignedTarget(expr, ownOperand)
-                  || mightNameVariableAssignedIn(expr, otherOperand)
-              : mightNameVariableAssignedIn(expr, ownOperand, otherOperand);
+          mightChangeAssignedTarget(expr, side, evaluatedOutsideSide)
+              || mightNameVariableAssignedIn(expr, evaluatedOutsideSide);
       if (!stale) {
         exprs.add(expr);
       }
-      annos.add(withoutExpressionsAssignedIn(getAnno(internal), ownOperand, otherOperand));
+      annos.add(withoutExpressionsAssignedIn(getAnno(target), ownOperand, otherOperand));
+      rest = assignment.getExpression();
     }
+    JavaExpression expr = JavaExpression.fromNode(rest);
+    if (!mightNameVariableAssignedIn(expr, ownOperand, otherOperand)) {
+      exprs.add(expr);
+    }
+    annos.add(withoutExpressionsAssignedIn(getAnno(rest), ownOperand, otherOperand));
+  }
+
+  /**
+   * Returns the parts of the operands of an equality operator that are evaluated outside {@code
+   * side}: {@code otherOperand} and, if {@code ownOperand} is a call of a length method on {@code
+   * side}, each argument of the call. For example, for the side {@code rows[k] = incoming} of
+   * {@code (rows[k] = incoming).length(k = 1) == n}, returns {@code n} and {@code k = 1}. Java
+   * evaluates the arguments of the call after {@code side}, so an argument might reassign a
+   * variable that {@code side} assigns or reads.
+   *
+   * @param side an argument to the equality operator, or its sequence
+   * @param ownOperand the operand of the equality operator that contains {@code side}
+   * @param otherOperand the other operand of the equality operator
+   * @return the parts of the operands that are evaluated outside {@code side}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
+  private static Node[] evaluatedOutsideSide(Node side, Node ownOperand, Node otherOperand) {
+    List<Node> result = new ArrayList<>();
+    result.add(otherOperand);
+    if (ownOperand != side && ownOperand instanceof MethodInvocationNode lengthCall) {
+      result.addAll(lengthCall.getArguments());
+    }
+    return result.toArray(new Node[0]);
   }
 
   /**
@@ -329,40 +499,36 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if {@code operand} might assign a variable that determines which variable or
-   * element the assignment target {@code target} denotes: the receiver of a field access, or the
-   * array or index of an array access. Java evaluates those before the right-hand side of the
-   * assignment, so if the right-hand side reassigns one of them, then afterward {@code target}
-   * denotes a different variable or element than the one that was assigned. For example, in {@code
-   * (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code rows[0]} if
-   * {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. An assignment
-   * to a local variable, as in {@code (a = saved) == b}, has no such parts. Returns false if {@code
-   * target} cannot appear in a {@code @SameLen} annotation.
+   * Returns true if evaluating the operands of an equality operator might change which variable or
+   * element the assignment target {@code target} denotes. Java evaluates the receiver of a field
+   * access, or the array and index of an array access, before the assignment. For example, in
+   * {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code
+   * rows[0]} if {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}.
+   * Likewise, in {@code (rows[rows[0].length] = incoming) == saved}, the assignment itself might
+   * change the index, as it might in {@code (rows[index()] = incoming) == saved} if {@code index()}
+   * reads the assigned element. But {@code (cube[0][0] = incoming) == saved} does not change which
+   * element the target denotes. See {@link DependentTypesHelper#mightChangeSelector}. Returns false
+   * if {@code target} cannot appear in a {@code @SameLen} annotation.
    *
-   * @param target the Java expression for the target of an assignment within {@code operand}
-   * @param operand an operand of an equality operator
-   * @return true if {@code operand} might reassign a variable that determines what {@code target}
-   *     denotes
+   * @param target the Java expression for the target of an assignment
+   * @param side the argument to the equality operator, or its sequence, that contains the
+   *     assignment
+   * @param evaluatedOutsideSide the parts of the operands that are evaluated outside {@code side}
+   *     (see {@link #evaluatedOutsideSide})
+   * @return true if evaluating the operands might change what {@code target} denotes
    */
-  private boolean mightChangeAssignedTarget(JavaExpression target, Node operand) {
-    if (target instanceof LocalVariable
-        || !SameLenAnnotatedTypeFactory.mayAppearInSameLen(target)) {
+  private boolean mightChangeAssignedTarget(
+      JavaExpression target, Node side, Node... evaluatedOutsideSide) {
+    if (!SameLenAnnotatedTypeFactory.mayAppearInSameLen(target)) {
       return false;
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (target instanceof FieldAccess fieldAccess) {
-      return dependentTypesHelper.mightNameVariableAssignedIn(
-          fieldAccess.getReceiver().toString(), operand);
-    } else if (target instanceof ArrayAccess arrayAccess) {
-      // Examine the array and the index, not the element:  the assignment to the element itself,
-      // within `operand`, does not change which element `target` denotes.
-      return dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getArray().toString(), operand)
-          || dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getIndex().toString(), operand);
-    } else {
-      return dependentTypesHelper.mightNameVariableAssignedIn(target.toString(), operand);
+    if (target instanceof LocalVariable
+        || target instanceof FieldAccess
+        || target instanceof ArrayAccess) {
+      return dependentTypesHelper.mightChangeSelector(target, side, evaluatedOutsideSide);
     }
+    return dependentTypesHelper.mightNameVariableAssignedIn(target.toString(), side);
   }
 
   /**
