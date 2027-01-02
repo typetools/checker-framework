@@ -639,9 +639,7 @@ public class OverrideChecker {
         MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree);
     // These act like a traditional override
     if (methodRefKind == MemberReferenceKind.UNBOUND) {
-      AnnotatedTypeMirror overriderReceiver = overrider.getReceiverType();
-      assert overriderReceiver != null
-          : "@AssumeAssertion(nullness): an unbound method reference refers to an instance method";
+      AnnotatedTypeMirror overriderReceiver = receiverType(overrider);
       AnnotatedTypeMirror overriddenReceiver = overridden.getParameterTypes().get(0);
       boolean success = visitor.typeHierarchy.isSubtype(overriddenReceiver, overriderReceiver);
       if (!success) {
@@ -665,16 +663,13 @@ public class OverrideChecker {
       case UNBOUND:
         throw new BugInCF("Case UNBOUND should already be handled.");
       case SUPER:
-        receiverDecl = overrider.getReceiverType();
+        receiverDecl = receiverType(overrider);
         receiverArg = visitor.atypeFactory.getAnnotatedType(memberTree.getQualifierExpression());
 
-        AnnotatedTypeMirror selfType = visitor.atypeFactory.getSelfType(memberTree);
-        assert selfType != null
-            : "@AssumeAssertion(nullness): a method reference that uses super is within a class";
-        receiverArg.replaceAnnotations(selfType.getPrimaryAnnotations());
+        receiverArg.replaceAnnotations(selfType(memberTree).getPrimaryAnnotations());
         break;
       case BOUND:
-        receiverDecl = overrider.getReceiverType();
+        receiverDecl = receiverType(overrider);
         receiverArg = overriderType;
         break;
       case IMPLICIT_INNER:
@@ -687,18 +682,20 @@ public class OverrideChecker {
         // So a member reference can only refer to an inner class constructor if a type
         // that encloses the inner class can be found. So either "this" is that
         // enclosing type or "this" has an enclosing type that is that type.
-        receiverDecl = overrider.getReceiverType();
-        receiverArg = visitor.atypeFactory.getSelfType(memberTree);
-        assert receiverDecl != null && receiverArg != null
-            : "@AssumeAssertion(nullness): an inner class constructor has a receiver, and its"
-                + " method reference is within a class";
+        receiverDecl = receiverType(overrider);
+        AnnotatedDeclaredType enclosingInstance = selfType(memberTree);
         while (!TypesUtils.isErasedSubtype(
-            receiverArg.getUnderlyingType(), receiverDecl.getUnderlyingType(), types)) {
-          receiverArg = ((AnnotatedDeclaredType) receiverArg).getEnclosingType();
-          assert receiverArg != null
-              : "@AssumeAssertion(nullness): JLS 15.13.1 requires an enclosing type to exist";
+            enclosingInstance.getUnderlyingType(), receiverDecl.getUnderlyingType(), types)) {
+          AnnotatedDeclaredType enclosingType = enclosingInstance.getEnclosingType();
+          if (enclosingType == null) {
+            // javac rejects the method reference if no enclosing instance can be found.
+            throw new BugInCF(
+                "No type that encloses %s is a subtype of %s, for %s",
+                selfType(memberTree), receiverDecl, memberTree);
+          }
+          enclosingInstance = enclosingType;
         }
-
+        receiverArg = enclosingInstance;
         break;
       case TOPLEVEL:
       case STATIC:
@@ -727,15 +724,43 @@ public class OverrideChecker {
   }
 
   /**
+   * Returns the receiver type of the given method, which must have one.
+   *
+   * @param method the type of an instance method or of an inner class constructor
+   * @return the receiver type of {@code method}
+   */
+  private static AnnotatedDeclaredType receiverType(AnnotatedExecutableType method) {
+    AnnotatedDeclaredType result = method.getReceiverType();
+    if (result == null) {
+      throw new BugInCF("%s has no receiver type", method);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the type of {@code this} at the given method reference, which must be in a context that
+   * has a {@code this}.
+   *
+   * @param memberTree a method reference whose kind is {@code SUPER} or {@code IMPLICIT_INNER}
+   * @return the type of {@code this} at {@code memberTree}
+   */
+  private AnnotatedDeclaredType selfType(MemberReferenceTree memberTree) {
+    AnnotatedDeclaredType result = visitor.atypeFactory.getSelfType(memberTree);
+    if (result == null) {
+      throw new BugInCF("No type for this at %s", memberTree);
+    }
+    return result;
+  }
+
+  /**
    * Issues an "override.receiver" error if the receiver override is not valid.
    *
    * @return true if the override is legal
    */
   protected boolean checkReceiverOverride() {
-    AnnotatedDeclaredType overriderReceiver = overrider.getReceiverType();
-    AnnotatedDeclaredType overriddenReceiver = overridden.getReceiverType();
-    assert overriderReceiver != null && overriddenReceiver != null
-        : "@AssumeAssertion(nullness): only an instance method overrides another method";
+    // An overriding method and the method that it overrides are instance methods.
+    AnnotatedDeclaredType overriderReceiver = receiverType(overrider);
+    AnnotatedDeclaredType overriddenReceiver = receiverType(overridden);
     // Check the receiver type.
     // Just check primary annotations rather than using `isSubtype()`.  `isSubtype()` requires its
     // arguments to be actual subtypes with respect to the JLS, but an overrider receiver is not a
