@@ -13,7 +13,9 @@ import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import com.sun.tools.javac.tree.JCTree;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -314,6 +316,7 @@ public abstract class CFAbstractTransfer<
         store = analysis.createEmptyStore(sequentialSemantics);
       }
 
+      removeFactsNamingParameters(store, parameters);
       for (LocalVariableNode p : parameters) {
         AnnotatedTypeMirror anno = atypeFactory.getAnnotatedType(p.getElement());
         store.initializeMethodParameter(p, analysis.createAbstractValue(anno));
@@ -389,6 +392,7 @@ public abstract class CFAbstractTransfer<
         store = analysis.createEmptyStore(sequentialSemantics);
       }
 
+      removeFactsNamingParameters(store, parameters);
       for (LocalVariableNode p : parameters) {
         try {
           AnnotatedTypeMirror anno = atypeFactory.getAnnotatedType(p.getElement());
@@ -601,10 +605,12 @@ public abstract class CFAbstractTransfer<
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
    * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
-   *     {@link #enclosingScopes}); a fact that names a variable that one of them assigns is not
+   *     {@link #enclosingScopes}); a fact that names a variable that one of them assigns, or that
+   *     is declared between the effectively final variable and the code we are analyzing, is not
    *     added
    */
   private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
+    List<VariableTree> declaredBeforeUse = localVariablesDeclaredBefore(useScopes);
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -638,7 +644,10 @@ public abstract class CFAbstractTransfer<
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
             @Nullable V value =
-                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
+                withoutFactsNaming(e.getValue(), declaredAfter(elem, declaredBeforeUse));
+            if (value != null) {
+              value = withoutFactsNamingVariablesAssignedInScope(value, elem, useScopes, null);
+            }
             if (value != null) {
               LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
@@ -649,6 +658,140 @@ public abstract class CFAbstractTransfer<
           enclosingMethodOfCurrentMethod = enclosingMethodOfCurrentMethod.getEnclosingElement();
         }
       }
+    }
+  }
+
+  /**
+   * Returns the local variables (including formal parameters) that are declared before the code
+   * that is being analyzed, in the text of the outermost method, lambda expression, or initializer
+   * that encloses it. Some of them might not be in scope in the code that is being analyzed.
+   * Returns an empty list if this type system has no dependent type annotations.
+   *
+   * @param useScopes the bodies of the code that is being analyzed and of the code that encloses it
+   *     (see {@link #enclosingScopes})
+   * @return the local variables that are declared before the code that is being analyzed; omits
+   *     those within a class, or a member of a class, that does not enclose that code
+   */
+  private List<VariableTree> localVariablesDeclaredBefore(List<Tree> useScopes) {
+    if (useScopes.isEmpty()
+        || !analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+      return Collections.emptyList();
+    }
+    Tree use = useScopes.get(0);
+    Set<Tree> enclosingTrees = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (TreePath path = analysis.getTypeFactory().getPath(use);
+        path != null;
+        path = path.getParentPath()) {
+      enclosingTrees.add(path.getLeaf());
+    }
+    int usePosition = ((JCTree) use).pos;
+    List<VariableTree> result = new ArrayList<>();
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree variableTree, Void p) {
+        if (((JCTree) variableTree).pos < usePosition) {
+          result.add(variableTree);
+        }
+        return super.visitVariable(variableTree, p);
+      }
+
+      @Override
+      public Void visitMethod(MethodTree methodTree, Void p) {
+        // Do not scan the receiver parameter.  It is a VariableTree, but it declares no variable.
+        scan(methodTree.getParameters(), p);
+        return scan(methodTree.getBody(), p);
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        for (Tree member : classTree.getMembers()) {
+          if (enclosingTrees.contains(member)) {
+            scan(member, p);
+          }
+        }
+        return null;
+      }
+    }.scan(useScopes.get(useScopes.size() - 1), null);
+    return result;
+  }
+
+  /**
+   * Returns the elements of {@code declarations} that are declared after {@code variable}.
+   *
+   * <p>If {@code variable} has an initializer, then a fact in its initial value cannot be about any
+   * of the returned variables. If such a fact names a variable in the result, then the fact is
+   * about a different variable with the same name. For example, in
+   *
+   * <pre>{@code
+   * { final Map<String, Object> m = a; if (!m.containsKey(k)) return; }
+   * final String x = k;
+   * final Map<String, Object> m = b;
+   * Runnable r = () -> m.get(x).toString();
+   * }</pre>
+   *
+   * the initial value of {@code x} is a key for the first {@code m}, not for the second one.
+   *
+   * <p>If {@code variable} is a blank final variable, it might be assigned after a variable in the
+   * result is, so a fact in its initial value might be about that variable. Discarding the fact is
+   * sound, and the store at the use usually contains the fact as well.
+   *
+   * @param variable a local variable
+   * @param declarations declarations of local variables
+   * @return the variables that {@code declarations} declares after {@code variable}; the path of
+   *     each is null, so that only the text of a fact is examined
+   */
+  private List<AssignedVariable> declaredAfter(
+      VariableElement variable, List<VariableTree> declarations) {
+    if (declarations.isEmpty()) {
+      return Collections.emptyList();
+    }
+    Tree variableTree = analysis.getTypeFactory().declarationFromElement(variable);
+    if (variableTree == null) {
+      return Collections.emptyList();
+    }
+    int variablePosition = ((JCTree) variableTree).pos;
+    List<AssignedVariable> result = new ArrayList<>();
+    for (VariableTree declaration : declarations) {
+      if (((JCTree) declaration).pos > variablePosition) {
+        VariableElement declared = TreeUtils.elementFromDeclaration(declaration);
+        if (declared != null && !declared.getSimpleName().isEmpty()) {
+          result.add(new AssignedVariable(declared, null));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Removes from {@code store} the facts that might name one of {@code parameters}. Such a fact was
+   * established outside the method or lambda expression that declares {@code parameters}, so it is
+   * about a different variable with the same name.
+   *
+   * @param store the initial store of a method or lambda expression, before it contains the values
+   *     of {@code parameters}
+   * @param parameters the formal parameters of the method or lambda expression
+   */
+  private void removeFactsNamingParameters(S store, List<LocalVariableNode> parameters) {
+    for (LocalVariableNode p : parameters) {
+      removeFactsNamingNewVariable(store, p.getElement());
+    }
+  }
+
+  /**
+   * Removes from {@code store} the facts that might name {@code variable}, which has just come into
+   * scope. Such a fact is about a different variable with the same name, which has gone out of
+   * scope or which {@code variable} shadows, or about the variable that an earlier execution of the
+   * same declaration created.
+   *
+   * @param store the store at the declaration of {@code variable}
+   * @param variable a local variable (including a formal parameter)
+   */
+  private void removeFactsNamingNewVariable(S store, VariableElement variable) {
+    // An unnamed variable has an empty name.  No fact names it.
+    if (!variable.getSimpleName().isEmpty()
+        && analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+      store.removeValuesThatMightName(
+          variable, null, value -> informativeValueNotNaming(value, variable, null));
     }
   }
 
@@ -683,10 +826,11 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * A variable that an assignment assigns, and the location of the assignment.
+   * A variable that an assignment assigns, and the location of the assignment; or a local variable
+   * that has just been declared.
    *
-   * @param variable the variable that the assignment assigns, or null for an array element
-   * @param path the path to the assignment, or null if it is not known
+   * @param variable the variable that is assigned or declared, or null for an array element
+   * @param path the path to the assignment, or null if it is not known or there is none
    */
   private record AssignedVariable(@Nullable VariableElement variable, @Nullable TreePath path) {}
 
@@ -918,8 +1062,10 @@ public abstract class CFAbstractTransfer<
    * lambda expression within {@code scope} might run at any time while the code of {@code scope}
    * runs, or afterward. The result omits final and effectively final local variables, such as a
    * blank final local variable that is assigned once after its declaration: that assignment
-   * precedes every use of the variable, so it does not change the binding that a fact about the
-   * variable describes.
+   * precedes every use of the variable, so it precedes every fact about the variable. A fact that
+   * precedes the assignment but contains the variable's name is about a different variable that has
+   * the same name; the analysis discards such a fact because of the variable's declaration rather
+   * than its assignment (see {@link #removeFactsNamingNewVariable} and {@link #declaredAfter}).
    *
    * @param scope the body of a method, lambda expression, or initializer
    * @return the local variables, other than final and effectively final ones, the fields, and the
@@ -948,8 +1094,9 @@ public abstract class CFAbstractTransfer<
             (variable, path) -> {
               // A final or effectively final local variable is assigned only once, as `m` is in
               // `final Map<K, V> m; m = Map.of();`, and that assignment precedes every use of the
-              // variable, so it precedes every fact that names the variable.  It does not change
-              // the binding that such a fact describes.
+              // variable, so it precedes every fact about the variable and invalidates none of
+              // them.  A fact about a different variable with the same name is discarded elsewhere;
+              // see the documentation of this method.
               // `variable` is null for an array element.
               if (variable == null
                   || variable.getKind().isField()
@@ -2769,6 +2916,10 @@ public abstract class CFAbstractTransfer<
   public TransferResult<V, S> visitVariableDeclaration(
       VariableDeclarationNode n, TransferInput<V, S> p) {
     S store = p.getRegularStore();
+    VariableElement variable = TreeUtils.elementFromDeclaration(n.getTree());
+    if (variable != null) {
+      removeFactsNamingNewVariable(store, variable);
+    }
     // The last case of an exhaustive switch has no CaseNode, so refine here instead.
     ExpressionTree selector = getSelectorOfCaseLabelBindingVariable(n.getTree());
     if (selector != null) {
