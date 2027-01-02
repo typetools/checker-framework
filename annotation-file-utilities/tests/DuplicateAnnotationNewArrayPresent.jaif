@@ -1,0 +1,59 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @NewArrayA: @java.lang.annotation.Target(value={METHOD,TYPE_USE})
+
+class DuplicateAnnotationNewArrayPresent:
+
+    method element()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method elementAndEnclosing()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method enclosing()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method dimension()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method generic()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method qualified()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+
+    method firstOfTwo()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method secondOfTwo()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method secondWithoutSize()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method initializerElement()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method initializerFirst()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method initializerSecond()Ljava/lang/Object;:
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 0: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 1: @NewArrayA
+        insert-annotation Method.body, Block.statement 0, Return.expression, NewArray.type 2: @NewArrayA
+
+    method noASTPath()Ljava/lang/Object;:
+        new *0:
+            inner-type 0, 0: @NewArrayA

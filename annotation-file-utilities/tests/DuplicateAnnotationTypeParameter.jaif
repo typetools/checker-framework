@@ -1,0 +1,36 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @TypeParameterA: @java.lang.annotation.Target(value={TYPE,METHOD,TYPE_USE})
+
+class DuplicateAnnotationTypeParameter:
+
+    method present(Ljava/lang/Object;Ljava/lang/Object;)V:
+        typeparam 0: @TypeParameterA
+        typeparam 1: @TypeParameterA
+
+    method presentAndEnclosing(Ljava/lang/Object;)V:
+        typeparam 0: @TypeParameterA
+
+    method presentASTPath(Ljava/lang/Object;Ljava/lang/Object;)V:
+        insert-annotation Method.typeParameter 0: @TypeParameterA
+        insert-annotation Method.typeParameter 1: @TypeParameterA
+
+    method implicitBoundASTPath(Ljava/lang/Object;)V:
+        insert-annotation Method.typeParameter 0, TypeParameter.bound 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$Present:
+typeparam 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$PresentAndEnclosing:
+typeparam 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$Enclosing:
+typeparam 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$PresentOnBound:
+typeparam 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$ImplicitBound:
+bound 0 & 0: @TypeParameterA
+
+class DuplicateAnnotationTypeParameter$InterfaceBound:
+bound 0 & 0: @TypeParameterA

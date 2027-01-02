@@ -1,0 +1,36 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @EnclosingA: @java.lang.annotation.Target(value={TYPE,METHOD,TYPE_USE})
+
+class DuplicateAnnotationEnclosing: @EnclosingA
+
+    method bounds(Ljava/lang/Number;Ljava/lang/Object;)V: @EnclosingA
+        bound 0 & 0: @EnclosingA
+        bound 1 & 0: @EnclosingA
+
+    method presentBound(Ljava/lang/Number;)V:
+        bound 0 & 0: @EnclosingA
+
+    method presentReturn()Ljava/lang/Object;:
+        return: @EnclosingA
+
+class DuplicateAnnotationEnclosing$Clauses: @EnclosingA
+bound 0 & 0: @EnclosingA
+extends: @EnclosingA
+implements 0: @EnclosingA
+
+class DuplicateAnnotationEnclosing$ImplicitExtends:
+extends: @EnclosingA
+
+class DuplicateAnnotationEnclosing$ImplicitExtendsComments:
+extends: @EnclosingA
+
+class DuplicateAnnotationEnclosing$ImplicitExtendsNoModifiers:
+extends: @EnclosingA
+
+class DuplicateAnnotationEnclosing$PresentClauses:
+extends: @EnclosingA
+implements 0: @EnclosingA
+
+class DuplicateAnnotationEnclosing$Member: @EnclosingA
+
+class DuplicateAnnotationEnclosing$PresentMember: @EnclosingA

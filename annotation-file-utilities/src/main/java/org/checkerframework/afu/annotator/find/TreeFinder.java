@@ -1209,6 +1209,13 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
         return null;
       }
 
+      // The class has no extends clause, so the annotation cannot already be present on it.
+      if (TreePathUtil.hasClassKind(node)
+          && i.getCriteria().isOnTypeDeclarationExtendsClause()
+          && ((ClassTree) node).getExtendsClause() == null) {
+        return implicitClassBoundPosition((JCClassDecl) node, i);
+      }
+
       // TODO: Find a more fine-grained replacement for the 2nd conjunct below.
       // The real issue is whether the insertion will add non-annotation code,
       // which is only sometimes the case for a TypedInsertion.
@@ -1274,11 +1281,6 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
         dbug.debug("TreeFinder.scan: node=%s%n  criteria=%s%n", node, i.getCriteria());
       }
 
-      if (TreePathUtil.hasClassKind(node)
-          && i.getCriteria().isOnTypeDeclarationExtendsClause()
-          && ((ClassTree) node).getExtendsClause() == null) {
-        return implicitClassBoundPosition((JCClassDecl) node, i);
-      }
       if (node instanceof MethodTree && i.getCriteria().isOnReturnType()) {
         JCMethodDecl jcnode = (JCMethodDecl) node;
         Tree returnType = jcnode.getReturnType();
@@ -1417,6 +1419,14 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
         return null;
       }
 
+      // The class has no extends clause, so the annotation cannot already be present on it.
+      if (TreePathUtil.hasClassKind(node)
+          && entry.childSelectorIs(ASTPath.BOUND)
+          && entry.getArgument() < 0
+          && ((ClassTree) node).getExtendsClause() == null) {
+        return implicitClassBoundPosition((JCClassDecl) node, i);
+      }
+
       if (alreadyPresent(path, i)) {
         // Don't insert a duplicate if this particular annotation is already
         // present at this location.
@@ -1474,12 +1484,6 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
         dbug.debug("TreeFinder.scan: node=%s%n  criteria=%s%n", node, i.getCriteria());
       }
 
-      if (TreePathUtil.hasClassKind(node)
-          && entry.childSelectorIs(ASTPath.BOUND)
-          && entry.getArgument() < 0
-          && ((ClassTree) node).getExtendsClause() == null) {
-        return implicitClassBoundPosition((JCClassDecl) node, i);
-      }
       if (node instanceof MethodTree
           && i.getCriteria().isOnMethod("<init>()V")
           && entry.childSelectorIs(ASTPath.PARAMETER)
@@ -1625,7 +1629,17 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
     }
   }
 
-  private Integer implicitClassBoundPosition(JCClassDecl cd, Insertion i) {
+  /**
+   * Returns the position at which to insert an extends clause into a class that has none. If the
+   * result is non-null, sets {@code i} to generate the extends clause.
+   *
+   * @param cd a class declaration that has no extends clause
+   * @param i the insertion of an annotation on the extends clause
+   * @return the position after the class's name and type parameters, or null if {@code cd} is
+   *     anonymous, if {@code i} is not the insertion of an annotation, or if {@code cd} has no type
+   *     parameters and is not declared by the keyword {@code class}
+   */
+  private @Nullable Integer implicitClassBoundPosition(JCClassDecl cd, Insertion i) {
     Integer pos;
     if (cd.sym == null || cd.sym.isAnonymous() || i.getKind() != Insertion.Kind.ANNOTATION) {
       return null;
@@ -1633,9 +1647,17 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
     JCModifiers mods = cd.getModifiers();
     String name = cd.getSimpleName().toString();
     if (cd.typarams == null || cd.typarams.isEmpty()) {
-      int start = cd.getStartPosition();
-      int offset = Math.max(start, TreePathUtil.getEndPosition(mods, tree) + 1);
-      String s = cd.toString().substring(offset - start);
+      // If the class has no modifiers, then their end position is Position.NOPOS, which is
+      // negative.
+      int start = Math.max(cd.getStartPosition(), TreePathUtil.getEndPosition(mods, tree));
+      // Do not use `cd.toString()`, whose text can differ from the source code.  For example, it
+      // contains `@A()` where the source code contains `@A`.
+      CharSequence s;
+      try {
+        s = tree.getSourceFile().getCharContent(true);
+      } catch (IOException e) {
+        throw new RuntimeException(e);
+      }
       Pattern p =
           Pattern.compile(
               "(?:\\s|"
@@ -1644,12 +1666,13 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
                   + comment
                   + ")++"
                   + Pattern.quote(name)
-                  + "\\b");
-      Matcher m = p.matcher(s);
-      if (!m.find() || m.start() != 0) {
+                  + "\\b",
+              Pattern.MULTILINE);
+      Matcher m = p.matcher(s).region(start, s.length());
+      if (!m.lookingAt()) {
         return null;
       }
-      pos = offset + m.end() - 1;
+      pos = m.end();
     } else { // generic class
       JCTypeParameter param = cd.typarams.get(cd.typarams.length() - 1);
       int start = TreePathUtil.getEndPosition(param, tree);
@@ -1703,7 +1726,8 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
 
   /**
    * Determines if the annotation in the given insertion is already present at the given location in
-   * the AST.
+   * the AST. An annotation on an enclosing class or method is not at the given location. For
+   * example, an annotation on a class is not on the class's extends clause.
    *
    * @param path the location in the AST to check for the annotation
    * @param ins the annotation to check for
@@ -1712,19 +1736,41 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
    */
   private boolean alreadyPresent(TreePath path, Insertion ins) {
     List<? extends AnnotationTree> alreadyPresent = null;
-    // non-null if the previously-visited node was an ExpressionTree
-    ExpressionTree childExpression = null;
+    // The previously-visited node, which is a child of `n`; null if `n` is the leaf of `path`.
+    Tree child = null;
     if (path != null) {
       for (Tree n : path) {
-        if (n.getKind() == Tree.Kind.CLASS) {
-          alreadyPresent = ((ClassTree) n).getModifiers().getAnnotations();
+        if (n instanceof ClassTree ct) {
+          // If `child` is non-null, then `path` leads to a part of the class, such as its extends
+          // clause, that the class's modifiers do not annotate.
+          if (child == null) {
+            alreadyPresent = ct.getModifiers().getAnnotations();
+          }
           break;
         } else if (n instanceof MethodTree mt) {
-          alreadyPresent = mt.getModifiers().getAnnotations();
+          // A method's modifiers annotate the method and its return type, but not any other part of
+          // the method, such as the bound of a type parameter.
+          @SuppressWarnings("interning:not.interned") // reference equality check
+          boolean isReturnType = child == mt.getReturnType();
+          if (child == null || isReturnType) {
+            alreadyPresent = mt.getModifiers().getAnnotations();
+          }
+          break;
+        } else if (n instanceof TypeParameterTree tpt) {
+          // An insertion on the implicit bound of a type parameter also matches the type parameter,
+          // but the type parameter's annotations are not on the bound.
+          if (child == null && !ins.getCriteria().onBoundZero()) {
+            alreadyPresent = tpt.getAnnotations();
+          }
+          break;
+        } else if (n instanceof NewArrayTree nat) {
+          if (child == null) {
+            alreadyPresent = newArrayAnnotations(nat, ins.getCriteria());
+          }
           break;
         } else if (n instanceof VariableTree vt) {
           @SuppressWarnings("interning:not.interned") // reference equality check
-          boolean foundChild = childExpression != null && vt.getInitializer() == childExpression;
+          boolean foundChild = child != null && vt.getInitializer() == child;
           if (foundChild) {
             break;
           }
@@ -1763,7 +1809,7 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
           break;
         }
 
-        childExpression = (n instanceof ExpressionTree et) ? et : null;
+        child = n;
         // TODO: don't add cast insertion if it's already present.
       }
     }
@@ -1798,6 +1844,60 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the annotations that are written on one part of an array creation expression: on one of
+   * its dimensions or on its element type.
+   *
+   * @param newArray an array creation expression
+   * @param criteria the criteria of an insertion that matches {@code newArray}; they select the
+   *     part of {@code newArray}
+   * @return the annotations on the part of {@code newArray} that {@code criteria} selects; empty if
+   *     that part has no annotations or is not written in the source code
+   */
+  private static List<? extends AnnotationTree> newArrayAnnotations(
+      NewArrayTree newArray, Criteria criteria) {
+    // The number of dimensions that precede the selected part.  For example, in
+    // `new @A String @B [2] @C [3]`, the depths of @B, @C, and @A are 0, 1, and 2.
+    int depth = 0;
+    GenericArrayLocationCriterion galc = criteria.getGenericArrayLocation();
+    if (galc != null) {
+      depth += galc.getLocation().size();
+    }
+    ASTPath astPath = criteria.getASTPath();
+    if (astPath != null) {
+      ASTPath.ASTEntry entry = astPath.getLast();
+      if (entry.getTreeKind() != Tree.Kind.NEW_ARRAY || !entry.childSelectorIs(ASTPath.TYPE)) {
+        return List.of();
+      }
+      depth += entry.getArgument();
+    }
+
+    // `newArray` itself represents each dimension that has a size, or only the first dimension if
+    // no dimension has a size.  Its type represents the other dimensions.
+    int numSizes = newArray.getDimensions().size();
+    if (depth < numSizes) {
+      return newArray.getDimAnnotations().get(depth);
+    }
+    if (numSizes == 0 && depth == 0) {
+      return newArray.getAnnotations();
+    }
+    Tree type = newArray.getType();
+    for (int i = Math.max(numSizes, 1); i < depth; i++) {
+      if (type instanceof AnnotatedTypeTree att) {
+        type = att.getUnderlyingType();
+      }
+      if (!(type instanceof ArrayTypeTree arrayType)) {
+        return List.of();
+      }
+      type = arrayType.getType();
+    }
+    if (type instanceof ParameterizedTypeTree ptt) {
+      // In `new @A List<?>[2]`, the annotation is on `List`.
+      type = ptt.getType();
+    }
+    return type instanceof AnnotatedTypeTree att ? att.getAnnotations() : List.of();
   }
 
   /**
