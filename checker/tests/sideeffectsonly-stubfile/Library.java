@@ -24,3 +24,9 @@ interface Callback {
   // :: error: (flowexpr.parse.error.sideeffectsonly)
   void run();
 }
+
+interface MalformedNext {
+  // `seonly.astub` declares this method `@SideEffectsOnly("this.noSuchField")`.
+  // :: error: (flowexpr.parse.error.sideeffectsonly)
+  String next();
+}
