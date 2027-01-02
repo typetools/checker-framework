@@ -31,6 +31,7 @@ import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.cfg.visualize.StringCFGVisualizer;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
@@ -1251,8 +1252,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // `boxes[holder.arr.length].arr = v`, then the assignment might change which element the
     // receiver denotes:  if `holder` is `boxes[0]`, then afterward `boxes[holder.arr.length]` might
     // denote a different element than the one whose field was assigned.  Likewise if an index
-    // contains a method call, which might read the field.  removeConflicting has removed any value
-    // for `fieldAccess`; do not store a new one.
+    // contains a method call or a string concatenation that might read the field.
+    // removeConflicting has removed any value for `fieldAccess`; do not store a new one.
     if (indexInReceiverReadsField(fieldAccess, fieldAccess)) {
       return;
     }
@@ -1270,14 +1271,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
    * the field that {@code written} accesses, as {@code boxes[holder.arr.length].arr} does if {@code
-   * written} is {@code boxes[holder.arr.length].arr}, or a method call (which might read the
-   * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
-   * value of such an index, and so which variable {@code fieldAccess} denotes. An access of the
-   * field through a receiver that cannot be an alias of the receiver of {@code written} (see {@link
-   * #canAliasConservatively}) does not count: if {@code boxes} is a {@code Left[]} and {@code
-   * holder} is a {@code Right}, where {@code Left} and {@code Right} are unrelated final classes
-   * that inherit the field {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does
-   * not change {@code holder.arr}.
+   * written} is {@code boxes[holder.arr.length].arr}, or a method call or string concatenation that
+   * might read the field, as {@code boxes[holder.index()].arr} does. Assigning {@code written}
+   * might change the value of such an index, and so which variable {@code fieldAccess} denotes. An
+   * access of the field through a receiver that cannot be an alias of the receiver of {@code
+   * written} (see {@link #canAliasConservatively}) does not count: if {@code boxes} is a {@code
+   * Left[]} and {@code holder} is a {@code Right}, where {@code Left} and {@code Right} are
+   * unrelated final classes that inherit the field {@code arr}, then assigning {@code
+   * boxes[holder.arr.length].arr} does not change {@code holder.arr}.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
@@ -1287,7 +1288,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param fieldAccess a field access
    * @param written the target of a field assignment
    * @return true if an array index within the receiver of {@code fieldAccess} accesses the field
-   *     that {@code written} accesses, or contains a method call
+   *     that {@code written} accesses, or contains a method call or string concatenation that might
+   *     read the field
    */
   private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
     return indexReadsField(fieldAccess.getReceiver(), written);
@@ -1296,14 +1298,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if an array index within {@code expr} contains an access of the field that {@code
    * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
-   * (see {@link #canAliasConservatively}), or a method call (which might read the field). Assigning
-   * {@code written} might change the value of such an index. For example, {@code arr[idx()]}
-   * denotes a different element after the assignment if {@code idx()} reads the field.
+   * (see {@link #canAliasConservatively}), or a method call or string concatenation that might read
+   * the field (see {@link MethodCall#methodReadsNoAssignableLocation} and {@link
+   * BinaryOperation#toStringMightReadAssignableLocation}). Assigning {@code written} might change
+   * the value of such an index. For example, {@code arr[idx()]} denotes a different element after
+   * the assignment if {@code idx()} reads the field.
    *
    * @param expr a Java expression
    * @param written the target of a field assignment
    * @return true if an array index within {@code expr} accesses the field that {@code written}
-   *     accesses, or contains a method call
+   *     accesses, or contains a method call or string concatenation that might read the field
    */
   private boolean indexReadsField(JavaExpression expr, FieldAccess written) {
     VariableElement field = written.getField();
@@ -1332,10 +1336,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
             // A method call might read the field, as `h.index()` does if it returns
             // `value == null ? 0 : 1`.
-            if (inIndex) {
+            if (inIndex && !methodCallExpr.methodReadsNoAssignableLocation()) {
               found[0] = true;
             }
             return super.visitMethodCall(methodCallExpr, inIndex);
+          }
+
+          @Override
+          protected Void visitBinaryOperation(BinaryOperation binaryOpExpr, Boolean inIndex) {
+            // A string concatenation might call a `toString()` method that reads the field.
+            if (inIndex && binaryOpExpr.toStringMightReadAssignableLocation()) {
+              found[0] = true;
+            }
+            return super.visitBinaryOperation(binaryOpExpr, inIndex);
           }
         };
     scanner.scan(expr, false);

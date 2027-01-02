@@ -104,6 +104,133 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `flags[0]` does not change `s.charAt(i)`, because a string is immutable.
+  static void arrayIndexedByCharAt(@Nullable Object[] a, boolean[] flags, String s, int i) {
+    if (a[s.charAt(i) - 'a'] != null) {
+      flags[0] = true;
+      a[s.charAt(i) - 'a'].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `s.indexOf(t)`, because a string is immutable.
+  static void arrayIndexedByIndexOf(@Nullable Object[] a, boolean[] flags, String s, String t) {
+    if (a[s.indexOf(t)] != null) {
+      flags[0] = true;
+      a[s.indexOf(t)].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `Math.min(i, j)`, which reads only its arguments.
+  static void arrayIndexedByMathMin(@Nullable Object[] a, boolean[] flags, int i, int j) {
+    if (a[Math.min(i, j)] != null) {
+      flags[0] = true;
+      a[Math.min(i, j)].toString();
+    }
+  }
+
+  // Assigning `flags[0]` does not change `Character.getNumericValue(c)`, which reads only its
+  // argument.
+  static void arrayIndexedByGetNumericValue(@Nullable Object[] a, boolean[] flags, char c) {
+    if (a[Character.getNumericValue(c)] != null) {
+      flags[0] = true;
+      a[Character.getNumericValue(c)].toString();
+    }
+  }
+
+  // Assigning `h.count` changes `Math.min(h.count, i)`, because the call's argument reads
+  // `h.count`.
+  static void arrayIndexedByMathMinOfReassignedField(@Nullable Object[] a, Holder h, int i) {
+    if (a[Math.min(h.count, i)] != null) {
+      h.count = 1;
+      // :: error: [dereference.of.nullable]
+      a[Math.min(h.count, i)].toString();
+    }
+  }
+
+  // Assigning `chars[0]` changes `Character.codePointAt(chars, 0)`, because the method reads an
+  // element of its argument.
+  static void arrayIndexedByCodePointAt(@Nullable Integer[] a, char[] chars) {
+    if (a[Character.codePointAt(chars, 0)] != null) {
+      chars[0] = 'x';
+      // :: error: [dereference.of.nullable]
+      a[Character.codePointAt(chars, 0)].toString();
+    }
+  }
+
+  // Assigning `h.count` does not change `s.indexOf(t)`, because a string is immutable.
+  static void arrayIndexedByIndexOfFieldAssignment(
+      @Nullable Object[] a, Holder h, String s, String t) {
+    if (a[s.indexOf(t)] != null) {
+      h.count = 1;
+      a[s.indexOf(t)].toString();
+    }
+  }
+
+  static class Digits {
+    int[] elements = {0};
+    @Nullable Object f;
+
+    @Pure
+    @Override
+    public String toString() {
+      return f == null || elements[0] == 0 ? "0" : "1";
+    }
+  }
+
+  // Assigning `d.elements[0]` might change `"" + d`, because the concatenation calls
+  // `d.toString()`.
+  static void arrayIndexedByConcatenationArgument(@Nullable Object[] a, Digits d) {
+    if (a[Integer.parseInt("" + d)] != null) {
+      d.elements[0] = 1;
+      // :: error: [dereference.of.nullable]
+      a[Integer.parseInt("" + d)].toString();
+    }
+  }
+
+  // Assigning `d.elements[0]` might change `"" + d`, because the concatenation calls
+  // `d.toString()`.
+  static void arrayIndexedByConcatenationReceiver(@Nullable Object[] a, Digits d) {
+    if (a[("" + d).length()] != null) {
+      d.elements[0] = 1;
+      // :: error: [dereference.of.nullable]
+      a[("" + d).length()].toString();
+    }
+  }
+
+  // Assigning `d.f` might change `"" + d`, because the concatenation calls `d.toString()`.
+  static void arrayIndexedByConcatenationFieldAssignment(@Nullable Object[] a, Digits d) {
+    if (a[Integer.parseInt("" + d)] != null) {
+      d.f = null;
+      // :: error: [dereference.of.nullable]
+      a[Integer.parseInt("" + d)].toString();
+    }
+  }
+
+  // The assignment might change `"" + d`, and therefore which element of `ds` the second statement
+  // reads, because the concatenation calls `d.toString()`.
+  static void assignedFieldIndexedByConcatenation(Digits[] ds, Digits d) {
+    ds[Integer.parseInt("" + d)].f = "";
+    // :: error: [dereference.of.nullable]
+    ds[Integer.parseInt("" + d)].f.toString();
+  }
+
+  // The assignment does not change `s.charAt(i)`, and therefore both statements access the same
+  // element of `ds`, because a string is immutable.
+  static void assignedFieldIndexedByCharAt(Digits[] ds, String s, int i) {
+    ds[s.charAt(i)].f = "";
+    ds[s.charAt(i)].f.toString();
+  }
+
+  // Assigning `flags[0]` does not change `s + i`, because the concatenation does not call a
+  // `toString()` method that reads an assignable location.
+  static void arrayIndexedByConcatenationOfImmutables(
+      @Nullable Object[] a, boolean[] flags, String s, int i) {
+    if (a[Integer.parseInt(s + i)] != null) {
+      flags[0] = true;
+      a[Integer.parseInt(s + i)].toString();
+    }
+  }
+
   static class Named {
     String name = "";
   }
