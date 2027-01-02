@@ -1041,8 +1041,39 @@ public final class ElementUtils {
    * @param env the processing environment
    * @return the most specific declarations of the method that the call invokes, or an empty list if
    *     {@code receiverType} has no such method
+   * @see #getNoArgumentMethods
    */
   public static List<ExecutableElement> mostSpecificNoArgumentMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    Context ctx = InternalUtils.getJavacContext(env);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    Symbol.TypeSymbol origin = ((Type) TypesUtils.upperBound(receiverType)).tsym;
+    // No element of this list takes precedence over another.
+    List<MethodSymbol> result = new ArrayList<>(1);
+    for (ExecutableElement candidate : getNoArgumentMethods(receiverType, methodName, env)) {
+      MethodSymbol method = (MethodSymbol) candidate;
+      if (!result.contains(method)
+          && result.stream().noneMatch(m -> takesPrecedence(m, method, origin, javacTypes))) {
+        result.removeIf(m -> takesPrecedence(method, m, origin, javacTypes));
+        result.add(method);
+      }
+    }
+    return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns every declaration, in {@code receiverType} and its supertypes, of a no-argument
+   * instance method named {@code methodName} that can be invoked through a receiver of type {@code
+   * receiverType}. The result includes overridden declarations.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the declarations of the method; empty if {@code receiverType} has no such method
+   * @see #resolveNoArgumentCall
+   * @see #mostSpecificNoArgumentMethods
+   */
+  public static List<ExecutableElement> getNoArgumentMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
@@ -1058,8 +1089,7 @@ public final class ElementUtils {
     // Symbol$CompletionFailure exception.  See
     // https://github.com/typetools/checker-framework/issues/6396.  Searching the members of every
     // supertype avoids the crash.
-    // No element of this list takes precedence over another.
-    List<MethodSymbol> result = new ArrayList<>(1);
+    List<ExecutableElement> result = new ArrayList<>();
     for (Type supertype : javacTypes.closure((Type) upperBound)) {
       for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
         // A static or private method is not invoked through the receiver, and neither is a method
@@ -1069,15 +1099,12 @@ public final class ElementUtils {
         if (member instanceof MethodSymbol method
             && method.getParameters().isEmpty()
             && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
-            && method.isInheritedIn(origin, javacTypes)
-            && !result.contains(method)
-            && result.stream().noneMatch(m -> takesPrecedence(m, method, origin, javacTypes))) {
-          result.removeIf(m -> takesPrecedence(method, m, origin, javacTypes));
+            && method.isInheritedIn(origin, javacTypes)) {
           result.add(method);
         }
       }
     }
-    return new ArrayList<>(result);
+    return result;
   }
 
   /**
