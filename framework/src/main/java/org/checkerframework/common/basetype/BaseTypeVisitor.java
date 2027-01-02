@@ -4237,9 +4237,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
-   * type that its type parameter permits. Only a wildcard can: its upper bound must permit every
-   * qualifier that the type parameter's upper bound permits (see {@link
-   * #upperBoundPermitsAllQualifiers}), and its lower bound must be a subtype of the type
+   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
+   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
    * parameter's lower bound, qualifiers included.
    *
    * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
@@ -4272,7 +4271,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * overwrites the qualifier of its type argument. For example, if {@code B<T>} extends {@code
    * Shared<@Nullable T>}, then {@code Shared<@Nullable T>} does not determine the qualifier of the
    * type argument of {@code B}, so in a cast from {@code Shared<@Nullable String>} to {@code
-   * B<@NonNull String>}, the type argument of {@code B} is unchecked.
+   * B<@NonNull String>}, the type argument of {@code B} is unchecked. Only the primary qualifier of
+   * such a type argument is unchecked, so only the primary qualifiers of the wildcard's bounds are
+   * compared; see {@link #containsEveryPermittedPrimaryQualifier}.
    *
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
@@ -4411,8 +4412,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) typeArg;
-        if (!upperBoundPermitsAllQualifiers(
-                wildcard.getExtendsBound(), typeParameter.getUpperBound())
+        Type typeParameterTM = (Type) typeParameter.getUnderlyingType();
+        if (genericCastTypeAsExprBounds.stream().anyMatch(t -> t.contains(typeParameterTM))) {
+          // Every occurrence of the type parameter has an annotation that overwrites the primary
+          // qualifier of its type argument.  The rest of the type argument (its Java type and the
+          // qualifiers on its type arguments and array components) is checked;
+          // isCastSafeIncludingElementTypes compared it.  Do not call TypeHierarchy#isSubtype,
+          // which throws an exception if the Java type of the type parameter's bound is not a
+          // subtype of that of the wildcard's bound.
+          if (!containsEveryPermittedPrimaryQualifier(wildcard, typeParameter)) {
+            return false;
+          }
+        } else if (!typeHierarchy.isSubtype(
+                typeParameter.getUpperBound(), wildcard.getExtendsBound())
             || !typeHierarchy.isSubtype(wildcard.getSuperBound(), typeParameter.getLowerBound())) {
           return false;
         }
@@ -4422,47 +4434,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code wildcardBound} permits every qualifier that a type argument for a type
-   * parameter whose upper bound is {@code typeParameterBound} can have.
+   * Returns true if {@code wildcard} permits every primary qualifier that a type argument for
+   * {@code typeParameter} can have, given that the Java type of the type argument is within the
+   * bounds of {@code wildcard}. This method ignores the qualifiers on type arguments and array
+   * components.
    *
-   * <p>If the Java type of {@code typeParameterBound} is a subtype of that of {@code
-   * wildcardBound}, this method returns whether {@code typeParameterBound} is a subtype of {@code
-   * wildcardBound}, qualifiers included.
+   * <p>For example, suppose that {@code B<T>} extends {@code Shared<@Nullable T>}. In a cast from
+   * {@code Shared<@Nullable List<String>>} to {@code B<? extends @NonNull List<String>>}, the type
+   * argument of {@code B} can be {@code @Nullable List<String>}, which the wildcard does not
+   * permit, so this method returns false.
    *
-   * <p>Otherwise, {@link TypeHierarchy#isSubtype} cannot compare the two types. An example is the
-   * bounds {@code List<String>} and {@code Object} of the wildcard and the type parameter in a cast
-   * from {@code Shared<@Nullable List<String>>} to {@code B<? extends List<String>>}, where {@code
-   * B<T>} extends {@code Shared<@Nullable T>}. The cast is checked, so the Java type of the type
-   * argument is within {@code wildcardBound}, but its qualifiers are unknown. This method returns
-   * true if the primary qualifiers of {@code wildcardBound} (of its lower bound, if it is a type
-   * variable) are supertypes of those of {@code typeParameterBound}, and the type arguments and
-   * array components of {@code wildcardBound} permit every qualifier.
-   *
-   * @param wildcardBound the upper bound of a wildcard that is an unchecked type argument of a cast
-   *     type
-   * @param typeParameterBound the upper bound of the type parameter that corresponds to the
-   *     wildcard
-   * @return true if {@code wildcardBound} permits every qualifier that a type argument for the type
-   *     parameter can have
+   * @param wildcard a type argument for {@code typeParameter}
+   * @param typeParameter a type parameter of a generic class
+   * @return true if {@code wildcard} permits every primary qualifier that a type argument for
+   *     {@code typeParameter} can have
    */
-  private boolean upperBoundPermitsAllQualifiers(
-      AnnotatedTypeMirror wildcardBound, AnnotatedTypeMirror typeParameterBound) {
-    // Test Java subtyping rather than subtyping of the erasures, because TypeHierarchy#isSubtype
-    // throws an exception for some types that are related only by erasure, such as Comparable<T>
-    // and Comparable<Integer>.
-    if (types.isSubtype(
-        typeParameterBound.getUnderlyingType(), wildcardBound.getUnderlyingType())) {
-      return typeHierarchy.isSubtype(typeParameterBound, wildcardBound);
-    }
+  private boolean containsEveryPermittedPrimaryQualifier(
+      AnnotatedWildcardType wildcard, AnnotatedTypeVariable typeParameter) {
+    AnnotatedTypeMirror wildcardUpperBound = wildcard.getExtendsBound();
+    AnnotationMirrorSet declarationBounds =
+        atypeFactory.getTypeDeclarationBounds(wildcardUpperBound.getUnderlyingType());
     // A type variable permits only the qualifiers that every instantiation of it permits, which are
     // those that its lower bound permits.
-    AnnotatedTypeMirror qualifierBound = wildcardBound;
-    while (qualifierBound.getKind() == TypeKind.TYPEVAR) {
-      qualifierBound = ((AnnotatedTypeVariable) qualifierBound).getLowerBound();
+    while (wildcardUpperBound.getKind() == TypeKind.TYPEVAR) {
+      wildcardUpperBound = ((AnnotatedTypeVariable) wildcardUpperBound).getLowerBound();
     }
-    return typeHierarchy.isSubtypeShallowEffective(typeParameterBound, qualifierBound)
-        && uncheckedTypeArgumentsContainAllPermittedTypes(
-            wildcardBound, TypesUtils.getObjectTypeMirror(atypeFactory.getProcessingEnv()));
+    // In each hierarchy, both the bound of the type parameter and the declaration of the class of
+    // the wildcard's bound limit the qualifier of the type argument.  For example, if class Trusted
+    // is declared @Untainted, then `? extends Trusted` permits every qualifier of a Trusted.
+    for (AnnotationMirror declarationBound : declarationBounds) {
+      if (!typeHierarchy.isSubtypeShallowEffective(declarationBound, wildcardUpperBound)
+          && !typeHierarchy.isSubtypeShallowEffective(
+              typeParameter.getUpperBound(), wildcardUpperBound, declarationBound)) {
+        return false;
+      }
+    }
+    return typeHierarchy.isSubtypeShallowEffective(
+        wildcard.getSuperBound(), typeParameter.getLowerBound());
   }
 
   /**

@@ -3,8 +3,8 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // Casts to a type whose type argument is a wildcard, where the expression type does not determine
-// the qualifier of the type argument, and the upper bound of the type parameter is not a Java
-// subtype of the upper bound of the wildcard.
+// the primary qualifier of the type argument, and the upper bound of the type parameter is not a
+// Java subtype of the upper bound of the wildcard.
 public class UncheckedWildcardBound {
   interface Shared<T> {}
 
