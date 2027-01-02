@@ -1860,8 +1860,8 @@ public class ValueTransfer extends CFTransfer {
    * current value and the new one are simultaneously true after this method call.
    *
    * @param store the store to side-effect
-   * @param anno the new value for {@code internal}; if it is {@code @IntRange}, it writes each value
-   *     as the run-time value
+   * @param anno the new value for {@code internal}; if it is {@code @IntRange}, it writes each
+   *     value as the run-time value
    * @param node a comparison operand
    * @param internal the node whose value to update in the store; it is an element of the result of
    *     calling {@link #nodesWithValueOf} on {@code node}
