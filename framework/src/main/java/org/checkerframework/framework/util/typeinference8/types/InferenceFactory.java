@@ -14,6 +14,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
@@ -36,6 +37,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -46,6 +48,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -60,6 +63,8 @@ import org.checkerframework.framework.util.typeinference8.util.CheckedExceptions
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
+import org.checkerframework.javacutil.AnnotationMirrorMap;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
@@ -218,7 +223,10 @@ public class InferenceFactory {
         return new ProperType(castType, this.context);
       }
       case VARIABLE -> {
-        AnnotatedTypeMirror variableAtm = assignedToVariable(factory, contextTree);
+        AnnotatedTypeMirror variableAtm =
+            context.useLocalVariableDefault
+                ? factory.getAnnotatedTypeLhs(contextTree)
+                : assignedToVariable(factory, contextTree);
         return new ProperType(variableAtm, this.context);
       }
       case METHOD_INVOCATION -> {
@@ -286,6 +294,35 @@ public class InferenceFactory {
               "Unexpected assignment context.%nKind: %s%nTree: %s",
               contextTree.getKind(), contextTree);
     }
+  }
+
+  /**
+   * Returns true if the expression for which type arguments are being inferred is the initializer
+   * of a local variable whose type is a type variable, and the local-variable default changes the
+   * type of the local variable. For example, for {@code U local = m();} in the Nullness Checker,
+   * the type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
+   *
+   * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
+   * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
+   * inference fails without the default, then it should be tried again with the default. For
+   * example, for {@code <T> T id(T t)} and {@code @Nullable U nble}, inference for {@code U local =
+   * id(nble);} succeeds only with the default.
+   *
+   * @return true if the local-variable default changes the target type
+   */
+  public boolean localVariableDefaultChangesTargetType() {
+    if (!(context.typeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> factory)) {
+      return false;
+    }
+    Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
+    if (!(contextTree instanceof VariableTree)) {
+      return false;
+    }
+    AnnotatedTypeMirror withoutDefault = assignedToVariable(factory, contextTree);
+    return withoutDefault.getKind() == TypeKind.TYPEVAR
+        && !AnnotationUtils.areSame(
+            withoutDefault.getPrimaryAnnotations(),
+            factory.getAnnotatedTypeLhs(contextTree).getPrimaryAnnotations());
   }
 
   /**
@@ -1198,21 +1235,160 @@ public class InferenceFactory {
 
   /**
    * Returns the least upper bounds of {@code properTypes}, or null if {@code properTypes} is empty.
+   * Each element of {@code properTypes} is brought up to date before it is used (see {@link
+   * #upToDate(AbstractType)}), even if {@code properTypes} has only one element.
    *
    * <p>The result might share its {@link AnnotatedTypeMirror} with an element of {@code
-   * properTypes}; in particular, it does when {@code properTypes} has one element. A caller must
-   * not mutate the result's annotated type in place, because an element of {@code properTypes}
-   * might be stored in a hash set of bounds, whose hash code would change.
+   * properTypes}; in particular, it does when {@code properTypes} has one element that is up to
+   * date. A caller must not mutate the result's annotated type in place, because an element of
+   * {@code properTypes} might be stored in a hash set of bounds, whose hash code would change.
    *
    * @param properTypes types to lub
    * @return the least upper bounds of {@code properTypes}, or null
    */
   public @Nullable ProperType lub(Set<ProperType> properTypes) {
     ProperType lub = null;
-    for (ProperType properType : properTypes) {
-      lub = (lub == null) ? properType : lub(lub, properType);
+    for (AbstractType type : withIgnoredReplacedFromAll(properTypes, false)) {
+      // Each element is a proper type, because each element of `properTypes` is.
+      ProperType properType = (ProperType) type;
+      // `lub(lub, properType)` brings both of its inputs up to date.
+      lub = (lub == null) ? upToDate(properType) : lub(lub, properType);
     }
     return lub;
+  }
+
+  /**
+   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
+   * IgnoredAnnotations#asSuper}), or {@code type} itself if there is none. If {@code type} has an
+   * origin (see {@link ProperType#getOrigin}), then the supertype is computed from it (see {@link
+   * ProperType#asSuper}), so it has the ignored positions of {@code type} that it contains.
+   *
+   * @param type a proper type
+   * @param superType a type; need not be a supertype of {@code type}
+   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
+   */
+  private ProperType asSuperIfProper(ProperType type, TypeMirror superType) {
+    AbstractType asSuper = IgnoredAnnotations.asSuper(type, superType, context.modelTypes);
+    return asSuper instanceof ProperType properAsSuper ? properAsSuper : type;
+  }
+
+  /**
+   * Returns {@code types}, in the same order. If there are three or more of them, then each ignored
+   * position (see {@link IgnoredAnnotations}) of each type in the result has the annotations of a
+   * corresponding position of another of the types at which annotations are not ignored, if there
+   * is one. Otherwise, it has the least upper bound or greatest lower bound of its annotations and
+   * those of the corresponding positions of the other types, all of which are ignored. Either way,
+   * the position is still an ignored position.
+   *
+   * <p>A least upper bound or greatest lower bound of several types is computed by combining two
+   * types at a time. Combining two types that both ignore the annotations at a position can yield a
+   * type in which that position is not ignored (see the TODO in {@link #withOriginOf}). Without
+   * this replacement, that position would then have annotations that come only from ignored ones,
+   * and they would affect the combination with a third type: they would be combined with its
+   * annotations there if those are not ignored, and would replace them if those are ignored. So the
+   * result would depend on the order in which the types are combined.
+   *
+   * <p>For two types, {@link IgnoredAnnotations#replaceIgnoredForLubOrGlb} suffices.
+   *
+   * <p>A type gets no annotations from another type of an unrelated class. For example, an {@code
+   * ArrayList} gets annotations from a {@code List}, but none from a {@code LinkedList}. A position
+   * that is a type variable and is ignored in every type keeps its annotations (see {@link
+   * IgnoredAnnotations#combineBothIgnored}).
+   *
+   * @param types the inputs to a least upper bound or greatest lower bound computation
+   * @param forGlb true if the caller computes a greatest lower bound, false if it computes a least
+   *     upper bound
+   * @return {@code types}, with ignored positions replaced if there are three or more types
+   */
+  private List<AbstractType> withIgnoredReplacedFromAll(
+      Collection<? extends AbstractType> types, boolean forGlb) {
+    if (types.size() < 3) {
+      return new ArrayList<>(types);
+    }
+    List<AbstractType> inputs = new ArrayList<>(types.size());
+    for (AbstractType type : types) {
+      inputs.add(upToDate(type));
+    }
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    // The inputs, with the annotations at each ignored position replaced by ones that are not
+    // ignored, where another input has them.
+    List<AbstractType> replacedInputs = new ArrayList<>(inputs.size());
+    for (int i = 0; i < inputs.size(); i++) {
+      AbstractType input = inputs.get(i);
+      if (!(input instanceof ProperType properInput) || properInput.getOrigin() == null) {
+        // `input` has no ignored positions.
+        replacedInputs.add(input);
+        continue;
+      }
+      ProperType replaced = properInput;
+      for (int j = 0; j < inputs.size(); j++) {
+        if (i == j) {
+          continue;
+        }
+        // Passing the Java type of `replaced` views the other type as the class of `replaced`, if
+        // possible, and leaves `replaced` as its own class, so type1() has the Java type of
+        // `replaced`.  Passing false for `forGlb` leaves a position unchanged if it is ignored in
+        // both types.
+        ReplacedTypes pair =
+            IgnoredAnnotations.replaceIgnoredForLubOrGlb(
+                replaced, inputs.get(j), replaced.getJavaType(), false, qh, context.modelTypes);
+        replaced = replaced.withAnnotatedType(pair.type1(), replaced.ignoreAnnotations);
+      }
+      replacedInputs.add(replaced);
+    }
+    // Combine the annotations at the positions that are ignored in several inputs.  This is a
+    // separate loop because it must combine only annotations that have already been replaced: at a
+    // position that is not ignored in some input, the ignored annotations must have no effect.
+    List<AbstractType> result = new ArrayList<>(inputs.size());
+    for (int i = 0; i < replacedInputs.size(); i++) {
+      AbstractType input = replacedInputs.get(i);
+      if (!(input instanceof ProperType properInput) || properInput.getOrigin() == null) {
+        result.add(input);
+        continue;
+      }
+      ProperType combined = properInput;
+      for (int j = 0; j < replacedInputs.size(); j++) {
+        if (i == j) {
+          continue;
+        }
+        AnnotatedTypeMirror atm =
+            IgnoredAnnotations.combineBothIgnored(
+                combined, replacedInputs.get(j), forGlb, qh, context.modelTypes);
+        combined = combined.withAnnotatedType(atm, combined.ignoreAnnotations);
+      }
+      result.add(combined);
+    }
+    return result;
+  }
+
+  /**
+   * Returns {@code type} brought up to date with the current instantiations: if it has an origin
+   * (see {@link ProperType#getOrigin}), the result of {@link AbstractType#applyInstantiations} on
+   * it, and otherwise {@code type} itself.
+   *
+   * <p>{@link IgnoredAnnotations#replaceIgnoredForLubOrGlb} computes the annotated types that a
+   * least upper bound or greatest lower bound combines from the up-to-date inputs. A result that
+   * keeps the origin of an input that is out of date would be made from those annotated types but
+   * would record that it is out of date, so reading a part of it would recompute that part from its
+   * origin and lose the combined annotations.
+   *
+   * @param type an input to a least upper bound or greatest lower bound computation
+   * @return {@code type} brought up to date
+   */
+  private static AbstractType upToDate(AbstractType type) {
+    return type.getOrigin() != null ? type.applyInstantiations() : type;
+  }
+
+  /**
+   * Returns {@code type} brought up to date with the current instantiations; see {@link
+   * #upToDate(AbstractType)}.
+   *
+   * @param type an input to a least upper bound computation
+   * @return {@code type} brought up to date
+   */
+  private static ProperType upToDate(ProperType type) {
+    // ProperType#applyInstantiations always returns a proper type.
+    return (ProperType) upToDate((AbstractType) type);
   }
 
   /**
@@ -1227,10 +1403,14 @@ public class InferenceFactory {
    * @return the least upper bound of {@code a} and {@code b}
    */
   private ProperType lub(ProperType a, ProperType b) {
+    // Each input is brought up to date before it is used, so that a result that keeps an input's
+    // origin (see #withOriginOfEither) is also up to date; see #upToDate.
+    a = upToDate(a);
+    b = upToDate(b);
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
     TypeMirror lubTM = lub(context.env, a.getJavaType(), b.getJavaType());
     ReplacedTypes combined =
-        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, qh, context.modelTypes);
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, false, qh, context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     if (a.ignoreAnnotations != b.ignoreAnnotations) {
@@ -1252,11 +1432,90 @@ public class InferenceFactory {
       lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
     }
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
-    ProperType withOrigin = withOriginOf(a, b, lubTM, lubATM, ignoreAnnotations);
-    if (withOrigin == null) {
-      withOrigin = withOriginOf(b, a, lubTM, lubATM, ignoreAnnotations);
+    if (a.getOrigin() == null && b.getOrigin() == null) {
+      // Neither input has an origin, so neither projected input has one, and the result has none.
+      return new ProperType(lubATM, context, ignoreAnnotations);
     }
+    // The candidates for the origin of the result are the inputs projected to the class of the
+    // result, so that, for example, the lub `Parent<String>` of `Left<String>` and `Right<String>`
+    // keeps the ignored positions that both inputs have in `Parent<String>`.
+    ProperType withOrigin =
+        withOriginOfEither(
+            asSuperIfProper(a, lubTM), asSuperIfProper(b, lubTM), lubTM, lubATM, ignoreAnnotations);
     return withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
+  }
+
+  /**
+   * Returns a copy of {@code a} or of {@code b} whose annotated type is {@code atm} and that keeps
+   * the origin of the input it copies; see {@link #withOriginOf}. Returns null if neither can be
+   * copied.
+   *
+   * <p>If both can be copied, prefers an input whose annotated type already equals {@code atm}
+   * apart from the primary annotations, including at its ignored positions. When both inputs have
+   * an ignored position at the same place, the result's annotations there are the least upper bound
+   * (or greatest lower bound) of those of the inputs. Applying instantiations to the origin of the
+   * preferred input reproduces them, whereas applying instantiations to the origin of the other
+   * input would replace them by that input's annotations. This makes the result independent of the
+   * order of {@code a} and {@code b} whenever one of them has the annotations of the result.
+   *
+   * <p>TODO: The result still depends on the instantiations of only one input. When those that
+   * ignore annotations are replaced (see Resolution#resolveIgnoredAnnotations), a position that is
+   * an ignored position of both inputs gets the new instantiation from the preferred input only.
+   * This holds whether the inputs are of the class of the result or, as in {@link #lub(ProperType,
+   * ProperType)}, are projected to it from different classes: for example, the least upper bound of
+   * {@code Left<A>} and {@code Right<B>}, which is of class {@code Parent}, can keep the origin of
+   * {@code Left<A>} viewed as {@code Parent} only, so refreshing it later ignores a change to the
+   * instantiation of {@code B}. The same happens when any instantiation that the origin of the
+   * preferred input depends on changes, even one that does not contribute to that position: the
+   * result is then out of date, so {@link ProperType#applyInstantiations} and the parts of the
+   * result (see {@code ProperType#partFromOrigin}) are computed from that origin again, and the
+   * position loses the combined annotations, which come from neither input alone. Fixing this
+   * requires an origin that combines the ignored positions of several inputs.
+   *
+   * @param a an input to a least upper bound or greatest lower bound computation
+   * @param b the other input to that computation
+   * @param javaType the Java type of the result of that computation
+   * @param atm the annotated type of the result of that computation
+   * @param ignoreAnnotations true if the primary annotations of the result should be ignored
+   * @return a copy of {@code a} or of {@code b} whose annotated type is {@code atm}, or null
+   */
+  private @Nullable ProperType withOriginOfEither(
+      AbstractType a,
+      AbstractType b,
+      TypeMirror javaType,
+      AnnotatedTypeMirror atm,
+      boolean ignoreAnnotations) {
+    ProperType fromA = withOriginOf(a, b, javaType, atm, ignoreAnnotations);
+    ProperType fromB = withOriginOf(b, a, javaType, atm, ignoreAnnotations);
+    if (fromA != null && fromB != null) {
+      // withOriginOf returns non-null only for a proper type.
+      if (!differsOnlyInPrimaryAnnotations((ProperType) a, atm)
+          && differsOnlyInPrimaryAnnotations((ProperType) b, atm)) {
+        return fromB;
+      }
+      // If neither input has the annotations of the result, then the origin of `a` does not
+      // reproduce them.  The result still has them, and its parts do too as long as no
+      // instantiation changes (see ProperType#withAnnotationsOf).
+      return fromA;
+    }
+    return fromA != null ? fromA : fromB;
+  }
+
+  /**
+   * Returns true if {@code atm} has the same annotations as {@code properType} everywhere except in
+   * the primary annotations. Unlike the comparison in {@link #withOriginOf}, this compares the
+   * annotations at the ignored positions of {@code properType} too.
+   *
+   * @param properType a proper type
+   * @param atm an annotated type with the same Java type as {@code properType}
+   * @return true if {@code atm} differs from {@code properType} only in the primary annotations
+   */
+  private boolean differsOnlyInPrimaryAnnotations(ProperType properType, AnnotatedTypeMirror atm) {
+    AnnotatedTypeMirror samePrimaryAnnotations = properType.getAnnotatedType().deepCopy();
+    IgnoredAnnotations.copyPrimaryAnnotations(
+        atm, samePrimaryAnnotations, typeFactory.getQualifierHierarchy());
+    // Compare the enclosing types too, which the type hierarchy does not.
+    return context.areMutualSubtypesIncludingEnclosingTypes(samePrimaryAnnotations, atm);
   }
 
   /**
@@ -1321,32 +1580,47 @@ public class InferenceFactory {
     // `input` with the primary annotations of `result`, so that only the other annotations are
     // compared.
     AnnotatedTypeMirror inputWithResultPrimaries = properInput.getAnnotatedType().deepCopy();
-    IgnoredAnnotations.copyPrimaryAnnotations(result, inputWithResultPrimaries);
+    IgnoredAnnotations.copyPrimaryAnnotations(result, inputWithResultPrimaries, qh);
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForEquality(
             properInput.withAnnotatedType(inputWithResultPrimaries, false),
             new ProperType(result, context),
-            qh);
-    if (!context.areMutualSubtypes(compared.type1(), compared.type2())
-        || !IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
-            compared.type1(), compared.type2(), context)) {
+            qh,
+            context.modelTypes);
+    // Compare the type arguments of enclosing types too, which the type hierarchy does not.
+    // Otherwise, an origin could be kept that, when instantiations are applied again, would replace
+    // the annotations of those type arguments of the result by those of `input`.
+    if (!context.areMutualSubtypesIncludingEnclosingTypes(compared.type1(), compared.type2())) {
       return null;
     }
     // Keeping the origin at a position that is not ignored in `result` would make later
     // comparisons ignore its annotations, and applying instantiations again would overwrite them.
     // TODO: Keep the origin at the positions that are ignored in `result`, rather than discarding
     // it, when the ignored positions of each input include some that are not ignored positions of
-    // the other input.
+    // the other input.  As it is, a position that is ignored in both inputs then holds the lub or
+    // glb of their annotations as annotations that are not ignored.  For example, let `A` ignore
+    // the first two type arguments of `Triple<String, String, String>`, and let `B` ignore the
+    // first and third.  The glb of `A` and `B` has no origin, and its first type argument is the
+    // glb of theirs, so a later comparison of that glb with another type does not ignore its first
+    // type argument.  Fixing this requires an origin that combines the ignored positions of several
+    // inputs.
     //
-    // TODO: When a position is an ignored position of `other` too, keeping the origin of `input`
-    // alone is unsound: applying instantiations to that origin gives the position the
-    // instantiation from `input` only, discarding that from `other`.  For example, the lub of
-    // `arrOf(nonNullU, nn)` and `arrOf(nonNullU, nble)` gets component type `@NonNull U` rather
-    // than `@Nullable U`; see checker/tests/nullness/LubOfIgnoredPosition.java.  Discarding the
-    // origin in that case is wrong too: the ignored positions would become real annotations, and
-    // would not be updated when Resolution#resolveIgnoredAnnotations replaces the instantiations
-    // that ignore annotations.  Fixing this requires an origin that combines the ignored positions
-    // of several inputs.
+    // Suppose that a set of types to lub or glb also contains `C`, whose first type argument is not
+    // ignored.  #withIgnoredReplacedFromAll has already given the first type arguments of `A` and
+    // `B` the annotations of `C`'s, so losing the origin does not lose the constraint from `C`,
+    // whatever the order of the types.  If instead `C`'s first type argument is ignored too, then
+    // #withIgnoredReplacedFromAll has given the first type argument of each of the three types the
+    // lub or glb of the annotations of all three, so it does not matter that the combination of `A`
+    // and `B` replaces the annotations of `C`'s.  The result can still depend on the order if the
+    // class of `C` is unrelated to that of `A` or `B`, or if the first type arguments are type
+    // variables and all of them are ignored.
+    //
+    // When a position is an ignored position of `other` too, keeping the origin of `input` alone
+    // makes the position depend on the instantiation from `input` only.  #withOriginOfEither
+    // chooses the input whose origin gives the right annotations now; see the TODO there.
+    // Discarding the origin in that case would be wrong: the ignored positions would become real
+    // annotations, and would not be updated when Resolution#resolveIgnoredAnnotations replaces the
+    // instantiations that ignore annotations.
     if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
         properInput, other, javaType, qh, context.modelTypes)) {
       return null;
@@ -1365,9 +1639,9 @@ public class InferenceFactory {
    * @param abstractTypes types to glb
    * @return the greatest lower bound of {@code abstractTypes}, or null
    */
-  public @Nullable AbstractType glb(Set<AbstractType> abstractTypes) {
+  public @Nullable AbstractType glb(Set<? extends AbstractType> abstractTypes) {
     AbstractType glb = null;
-    for (AbstractType abstractType : abstractTypes) {
+    for (AbstractType abstractType : withIgnoredReplacedFromAll(abstractTypes, true)) {
       glb = (glb == null) ? abstractType : glb(glb, abstractType);
     }
     return glb;
@@ -1382,24 +1656,25 @@ public class InferenceFactory {
    * @return the greatest lower bound of {@code a} and {@code b}
    */
   public AbstractType glb(AbstractType a, AbstractType b) {
+    // As in `lub`, use the up-to-date inputs throughout; see #upToDate.
+    a = upToDate(a);
+    b = upToDate(b);
     Type aJavaType = (Type) a.getJavaType();
     Type bJavaType = (Type) b.getJavaType();
     TypeMirror glb = TypesUtils.greatestLowerBound(aJavaType, bJavaType, context.env);
 
     // The annotations of an ignored position put no constraint on the result, so they are replaced
     // by those at the corresponding position of the other type; see
-    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.
-    //
-    // TODO: Nothing is replaced if `a` and `b` are of different classes, such as `Child<T>` and
-    // `Parent<T>`.  AnnotatedTypes#annotatedGLB then takes all but the primary annotations from the
-    // narrower one, so an ignored position of the narrower one keeps its annotations, even where
-    // the
-    // corresponding position of the other one has annotations that are not ignored.  The ignored
-    // positions of the narrower one should get the annotations of the corresponding positions of
-    // the other one viewed as the narrower one's supertype.
+    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.  This matters even if `a` and `b` are of
+    // different classes, one a subclass of the other, such as `ArrayList<T>` and
+    // `List<@NonNull String>`: AnnotatedTypes#annotatedGLB takes all but the primary annotations
+    // from the subclass type only (here `ArrayList<T>`), so an ignored position of that one would
+    // otherwise discard the corresponding annotations of the other, and the result would not be a
+    // subtype of the other.  Then, because that position is no longer ignored, #withOriginOf does
+    // not keep the origin of `a`.  Nothing is replaced if the classes are unrelated.
     ReplacedTypes combined =
         IgnoredAnnotations.replaceIgnoredForLubOrGlb(
-            a, b, glb, typeFactory.getQualifierHierarchy(), context.modelTypes);
+            a, b, glb, true, typeFactory.getQualifierHierarchy(), context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     AnnotatedTypeMirror glbATM = AnnotatedTypes.annotatedGLB(typeFactory, aAtm, bAtm);
@@ -1427,12 +1702,14 @@ public class InferenceFactory {
     // The annotations of a type that ignores annotations put no constraint on the result, so the
     // result ignores annotations only if both types do.  This is the same rule as in `lub`.
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
-    ProperType withOrigin = withOriginOf(a, b, glb, glbATM, ignoreAnnotations);
-    if (withOrigin == null) {
-      withOrigin = withOriginOf(b, a, glb, glbATM, ignoreAnnotations);
-    }
+    ProperType withOrigin = withOriginOfEither(a, b, glb, glbATM, ignoreAnnotations);
     if (withOrigin != null) {
       return withOrigin;
+    }
+    ProperType intersectionWithOrigin =
+        intersectionWithOrigin(a, b, glb, glbATM, ignoreAnnotations);
+    if (intersectionWithOrigin != null) {
+      return intersectionWithOrigin;
     }
     if (context.types.isSameType(aJavaType, (Type) glb)) {
       return a.create(glbATM, ignoreAnnotations);
@@ -1450,6 +1727,143 @@ public class InferenceFactory {
 
     assert a.isProper() && b.isProper();
     return new ProperType(glbATM, context, ignoreAnnotations);
+  }
+
+  /**
+   * Returns a proper type whose annotated type is {@code atm} and whose origin (see {@link
+   * ProperType#getOrigin}) is the greatest lower bound of the origin of one of {@code a} and {@code
+   * b} and the other one. Returns null unless all of the following hold:
+   *
+   * <ul>
+   *   <li>{@code javaType} is an intersection type,
+   *   <li>both {@code a} and {@code b} are proper types,
+   *   <li>exactly one of {@code a} and {@code b} has an origin,
+   *   <li>the other one mentions none of the type variables of the inference variables of that
+   *       origin,
+   *   <li>each ignored position of the one that has an origin is ignored in the result too (see
+   *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to {@code
+   *       javaType} and to each bound of {@code a} and of {@code b}, where a type that is not an
+   *       intersection type is its own only bound), and
+   *   <li>the bounds of that greatest lower bound correspond one-to-one, in order and by erasure,
+   *       to those of {@code atm}.
+   * </ul>
+   *
+   * <p>{@link #withOriginOf} cannot keep the origin of an input when the greatest lower bound is an
+   * intersection type, because an intersection type is never the Java type of an input. Without an
+   * origin, the result would treat the annotations at the ignored positions of that input as real
+   * annotations, and they would not change when Resolution#resolveIgnoredAnnotations replaces the
+   * instantiations that ignore annotations. Each bound of the intersection type is one of the
+   * inputs or a bound of one, so its positions are those of that input, and the origin of the
+   * result records the ignored positions of each bound (see {@link
+   * ProperType#getIntersectionBounds}).
+   *
+   * <p>TODO: If both {@code a} and {@code b} have an origin, then this method returns null, so the
+   * result has no origin. An origin that combines the two would need the variables of both.
+   *
+   * @param a an input to a greatest lower bound computation
+   * @param b the other input to that computation
+   * @param javaType the Java type of the result of that computation
+   * @param atm the annotated type of the result of that computation
+   * @param ignoreAnnotations true if the primary annotations of the result should be ignored
+   * @return a proper type whose annotated type is {@code atm} and whose origin is the greatest
+   *     lower bound of the origin of one input and the other input, or null
+   */
+  private @Nullable ProperType intersectionWithOrigin(
+      AbstractType a,
+      AbstractType b,
+      TypeMirror javaType,
+      AnnotatedTypeMirror atm,
+      boolean ignoreAnnotations) {
+    if (javaType.getKind() != TypeKind.INTERSECTION || !a.isProper() || !b.isProper()) {
+      return null;
+    }
+    InferenceType aOrigin = a.getOrigin();
+    InferenceType bOrigin = b.getOrigin();
+    AbstractType inputWithOrigin;
+    InferenceType inputOrigin;
+    AbstractType other;
+    if (aOrigin != null && bOrigin == null) {
+      inputWithOrigin = a;
+      inputOrigin = aOrigin;
+      other = b;
+    } else if (aOrigin == null && bOrigin != null) {
+      inputWithOrigin = b;
+      inputOrigin = bOrigin;
+      other = a;
+    } else {
+      return null;
+    }
+    // The origin of the result is the greatest lower bound of `inputOrigin` and `other`, with the
+    // variables of `inputOrigin`.  The type variables of `inputOrigin` are those of a method's
+    // declaration, so in a recursive call `other` can mention them, as uses of the enclosing
+    // method's type parameters.  Applying the instantiations to the origin would then rewrite those
+    // uses in `other` too.
+    if (ContainsInferenceVariable.hasAnyTypeVariable(
+        inputOrigin.getMap().getTypeVariables(), other.getJavaType())) {
+      return null;
+    }
+    // As in #withOriginOf, the origin is kept only if each ignored position of the input that has
+    // it is ignored in the result too.  Otherwise, IgnoredAnnotations#replaceIgnoredForLubOrGlb
+    // gave such a position the annotations of the other input, which are not ignored; keeping the
+    // origin would make later comparisons ignore them, and applying instantiations again would
+    // overwrite them.
+    //
+    // Compare the positions at the bounds of the inputs as well as at `javaType`:  the Java
+    // greatest lower bound drops a bound of an input that another bound is a subtype of, such as
+    // `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
+    // the corresponding positions of the bound that is kept.
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    List<TypeMirror> typesToCompare = new ArrayList<>();
+    typesToCompare.add(javaType);
+    addIntersectionBounds(inputWithOrigin.getJavaType(), typesToCompare);
+    addIntersectionBounds(other.getJavaType(), typesToCompare);
+    for (TypeMirror typeToCompare : typesToCompare) {
+      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          inputWithOrigin, other, typeToCompare, qh, context.modelTypes)) {
+        return null;
+      }
+    }
+    AbstractType originGlb = aOrigin != null ? glb(inputOrigin, b) : glb(a, inputOrigin);
+    if (!(originGlb instanceof InferenceType origin)
+        || originGlb.getTypeKind() != TypeKind.INTERSECTION
+        || atm.getKind() != TypeKind.INTERSECTION) {
+      return null;
+    }
+    // The ignored positions of the result are found by pairing the bounds of the origin with those
+    // of `atm` by index (see IgnoredAnnotations#collectIgnoredPositions and
+    // ProperType#getIntersectionBounds).  The greatest lower bound of the origin can have a
+    // different set of bounds, such as when a bound that contains an inference variable is not a
+    // subtype of a bound of the other input that it is a subtype of once instantiated.  Then the
+    // bounds do not correspond, so the result gets no origin.
+    List<AnnotatedTypeMirror> originBounds =
+        ((AnnotatedIntersectionType) origin.getAnnotatedType()).getBounds();
+    List<AnnotatedTypeMirror> bounds = ((AnnotatedIntersectionType) atm).getBounds();
+    if (originBounds.size() != bounds.size()) {
+      return null;
+    }
+    for (int i = 0; i < bounds.size(); i++) {
+      if (!context.modelTypes.isSameType(
+          context.modelTypes.erasure(originBounds.get(i).getUnderlyingType()),
+          context.modelTypes.erasure(bounds.get(i).getUnderlyingType()))) {
+        return null;
+      }
+    }
+    return new ProperType(atm, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, origin);
+  }
+
+  /**
+   * Adds the bounds of {@code type} to {@code result}: if {@code type} is an intersection type, its
+   * bounds; otherwise, {@code type} itself.
+   *
+   * @param type a type
+   * @param result the list to which to add the bounds of {@code type}; side-effected by this method
+   */
+  private static void addIntersectionBounds(TypeMirror type, List<TypeMirror> result) {
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      result.addAll(((IntersectionType) type).getBounds());
+    } else {
+      result.add(type);
+    }
   }
 
   /**
