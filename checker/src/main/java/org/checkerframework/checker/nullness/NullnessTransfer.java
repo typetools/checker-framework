@@ -680,8 +680,8 @@ public class NullnessTransfer
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
    * assumed to be non-null after the invocation. If the invocation throws an exception, this
    * assumption applies to an argument only if it was non-null before the invocation. It applies to
-   * the receiver even if the receiver was possibly null, because an exception that the invoked
-   * method throws implies that the receiver was non-null.
+   * the receiver even if the receiver was possibly null, because the method is invoked only if the
+   * receiver is non-null.
    *
    * <p>When the flag is turned off, the analysis is sound: the receiver is made non-null only if
    * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
@@ -737,26 +737,19 @@ public class NullnessTransfer
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
                 || !mayChangeByOtherCode(receiverExpr));
 
-    // The store before the invocation, or null if the receiver should not be refined on the
-    // exceptional successors of the invocation.  super.visitMethodInvocation modifies the input
-    // store in place.  So, copy it first.  A `this` or `super` receiver is always non-null, so its
-    // exceptional successors need no refinement.
+    // The stores for the exceptional successors, which super.visitMethodInvocation creates, account
+    // for the side effects of the invoked method but not for its postconditions, which hold only
+    // after normal completion.
     // The receiver is refined on the exceptional successors if it is refined after normal
     // completion, or if the store's side-effect analysis determines that the invoked method cannot
-    // change the receiver expression.  The postconditions of the method, which hold only after
-    // normal completion, are not used.
-    NullnessStore storeBeforeInvocation =
+    // change the receiver expression.  A `this` or `super` receiver is always non-null, so its
+    // exceptional successors need no refinement.
+    boolean refineReceiverOnException =
         receiverMayBeRefined
-                && n.getBlock() instanceof ExceptionBlock
-                && !(receiver instanceof ThisNode)
-                && !(receiver instanceof SuperNode)
-            ? in.getRegularStore().copy()
-            : null;
-    if (storeBeforeInvocation != null
-        && !refineReceiver
-        && !sideEffectsPreserveNonNullReceiver(n, storeBeforeInvocation)) {
-      storeBeforeInvocation = null;
-    }
+            && n.getBlock() instanceof ExceptionBlock
+            && !(receiver instanceof ThisNode)
+            && !(receiver instanceof SuperNode)
+            && (refineReceiver || sideEffectsPreserveNonNullReceiver(n, in.getRegularStore()));
 
     if (receiverMayBeRefined
         && !refineReceiver
@@ -770,10 +763,10 @@ public class NullnessTransfer
       // for a write through an object that might be the receiver of a field access, and for a
       // static field accessed through different qualifiers, so the receiver is not refined in
       // those cases.
-      // The exceptional stores that super.visitMethodInvocation creates from `in` also contain this
-      // refinement, unless the side-effect analysis discards it.  That is sound, because an
-      // exception that the invocation throws comes from the invoked method, which was entered only
-      // because the receiver is non-null; see refineReceiverOnExceptionalSuccessors.
+      // super.visitMethodInvocation also creates the stores for the exceptional successors from
+      // this store, and discards the refinement from them under the same condition.  The refinement
+      // is correct there, because the method is invoked only if the receiver is non-null; see
+      // refineReceiverOnExceptionalSuccessors.
       if (in.containsTwoStores()) {
         // in.getRegularStore() would return a new store, the least upper bound of these two.
         makeNonNull(in.getThenStore(), receiver);
@@ -789,12 +782,12 @@ public class NullnessTransfer
       // Make receiver non-null.
       makeNonNull(result, receiver);
     }
-    if (storeBeforeInvocation != null) {
-      result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
-    }
-    if (storeForNonNullAssumption != null && !n.getTarget().isStatic()) {
-      // This applies even if evaluating the arguments might reassign the receiver expression,
-      // because storeForNonNullAssumption accounts for the evaluation of the arguments.
+    if (refineReceiverOnException) {
+      refineReceiverOnExceptionalSuccessors(n, result);
+    } else if (storeForNonNullAssumption != null && !n.getTarget().isStatic()) {
+      // This applies even if evaluating the arguments might reassign the receiver expression, as in
+      // `r.m(r = x)`, because storeForNonNullAssumption accounts for the evaluation of the
+      // arguments.
       preserveNonNullInExceptionalStores(result, receiver, storeForNonNullAssumption);
     }
 
@@ -871,9 +864,9 @@ public class NullnessTransfer
   }
 
   /**
-   * Returns a transfer result like {@code result}, in which the receiver of {@code n} is non-null
-   * on each exceptional successor of {@code n}. An exception that {@code n} throws comes from the
-   * invoked method, which the invocation entered only because the receiver is non-null.
+   * Sets the receiver of {@code n} to non-null in each exceptional store of {@code result}. An
+   * exception that {@code n} throws comes from the invoked method, which the invocation entered
+   * only because the receiver is non-null.
    *
    * <p>This is sound because the {@code NullPointerException} for a null receiver does not come
    * from {@code n}, but from its {@code MethodAccessNode}, which precedes {@code n}. That is true
@@ -884,34 +877,18 @@ public class NullnessTransfer
    * not non-null there.
    *
    * @param n a method invocation whose receiver should be refined
-   * @param result the transfer result for {@code n}
-   * @param storeBefore the store before {@code n}; is not side-effected
-   * @return a transfer result like {@code result}, with the receiver refined on the exceptional
-   *     successors
+   * @param result the transfer result for {@code n}; its exceptional stores are side-effected
    */
-  private TransferResult<NullnessValue, NullnessStore> refineReceiverOnExceptionalSuccessors(
-      MethodInvocationNode n,
-      TransferResult<NullnessValue, NullnessStore> result,
-      NullnessStore storeBefore) {
-    if (!(n.getBlock() instanceof ExceptionBlock exceptionBlock)) {
-      return result;
+  private void refineReceiverOnExceptionalSuccessors(
+      MethodInvocationNode n, TransferResult<NullnessValue, NullnessStore> result) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    if (exceptionalStores == null) {
+      return;
     }
     Node receiver = n.getTarget().getReceiver();
-    Map<TypeMirror, NullnessStore> oldExceptionalStores = result.getExceptionalStores();
-    Map<TypeMirror, NullnessStore> newExceptionalStores =
-        oldExceptionalStores == null ? new HashMap<>() : new HashMap<>(oldExceptionalStores);
-    Set<TypeMirror> exceptionTypes = exceptionBlock.getExceptionalSuccessors().keySet();
-    if (exceptionTypes.isEmpty()) {
-      return result;
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, receiver);
     }
-    for (TypeMirror exceptionType : exceptionTypes) {
-      NullnessStore exceptionalStore = newExceptionalStores.get(exceptionType);
-      NullnessStore refinedStore =
-          (exceptionalStore == null ? storeBefore : exceptionalStore).copy();
-      makeNonNull(refinedStore, receiver);
-      newExceptionalStores.put(exceptionType, refinedStore);
-    }
-    return result.withExceptionalStores(newExceptionalStores);
   }
 
   /**
