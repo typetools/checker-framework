@@ -1766,17 +1766,27 @@ public class NullnessTransfer
               }
               JavaExpression iterableExpr = JavaExpression.fromTree(tree.getExpression());
               for (ExecutableElement iteratorMethod : iteratorMethods) {
-                TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
-                // The receiver of hasNext() and next() is the iterator, which no expression
-                // denotes.  As for a record pattern, a `@SideEffectsOnly` annotation on hasNext()
-                // or next() is used only if none of its expressions refers to the iterator, as
-                // `Counter.ticks` does not.
-                JavaExpression iterator = new Unknown(iteratorType);
-                if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
+                if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)) {
                   return true;
                 }
+              }
+              // Do not use the return types of iteratorMethods.  For an intersection type,
+              // noArgMethods chooses methods by their side-effect contracts, so it might omit the
+              // method with the most specific return type.
+              ExecutableElement resolvedMethod =
+                  ElementUtils.resolveNoArgumentCall(iterableType, "iterator", analysis.getEnv());
+              if (resolvedMethod == null) {
+                return true;
+              }
+              TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, resolvedMethod);
+              // The receiver of hasNext() and next() is the iterator, which no expression denotes.
+              // As for a record pattern, a `@SideEffectsOnly` annotation on hasNext() or next() is
+              // used only if none of its expressions refers to the iterator, as `Counter.ticks`
+              // does not.
+              JavaExpression iterator = new Unknown(iteratorType);
+              if (noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
+                  || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
+                return true;
               }
             }
             return super.visitEnhancedForLoop(tree, p);

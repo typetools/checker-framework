@@ -3339,6 +3339,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * an intersection type, then the result contains the exceptions of the {@code close} of each
    * bound, as for {@code var r = (I & J) o}.
    *
+   * <p>Like javac, the result trusts the type arguments of the resource's type. An override that
+   * javac accepts only with an unchecked warning might throw a checked exception that the result
+   * does not permit: for example, {@code void close() throws IOException} in {@code class Impl<E
+   * extends Exception> implements R<E>} might run for a resource of type {@code R<Other>}, for
+   * which the result is {@code [Other]}. The CFG has no edge for such an exception, just as javac
+   * requires no handler for it. Labeling the edges with the erased {@code throws} clause instead,
+   * such as {@code Exception} for {@code throws E}, would give every resource of type {@code
+   * R<IOException>} an edge to each handler for a checked exception.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -3509,7 +3518,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * implements the raw type of a generic interface {@code Leaf<T> extends Tag<Integer>} might be a
    * {@code Tag<String>}, because the supertypes of a raw type are erased. If a bound is a sealed
    * type, then one of its permitted subclasses must have a common subclass with all the other
-   * bounds.
+   * bounds. That permitted subclass must be a subtype of the sealed type with its type arguments:
+   * if the sealed type is {@code Tag<String>}, a permitted subclass that implements {@code
+   * Tag<Integer>} is not considered.
    *
    * <p>If either type is itself an intersection type, rather than a type variable whose bound is
    * one, then this method disregards the type arguments of its bounds. Such a type usually comes
@@ -4125,9 +4136,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
     // Groups that differ only in the predicate of an enclosing finally block, or only in where the
-    // copy rethrows them, then share a copy.  That merges their stores, which is sound but loses
-    // precision:  for example, it might cause a false positive warning in a handler for the
-    // IllegalArgumentException of an enclosing try-with-resources statement.
+    // copy rethrows them, then share a copy.  The enclosing finally blocks still give them
+    // different copies, but their stores have already merged in the shared copy of this finally
+    // block.  That is sound but loses precision.  For example, if an exception that close() of an
+    // enclosing try-with-resources statement might throw shares a copy with one that it cannot
+    // throw, then the store of the latter reaches the IllegalArgumentException edge of the former's
+    // copy of the synthetic finally block, which might cause a false positive warning in a handler
+    // for that IllegalArgumentException.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
