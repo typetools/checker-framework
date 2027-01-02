@@ -180,7 +180,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Node dim = acNode.getDimension(0);
 
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
-      Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
+      Predicate<String> namesTarget =
+          mightNameAssignedVariable(arrayExpr, node.getTarget(), result.getRegularStore());
       Node[] dims = nodeList.toArray(new Node[0]);
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
@@ -324,14 +325,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
+   * @param store a store, which determines whether two arrays might be the same array
    * @return a predicate that is true of each Java expression that might name the variable that
    *     {@code target} assigns
    */
-  private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
+  private Predicate<String> mightNameAssignedVariable(
+      JavaExpression targetExpr, Node target, CFStore store) {
     Tree targetTree = target.getTree();
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     if (targetExpr instanceof ArrayAccess assignedElement) {
-      return expression -> mightReadArrayElement(expression, path, assignedElement);
+      return expression -> mightReadArrayElement(expression, path, assignedElement, store);
     }
     VariableElement variable =
         targetExpr instanceof LocalVariable localVariable
@@ -353,11 +356,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param expression a Java expression
    * @param path the location at which to parse {@code expression}, or null if it is not known
    * @param assignedElement the array element that is assigned
+   * @param store a store, which determines whether two arrays might be the same array
    * @return true if an assignment to {@code assignedElement} might change the value of {@code
    *     expression}
    */
   private boolean mightReadArrayElement(
-      String expression, @Nullable TreePath path, ArrayAccess assignedElement) {
+      String expression, @Nullable TreePath path, ArrayAccess assignedElement, CFStore store) {
     if (path == null) {
       return true;
     }
@@ -371,7 +375,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
-        if (analysis.canAlias(arrayAccessExpr.getArray(), assignedElement.getArray())) {
+        // `canAlias` might return false for two arrays that can be the same array, if an interface
+        // type is involved.
+        if (store.canAliasConservatively(arrayAccessExpr.getArray(), assignedElement.getArray())) {
           result[0] = true;
           return null;
         }

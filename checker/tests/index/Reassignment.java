@@ -1187,6 +1187,21 @@ public class Reassignment {
     @LTLengthOf("rows[0]") int checked = rows[0].length;
   }
 
+  interface Left {}
+
+  interface Right {}
+
+  static class LeftAndRight implements Left, Right {}
+
+  // `lefts` and `rights` might be the same `LeftAndRight[][]`.  Then the assignment changes
+  // `rights[0]`, and afterward `rights[0].length` equals `lefts[0].length`.
+  void arrayElementTargetDimensionReadsInterfaceAlias(
+      Left @MinLen(1) [][] lefts, Right @MinLen(1) [][] rights) {
+    lefts[0] = new LeftAndRight[rights[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("lefts[0]") int checked = rights[0].length;
+  }
+
   // `n` does not depend on the assigned element, so it is less than the length of the new
   // `rows[0]`.
   void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
