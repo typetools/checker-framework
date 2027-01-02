@@ -34,7 +34,9 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
@@ -42,6 +44,8 @@ import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
+import org.checkerframework.checker.mustcall.qual.MustCall;
+import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.mustcall.qual.NotOwning;
 import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.mustcall.qual.PolyMustCall;
@@ -62,9 +66,11 @@ import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
@@ -147,11 +153,40 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtMethodDeclaration(
             tree, mcAtf, mcAtf);
     for (JavaExpression targetExpr : createsMustCallExprs) {
-      AnnotationMirror mustCallAnno =
-          mcAtf
-              .getAnnotatedType(TypesUtils.getTypeElement(targetExpr.getType()))
-              .getPrimaryAnnotationInHierarchy(mcAtf.TOP);
-      if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()) {
+      TypeMirror targetType = targetExpr.getType();
+      TypeElement targetTypeElt =
+          targetType.getKind() == TypeKind.DECLARED ? TypesUtils.getTypeElement(targetType) : null;
+      List<String> mustCallValues;
+      if (targetTypeElt != null) {
+        AnnotationMirror mustCallAnno =
+            mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
+        mustCallValues = rlTypeFactory.getMustCallValues(mustCallAnno);
+      } else if (targetType instanceof TypeVariable typeVariable
+          && (AnnotationUtils.containsSameByClass(
+                  typeVariable.getAnnotationMirrors(), MustCall.class)
+              || AnnotationUtils.containsSameByClass(
+                  typeVariable.getAnnotationMirrors(), MustCallUnknown.class))) {
+        // An explicit qualifier on a use of a type variable, as in `@MustCall({}) T target`,
+        // overrides the bound.
+        mustCallValues = ResourceLeakUtils.getMustCallValues(typeVariable, mcAtf);
+        if (mustCallValues == null) {
+          throw new BugInCF("No must-call values for " + typeVariable);
+        }
+      } else if (targetType instanceof TypeVariable typeVariable) {
+        // A type variable has the must-call obligations of its upper bound, such as
+        // `@MustCall("close") Object`, `Closeable`, or `Closeable & Comparable<T>`.
+        AnnotatedTypeMirror bound = mcAtf.getAnnotatedType(typeVariable.asElement());
+        while (bound instanceof AnnotatedTypeVariable boundVariable) {
+          bound = boundVariable.getUpperBound();
+        }
+        mustCallValues = ResourceLeakUtils.getMustCallValues(bound, mcAtf);
+      } else {
+        // A primitive or array type has no must-call obligation.
+        mustCallValues = List.of();
+      }
+      if (mustCallValues.isEmpty()
+          && !ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(rlTypeFactory)
+              .isResourceCollection(targetExpr.getType())) {
         checker.reportError(
             tree,
             "creates.mustcall.for.invalid.target",
