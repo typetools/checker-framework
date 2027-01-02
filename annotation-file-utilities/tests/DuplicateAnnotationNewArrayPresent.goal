@@ -1,0 +1,67 @@
+package org.checkerframework.afu.annotator.tests;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
+import java.util.List;
+
+// This test ensures that an annotation is not inserted on the element type or the dimension of an
+// array creation expression that already has the annotation, but is inserted on each other part.
+public class DuplicateAnnotationNewArrayPresent {
+
+  Object element() {
+    return new @NewArrayA Object[1];
+  }
+
+  @NewArrayA
+  Object elementAndEnclosing() {
+    return new @NewArrayA Object[1];
+  }
+
+  @NewArrayA
+  Object enclosing() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object[1];
+  }
+
+  Object dimension() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @NewArrayA [1];
+  }
+
+  Object generic() {
+    return new @NewArrayA List<?> @org.checkerframework.afu.annotator.tests.NewArrayA [1];
+  }
+
+  Object qualified() {
+    return new java.util.@NewArrayA List @org.checkerframework.afu.annotator.tests.NewArrayA [1];
+  }
+
+  Object firstOfTwo() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @NewArrayA [1] @org.checkerframework.afu.annotator.tests.NewArrayA [2];
+  }
+
+  Object secondOfTwo() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @org.checkerframework.afu.annotator.tests.NewArrayA [1] @NewArrayA [2];
+  }
+
+  Object secondWithoutSize() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @org.checkerframework.afu.annotator.tests.NewArrayA [1] @NewArrayA [];
+  }
+
+  Object initializerElement() {
+    return new @NewArrayA Object @org.checkerframework.afu.annotator.tests.NewArrayA [] @org.checkerframework.afu.annotator.tests.NewArrayA [] {{}};
+  }
+
+  Object initializerFirst() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @NewArrayA [] @org.checkerframework.afu.annotator.tests.NewArrayA [] {{}};
+  }
+
+  Object initializerSecond() {
+    return new @org.checkerframework.afu.annotator.tests.NewArrayA Object @org.checkerframework.afu.annotator.tests.NewArrayA [] @NewArrayA [] {{}};
+  }
+
+  Object noASTPath() {
+    return new @NewArrayA Object[1];
+  }
+}
+
+@Target({ElementType.METHOD, ElementType.TYPE_USE})
+@interface NewArrayA {}

@@ -1,0 +1,36 @@
+package org.checkerframework.afu.annotator.tests;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
+
+// This test ensures that an annotation is not inserted on a type parameter that already has the
+// annotation, but is inserted if only the enclosing class or method, or only the type parameter's
+// bound, has the annotation.
+public class DuplicateAnnotationTypeParameter {
+
+  class Present<@TypeParameterA T> {}
+
+  @TypeParameterA
+  class PresentAndEnclosing<@TypeParameterA T> {}
+
+  @TypeParameterA
+  class Enclosing<@org.checkerframework.afu.annotator.tests.TypeParameterA T> {}
+
+  class PresentOnBound<@org.checkerframework.afu.annotator.tests.TypeParameterA T extends @TypeParameterA Number> {}
+
+  class ImplicitBound<@TypeParameterA T extends @org.checkerframework.afu.annotator.tests.TypeParameterA Object> {}
+
+  class InterfaceBound<@TypeParameterA T extends @org.checkerframework.afu.annotator.tests.TypeParameterA Object & Comparable<T>> {}
+
+  <@TypeParameterA T, @org.checkerframework.afu.annotator.tests.TypeParameterA U> void present(T t, U u) {}
+
+  @TypeParameterA
+  <@TypeParameterA T> void presentAndEnclosing(T t) {}
+
+  <@TypeParameterA T, @org.checkerframework.afu.annotator.tests.TypeParameterA U> void presentASTPath(T t, U u) {}
+
+  <@TypeParameterA T extends @org.checkerframework.afu.annotator.tests.TypeParameterA Object> void implicitBoundASTPath(T t) {}
+}
+
+@Target({ElementType.TYPE, ElementType.METHOD, ElementType.TYPE_USE})
+@interface TypeParameterA {}

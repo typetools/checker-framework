@@ -1756,6 +1756,18 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
             alreadyPresent = mt.getModifiers().getAnnotations();
           }
           break;
+        } else if (n instanceof TypeParameterTree tpt) {
+          // An insertion on the implicit bound of a type parameter also matches the type parameter,
+          // but the type parameter's annotations are not on the bound.
+          if (child == null && !ins.getCriteria().onBoundZero()) {
+            alreadyPresent = tpt.getAnnotations();
+          }
+          break;
+        } else if (n instanceof NewArrayTree nat) {
+          if (child == null) {
+            alreadyPresent = newArrayAnnotations(nat, ins.getCriteria());
+          }
+          break;
         } else if (n instanceof VariableTree vt) {
           @SuppressWarnings("interning:not.interned") // reference equality check
           boolean foundChild = child != null && vt.getInitializer() == child;
@@ -1832,6 +1844,60 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the annotations that are written on one part of an array creation expression: on one of
+   * its dimensions or on its element type.
+   *
+   * @param newArray an array creation expression
+   * @param criteria the criteria of an insertion that matches {@code newArray}; they select the
+   *     part of {@code newArray}
+   * @return the annotations on the part of {@code newArray} that {@code criteria} selects; empty if
+   *     that part has no annotations or is not written in the source code
+   */
+  private static List<? extends AnnotationTree> newArrayAnnotations(
+      NewArrayTree newArray, Criteria criteria) {
+    // The number of dimensions that precede the selected part.  For example, in
+    // `new @A String @B [2] @C [3]`, the depths of @B, @C, and @A are 0, 1, and 2.
+    int depth = 0;
+    GenericArrayLocationCriterion galc = criteria.getGenericArrayLocation();
+    if (galc != null) {
+      depth += galc.getLocation().size();
+    }
+    ASTPath astPath = criteria.getASTPath();
+    if (astPath != null) {
+      ASTPath.ASTEntry entry = astPath.getLast();
+      if (entry.getTreeKind() != Tree.Kind.NEW_ARRAY || !entry.childSelectorIs(ASTPath.TYPE)) {
+        return List.of();
+      }
+      depth += entry.getArgument();
+    }
+
+    // `newArray` itself represents each dimension that has a size, or only the first dimension if
+    // no dimension has a size.  Its type represents the other dimensions.
+    int numSizes = newArray.getDimensions().size();
+    if (depth < numSizes) {
+      return newArray.getDimAnnotations().get(depth);
+    }
+    if (numSizes == 0 && depth == 0) {
+      return newArray.getAnnotations();
+    }
+    Tree type = newArray.getType();
+    for (int i = Math.max(numSizes, 1); i < depth; i++) {
+      if (type instanceof AnnotatedTypeTree att) {
+        type = att.getUnderlyingType();
+      }
+      if (!(type instanceof ArrayTypeTree arrayType)) {
+        return List.of();
+      }
+      type = arrayType.getType();
+    }
+    if (type instanceof ParameterizedTypeTree ptt) {
+      // In `new @A List<?>[2]`, the annotation is on `List`.
+      type = ptt.getType();
+    }
+    return type instanceof AnnotatedTypeTree att ? att.getAnnotations() : List.of();
   }
 
   /**
