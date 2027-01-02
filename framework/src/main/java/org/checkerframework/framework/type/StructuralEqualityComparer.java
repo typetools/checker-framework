@@ -6,6 +6,7 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -244,7 +245,10 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
           } else {
             AnnotatedTypeMirror capturedType1Arg = capturedType1Args.get(i);
             AnnotatedTypeMirror capturedType2Arg = capturedType2Args.get(i);
-            result = areEqual(capturedType1Arg.getErased(), capturedType2Arg.getErased());
+            // Erasure discards the type arguments within the bounds, so also compare the bounds.
+            result =
+                areEqual(capturedType1Arg.getErased(), capturedType2Arg.getErased())
+                    && areDeclaredBoundsEqual(wildcardType1, wildcardType2);
           }
         }
       }
@@ -256,6 +260,58 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
     visitHistory.put(capturedType1, capturedType2, currentTop, result);
     visitHistory.put(type1, type2, currentTop, result);
     return result;
+  }
+
+  /**
+   * Returns true unless the bounds of {@code wildcard1} and {@code wildcard2} have the same erased
+   * Java type but different annotations. For example, returns false for {@code ? extends
+   * List<@Nullable String>} and {@code ? extends List<@NonNull String>}.
+   *
+   * <p>This method ignores two differences. {@link #visitDeclared_Declared} accounts for them by
+   * comparing the captured types of the wildcards, which incorporate the bound of the corresponding
+   * type parameter.
+   *
+   * <ul>
+   *   <li>The bounds have different erased Java types, as for {@code ?} and {@code ? extends
+   *       List<String>}.
+   *   <li>The extends bounds have different primary annotations. The bound of the type parameter
+   *       might make the wildcards equivalent.
+   * </ul>
+   *
+   * @param wildcard1 the first wildcard to compare
+   * @param wildcard2 the second wildcard to compare
+   * @return true unless the bounds of the wildcards have the same erased Java type but different
+   *     annotations
+   */
+  private boolean areDeclaredBoundsEqual(
+      AnnotatedWildcardType wildcard1, AnnotatedWildcardType wildcard2) {
+    AnnotatedTypeMirror superBound1 = wildcard1.getSuperBound();
+    AnnotatedTypeMirror superBound2 = wildcard2.getSuperBound();
+    if (haveSameErasure(superBound1, superBound2) && !areEqual(superBound1, superBound2)) {
+      return false;
+    }
+
+    AnnotatedTypeMirror extendsBound1 = wildcard1.getExtendsBound();
+    AnnotatedTypeMirror extendsBound2 = wildcard2.getExtendsBound();
+    if (!haveSameErasure(extendsBound1, extendsBound2)) {
+      return true;
+    }
+    AnnotatedTypeMirror extendsBound2Copy = extendsBound2.deepCopy();
+    extendsBound2Copy.replaceAnnotations(extendsBound1.getPrimaryAnnotations());
+    return areEqual(extendsBound1, extendsBound2Copy);
+  }
+
+  /**
+   * Returns true if the erased Java types of {@code type1} and {@code type2} are the same.
+   *
+   * @param type1 the first type to compare
+   * @param type2 the second type to compare
+   * @return true if the erased Java types of {@code type1} and {@code type2} are the same
+   */
+  private static boolean haveSameErasure(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    Types types = type1.atypeFactory.types;
+    return types.isSameType(
+        types.erasure(type1.getUnderlyingType()), types.erasure(type2.getUnderlyingType()));
   }
 
   /**
