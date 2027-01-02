@@ -16,10 +16,10 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AbstractAtmComboVisitor;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.AtmCombo;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypesUtils;
-import org.plumelib.util.StringsP;
 
 /**
  * A visitor used to compare two type mirrors for "structural" equality. Structural equality implies
@@ -123,7 +123,7 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
 
   /**
    * Compares each type in types1 and types2 pairwise and returns true if they are all equal. This
-   * method throws an exception if types1.size() != types2.size().
+   * method returns false if types1.size() != types2.size().
    *
    * @return true if for each pair (t1 = types1.get(i); t2 = types2.get(i)), areEqual(t1,t2)
    */
@@ -131,9 +131,7 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
       Collection<? extends AnnotatedTypeMirror> types1,
       Collection<? extends AnnotatedTypeMirror> types2) {
     if (types1.size() != types2.size()) {
-      throw new BugInCF(
-          "Mismatching collection sizes:%n    types 1: %s (%d)%n    types 2: %s (%d)",
-          StringsP.join("; ", types1), types1.size(), StringsP.join("; ", types2), types2.size());
+      return false;
     }
 
     Iterator<? extends AnnotatedTypeMirror> types1Iter = types1.iterator();
@@ -189,10 +187,15 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
    * Two declared types are equal if:
    *
    * <ol>
-   *   <li>The types are of the same class/interfaces
    *   <li>Their sets of primary annotations are equal
    *   <li>Their sets of type arguments are equal or one type is raw
    * </ol>
+   *
+   * The two types can be of different classes, because javac permits that in some cases, such as
+   * when comparing the erased upper bounds of two wildcards. If one class is a subtype of the
+   * other, then this method compares the type arguments after viewing the subtype as the
+   * supertype's class. If the classes are unrelated, then this method ignores the type arguments,
+   * because they do not correspond to one another.
    */
   @Override
   public Boolean visitDeclared_Declared(
@@ -202,16 +205,32 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
       return pastResult;
     }
 
-    // TODO: same class/interface is not enforced. Why?
-
     if (!arePrimaryAnnosEqual(type1, type2)) {
       return false;
     }
+
     // Prevent infinite recursion e.g. in Issue1587b
     visitHistory.put(type1, type2, currentTop, true);
 
+    if (!TypesUtils.isErasedSameType(
+        type1.getUnderlyingType(), type2.getUnderlyingType(), type1.atypeFactory.types)) {
+      boolean result = areDifferentClassesEqual(type1, type2);
+      visitHistory.put(type1, type2, currentTop, result);
+      return result;
+    }
+
     List<AnnotatedTypeMirror> type1Args = type1.getTypeArguments();
     List<AnnotatedTypeMirror> type2Args = type2.getTypeArguments();
+
+    if (type1Args.size() != type2Args.size()) {
+      if (type1.atypeFactory.ignoreRawTypeArguments
+          && (type1.isUnderlyingTypeRaw() || type2.isUnderlyingTypeRaw())) {
+        visitHistory.put(type1, type2, currentTop, true);
+        return true;
+      }
+      visitHistory.put(type1, type2, currentTop, false);
+      return false;
+    }
 
     // Capture the types because the wildcards are only not equal if they are provably distinct.
     // Provably distinct is computed using the captured and erased upper bounds of wildcards.
@@ -259,6 +278,33 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
   }
 
   /**
+   * Returns true if the type arguments of {@code type1} and {@code type2}, which are of different
+   * classes, are equal when the subtype is viewed as the supertype's class. Returns true if neither
+   * class is a subtype of the other.
+   *
+   * <p>For example, if {@code class StringMap<V> extends HashMap<String, V>}, then this method
+   * compares {@code StringMap<@A Integer>} to {@code HashMap<String, @B Integer>} by comparing
+   * {@code HashMap<String, @A Integer>} to {@code HashMap<String, @B Integer>}.
+   *
+   * @param type1 a declared type
+   * @param type2 a declared type whose class differs from that of {@code type1}
+   * @return true if the type arguments of the two types are equal, or if the classes are unrelated
+   */
+  private boolean areDifferentClassesEqual(
+      AnnotatedDeclaredType type1, AnnotatedDeclaredType type2) {
+    AnnotatedTypeFactory atypeFactory = type1.atypeFactory;
+    TypeMirror typeMirror1 = type1.getUnderlyingType();
+    TypeMirror typeMirror2 = type2.getUnderlyingType();
+    if (TypesUtils.isErasedSubtype(typeMirror1, typeMirror2, atypeFactory.types)) {
+      return areEqual(AnnotatedTypes.asSuper(atypeFactory, type1, type2), type2);
+    } else if (TypesUtils.isErasedSubtype(typeMirror2, typeMirror1, atypeFactory.types)) {
+      return areEqual(type1, AnnotatedTypes.asSuper(atypeFactory, type2, type1));
+    } else {
+      return true;
+    }
+  }
+
+  /**
    * Two intersection types are equal if:
    *
    * <ul>
@@ -282,12 +328,16 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
    * Two primitive types are equal if:
    *
    * <ul>
+   *   <li>Their TypeKind values are equal, and
    *   <li>Their sets of primary annotations are equal
    * </ul>
    */
   @Override
   public Boolean visitPrimitive_Primitive(
       AnnotatedPrimitiveType type1, AnnotatedPrimitiveType type2, Void p) {
+    if (type1.getKind() != type2.getKind()) {
+      return false;
+    }
     return arePrimaryAnnosEqual(type1, type2);
   }
 
