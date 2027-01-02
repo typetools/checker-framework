@@ -135,7 +135,7 @@ differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
-When a local variable or a field is assigned,
+When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
@@ -177,6 +177,17 @@ name variables, as `KeyForValue` does, should override
 reassigned, its transfer function should override
 `CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
 as `KeyForTransfer` does.
+
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
+Assigning an array element does not account for an array element that a method
+reads within its body:  assigning `arrs[0]` does not remove a value that names
+`this.getArray()`, even if `getArray()` returns `arrs[0]`.  This omission is
+unsound.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.

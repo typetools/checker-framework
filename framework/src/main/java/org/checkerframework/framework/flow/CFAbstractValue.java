@@ -265,20 +265,21 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
 
   /**
    * Returns true if this value might state a fact that names {@code variable}, which is a local
-   * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
-   * fact describes its old value, so the analysis discards this value (see {@link
-   * CFAbstractStore#removeValuesThatMightName}).
+   * variable (including a formal parameter), a field, or (if null) an array element. When {@code
+   * variable} is reassigned, such a fact describes its old value, so the analysis discards this
+   * value (see {@link CFAbstractStore#removeValuesThatMightName}).
    *
    * <p>This implementation examines the dependent type annotations of this value (see {@link
    * DependentTypesHelper#mightName(java.util.Collection, VariableElement, TreePath)}). A subclass
    * that holds other facts that name variables must override this method to examine them, too.
    *
-   * @param variable a local variable (including a formal parameter) or a field
+   * @param variable a local variable (including a formal parameter), a field, or null for an array
+   *     element
    * @param path the location at which to parse the expressions in the facts, or null to examine
    *     only their text
    * @return true if this value might state a fact that names {@code variable}
    */
-  public boolean mightName(VariableElement variable, @Nullable TreePath path) {
+  public boolean mightName(@Nullable VariableElement variable, @Nullable TreePath path) {
     return analysis
         .getTypeFactory()
         .getDependentTypesHelper()
