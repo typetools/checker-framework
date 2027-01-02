@@ -312,9 +312,12 @@ public class AutoValueSupport implements BuilderFrameworkSupport {
   }
 
   /** Classes that AutoValue considers "optional". This list comes from AutoValue's source code. */
+  // Avoid changes to the string constant by ShadowJar relocate by using "start".toString() +
+  // "rest".  Keep the original string constant in a comment to allow searching for it.
   private static final String[] optionalClassNames =
       new String[] {
-        "com.google.common.base.Optional",
+        // "com.google.common.base.Optional"
+        "com.go".toString() + "ogle.common.base.Optional",
         "java.util.Optional",
         "java.util.OptionalDouble",
         "java.util.OptionalInt",

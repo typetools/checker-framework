@@ -25,6 +25,7 @@ import org.checkerframework.checker.formatter.util.FormatUtil;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.checker.signature.qual.FieldDescriptor;
+import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.wholeprograminference.WholeProgramInferenceJavaParserStorage;
@@ -71,16 +72,36 @@ public class FormatterAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   protected static final @CanonicalName String INVALIDFORMAT_NAME =
       InvalidFormat.class.getCanonicalName();
 
+  /**
+   * The fully-qualified name of Error Prone's {@code @FormatMethod} annotation, which is an alias
+   * for {@link FormatMethod}.
+   *
+   * <p>Building the Checker Framework's jar file relocates the {@code com.google} package, which
+   * rewrites every class literal and string literal that names a class in it. Therefore, this name
+   * is computed at run time, and the alias is registered by name rather than by class literal.
+   */
+  // Avoid changes to the string constant by ShadowJar relocate by using "start".toString() +
+  // "rest".  The original string constant is "com.google.errorprone.annotations.FormatMethod".
+  @SuppressWarnings("signature:assignment") // string concatenation
+  private static final @FullyQualifiedName String ERROR_PRONE_FORMATMETHOD_NAME =
+      "com.go".toString() + "ogle.errorprone.annotations.FormatMethod";
+
   /** Syntax tree utilities. */
   protected final FormatterTreeUtil treeUtil = new FormatterTreeUtil(checker);
 
-  /** Creates a FormatterAnnotatedTypeFactory. */
-  @SuppressWarnings("this-escape")
+  /**
+   * Creates a FormatterAnnotatedTypeFactory.
+   *
+   * @param checker the checker that uses this factory
+   */
+  @SuppressWarnings({
+    "this-escape",
+    "nullness:method.invocation" // addAliasedDeclAnnotation() is called from a constructor
+  })
   public FormatterAnnotatedTypeFactory(BaseTypeChecker checker) {
     super(checker);
 
-    addAliasedDeclAnnotation(
-        com.google.errorprone.annotations.FormatMethod.class, FormatMethod.class, FORMATMETHOD);
+    addAliasedDeclAnnotation(ERROR_PRONE_FORMATMETHOD_NAME, FormatMethod.class, FORMATMETHOD);
 
     this.postInit();
   }
@@ -256,7 +277,7 @@ public class FormatterAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     for (Annotation anno : methodAnnos.tlAnnotationsHere) {
       String annoName = anno.def.name;
       if (annoName.equals("org.checkerframework.checker.formatter.qual.FormatMethod")
-          || anno.def.name.equals("com.google.errorprone.annotations.FormatMethod")) {
+          || annoName.equals(ERROR_PRONE_FORMATMETHOD_NAME)) {
         return true;
       }
     }
@@ -274,8 +295,7 @@ public class FormatterAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     AnnotationMirrorSet declarationAnnos = methodAnnos.getDeclarationAnnotations();
     return !declarationAnnos.isEmpty()
         && (containsSameByClass(declarationAnnos, FormatMethod.class)
-            || AnnotationUtils.containsSameByName(
-                declarationAnnos, "com.google.errorprone.annotations.FormatMethod"));
+            || AnnotationUtils.containsSameByName(declarationAnnos, ERROR_PRONE_FORMATMETHOD_NAME));
   }
 
   /** The tree annotator for the Format String Checker. */

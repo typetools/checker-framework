@@ -20,6 +20,14 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+The Checker Framework recognizes more annotations and types in the
+`com.google` and `org.codehaus` packages.  Formerly, building `checker.jar`
+renamed the references to them, so the Format String Checker ignored Error
+Prone's `@FormatMethod`, the Nullness Checker ignored Janino's `@Nullable` and
+`@NotNull`, the Called Methods Checker's AutoValue support ignored Guava's
+`Optional` and immutable collections, and its Lombok support ignored Firebase's
+and Janino's `@NotNull`.
+
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
@@ -244,6 +252,10 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+New method `AnnotatedTypeFactory.addAliasedDeclAnnotation(String, Class,
+AnnotationMirror)` takes the name of the alias rather than its class, like
+`addAliasedTypeAnnotation(String, ...)`.
 
 ### Closed issues
 

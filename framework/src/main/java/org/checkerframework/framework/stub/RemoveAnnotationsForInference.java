@@ -555,7 +555,9 @@ public final class RemoveAnnotationsForInference {
         || name.equals("Singleton")
         || name.equals("javax.inject.Singleton")
         || name.equals("Option")
-        || name.equals("org.plumelib.options.Option")) {
+        // Avoid a change to the string constant by ShadowJar relocate by using
+        // "start".toString() + "rest".  The original is "org.plumelib.options.Option".
+        || name.equals("org.plume".toString() + "lib.options.Option")) {
       return Collections.singletonList("allcheckers");
     }
 
