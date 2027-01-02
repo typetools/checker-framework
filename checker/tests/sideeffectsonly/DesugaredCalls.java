@@ -298,6 +298,138 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The type argument of the iterator's type determines whether the value of `this.token()` is
+  // mutable.
+  interface GenericTokenIterator<T> extends Iterator<Object> {
+    @Pure
+    T token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverImmutableGenericTokenIterator(Source<GenericTokenIterator<String>> r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverWildcardGenericTokenIterator(
+      Source<? extends GenericTokenIterator<? extends String>> r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMutableGenericTokenIterator(Source<GenericTokenIterator<List<Object>>> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `TokenOuter.this` is the enclosing instance, not the receiver.  If the enclosing instance is a
+  // `TokenOuter<List<Object>>`, then the type of `TokenOuter.this.token()` is `List<Object>`, which
+  // is mutable, even though the type of `this.token()` is `String`.
+  abstract static class TokenOuter<T> {
+    @Pure
+    abstract T token();
+
+    abstract class EnclosingTokenIterator extends TokenOuter<String> implements Iterator<Object> {
+      @Override
+      @SideEffectsOnly("TokenOuter.this.token()")
+      public abstract Object next();
+    }
+
+    abstract class EnclosingTokenCloseable extends TokenOuter<String> implements AutoCloseable {
+      @Override
+      @SideEffectsOnly("TokenOuter.this.token()")
+      public abstract void close();
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverEnclosingTokenIterator(
+      Source<TokenOuter<List<Object>>.EnclosingTokenIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnEnclosingTokenCloseable(
+      TokenOuter<List<Object>>.EnclosingTokenCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The same as `GenericTokenIterator`, for a final field.
+  abstract static class FinalFieldIterator<T> implements Iterator<Object> {
+    final T token;
+
+    FinalFieldIterator(T token) {
+      this.token = token;
+    }
+
+    @Override
+    @SideEffectsOnly("this.token")
+    public abstract Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverImmutableFinalFieldIterator(Source<FinalFieldIterator<String>> r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMutableFinalFieldIterator(Source<FinalFieldIterator<List<Object>>> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A call cannot modify the value of a final field whose type is immutable, but it can modify the
+  // value of a final field whose type is mutable, and it can assign a non-final field.
+  static final String FINAL_TOKEN = "token";
+
+  static final List<String> FINAL_LIST = new ArrayList<>();
+
+  static String nonFinalToken = "token";
+
+  interface FinalTokenIterator extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.FINAL_TOKEN")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface FinalListIterator extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.FINAL_LIST")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface NonFinalTokenIterator extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.nonFinalToken")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverFinalTokenIterator(Source<FinalTokenIterator> r) {
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverFinalListIterator(Source<FinalListIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverNonFinalTokenIterator(Source<NonFinalTokenIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // A class declares the `next()` whose contract permits modifying only an immutable value.  The
   // method that runs obeys that contract, so the contract of `BufferNext.next()` does not matter.
   abstract static class TokenIteratorBase implements Iterator<Object> {
@@ -591,6 +723,27 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void tryWithResourcesOnMutableBoundedGetterCloseable(MutableBoundedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The type argument of the resource's type determines whether the getter's result is mutable.
+  interface GenericGetterCloseable<T> extends AutoCloseable {
+    @Pure
+    T token();
+
+    @Override
+    @SideEffectsOnly("this.token()")
+    void close();
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnImmutableGenericGetterCloseable(GenericGetterCloseable<String> c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMutableGenericGetterCloseable(GenericGetterCloseable<List<Object>> c) {
     // :: error: (purity.incorrect.sideeffectsonly)
     try (c) {}
   }
