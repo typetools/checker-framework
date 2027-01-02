@@ -1033,8 +1033,8 @@ public final class ElementUtils {
    * {@code Object get()}, and implements {@code I}, which declares {@code <U> Object get()}, then
    * javac might choose {@code I.get()} but this method returns {@code Base.get()}. Therefore, a
    * caller that reads declaration annotations must not assume that the result is javac's choice; it
-   * can use {@link #resolveNoArgumentCallDeclarations} to examine every declaration that the call
-   * might invoke.
+   * can use {@link #mostSpecificNoArgumentMethods} to examine every declaration that the call might
+   * invoke.
    *
    * <p>This method does not know where the call is, so it does not check that the result is
    * accessible from the call site. For example, the result might be a package-private method that
@@ -1047,6 +1047,9 @@ public final class ElementUtils {
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
+   * <p>If {@code receiverType} inherits the method from multiple unrelated interfaces, the result
+   * is one of those methods. Use {@link #mostSpecificNoArgumentMethods} to obtain all of them.
+   *
    * <p>If several abstract methods are equally specific, javac chooses one of them but gives the
    * call only the checked exceptions that all of them may throw. In that case, the {@code throws}
    * clause of the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain
@@ -1058,7 +1061,7 @@ public final class ElementUtils {
    * @return the method that the call invokes, or null if {@code receiverType} has no such method,
    *     the call invokes a private or variable-arity method, or {@code receiverType} is an array
    *     type or another kind of type that this method does not support
-   * @see #resolveNoArgumentCallDeclarations
+   * @see #mostSpecificNoArgumentMethods
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
@@ -1070,10 +1073,11 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then the first element is the
-   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
-   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
-   * specification of each of them. Otherwise, the result has one element.
+   * methods with the same signature, none of which overrides another, as when it is an intersection
+   * type whose bounds each declare the method, then the first element is the one that {@link
+   * #resolveNoArgumentCall} chooses, and the other elements are the rest of them. Every method that
+   * the call dispatches to at run time overrides each of them, so it obeys the specification of
+   * each of them. Otherwise, the result has one element.
    *
    * <p>That a method obeys the specification of each method that it overrides is an assumption, as
    * it is for an explicit call. It can be violated if a class inherits an implementation from a
@@ -1093,7 +1097,7 @@ public final class ElementUtils {
    *     #resolveNoArgumentCall} first, or the empty list if {@link #resolveNoArgumentCall} returns
    *     null
    */
-  public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
+  public static List<ExecutableElement> mostSpecificNoArgumentMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
@@ -1160,6 +1164,7 @@ public final class ElementUtils {
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    Symtab symtab = Symtab.instance(ctx);
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
     MethodSymbol method = methods.get(0);
     Type methodType = javacTypes.memberType(site, method);
@@ -1208,7 +1213,14 @@ public final class ElementUtils {
       } else {
         allThrownTypes.add(otherThrownTypes);
       }
-      thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
+      // Intersect only the checked exception types.  The unchecked ones come from
+      // `allThrownTypes` below, where erasure has not replaced a type variable of the receiver's
+      // class, such as `F extends IllegalStateException`, by its bound.
+      thrownTypes =
+          intersectThrownTypes(
+              checkedThrownTypes(thrownTypes, symtab, javacTypes),
+              checkedThrownTypes(otherThrownTypes, symtab, javacTypes),
+              javacTypes);
     }
     if (allThrownTypes.size() == 1) {
       return new ArrayList<>(thrownTypes);
@@ -1216,16 +1228,8 @@ public final class ElementUtils {
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
     // retain every unchecked exception type that some merged method declares, even if a type in
-    // the result is a supertype of it.  Take the unchecked types only from `allThrownTypes`, not
-    // from the intersection, which might contain the erasure of a type variable of the receiver's
-    // class, such as `RuntimeException` for `F extends RuntimeException`.
-    Symtab symtab = Symtab.instance(ctx);
-    List<Type> result = new ArrayList<>();
-    for (Type t : thrownTypes) {
-      if (!isUncheckedException(t, symtab, javacTypes)) {
-        result.add(t);
-      }
-    }
+    // the result is a supertype of it.
+    List<Type> result = new ArrayList<>(thrownTypes);
     // Two unrelated type variables, or a type variable and a class, can denote the same exception
     // class at run time if their erasures are related.  So, unlike javac, retain each checked type
     // in the intersection of the erased throws clauses, unless the result already covers it.  This
@@ -1241,14 +1245,14 @@ public final class ElementUtils {
     com.sun.tools.javac.util.List<Type> erasedResult =
         javacTypes.erasure(com.sun.tools.javac.util.List.from(result));
     for (Type t : erasedIntersection) {
-      if (!isUncheckedException(t, symtab, javacTypes)
+      if (!isUncheckedThrownType(t, symtab, javacTypes)
           && !isSubtypeOfAny(t, erasedResult, javacTypes)) {
         addIfAbsent(t, result, javacTypes);
       }
     }
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
-        if (isUncheckedException(t, symtab, javacTypes)) {
+        if (isUncheckedThrownType(t, symtab, javacTypes)) {
           addIfAbsent(t, result, javacTypes);
         }
       }
@@ -1258,17 +1262,38 @@ public final class ElementUtils {
 
   /**
    * Returns true if {@code t} is an unchecked exception type: a subtype of {@code RuntimeException}
-   * or {@code Error}.
+   * or of {@code Error}.
    *
    * @param t an exception type
    * @param symtab the javac symbol table
    * @param javacTypes the javac type utilities
    * @return true if {@code t} is an unchecked exception type
    */
-  private static boolean isUncheckedException(
+  private static boolean isUncheckedThrownType(
       Type t, Symtab symtab, com.sun.tools.javac.code.Types javacTypes) {
     return javacTypes.isSubtype(t, symtab.runtimeExceptionType)
         || javacTypes.isSubtype(t, symtab.errorType);
+  }
+
+  /**
+   * Returns the checked exception types in {@code thrownTypes}.
+   *
+   * @param thrownTypes the exception types of a throws clause
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return the elements of {@code thrownTypes} that are not unchecked exception types
+   */
+  private static com.sun.tools.javac.util.List<Type> checkedThrownTypes(
+      com.sun.tools.javac.util.List<Type> thrownTypes,
+      Symtab symtab,
+      com.sun.tools.javac.code.Types javacTypes) {
+    List<Type> result = new ArrayList<>(thrownTypes.size());
+    for (Type t : thrownTypes) {
+      if (!isUncheckedThrownType(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
+    return com.sun.tools.javac.util.List.from(result);
   }
 
   /**
@@ -1291,6 +1316,14 @@ public final class ElementUtils {
    * declared to throw {@code E} but whose override, which javac accepts with an unchecked warning,
    * throws any {@code IOException}. So the result for a receiver of type {@code
    * R<FileNotFoundException>} is {@code [IOException]}, not {@code [FileNotFoundException]}.
+   * Likewise, heap pollution, such as an unchecked conversion from the raw type {@code R}, can give
+   * a receiver of type {@code R<FileNotFoundException>} whose {@code close} throws some other
+   * {@code IOException}. The body might also call a merged method whose throws clause javac's merge
+   * narrows, which javac permits without even an unchecked warning (see {@link
+   * #getThrownTypesOfNoArgumentCall}): if {@code close} forwards to {@code Both<?, ?>.close()},
+   * where {@code Both<X, Y>} inherits {@code void close() throws X} and {@code void close() throws
+   * Y}, then an implementation of {@code Both<IOException, IOException>} can throw an {@code
+   * IOException} that {@code E} does not permit.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.
