@@ -1,5 +1,7 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -10,6 +12,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.UnaryTree;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -615,6 +618,59 @@ class ValueTreeAnnotator extends TreeAnnotator {
     // Work around for https://github.com/typetools/checker-framework/issues/602.
     annotatedTypeMirror.replaceAnnotation(atypeFactory.UNKNOWNVAL);
     return null;
+  }
+
+  @Override
+  public Void visitAssignment(AssignmentTree tree, AnnotatedTypeMirror type) {
+    addTopToTypeVariable(tree.getVariable(), type);
+    return null;
+  }
+
+  @Override
+  public Void visitCompoundAssignment(CompoundAssignmentTree tree, AnnotatedTypeMirror type) {
+    addTopToTypeVariable(tree.getVariable(), type);
+    return null;
+  }
+
+  @Override
+  public Void visitUnary(UnaryTree tree, AnnotatedTypeMirror type) {
+    switch (tree.getKind()) {
+      case PREFIX_INCREMENT, PREFIX_DECREMENT -> addTopToTypeVariable(tree.getExpression(), type);
+      case POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
+        if (type.getKind() == TypeKind.TYPEVAR) {
+          // The value of a postfix increment or decrement is the operand's value.  `type` lacks the
+          // annotations on the bounds of the type variable.
+          atypeFactory.replaceAnnotations(
+              atypeFactory.getAnnotatedType(tree.getExpression()), type);
+        }
+      }
+      default -> {}
+    }
+    return null;
+  }
+
+  /**
+   * Adds {@code @UnknownVal} to {@code type} if {@code type} is a type variable without an
+   * annotation and the declared type of {@code variable} has an annotation. Dataflow then refines
+   * {@code @UnknownVal} to the annotation of the expression's value. Dataflow does not refine a
+   * type variable {@code T} that has no annotation, because a type such as {@code @IntVal(1) T} is
+   * not a subtype of {@code T}.
+   *
+   * <p>If the declared type of {@code variable} is {@code T} without an annotation, then this
+   * method leaves {@code type} as {@code T}, so that the expression can be assigned to a variable
+   * of type {@code T}.
+   *
+   * @param variable the variable that an assignment, compound assignment, prefix increment, or
+   *     prefix decrement expression modifies
+   * @param type the type of the expression; side-effected by this method
+   */
+  private void addTopToTypeVariable(ExpressionTree variable, AnnotatedTypeMirror type) {
+    if (type.getKind() == TypeKind.TYPEVAR
+        && atypeFactory
+            .getAnnotatedTypeLhs(variable)
+            .hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)) {
+      type.addMissingAnnotation(atypeFactory.UNKNOWNVAL);
+    }
   }
 
   // An IdentifierTree can be a local variable (including formals, exception parameters, etc.) or
