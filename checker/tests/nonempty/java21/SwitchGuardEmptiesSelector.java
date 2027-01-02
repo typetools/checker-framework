@@ -1490,6 +1490,9 @@ public class SwitchGuardEmptiesSelector {
 
   // The selector expression does not assign `x`, so `x.next` still denotes the tested list.
   void postconditionFinalFieldSelectorPartLastCase(LinkedStrings x) {
+    if (x.next.isEmpty()) {
+      return;
+    }
     LinkedStrings saved;
     switch (saved = x.next) {
       case LinkedStrings first when ensure(x.next) -> {}
