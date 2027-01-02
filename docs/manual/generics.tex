@@ -528,9 +528,17 @@ This uses Java's existing syntax for specifying a method call's type arguments.
 
 \subsectionAndLabel{Record patterns}{record-patterns}
 
+A record pattern invokes the accessor of each record component on the matched
+value.  The Checker Framework checks the receiver type and the preconditions of
+each accessor, as for an explicit invocation, even if the nested pattern uses
+\<var>.  It reports a violation as a \<method.invocation> or
+\<contracts.precondition> error at the record pattern.  If an accessor is not
+side-effect-free, the record pattern discards type refinements, as an explicit
+invocation does.
+
 The Checker Framework infers the qualifiers of a record pattern's type in the
 same way that javac infers its type arguments:  given
-\code{record Box<T>(T value) \{\}} and
+\code{record Box<T>(T value) \{\}}, whose component is unannotated, and
 \code{Box<@Untainted String> b}, immediately after \<b instanceof Box(var s)>
 succeeds, the pattern variable \<s> is known to be \<@Untainted>.  A type
 pattern with an explicit type that is nested in a record pattern, such as

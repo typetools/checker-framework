@@ -342,6 +342,23 @@ class TypeFromExpressionVisitor extends TypeFromTreeVisitor {
       treeElem = ((AnnotatedArrayType) treeElem).getComponentType();
       typeElem = ((AnnotatedArrayType) typeElem).getComponentType();
     }
+    // Copy the enclosing type of the element type, which contains the annotations written in the
+    // prefix, such as `@Tainted` in `new Outer<@Tainted ?>.Inner[0]`.  The loop above copies only
+    // primary annotations, and the enclosing type in `result` has no annotations.  The enclosing
+    // type is defaulted later, with the rest of `result`, in the scope of `tree`.
+    if (treeElem instanceof AnnotatedDeclaredType treeElemDeclared
+        && typeElem instanceof AnnotatedDeclaredType typeElemDeclared) {
+      AnnotatedDeclaredType treeEnclosingType = treeElemDeclared.getEnclosingType();
+      AnnotatedDeclaredType typeEnclosingType = typeElemDeclared.getEnclosingType();
+      if (treeEnclosingType != null
+          && typeEnclosingType != null
+          && TypesUtils.isErasedSameType(
+              treeEnclosingType.getUnderlyingType(),
+              typeEnclosingType.getUnderlyingType(),
+              f.types)) {
+        typeElemDeclared.setEnclosingType(treeEnclosingType);
+      }
+    }
     // Add all dimension annotations.
     int idx = 0;
     AnnotatedTypeMirror componentType = result;

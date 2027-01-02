@@ -12,6 +12,7 @@
 //      recursively.  All bounds produced in steps 3 and 4 are incorporated into a single bound
 //      set."
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.checkerframework.checker.tainting.qual.Tainted;
@@ -146,6 +147,70 @@ public class TypeVarAndIntersection {
     // :: error: [type.arguments.not.inferred]
     if (q instanceof Both(var a)) {
       // :: error: [assignment]
+      @Untainted String aa = a;
+    }
+  }
+
+  interface I1 {}
+
+  interface I2 {}
+
+  record ArrayOfBounded<T extends I1 & I2>(T[] items) {}
+
+  /**
+   * The upward projection of the type of the component is an array whose component type is an
+   * intersection type.
+   */
+  static void arrayOfIntersection(ArrayOfBounded<?> r) {
+    if (r instanceof ArrayOfBounded(var items)) {
+      I1 i1 = items[0];
+      I2 i2 = items[0];
+    }
+  }
+
+  record NestedSuper<T extends I1 & I2>(List<? super List<? super T>> value) {}
+
+  /**
+   * The upward projection of the type of the component would contain a wildcard whose lower bound
+   * is an intersection type, which is not representable.
+   */
+  static void superOfIntersection(NestedSuper<?> r) {
+    if (r instanceof NestedSuper(var value)) {
+      Object o = value.get(0);
+    }
+  }
+
+  /**
+   * When inference fails, an explicitly typed nested pattern is not checked against the fallback
+   * type of the record component, @Tainted String. Only the inference error is reported.
+   */
+  static <Q extends Supplier<@Untainted String> & Consumer<@Tainted String>>
+      void inconsistentIntersectionExplicit(Q q) {
+    // :: error: [type.arguments.not.inferred]
+    if (q instanceof Both(@Untainted String a)) {
+      @Untainted String aa = a;
+    }
+  }
+
+  record BothBox<A>(Box<A> b) implements Supplier<A>, Consumer<A> {
+    @Override
+    public A get() {
+      return b.t();
+    }
+
+    @Override
+    public void accept(A x) {}
+  }
+
+  /**
+   * When inference fails, a record pattern nested in the failed one is not checked either: its type
+   * would be inferred from the fallback type of the record component, {@code Box<@Tainted String>}.
+   * Only the inference error for the outer record pattern is reported.
+   */
+  static <Q extends Supplier<@Untainted String> & Consumer<@Tainted String>>
+      void inconsistentIntersectionNested(Q q) {
+    // :: error: [type.arguments.not.inferred]
+    if (q instanceof BothBox(Box(@Untainted String a))) {
       @Untainted String aa = a;
     }
   }

@@ -226,7 +226,6 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
     // Case 1: If the method is side-effect-free, then no information needs to be removed.
     if (!atypeFactory.isSideEffectFree(method)) {
-      boolean sideEffectsUnrefineAliases = atypeFactory.sideEffectsUnrefineAliases;
       Node receiver = methodInvocationNode.getTarget().getReceiver();
 
       boolean hasDoesNotUnrefineReceiver = atypeFactory.hasDoesNotUnrefineReceiver(method);
@@ -238,57 +237,90 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       @Nullable List<JavaExpression> seOnlyExpressions =
           analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
 
-      // TODO: Also remove if any element/argument to the annotation is not
-      // isUnmodifiableByOtherCode.  Example: @KeyFor("valueThatCanBeMutated").
-
-      // Update local variables and iterated collection elements.
-      if (sideEffectsUnrefineAliases) {
-        localVariableValues
-            .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
-        iteratedCollectionElements
-            .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
-      }
-
-      // Update this value.
-      // `thisValue` is the abstract value of the expression `this`.  A callee with a
-      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself.
-      // (At call site `x.m()`, the callee's `this` corresponds to `x`.)
-      boolean thisIsSideEffected =
-          seOnlyExpressions == null
-              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference);
-      if (sideEffectsUnrefineAliases
-          && thisIsSideEffected
-          && !(unrefinableReceiverJe instanceof ThisReference)
-          && !(unrefinableReceiverJe instanceof SuperReference)) {
-        thisValue = null;
-      }
-
-      // Update field values.
-      if (sideEffectsUnrefineAliases) {
-        fieldValues
-            .entrySet()
-            .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
-      } else {
-        // Case 2 (unassignable fields) and case 3 (monotonic fields).
-        updateFieldValuesForMethodCall(atypeFactory, unrefinableReceiverJe, seOnlyExpressions);
-      }
-
-      // Update array values.
-      arrayValues
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
-
-      // Update information about method calls.
-      methodCallExpressions
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      removeSideEffectedValues(atypeFactory, unrefinableReceiverJe, seOnlyExpressions);
     }
 
     // Store information about method calls if possible.
     JavaExpression methodCall = JavaExpression.fromNode(methodInvocationNode);
     replaceValue(methodCall, val);
+  }
+
+  /**
+   * Removes any information that might not be valid any more after arbitrary code is executed. This
+   * has the same effect as {@link #updateForMethodCall} does for a call to a method that is not
+   * side-effect-free and that has no annotation that limits its side effects, except that this
+   * method stores no value for the call.
+   *
+   * <p>Use this method for code that the CFG does not represent, such as a record pattern's
+   * invocations of accessors.
+   */
+  public void updateForArbitrarySideEffects() {
+    @SuppressWarnings("unchecked")
+    GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory = analysis.atypeFactory;
+    removeSideEffectedValues(atypeFactory, null, null);
+  }
+
+  /**
+   * Removes any information that might not be valid any more after a call to a method that is not
+   * side-effect-free.
+   *
+   * @param atypeFactory the type factory of the associated checker
+   * @param unrefinableReceiverJe an expression that is exempted from unrefinement, or null if no
+   *     expression is exempted
+   * @param seOnlyExpressions if non-null, the only expressions that the method might side-effect
+   */
+  private void removeSideEffectedValues(
+      GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory,
+      @Nullable JavaExpression unrefinableReceiverJe,
+      @Nullable List<JavaExpression> seOnlyExpressions) {
+    boolean sideEffectsUnrefineAliases = atypeFactory.sideEffectsUnrefineAliases;
+
+    // TODO: Also remove if any element/argument to the annotation is not
+    // isUnmodifiableByOtherCode.  Example: @KeyFor("valueThatCanBeMutated").
+
+    // Update local variables and iterated collection elements.
+    if (sideEffectsUnrefineAliases) {
+      localVariableValues
+          .entrySet()
+          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      iteratedCollectionElements
+          .entrySet()
+          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+    }
+
+    // Update this value.
+    // `thisValue` is the abstract value of the expression `this`.  A callee with a
+    // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself.
+    // (At call site `x.m()`, the callee's `this` corresponds to `x`.)
+    boolean thisIsSideEffected =
+        seOnlyExpressions == null
+            || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference);
+    if (sideEffectsUnrefineAliases
+        && thisIsSideEffected
+        && !(unrefinableReceiverJe instanceof ThisReference)
+        && !(unrefinableReceiverJe instanceof SuperReference)) {
+      thisValue = null;
+    }
+
+    // Update field values.
+    if (sideEffectsUnrefineAliases) {
+      fieldValues
+          .entrySet()
+          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+    } else {
+      // Case 2 (unassignable fields) and case 3 (monotonic fields) of `updateForMethodCall`.
+      updateFieldValuesForMethodCall(atypeFactory, unrefinableReceiverJe, seOnlyExpressions);
+    }
+
+    // Update array values.
+    arrayValues
+        .entrySet()
+        .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+
+    // Update information about method calls.
+    methodCallExpressions
+        .entrySet()
+        .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
   }
 
   /**
@@ -563,9 +595,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Helper for {@link #updateForMethodCall(MethodInvocationNode, CFAbstractValue)}. Removes any
-   * information about field values that might not be valid any more after a method call, and adds
-   * information guaranteed by the method.
+   * Helper for {@link #removeSideEffectedValues}. Removes any information about field values that
+   * might not be valid any more after a method call, and adds information guaranteed by the method.
    *
    * <p>More specifically, removes all information about fields except for unassignable fields and
    * fields that have a monotonic annotation.
