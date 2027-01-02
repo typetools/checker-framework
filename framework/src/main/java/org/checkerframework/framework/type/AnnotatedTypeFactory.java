@@ -6507,9 +6507,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // framework/tests/all-systems/Issue4890.java and
       // framework/tests/all-systems/Issue4877.java.
       // (I think this is https://bugs.openjdk.org/browse/JDK-8039222.)
+      //
+      // Use the bound that javac uses, unless it has a wildcard type argument.  Without a wildcard,
+      // that bound determines the type arguments of the other bound, so using it alone loses no
+      // information and lets a client detect that the qualifiers of the two bounds conflict.  With
+      // a wildcard, the other bound provides information.  For example, given
+      // `class D<T extends List<Number>>`, the capture of the wildcard in
+      // `D<? extends ArrayList<?>>` has upper bound `ArrayList<?> & List<Number>`, but javac uses
+      // `ArrayList<?>`, which is not a subtype of `List<Number>`.
       for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) upperBound).getBounds()) {
         if (types.isSameType(
-            bound.underlyingType, capturedTypeVar.getUpperBound().getUnderlyingType())) {
+                bound.underlyingType, capturedTypeVar.getUpperBound().getUnderlyingType())
+            && !hasWildcardTypeArgument(bound)) {
           upperBound = bound;
         }
       }
@@ -6531,6 +6540,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     capturedTypeVar.replaceAnnotations(p);
 
     capturedTypeVarSubstitutor.substitute(capturedTypeVar, capturedTypeVarToAnnotatedTypeVar);
+  }
+
+  /**
+   * Returns true if {@code type} is a declared type that has a wildcard as a type argument.
+   *
+   * @param type a type
+   * @return true if {@code type} is a declared type that has a wildcard as a type argument
+   */
+  private static boolean hasWildcardTypeArgument(AnnotatedTypeMirror type) {
+    if (type instanceof AnnotatedDeclaredType declaredType) {
+      for (AnnotatedTypeMirror typeArgument : declaredType.getTypeArguments()) {
+        if (typeArgument.getKind() == TypeKind.WILDCARD) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
