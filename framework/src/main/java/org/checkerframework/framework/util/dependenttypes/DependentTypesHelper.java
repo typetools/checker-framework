@@ -49,6 +49,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -587,10 +588,11 @@ public class DependentTypesHelper {
     }
 
     switch (elt.getKind()) {
-      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
+      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER, BINDING_VARIABLE -> {
         Tree declarationTree = factory.declarationFromElement(elt);
         if (declarationTree == null) {
-          if (elt.getKind() == ElementKind.PARAMETER) {
+          if (elt.getKind() == ElementKind.PARAMETER
+              || elt.getKind() == ElementKind.BINDING_VARIABLE) {
             // The tree might be null when
             // org.checkerframework.framework.flow.CFAbstractTransfer.getValueFromFactory() gets the
             // assignment context for a pseudo assignment of an argument to a method
@@ -1337,7 +1339,7 @@ public class DependentTypesHelper {
    * @param atm a type
    * @return true if {@code atm} has any dependent type annotations
    */
-  protected boolean hasDependentType(AnnotatedTypeMirror atm) {
+  public boolean hasDependentType(AnnotatedTypeMirror atm) {
     if (atm == null) {
       return false;
     }
@@ -1839,6 +1841,13 @@ public class DependentTypesHelper {
 
         @Override
         public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+          return null;
+        }
+
+        // An annotation, as in `new @IndexFor("a") int[] {...}`, is not evaluated.  Its element
+        // names, such as `value`, are methods of the annotation interface, not object references.
+        @Override
+        public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
           return null;
         }
       }
@@ -2722,6 +2731,39 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if a Java expression in a dependent type annotation anywhere in {@code atm} (not
+   * just in its primary annotations) might name {@code variable}. See {@link
+   * #mightName(AnnotationMirror, VariableElement, TreePath)}.
+   *
+   * @param atm an annotated type
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
+   * @param path the location at which to parse the expressions in {@code atm}, or null to examine
+   *     only their text
+   * @return true if a Java expression in a dependent type annotation in {@code atm} might name
+   *     {@code variable}
+   */
+  public boolean mightName(
+      AnnotatedTypeMirror atm, VariableElement variable, @Nullable TreePath path) {
+    if (!hasDependentType(atm)) {
+      return false;
+    }
+    AnnotatedTypeScanner<Boolean, Void> scanner =
+        new SimpleAnnotatedTypeScanner<>(
+            (type, __) -> {
+              for (AnnotationMirror anno : type.getPrimaryAnnotations()) {
+                if (mightName(anno, variable, path)) {
+                  return true;
+                }
+              }
+              return false;
+            },
+            Boolean::logicalOr,
+            false);
+    return scanner.visit(atm);
+  }
+
+  /**
    * Returns true if the innermost class that encloses {@code path} might have an enclosing
    * instance. Only within such a class can an expression contain {@code Outer.this}, which a
    * standardized expression prints as "this". A top-level class and a static member class have no
@@ -2897,4 +2939,343 @@ public class DependentTypesHelper {
    * #namePattern}.
    */
   private final Map<String, Pattern> fieldNamePatterns = new HashMap<>();
+
+  /**
+   * Returns a copy of {@code atm} in which each Java expression in a dependent type annotation has
+   * each occurrence of {@code from} replaced by {@code to}. Each expression is parsed at {@code
+   * path}. For example, if {@code atm} is {@code @LTLengthOf("a") int}, {@code from} is {@code a},
+   * and {@code to} is {@code c}, then the result is {@code @LTLengthOf("c") int}.
+   *
+   * <p>A static field is the same variable whatever its qualifier. If class {@code Sub} inherits
+   * the static field {@code f} of class {@code Base}, then {@code Sub.f} and {@code Base.f} are
+   * treated as the same expression.
+   *
+   * <p>An expression that cannot be parsed at {@code path} is replaced by an error string (see
+   * {@link DependentTypesError}), which contains the original text of the expression.
+   *
+   * <p>If {@code onlyWholeExpressions} is true, then {@code from} may be replaced only where it is
+   * a whole expression of an annotation, as in {@code @KeyFor("m")}, and this method returns null
+   * if {@code from} occurs within a larger expression, as in {@code @LTLengthOf("m.f")} or
+   * {@code @KeyFor("lookup(m)")}. A caller passes true if {@code to} has a different static type
+   * than {@code from}: within a larger expression, the static type of an operand can determine
+   * which field or overloaded method the expression accesses, or the result of an arithmetic
+   * operation.
+   *
+   * @param atm an annotated type whose dependent type annotations are standardized
+   * @param from the expression to replace
+   * @param to the expression with which to replace {@code from}
+   * @param path the location at which to parse the expressions in {@code atm}
+   * @param onlyWholeExpressions if true, return null if {@code from} occurs within a larger
+   *     expression
+   * @return a copy of {@code atm} in which {@code from} is replaced by {@code to}, or null if
+   *     {@code onlyWholeExpressions} is true and {@code from} occurs within a larger expression
+   */
+  public @Nullable AnnotatedTypeMirror substitute(
+      AnnotatedTypeMirror atm,
+      JavaExpression from,
+      JavaExpression to,
+      TreePath path,
+      boolean onlyWholeExpressions) {
+    AnnotatedTypeMirror result = atm.deepCopy();
+    if (!hasDependentType(result)) {
+      return result;
+    }
+    Replacer replacer = new Replacer(from, to);
+    // True if `from` occurs within a larger expression.
+    boolean[] replacedWithin = {false};
+    convertAnnotatedTypeMirror(
+        stringExpr -> {
+          JavaExpression expr =
+              StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
+          JavaExpression replaced = replacer.replaceIn(expr);
+          if (replacer.replaced && !replacer.replacedWhole) {
+            replacedWithin[0] = true;
+          }
+          return replaced;
+        },
+        result);
+    return onlyWholeExpressions && replacedWithin[0] ? null : result;
+  }
+
+  /** Replaces each occurrence of one Java expression by another. */
+  private class Replacer extends JavaExpressionConverter {
+    /** The expression to replace. */
+    private final JavaExpression from;
+
+    /** The expression with which to replace {@link #from}. */
+    private final JavaExpression to;
+
+    /** True if the most recent call to {@link #replaceIn} replaced an expression. */
+    boolean replaced = false;
+
+    /** True if the most recent call to {@link #replaceIn} replaced its whole argument. */
+    boolean replacedWhole = false;
+
+    /**
+     * Creates a Replacer.
+     *
+     * @param from the expression to replace
+     * @param to the expression with which to replace {@code from}
+     */
+    Replacer(JavaExpression from, JavaExpression to) {
+      // Parsing an annotation's expression qualifies each static field by its declaring class.
+      // `from` and `to` might come from trees, which retain the qualifier that the programmer
+      // wrote.
+      Types types = factory.getProcessingEnv().getTypeUtils();
+      this.from = JavaExpression.qualifyStaticFieldsByDeclaringClass(from, types);
+      this.to = JavaExpression.qualifyStaticFieldsByDeclaringClass(to, types);
+    }
+
+    /**
+     * Returns {@code expr}, with each occurrence of {@link #from} replaced by {@link #to}. Sets
+     * {@link #replaced} and {@link #replacedWhole}.
+     *
+     * @param expr a Java expression
+     * @return {@code expr}, with each occurrence of {@link #from} replaced by {@link #to}
+     */
+    JavaExpression replaceIn(JavaExpression expr) {
+      replaced = false;
+      replacedWhole = denotesSameVariable(expr, from);
+      return convert(expr);
+    }
+
+    @Override
+    public JavaExpression convert(JavaExpression javaExpr) {
+      if (denotesSameVariable(javaExpr, from)) {
+        replaced = true;
+        return to;
+      }
+      return super.convert(javaExpr);
+    }
+  }
+
+  /**
+   * Returns true if replacing {@code from} by {@code to} in the dependent type annotations of
+   * {@code atm} yields an expression that might have the same text as a different expression about
+   * an enclosing instance. For example, suppose that a class {@code Inner} and its enclosing class
+   * {@code Outer} both have a field {@code b}. A standardized expression prints both {@code this.b}
+   * and {@code Outer.this.b} as "this.b". So if {@code to} is {@code this.b}, then a comparison of
+   * the result of {@link #substitute} with another type might confuse the two fields.
+   *
+   * <p>Expressions that do not contain {@code from} are ignored, because the substitution does not
+   * change them.
+   *
+   * @param atm an annotated type whose dependent type annotations are standardized
+   * @param from the expression to replace
+   * @param to the expression with which to replace {@code from}
+   * @param path the location at which to parse the expressions in {@code atm}
+   * @return true if an expression that the substitution changes might be confused with an
+   *     expression about an enclosing instance
+   */
+  public boolean substitutionIsAmbiguous(
+      AnnotatedTypeMirror atm, JavaExpression from, JavaExpression to, TreePath path) {
+    if (!hasDependentType(atm) || !hasEnclosingInstance(path)) {
+      return false;
+    }
+    Replacer replacer = new Replacer(from, to);
+    boolean[] ambiguous = {false};
+    // The converted copy is discarded; the conversion is used only to visit each expression.
+    convertAnnotatedTypeMirror(
+        stringExpr -> {
+          JavaExpression expr =
+              StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
+          JavaExpression replaced = replacer.replaceIn(expr);
+          if (replacer.replaced && mightDenoteEnclosingInstance(replaced, path)) {
+            ambiguous[0] = true;
+          }
+          return replaced;
+        },
+        atm.deepCopy());
+    return ambiguous[0];
+  }
+
+  /**
+   * Returns true if {@code expression} might have the same text as a different expression about an
+   * enclosing instance. That is so if it uses {@code this} or {@code super} other than as the
+   * receiver of a member, or if it accesses a member of {@code this} or {@code super} whose name is
+   * also the name of an instance member of an enclosing class.
+   *
+   * @param expression a Java expression
+   * @param path the location of {@code expression}, in a class that has an enclosing instance
+   * @return true if {@code expression} might be confused with an expression about an enclosing
+   *     instance
+   */
+  private boolean mightDenoteEnclosingInstance(JavaExpression expression, TreePath path) {
+    /* Sets {@code found} if the scanned expression might denote an enclosing instance. */
+    class EnclosingInstanceFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression might denote an enclosing instance. */
+      boolean found = false;
+
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void p) {
+        found = true;
+        return null;
+      }
+
+      @Override
+      protected Void visitSuperReference(SuperReference superExpr, Void p) {
+        found = true;
+        return null;
+      }
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        if (isCurrentObject(fieldAccessExpr.getReceiver())) {
+          if (enclosingInstanceHasMember(fieldAccessExpr.getField(), path)) {
+            found = true;
+          }
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        if (isCurrentObject(methodCallExpr.getReceiver())) {
+          if (enclosingInstanceHasMember(methodCallExpr.getElement(), path)) {
+            found = true;
+          }
+          scan(methodCallExpr.getArguments(), p);
+          return null;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+    }
+    EnclosingInstanceFinder finder = new EnclosingInstanceFinder();
+    finder.scan(expression, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if an enclosing instance at {@code path} might have an instance member with the
+   * same name as {@code member}: a field if {@code member} is a field, or a method if {@code
+   * member} is a method.
+   *
+   * @param member a field or method
+   * @param path a location
+   * @return true if an enclosing instance might have an instance member with the same name
+   */
+  private boolean enclosingInstanceHasMember(Element member, TreePath path) {
+    boolean isField = member.getKind().isField();
+    TreePath classPath = TreePathUtil.pathTillClass(path);
+    while (classPath != null && hasEnclosingInstance(classPath)) {
+      TreePath parent = classPath.getParentPath();
+      classPath = parent == null ? null : TreePathUtil.pathTillClass(parent);
+      if (classPath == null) {
+        return false;
+      }
+      TypeElement classElement = TreeUtils.elementFromDeclaration((ClassTree) classPath.getLeaf());
+      if (classElement == null) {
+        return true;
+      }
+      for (Element enclosingMember : factory.getElementUtils().getAllMembers(classElement)) {
+        if (enclosingMember.getKind().isField() == isField
+            && enclosingMember.getSimpleName().contentEquals(member.getSimpleName())
+            && !ElementUtils.isStatic(enclosingMember)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the declared type of a variable might name an enclosing instance explicitly, as
+   * {@code @KeyFor("Outer.this.b") String} does. This method examines the annotations as the
+   * programmer wrote them, because a standardized annotation prints {@code Outer.this} as "this".
+   * It returns true if the declaration does not contain a type, as in {@code var x = ...}, because
+   * then the type comes from elsewhere.
+   *
+   * @param declTree a variable declaration
+   * @return true if the declared type might name an enclosing instance explicitly
+   */
+  public boolean declarationMightNameEnclosingInstance(VariableTree declTree) {
+    TreePath declPath = factory.getPath(declTree);
+    if (declPath == null || TreeUtils.isVariableTypeInferred(declPath)) {
+      return true;
+    }
+    /* Sets {@code found} if a scanned annotation might name an enclosing instance. */
+    class EnclosingInstanceNameFinder extends TreeScanner<Void, Void> {
+      /* True if a scanned annotation might name an enclosing instance. */
+      boolean found = false;
+
+      @Override
+      public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+        // The mirror, unlike the tree, contains the value of each constant that is an argument.
+        AnnotationMirror anno = TreeUtils.annotationFromAnnotationTree(annotationTree);
+        if (anno == null || QUALIFIED_THIS_OR_SUPER.matcher(anno.toString()).find()) {
+          found = true;
+        }
+        return null;
+      }
+    }
+    EnclosingInstanceNameFinder finder = new EnclosingInstanceNameFinder();
+    finder.scan(declTree.getModifiers(), null);
+    finder.scan(declTree.getType(), null);
+    return finder.found;
+  }
+
+  /** Matches the end of {@code Outer.this} or {@code Outer.super}. */
+  private static final Pattern QUALIFIED_THIS_OR_SUPER =
+      Pattern.compile("\\.\\s*(this|super)(?!\\p{javaJavaIdentifierPart})");
+
+  /**
+   * Returns true if {@code expr} is syntactically equal to {@code target}, or if they differ only
+   * in that one uses {@code super} where the other uses {@code this} as the innermost receiver of a
+   * chain of accesses of the same fields. For example, {@code super.a} and {@code this.a} denote
+   * the same variable when the field {@code a} is inherited, and so do {@code super.h.a} and {@code
+   * this.h.a} when the field {@code h} is inherited. If the current class declares a field {@code
+   * h} that hides the inherited one, then {@code super.h.a} and {@code this.h.a} access different
+   * fields {@code h}, so this method returns false.
+   *
+   * @param expr a Java expression
+   * @param target the Java expression for a variable, or the receiver in such an expression
+   * @return true if {@code expr} denotes the same variable or object as {@code target}
+   */
+  private static boolean denotesSameVariable(JavaExpression expr, JavaExpression target) {
+    if (expr.syntacticEquals(target) || (isCurrentObject(expr) && isCurrentObject(target))) {
+      return true;
+    }
+    return expr instanceof FieldAccess exprAccess
+        && target instanceof FieldAccess targetAccess
+        && exprAccess.getField().equals(targetAccess.getField())
+        && denotesSameVariable(exprAccess.getReceiver(), targetAccess.getReceiver());
+  }
+
+  /**
+   * Returns true if {@code receiver} is {@code this} or {@code super}.
+   *
+   * @param receiver a Java expression, such as the receiver of a field access
+   * @return true if {@code receiver} is {@code this} or {@code super}
+   */
+  private static boolean isCurrentObject(JavaExpression receiver) {
+    return receiver instanceof ThisReference || receiver instanceof SuperReference;
+  }
+
+  /**
+   * Returns true if each object reference in {@code tree} denotes the current object: that is, if
+   * {@code tree} contains no reference to an enclosing instance, such as {@code Outer.this} or the
+   * implicit receiver of a field of an enclosing class, as in {@code f} where {@code f} is a field
+   * of an enclosing class but not of the current class. A {@link JavaExpression} represents such a
+   * reference by a {@code ThisReference}, which prints as "this", so substituting such an
+   * expression into an annotation would make it denote the current object instead.
+   *
+   * @param tree an expression
+   * @return true if each object reference in {@code tree} denotes the current object; false if one
+   *     does not, or if one cannot be resolved
+   */
+  public boolean refersOnlyToCurrentObject(Tree tree) {
+    ObjectReferenceResolver resolver = new ObjectReferenceResolver(tree);
+    List<TypeElement> objects = resolver.objectsIn(tree);
+    if (objects == null) {
+      return false;
+    }
+    TypeElement currentClass = resolver.currentClass();
+    for (TypeElement object : objects) {
+      if (!Objects.equals(object, currentClass)) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
