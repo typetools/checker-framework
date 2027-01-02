@@ -22,6 +22,13 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.

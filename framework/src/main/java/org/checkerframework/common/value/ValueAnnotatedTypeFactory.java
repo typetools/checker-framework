@@ -490,11 +490,30 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return superPair;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Converting an integer to {@code float} or {@code double} might round it, so this method
+   * rounds the values of an {@code IntVal} annotation, or the bounds of an {@code IntRange}
+   * annotation, as the conversion does. For example, if {@code i} is {@code @IntVal(16777217)},
+   * then after {@code float f = i;}, {@code f} is {@code @IntVal(16777216)}. The conversion uses
+   * the run-time value, even if the annotation writes a negative value as an unsigned number.
+   *
+   * <p>This method also rounds the annotation of a {@code float} that is widened to {@code double},
+   * because the annotation might contain a value that no {@code float} has (see {@link
+   * #roundToFloat(AnnotationMirror, TypeMirror)}).
+   */
   @Override
   public AnnotationMirrorSet getWidenedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
-    return AnnotationMirrorSet.singleton(
-        convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind));
+    AnnotationMirror anno = convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind);
+    if (typeKind == TypeKind.FLOAT) {
+      anno = roundToFloat(anno, types.getPrimitiveType(TypeKind.FLOAT));
+    } else if (TypeKindUtils.isIntegral(typeKind)
+        && TypeKindUtils.isFloatingPoint(widenedTypeKind)) {
+      anno = roundIntegers(toRunTimeValues(anno, typeKind), widenedTypeKind);
+    }
+    return AnnotationMirrorSet.singleton(anno);
   }
 
   /**
@@ -1088,6 +1107,113 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           CollectionsP.mapList(ValueAnnotatedTypeFactory::clampToInt, values));
     } else {
       return exprAnno;
+    }
+  }
+
+  /**
+   * Returns an annotation for the run-time values of a {@code float} expression whose annotation is
+   * {@code exprAnno}, if {@code exprType} is {@code float}; otherwise returns {@code exprAnno}.
+   *
+   * <p>A {@code float} expression can have an annotation with a value that no {@code float} has.
+   * For example, a programmer can write {@code @IntVal(16777217) float}, and if {@code i} is
+   * {@code @IntVal(16777217)}, the least upper bound for {@code b ? i : 33554432f} is
+   * {@code @DoubleVal({16777217, 33554432})}, but {@code (float) 16777217} is 16777216f. This
+   * method rounds each value of an {@link IntVal} or {@link DoubleVal} annotation, and each bound
+   * of an {@link IntRange} annotation, to {@code float}. Rounding is monotonic, so the rounded
+   * range contains the rounded value of each value in the range. A {@link DoubleVal} value that
+   * might be a {@code long} that was already rounded to {@code double} can round to either of two
+   * {@code float}s, and the result contains both. An annotation whose values are all represented
+   * exactly is returned unchanged.
+   *
+   * @param exprAnno the annotation of an expression
+   * @param exprType the type of the expression
+   * @return an annotation for the run-time values of the expression
+   */
+  /*package-private*/ AnnotationMirror roundToFloat(
+      AnnotationMirror exprAnno, TypeMirror exprType) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) != TypeKind.FLOAT) {
+      return exprAnno;
+    }
+    if (AnnotationUtils.areSameByName(exprAnno, DOUBLEVAL_NAME)) {
+      List<Double> values = getDoubleValues(exprAnno);
+      List<Double> rounded = new ArrayList<>(values.size());
+      for (Double v : values) {
+        double dv = v;
+        float f = (float) dv;
+        rounded.add((double) f);
+        // A value might be a `long` that a join already rounded to `double`, as for `b ? l : 0f`
+        // where `l` is a `long`.  Rounding the `long` to `double` and then to `float` can differ
+        // from rounding it to `float` directly, but only if the `double` is halfway between two
+        // `float`s, and only if the `long` is not exactly representable as a `double`.  In that
+        // case, the run-time value might be either `float`, so include both.
+        if (Math.abs(dv) > 0x1p53 && Math.abs(dv) <= 0x1p63 && (double) f != dv) {
+          float other = Math.nextAfter(f, dv);
+          if (dv - (double) f == (double) other - dv) {
+            rounded.add((double) other);
+          }
+        }
+      }
+      if (rounded.equals(values)) {
+        return exprAnno;
+      }
+      return createDoubleValAnnotation(rounded);
+    } else {
+      return roundIntegers(exprAnno, TypeKind.FLOAT);
+    }
+  }
+
+  /**
+   * Returns an annotation for the run-time values of an expression of type {@code exprType} whose
+   * annotation is {@code exprAnno}, if {@code exprType} is {@code float} or {@code double};
+   * otherwise returns {@code exprAnno}. The annotation of a floating-point expression might have a
+   * value that its type cannot represent; see {@link #roundToFloat(AnnotationMirror, TypeMirror)}.
+   *
+   * @param exprAnno the annotation of an expression
+   * @param exprType the type of the expression
+   * @return an annotation for the run-time values of the expression
+   */
+  /*package-private*/ AnnotationMirror roundToFloatingPoint(
+      AnnotationMirror exprAnno, TypeMirror exprType) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) == TypeKind.DOUBLE
+        ? roundIntegers(exprAnno, TypeKind.DOUBLE)
+        : roundToFloat(exprAnno, exprType);
+  }
+
+  /**
+   * Returns an annotation for the results of converting the integers that {@code anno} permits to
+   * the type {@code kind}, if {@code kind} is {@code float} or {@code double} and {@code anno} is
+   * an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code anno}. Rounds each
+   * value of an {@link IntVal} annotation and each bound of an {@link IntRange} annotation. If the
+   * rounded value is 2<sup>63</sup>, the result represents it by {@link Long#MAX_VALUE}.
+   *
+   * @param anno an annotation of a value that is converted to {@code kind}
+   * @param kind the kind of the type that the value is converted to
+   * @return an annotation for the converted values; it is {@code anno} itself if the conversion
+   *     does not change the values or bounds of {@code anno}
+   */
+  private AnnotationMirror roundIntegers(AnnotationMirror anno, TypeKind kind) {
+    if (!TypeKindUtils.isFloatingPoint(kind)) {
+      return anno;
+    }
+    if (isIntRange(anno)) {
+      Range range = getRange(anno);
+      if (range == null) {
+        return anno;
+      }
+      Range rounded = kind == TypeKind.FLOAT ? range.floatRange() : range.doubleRange();
+      return rounded.equals(range) ? anno : createIntRangeAnnotation(rounded);
+    } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(anno);
+      List<Long> rounded =
+          CollectionsP.mapList(
+              (Long value) -> kind == TypeKind.FLOAT ? (long) (float) value : (long) (double) value,
+              values);
+      if (rounded.equals(values)) {
+        return anno;
+      }
+      return createIntValAnnotation(rounded);
+    } else {
+      return anno;
     }
   }
 
