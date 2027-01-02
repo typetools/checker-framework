@@ -446,8 +446,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
 
   /**
    * If a postcondition is about a field of an enclosing object of the receiver, and the enclosing
-   * object is known, returns the field access at the invocation. Otherwise, returns null. See {@link
-   * #insertPostconditionAboutEnclosingObject} for when the enclosing object is known.
+   * object is known, returns the field access at the invocation. Otherwise, returns null. See
+   * {@link #insertPostconditionAboutEnclosingObject} for when the enclosing object is known.
    *
    * @param invocation a method invocation
    * @param expressionString the expression of a postcondition of the invoked method, as written at
@@ -568,10 +568,10 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   }
 
   /**
-   * Returns the targets of the invoked method's {@code @CreatesMustCallFor} annotations that are, or
-   * are accessed through, an enclosing object of the receiver, such as {@code Outer.this} or {@code
-   * Outer.this.f}. Each {@code Outer.this} is retained rather than being replaced by the receiver
-   * of the invocation.
+   * Returns the targets of the invoked method's {@code @CreatesMustCallFor} annotations that are,
+   * or are accessed through, an enclosing object of the receiver, such as {@code Outer.this} or
+   * {@code Outer.this.f}. Each {@code Outer.this} is retained rather than being replaced by the
+   * receiver of the invocation.
    *
    * @param invocation a method invocation
    * @return the targets that refer to an enclosing object of the receiver
@@ -645,8 +645,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   /**
    * Returns true if {@code expr} might denote the same object as {@code target}. The {@code this}
    * in {@code target} denotes an enclosing object of the receiver of an invocation, so an
-   * expression might denote the same object as the {@code this} if its erased type is the same as, a
-   * subtype of, or a supertype of the type of the {@code this}.
+   * expression might denote the same object as the {@code this} if its erased type is the same as,
+   * a subtype of, or a supertype of the type of the {@code this}.
    *
    * @param target an element of the result of {@link #enclosingObjectTargets}, or a receiver within
    *     such an element
