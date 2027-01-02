@@ -20,6 +20,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +50,7 @@ import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGLambda;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGMethod;
 import org.checkerframework.dataflow.cfg.block.Block;
+import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
@@ -1141,10 +1143,14 @@ public abstract class CFAbstractTransfer<
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
       return new ConditionalTransferResult<>(
-          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+          finishValue(value, thenStore, elseStore),
+          thenStore,
+          elseStore,
+          in.getExceptionalStores());
     } else {
       S store = in.getRegularStore();
-      return new RegularTransferResult<>(finishValue(value, store), store);
+      return new RegularTransferResult<>(
+          finishValue(value, store), store, in.getExceptionalStores());
     }
   }
 
@@ -2252,6 +2258,16 @@ public abstract class CFAbstractTransfer<
               resValue);
     }
 
+    // Create the exceptional stores before `store` is updated with facts that hold only if the
+    // method returns normally, such as its postconditions and the value of the method call.
+    S exceptionalStore = store.copy();
+    if (!analysis.atypeFactory.isSideEffectFree(method)) {
+      // The method might have side effects before it throws an exception.  The method call has no
+      // value on the exceptional paths.
+      exceptionalStore.updateForMethodCall(n, null);
+    }
+    Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, exceptionalStore);
+
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
@@ -2264,7 +2280,28 @@ public abstract class CFAbstractTransfer<
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
 
     return new ConditionalTransferResult<>(
-        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore, exceptionalStores);
+  }
+
+  /**
+   * Returns a store for each exceptional path out of the block that contains {@code node}.
+   *
+   * @param node a method invocation
+   * @param store the store that holds if {@code node} throws an exception
+   * @return a map from each exception type that {@code node} might throw to a copy of {@code
+   *     store}. The keys are those of {@link ExceptionBlock#getExceptionalSuccessors()}.
+   */
+  private Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S store) {
+    if (!(node.getBlock() instanceof ExceptionBlock block)) {
+      // This can happen in some weird (buggy?) cases:
+      // see https://github.com/typetools/checker-framework/issues/3585
+      return Collections.emptyMap();
+    }
+    Map<TypeMirror, S> result = new LinkedHashMap<>();
+    for (TypeMirror exceptionType : block.getExceptionalSuccessors().keySet()) {
+      result.put(exceptionType, store.copy());
+    }
+    return result;
   }
 
   /**
@@ -2287,6 +2324,10 @@ public abstract class CFAbstractTransfer<
     // `factoryValue` handles a missing tree.  (JavaExpression.fromNode, which the store lookups and
     // updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
+
+    // Create the exceptional stores before the input's stores are updated with facts that hold only
+    // if the method returns normally.  An unboxing call has no side effects.
+    Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, in.getRegularStore());
 
     S thenStore = in.getThenStore();
     S elseStore = in.getElseStore();
@@ -2386,7 +2427,7 @@ public abstract class CFAbstractTransfer<
     }
 
     return new ConditionalTransferResult<>(
-        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore, exceptionalStores);
   }
 
   @Override
@@ -2741,8 +2782,8 @@ public abstract class CFAbstractTransfer<
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
    * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value, or null
-   * @param value2 another abstract value, or null
+   * @param value1 an abstract value, or null if no information is available
+   * @param value2 another abstract value, or null if no information is available
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
    *     value1}; null if both parameters are null
    */
