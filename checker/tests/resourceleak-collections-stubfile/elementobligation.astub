@@ -1,0 +1,16 @@
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import org.checkerframework.checker.mustcall.qual.MustCall;
+
+package java.util;
+
+class Properties {
+    // The JDK declares the result as `Set<String>`, whose elements have no obligation.
+    Set<@MustCall("close") String> stringPropertyNames();
+}
+
+class Locale {
+    // The JDK declares the parameter as `Collection<String>`, whose elements have no obligation.
+    static String lookupTag(List<Locale.LanguageRange> priorityList, Collection<@MustCall("close") String> tags);
+}
