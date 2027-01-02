@@ -30,7 +30,9 @@ import org.checkerframework.common.value.util.Range;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeScanner;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -69,7 +71,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       @CompilerMessageKey String errorKey,
       Object... extraArgs) {
 
-    replaceSpecialIntRangeAnnotations(varType);
+    replaceSpecialIntRangeAnnotations(varType, false);
     return super.commonAssignmentCheck(varType, valueExp, errorKey, extraArgs);
   }
 
@@ -82,11 +84,29 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       @CompilerMessageKey String errorKey,
       Object... extraArgs) {
 
-    replaceSpecialIntRangeAnnotations(varType);
+    // If `valueType` is primitive, replace annotations in the bounds of `varType`, because the type
+    // hierarchy compares a primitive type to the upper bound of a type variable.
+    //
+    // If `valueType` is a type variable, replace them only if the bound of `valueType` is
+    // `@UnknownVal`, because the type hierarchy requires that two uses of a type variable have the
+    // same bounds.  An example is the type of `++t`, whose bounds lack the annotations in the
+    // declaration of `T`.
+    boolean replaceBounds =
+        valueType.getKind().isPrimitive()
+            || (valueType.getKind() == TypeKind.TYPEVAR
+                && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL));
+    replaceSpecialIntRangeAnnotations(varType, replaceBounds);
 
-    if (valueType.getKind() == TypeKind.CHAR
-        && valueType.hasPrimaryAnnotation(getTypeFactory().UNKNOWNVAL)) {
-      valueType.addAnnotation(getTypeFactory().createIntRangeAnnotation(Range.CHAR_EVERYTHING));
+    // Every `char` is in the range `CHAR_EVERYTHING`.  If both types are type variables, don't
+    // annotate `valueType`, because a type such as `@IntRange(from = 0) T` is not a subtype of `T`.
+    if ((valueType.getKind().isPrimitive() || varType.getKind() != TypeKind.TYPEVAR)
+        && TypeKindUtils.primitiveOrBoxedToTypeKind(valueType.getUnderlyingType()) == TypeKind.CHAR
+        && valueType.hasAnnotation(atypeFactory.UNKNOWNVAL)) {
+      // Copy `valueType` because it might be part of another type.  For example, when this method
+      // checks a type argument against its bound, `valueType` is the type argument `Character`
+      // within a type such as `List<Character>`.
+      valueType = valueType.deepCopy();
+      valueType.replaceAnnotation(atypeFactory.createIntRangeAnnotation(Range.CHAR_EVERYTHING));
     }
 
     return super.commonAssignmentCheck(varType, valueType, errorLocation, errorKey, extraArgs);
@@ -109,8 +129,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       AnnotatedTypeMirror.AnnotatedExecutableType overridden,
       AnnotatedTypeMirror.AnnotatedDeclaredType overriddenType) {
 
-    replaceSpecialIntRangeAnnotations(overrider);
-    replaceSpecialIntRangeAnnotations(overridden);
+    replaceSpecialIntRangeAnnotations(overrider, true);
+    replaceSpecialIntRangeAnnotations(overridden, true);
 
     return super.checkOverride(
         overriderTree, overrider, overridingType, overridden, overriddenType);
@@ -121,9 +141,13 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    * prevent these annotations from being required on the left-hand side of assignments.
    *
    * @param varType an annotated type mirror that might contain IntRangeFromX annotations, which
-   *     will be used on the lhs of an assignment or pseudo-assignment
+   *     will be used on the lhs of an assignment or pseudo-assignment; side-effected by this method
+   * @param replaceBounds true if this method should also replace annotations in the bounds of each
+   *     type variable. If a client passes true, then a type variable {@code T} whose bound has an
+   *     {@code IntRangeFromX} annotation is not a subtype of the resulting use of {@code T}.
    */
-  private void replaceSpecialIntRangeAnnotations(AnnotatedTypeMirror varType) {
+  private void replaceSpecialIntRangeAnnotations(
+      AnnotatedTypeMirror varType, boolean replaceBounds) {
     AnnotatedTypeScanner<Void, Void> replaceSpecialIntRangeAnnotations =
         new AnnotatedTypeScanner<>() {
           @Override
@@ -143,6 +167,11 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
             }
 
             return null;
+          }
+
+          @Override
+          public Void visitTypeVariable(AnnotatedTypeVariable type, Void p) {
+            return replaceBounds ? super.visitTypeVariable(type, p) : null;
           }
         };
     replaceSpecialIntRangeAnnotations.visit(varType);
@@ -337,6 +366,18 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
   // is `byte`, but not for any other underlying type.
   @Override
   protected boolean isTypeCastSafe(AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    if (castType instanceof AnnotatedTypeVariable castTypeVar
+        && !castType.hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)
+        && !(exprType instanceof AnnotatedTypeVariable exprTypeVar
+            && AnnotatedTypes.haveSameDeclaration(types, castTypeVar, exprTypeVar)
+            && !exprType.hasPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL)
+            && !exprType.hasAnnotation(atypeFactory.UNKNOWNVAL))) {
+      // The Lower Bound Checker checks the IntRangeFromX annotations in the bounds of `castType`.
+      // Don't replace them if `exprType` has the same bounds, because then the types are the same.
+      castType = castType.deepCopy();
+      replaceSpecialIntRangeAnnotations(castType, true);
+    }
+
     TypeKind castTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType.getUnderlyingType());
     TypeKind exprTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType.getUnderlyingType());
 
@@ -469,14 +510,17 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    */
   @Override
   public boolean validateType(Tree tree, AnnotatedTypeMirror type) {
-    replaceSpecialIntRangeAnnotations(type);
+    replaceSpecialIntRangeAnnotations(type, false);
     if (!super.validateType(tree, type)) {
       return false;
     }
 
     AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
     if (anno == null) {
-      return false;
+      // The type is a use of a type variable that has no annotation of its own.  Such a type is
+      // valid.  Returning false would suppress checks, such as that of an assignment, without
+      // issuing an error.
+      return true;
     }
 
     if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTRANGE_NAME)) {
