@@ -161,6 +161,11 @@ public class OffsetEquationTest {
   public void literalSumRange() {
     assertParsed("n + 2147483647", "n + 2147483646 + 1");
     assertParsed("-2147483648", "-2147483647 - 1");
+    assertParsed("n + -2147483648", "n - 2147483647 - 1");
+    // Only the final sum must be in range, not each partial sum.
+    assertParsed("n + 2147483647", "n + 2147483647 + 1 - 1");
+    assertParsed("n + 2147483647", "n + 2147483647 - 1 + 1");
+    assertParsed("n + -2147483648", "n - 2147483647 - 2 + 1");
     String[] outOfRange = {"n + 2147483647 + 1", "n - 2147483647 - 2", "-2147483648 - 1"};
     for (String expression : outOfRange) {
       OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
