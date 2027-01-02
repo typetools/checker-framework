@@ -233,9 +233,10 @@ public class BackwardAnalysisImpl<
     if (!excSuccTypes.isEmpty()) {
       // Several exceptional edges, with different labels, can lead from `pred` to the block of
       // `node`.  Propagate the store unless the analysis ignores every one of them.
+      Node predNode = ((ExceptionBlock) pred).getNode();
       boolean allIgnored = true;
       for (TypeMirror excSuccType : excSuccTypes) {
-        if (!isIgnoredExceptionType(excSuccType)) {
+        if (!isIgnoredExceptionalEdge(predNode, excSuccType)) {
           allIgnored = false;
           break;
         }
