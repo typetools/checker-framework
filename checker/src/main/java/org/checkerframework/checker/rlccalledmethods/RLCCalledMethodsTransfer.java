@@ -515,7 +515,8 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
         result.clearValue(key);
       }
     }
-    // There is no need to call processConditionalPostconditions afterward, because clients only look
+    // There is no need to call processConditionalPostconditions afterward, because clients only
+    // look
     // up values in the result.
     processPostconditions(
         invocation, result, invocation.getTarget().getMethod(), invocation.getTree());
