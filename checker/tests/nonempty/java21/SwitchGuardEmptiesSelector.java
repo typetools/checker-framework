@@ -1255,7 +1255,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(zs) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
@@ -1280,7 +1281,8 @@ public class SwitchGuardEmptiesSelector {
                 when switch (inner) {
                   case List<String> innermost when clearOnly(innermost) -> false;
                   case List<String> other -> false;
-                } -> false;
+                } ->
+                false;
             case List<String> other -> false;
           } -> {}
       case List<String> last -> {
@@ -1592,6 +1594,153 @@ public class SwitchGuardEmptiesSelector {
     switch (b ? xs : ys) {
       case List<String> first when clearOnly(other) -> {}
       case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  static class LinkedStrings extends ArrayList<String> {
+    final LinkedStrings next;
+
+    LinkedStrings(LinkedStrings next) {
+      this.next = next;
+    }
+  }
+
+  // The selector expression does not assign `x`, so `x.next` still denotes the tested list.
+  void postconditionFinalFieldSelectorPartLastCase(LinkedStrings x) {
+    if (x.next.isEmpty()) {
+      return;
+    }
+    LinkedStrings saved;
+    switch (saved = x.next) {
+      case LinkedStrings first when ensure(x.next) -> {}
+      case LinkedStrings last -> requireNonEmpty(last);
+    }
+  }
+
+  // The assignment to `x` does not prevent a postcondition about its alias `first` from refining
+  // `x` and the binding variable of the next case.  (A guard cannot name `x`, which is not
+  // effectively final.)
+  void sideEffectsOnlyPostconditionAssignedVariableLastCase(LinkedStrings x) {
+    switch (x = x.next) {
+      case LinkedStrings first when ensureOnly(first) -> {}
+      case LinkedStrings last -> {
+        requireNonEmpty(x);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // After the selector expression assigns `x`, `x.next` is not an alias of `first`, so the
+  // postcondition about `first` refines `x` and `saved` but not `x.next`.
+  void sideEffectsOnlyPostconditionReassignedSelectorPartLastCase(LinkedStrings x) {
+    LinkedStrings saved;
+    switch (x = (saved = x.next)) {
+      case LinkedStrings first when ensureOnly(first) -> {}
+      case LinkedStrings last -> {
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+        // :: error: (argument)
+        requireNonEmpty(x.next);
+      }
+    }
+  }
+
+  // `this` and `Outer.this` denote different lists, so the postcondition about `inner` refines
+  // neither `saved` nor `last`.
+  static class Outer extends ArrayList<String> {
+    class Inner extends ArrayList<String> {
+      void sideEffectsOnlyPostconditionInnerInstance() {
+        Outer saved;
+        switch (saved = Outer.this) {
+          case Outer outer
+              when switch (this) {
+                case Inner inner when ensureOnly(inner) -> false;
+                case Inner ignored -> false;
+              } -> {}
+          case Outer last -> {
+            // :: error: (argument)
+            requireNonEmpty(saved);
+            // :: error: (argument)
+            requireNonEmpty(last);
+          }
+        }
+      }
+    }
+  }
+
+  // Every switch tests `xs`.  The innermost guard changes only `zs`, which is an alias of `inner`
+  // only if `inner` is not `xs`.  The analysis must not visit the switches in every order.
+  void sideEffectsOnlyDeeplyNestedSwitches(@NonEmpty List<String> xs, List<String> zs, boolean b) {
+    switch (xs) {
+      case List<String> l1
+          when switch (xs) {
+            case List<String> l2
+                when switch (xs) {
+                  case List<String> l3
+                      when switch (xs) {
+                        case List<String> l4
+                            when switch (xs) {
+                              case List<String> l5
+                                  when switch (xs) {
+                                    case List<String> l6
+                                        when switch (xs) {
+                                          case List<String> l7
+                                              when switch (xs) {
+                                                case List<String> l8
+                                                    when switch (xs) {
+                                                      case List<String> l9
+                                                          when switch (xs) {
+                                                            case List<String> l10
+                                                                when switch (b ? xs : zs) {
+                                                                  case List<String> inner
+                                                                      when clearOnly(zs) ->
+                                                                      false;
+                                                                  case List<String> o -> false;
+                                                                } ->
+                                                                false;
+                                                            case List<String> o -> false;
+                                                          } ->
+                                                          false;
+                                                      case List<String> o -> false;
+                                                    } ->
+                                                    false;
+                                                case List<String> o -> false;
+                                              } ->
+                                              false;
+                                          case List<String> o -> false;
+                                        } ->
+                                        false;
+                                    case List<String> o -> false;
+                                  } ->
+                                  false;
+                              case List<String> o -> false;
+                            } ->
+                            false;
+                        case List<String> o -> false;
+                      } ->
+                      false;
+                  case List<String> o -> false;
+                } ->
+                false;
+            case List<String> o -> false;
+          } -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // `this` and `EnclosingList.this` denote different lists, so the postcondition about `this` does
+  // not refine the binding variable.
+  static class EnclosingList extends ArrayList<String> {
+    class InnerList extends ArrayList<String> {
+      void postconditionInnerInstanceLastCase() {
+        switch (EnclosingList.this) {
+          case EnclosingList first when ensure(this) -> {}
+          case EnclosingList last -> {
+            // :: error: (argument)
+            requireNonEmpty(last);
+          }
+        }
+      }
     }
   }
 }
