@@ -14,7 +14,6 @@ import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -36,6 +35,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.pathtofile.qual.ToFileSupported;
 import org.checkerframework.checker.signature.qual.CanonicalNameOrEmpty;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.qual.StubFiles;
@@ -961,7 +961,12 @@ public class AnnotationFileElementTypes {
   private void prepJdkFromFile(URL jdkDirectory) {
     Path root;
     try {
-      root = Paths.get(jdkDirectory.toURI());
+      // Do not use `new File(URI)`, which throws an exception if the URI has an authority, as in
+      // the Windows UNC URL "file://server/share/annotated-jdk/".
+      @SuppressWarnings("pathtofile:assignment") // a "file:" URL is on the default file system
+      @ToFileSupported
+      Path jdkDirectoryPath = Path.of(jdkDirectory.toURI());
+      root = jdkDirectoryPath;
     } catch (URISyntaxException e) {
       throw new BugInCF("Cannot parse URL: " + jdkDirectory.toString(), e);
     }

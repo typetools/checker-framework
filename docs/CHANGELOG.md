@@ -7,6 +7,10 @@
 
 ### User-visible changes
 
+The new PathToFile Checker warns about a call to `Path.toFile()` that might
+throw `UnsupportedOperationException`, because the path is not on the default
+file system.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
