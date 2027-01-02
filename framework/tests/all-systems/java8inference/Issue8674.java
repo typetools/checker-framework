@@ -1,6 +1,6 @@
 // Test case for https://github.com/typetools/checker-framework/issues/8674 .
-// The right operand of a compound assignment has no target type, because a compound assignment is
-// not an assignment context (JLS 5.2).
+// The right operand of a compound assignment has no target type, because it is an operand of a
+// binary operator: `E1 op= E2` means `E1 = (T) ((E1) op (E2))` (JLS 15.26.2).
 
 import java.util.List;
 
