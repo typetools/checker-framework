@@ -11,9 +11,10 @@ public interface ReductionResult {
 
   /**
    * A reduction result that says that a constraint should be reduced again after the other
-   * constraints in its constraint set, because reducing them can add bounds that its reduction
-   * depends on. A constraint that gives this result must not give it again when it is reduced
-   * again, so that reduction terminates.
+   * constraints in its constraint set, including those that reducing them creates, because reducing
+   * them can add bounds that its reduction depends on. After a constraint gives this result, its
+   * {@link Constraint#isDeferred} method must return true, and it must not give this result when it
+   * is reduced again, so that reduction terminates.
    *
    * @param constraint the constraint to reduce after the other constraints in its constraint set
    */

@@ -184,6 +184,11 @@ public class Typing extends TypeConstraint {
   }
 
   @Override
+  public boolean isDeferred() {
+    return deferred;
+  }
+
+  @Override
   public List<Variable> getInputVariables() {
     return Collections.emptyList();
   }

@@ -395,6 +395,9 @@ public abstract class AbstractType {
         }
       }
       properSuperATM.setTypeArguments(args);
+      // A polymorphic qualifier of `superType` is not fixed, so it does not distinguish the views.
+      properSuperATM.replaceAnnotations(view.getAnnotatedType().getPrimaryAnnotations());
+      properSuperATM.replaceAnnotations(fixedPrimaryAnnotations(superType));
       if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)
           && IgnoredAnnotations.enclosingTypesAreSubtypes(
               view.getAnnotatedType(), properSuperATM, context)) {
@@ -415,21 +418,25 @@ public abstract class AbstractType {
    * <p>If both are inner class types, the enclosing type of the result is computed in the same way
    * from their enclosing types: for example, if {@code superArg} is {@code Outer<@NonNull
    * String>.Inner<B>}, then the enclosing type of the result is {@code Outer<@NonNull String>},
-   * whatever that of {@code viewArg} is. The primary annotations of the result are those of {@code
-   * superArg}, which are fixed, in each hierarchy in which {@code superArg} has one, and otherwise
-   * those of {@code viewArg}: for example, if {@code superArg} is {@code @Nullable
+   * whatever that of {@code viewArg} is.
+   *
+   * <p>The primary annotation of the result in each hierarchy is that of {@code superArg} if it has
+   * one that is fixed, that is, not polymorphic (see {@link #fixedPrimaryAnnotations}); otherwise,
+   * it is that of {@code viewArg}. For example, if {@code superArg} is {@code @Nullable
    * Pair<B, @Nullable String>} and {@code viewArg} is {@code @NonNull Pair<@NonNull U, @NonNull
-   * String>}, then the result is {@code @Nullable Pair<@NonNull U, @Nullable String>}. If {@code
-   * superArg} is a proper type, the result is {@code superArg}'s annotated type. If both are array
-   * types, the component type of the result is computed in the same way from their component types:
-   * for example, if {@code superArg} is {@code Pair<B, @Nullable String>[]} and {@code viewArg} is
-   * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code Pair<@NonNull
-   * U, @Nullable String>[]}. If {@code superArg} is a wildcard, the result is usually a wildcard
-   * whose bound is computed in the same way; see {@link #replaceInferencePositionsInWildcard}. If
-   * {@code superArg} is a use of an inference variable, the result is {@code viewArg}'s annotated
-   * type with the fixed primary annotations of the use; see {@link #replaceUseOfVariable}.
-   * Otherwise, if {@code superArg} is not a declared type with the same class and the same number
-   * of type arguments as {@code viewArg}, then the result is {@code viewArg}'s annotated type.
+   * String>}, then the result is {@code @Nullable Pair<@NonNull U, @Nullable String>}.
+   *
+   * <p>If {@code superArg} is a proper type, the result is {@code superArg}'s annotated type. If
+   * both are array types, the component type of the result is computed in the same way from their
+   * component types: for example, if {@code superArg} is {@code Pair<B, @Nullable String>[]} and
+   * {@code viewArg} is {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code
+   * Pair<@NonNull U, @Nullable String>[]}. If {@code superArg} is a wildcard, the result is usually
+   * a wildcard whose bound is computed in the same way; see {@link
+   * #replaceInferencePositionsInWildcard}. If {@code superArg} is a use of an inference variable,
+   * the result is {@code viewArg}'s annotated type with the fixed primary annotations of the use;
+   * see {@link #replaceUseOfVariable}. Otherwise, if {@code superArg} is not a declared type with
+   * the same class and the same number of type arguments as {@code viewArg}, then the result is
+   * {@code viewArg}'s annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -468,7 +475,7 @@ public abstract class AbstractType {
           result.setEnclosingType(
               (AnnotatedDeclaredType) replaceInferencePositions(superEnclosing, viewEnclosing));
         }
-        result.replaceAnnotations(superArg.getAnnotatedType().getPrimaryAnnotations());
+        result.replaceAnnotations(fixedPrimaryAnnotations(superArg));
         return result;
       }
     }
@@ -478,7 +485,7 @@ public abstract class AbstractType {
       if (superComponent != null && viewComponent != null) {
         AnnotatedArrayType result = (AnnotatedArrayType) viewArg.getAnnotatedType().deepCopy();
         result.setComponentType(replaceInferencePositions(superComponent, viewComponent));
-        result.replaceAnnotations(superArg.getAnnotatedType().getPrimaryAnnotations());
+        result.replaceAnnotations(fixedPrimaryAnnotations(superArg));
         return result;
       }
     }
@@ -630,7 +637,7 @@ public abstract class AbstractType {
       AnnotatedArrayType result = (AnnotatedArrayType) supertype.getAnnotatedType().deepCopy();
       result.setComponentType(newComponent);
       result.replaceAnnotations(viewBound.getAnnotatedType().getPrimaryAnnotations());
-      result.replaceAnnotations(superBound.getAnnotatedType().getPrimaryAnnotations());
+      result.replaceAnnotations(fixedPrimaryAnnotations(superBound));
       return result;
     }
 
