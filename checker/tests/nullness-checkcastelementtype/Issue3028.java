@@ -1381,6 +1381,12 @@ public class Issue3028 {
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
   }
 
+  // The value of `inner` can be an `EnclosingTypeChild<@Nullable String>`.
+  void unsafeDowncastThroughEnclosingType(Outer<@Nullable String>.Inner inner) {
+    // :: warning: [cast.unsafe]
+    EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
   static class InvariantOuterOfCovariant<X> {
     @Covariant(0)
     class CovariantInner<Y> {}
@@ -1429,6 +1435,14 @@ public class Issue3028 {
   void unsafeDowncastThroughEnclosingTypeOfTypeArgument(
       SharedPair<@NonNull String, Outer<@Nullable String>.Inner> s) {
     // :: warning: [cast.unsafe]
+    SharedEnclosingOnly<@NonNull String> e = (SharedEnclosingOnly<@NonNull String>) s;
+  }
+
+  // Every `SharedEnclosingOnly` that is a
+  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is a
+  // `SharedEnclosingOnly<@NonNull String>`.
+  void safeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@NonNull String>.Inner> s) {
     SharedEnclosingOnly<@NonNull String> e = (SharedEnclosingOnly<@NonNull String>) s;
   }
 
