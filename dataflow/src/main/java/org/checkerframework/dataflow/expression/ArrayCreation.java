@@ -6,6 +6,7 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.StringsP;
@@ -80,6 +81,28 @@ public class ArrayCreation extends JavaExpression {
   @Override
   public boolean isDeterministic(AnnotationProvider provider) {
     return listIsDeterministic(dimensions, provider) && listIsDeterministic(initializers, provider);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>An array creation depends on its dimensions and initializers. For example, a row of {@code
+   * new String[][] {h.row}} is the array that {@code h.row} denotes, so an assignment to {@code
+   * h.row} changes the location that {@code (new String[][] {h.row})[0][0]} denotes.
+   */
+  @Override
+  public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
+    for (JavaExpression dimension : dimensions) {
+      if (dimension != null && dimension.containsModifiableAliasOf(store, other)) {
+        return true;
+      }
+    }
+    for (JavaExpression initializer : initializers) {
+      if (initializer.containsModifiableAliasOf(store, other)) {
+        return true;
+      }
+    }
+    return super.containsModifiableAliasOf(store, other);
   }
 
   @Override

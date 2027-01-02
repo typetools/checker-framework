@@ -154,6 +154,25 @@ public class UpperBoundLiteralComparison {
     }
   }
 
+  // A caller might instantiate @PolyUpperBound with a literal, as in `polyGreaterOrEqualInt(1, 0)`,
+  // which would return 0 as a value of type @UpperBoundLiteral(1).
+  @PolyUpperBound int polyGreaterOrEqualInt(@PolyUpperBound int p, int i) {
+    if (p >= i) {
+      // :: error: [return]
+      return i;
+    }
+    return p;
+  }
+
+  @PolyUpperBound int polyGreaterOrEqualAssignment(@PolyUpperBound int p, int i) {
+    int copy;
+    if (p >= (copy = i)) {
+      // :: error: [return]
+      return copy;
+    }
+    return p;
+  }
+
   void literalRemainderLength(int[] a, int[] b) {
     // :: error: [array.access.unsafe.high]
     b[5 % a.length] = 0;

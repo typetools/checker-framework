@@ -1654,8 +1654,8 @@ public class ValueTransfer extends CFTransfer {
    */
   private void createAnnotationFromResultsAndAddToStore(CFStore store, List<?> results, Node node) {
     AnnotationMirror anno = atypeFactory.createResultingAnnotation(node.getType(), results);
-    // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
-    for (Node internal : splitAssignments(node)) {
+    // Refine each node that has the value of `node` when the comparison completes.
+    for (Node internal : nodesWithValueOf(node)) {
       addAnnotationToStore(store, anno, node, internal);
     }
   }
@@ -1688,8 +1688,8 @@ public class ValueTransfer extends CFTransfer {
         && !AnnotationUtils.areSameByName(nodeAnno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
       return;
     }
-    // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
-    for (Node internal : splitAssignments(node)) {
+    // Refine each node that has the value of `node` when the comparison completes.
+    for (Node internal : nodesWithValueOf(node)) {
       TypeMirror type = JavaExpression.fromNode(internal).getType();
       if (writesAsUnsigned(
           TypeKindUtils.primitiveOrBoxedToTypeKind(type), getCurrentAnnotation(store, internal))) {
@@ -1706,7 +1706,7 @@ public class ValueTransfer extends CFTransfer {
    * part. For example, the store might not contain a value for a field that has not been assigned.
    *
    * @param store the store
-   * @param part an element of the result of {@link #splitAssignments}
+   * @param part an element of the result of {@link #nodesWithValueOf}
    * @return the annotation of {@code part}, or null if it is not known
    */
   private @Nullable AnnotationMirror getCurrentAnnotation(CFStore store, Node part) {
@@ -1726,7 +1726,7 @@ public class ValueTransfer extends CFTransfer {
    * @param anno the new value for {@code internal}
    * @param node a comparison operand
    * @param internal the node whose value to update in the store; it is an element of the result of
-   *     calling {@link #splitAssignments} on {@code node}
+   *     calling {@link #nodesWithValueOf} on {@code node}
    */
   private void addAnnotationToStore(
       CFStore store, AnnotationMirror anno, Node node, Node internal) {
