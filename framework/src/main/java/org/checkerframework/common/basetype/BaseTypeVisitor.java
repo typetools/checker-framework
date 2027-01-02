@@ -6776,13 +6776,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * equality, which compares the type argument of {@code Class}.) Neither does an occurrence within
    * the enclosing type of a type that appears within a type argument, as {@code T} in the second
    * type argument of {@code interface W<T> extends V<@NonNull T, Outer<T>.Inner>}, because {@link
-   * TypeHierarchy#isSubtype} does not compare the type arguments of such an enclosing type (see
-   * {@link #collectDeterminedTypeVariables}). Neither does an occurrence within a wildcard that
-   * {@link TypeHierarchy#isSubtype} compares by structural equality, which compares only the
-   * erasure of the wildcard's upper bound, unless the upper bound is the type parameter itself or
-   * an array of it, as in {@code interface UpperBoundChild<T> extends Shared<List<? extends T>>} or
-   * {@code interface ArrayUpperBoundChild<T> extends Shared<List<? extends T[]>>}, and {@code
-   * typeArg} is its own erasure. The bounds of type variables are not searched.
+   * TypeHierarchy#isSubtype} does not compare the type arguments of an enclosing type (see {@link
+   * #collectDeterminedTypeVariables}). Neither does an occurrence within a wildcard that {@link
+   * TypeHierarchy#isSubtype} compares by structural equality, which compares only the erasure of
+   * the wildcard's upper bound, unless the upper bound is the type parameter itself or an array of
+   * it, as in {@code interface UpperBoundChild<T> extends Shared<List<? extends T>>} or {@code
+   * interface ArrayUpperBoundChild<T> extends Shared<List<? extends T[]>>}, and {@code typeArg} is
+   * its own erasure. The bounds of type variables are not searched.
+   *
+   * <p>{@link TypeHierarchy#isSubtype} does not compare the type arguments of the enclosing types
+   * of {@code type} itself either, but this method does search those enclosing types. For example,
+   * this method returns true for the type {@code Outer<T>.Inner} and the type parameter {@code T}.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
