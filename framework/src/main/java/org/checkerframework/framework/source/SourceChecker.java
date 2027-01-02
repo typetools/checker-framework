@@ -1559,7 +1559,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @param tree a tree at which to report the message
    * @param d the diagnostic message
    */
-  private void reportOnce(Tree tree, DiagMessage d) {
+  public void reportOnce(Tree tree, DiagMessage d) {
     // Like `shouldSuppressWarnings(Tree, String)`, which `report` calls, use `trees.getPath` rather
     // than `getTreePathCacher()`.  The type factories share that cacher, and it caches null for a
     // tree that is not in `currentRoot`, such as an artificial tree.
