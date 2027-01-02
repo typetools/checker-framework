@@ -58,6 +58,9 @@ import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.DefaultInferredTypesApplier;
 import org.checkerframework.framework.type.DefaultTypeHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -378,17 +381,20 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       @Override
       public StructuralEqualityComparer createEqualityComparer() {
         return new StructuralEqualityComparer(areEqualVisitHistory) {
+          @SuppressWarnings("nullness:argument") // neither type is a type variable or wildcard
           @Override
           protected boolean arePrimaryAnnosEqual(
               AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
             type1.replaceAnnotation(
                 convertToUnknown(
                     convertSpecialIntRangeToStandardIntRange(
-                        type1.getPrimaryAnnotationInHierarchy(UNKNOWNVAL))));
+                        type1.getPrimaryAnnotationInHierarchy(UNKNOWNVAL),
+                        type1.getUnderlyingType())));
             type2.replaceAnnotation(
                 convertToUnknown(
                     convertSpecialIntRangeToStandardIntRange(
-                        type2.getPrimaryAnnotationInHierarchy(UNKNOWNVAL))));
+                        type2.getPrimaryAnnotationInHierarchy(UNKNOWNVAL),
+                        type2.getUnderlyingType())));
 
             return super.arePrimaryAnnosEqual(type1, type2);
           }
@@ -450,6 +456,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /**
    * Creates array length annotations for the result of the Enum.values() method, which is the
    * number of possible values of the enum.
+   *
+   * <p>Makes the type of {@code Enum.valueOf(c, s)} be {@code E} if the type of {@code c} is {@code
+   * Class<E>}, where {@code E} is a type variable. The declared return type is {@code @PolyValue
+   * E}, but a type such as {@code @StringVal("A") E} is not a subtype of {@code E}.
    */
   @Override
   protected ParameterizedExecutableType methodFromUse(
@@ -467,6 +477,15 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           ElementUtils.getEnumConstants((TypeElement) methodElt.getEnclosingElement()).size();
       AnnotationMirror am = createArrayLenAnnotation(Collections.singletonList(count));
       superPair.executableType().getReturnType().replaceAnnotation(am);
+    } else if (inferTypeArgs && getMethodIdentifier().isEnumValueOfMethod(methodElt)) {
+      AnnotatedExecutableType valueOfType = superPair.executableType();
+      AnnotatedTypeMirror returnType = valueOfType.getReturnType();
+      if (returnType.getKind() == TypeKind.TYPEVAR
+          && valueOfType.getParameterTypes().get(0) instanceof AnnotatedDeclaredType classType
+          && classType.getTypeArguments().size() == 1
+          && classType.getTypeArguments().get(0) instanceof AnnotatedTypeVariable enumType) {
+        replaceAnnotations(enumType.deepCopy(), returnType);
+      }
     }
     return superPair;
   }
@@ -476,6 +495,44 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
     return AnnotationMirrorSet.singleton(
         convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind));
+  }
+
+  /**
+   * Returns an annotation that writes each value that {@code anno} permits as the run-time value,
+   * if {@code anno} is an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code
+   * anno}. An annotation can write a negative value as the unsigned number with the same bits. For
+   * example, an {@code int} that is {@code @IntVal(4000000001L)} has the run-time value -294967295,
+   * so the result is {@code @IntVal(-294967295)}.
+   *
+   * @param anno an annotation of a value of type {@code kind}
+   * @param kind the kind of an integral primitive type
+   * @return an annotation for the run-time values that {@code anno} permits; it is {@code anno}
+   *     itself if {@code anno} already writes them that way
+   */
+  /*package-private*/ AnnotationMirror toRunTimeValues(AnnotationMirror anno, TypeKind kind) {
+    if (isIntRange(anno)) {
+      Range range = getRange(anno);
+      if (range == null || range.isNothing()) {
+        return anno;
+      }
+      // Dataflow can widen a bound to that of `long`, which does not write a value of a narrower
+      // type.  Replace such a bound by that of the type, so that the other bound is not lost.
+      Range everything = Range.create(kind);
+      Range bounded =
+          Range.createOrNothing(
+              range.from == Long.MIN_VALUE ? everything.from : range.from,
+              range.to == Long.MAX_VALUE ? everything.to : range.to);
+      Range result = (bounded.isNothing() ? range : bounded).reinterpretedAs(kind);
+      return result.equals(range) ? anno : createIntRangeAnnotation(result);
+    } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(anno);
+      List<Long> result =
+          CollectionsP.mapList(
+              (Long value) -> Range.create(value, value).reinterpretedAs(kind).from, values);
+      return result.equals(values) ? anno : createIntValAnnotation(result);
+    } else {
+      return anno;
+    }
   }
 
   /**
