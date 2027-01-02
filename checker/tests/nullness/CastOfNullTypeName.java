@@ -1,5 +1,9 @@
 // A cast of `null` in an annotation's expression names its type even if a variable has the same
 // name as the type.
+//
+// The store does not retain a refinement of a method call that has a cast of `null` as an argument,
+// so a precondition about such a call has no effect within the method; see
+// CastNullArgumentRefinement.java.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
@@ -19,11 +23,13 @@ public class CastOfNullTypeName {
 
   @RequiresNonNull("this.lookup((String) null)")
   void useLookup() {
+    // :: error: (dereference.of.nullable)
     this.lookup((String) null).toString();
   }
 
   @RequiresNonNull("this.lookup((java.lang.String) null)")
   void useLookupQualified() {
+    // :: error: (dereference.of.nullable)
     this.lookup((String) null).toString();
   }
 
@@ -39,6 +45,7 @@ public class CastOfNullTypeName {
   // The type of the cast is an inner class of a parameterized type.
   @RequiresNonNull("this.lookupInner((Outer<String>.Inner<Integer>) null)")
   void useLookupInner() {
+    // :: error: (dereference.of.nullable)
     this.lookupInner((Outer<String>.Inner<Integer>) null).toString();
   }
 

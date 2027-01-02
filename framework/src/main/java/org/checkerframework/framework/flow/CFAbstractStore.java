@@ -964,7 +964,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if the given (expression, value) pair can be inserted in the store, namely if the
    * value is non-null and the expression does not contain an unknown or a nondeterministic
-   * expression.
+   * expression, nor both a method call and a cast of {@code null}.
    *
    * <p>This method returning true does not guarantee that the value will be inserted; the
    * implementation of {@link #insertValue(JavaExpression, CFAbstractValue, boolean)} might still
@@ -992,6 +992,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // Nondeterministic expressions may not be stored.
       // (They are likely to be quickly evicted, as soon as a side-effecting method is
       // called.)
+      return false;
+    }
+    if (expr.containsOfClass(MethodCall.class) && expr.containsCastNull()) {
+      // The value of a call such as `lookup((Box) null)` might depend on state that the store does
+      // not know that the call reads, such as a static field.  If `lookup` is static, then the
+      // call is not modifiable by other code, so no side effect would discard its refinement.
+      // TODO: A call such as `lookup(null)` has the same problem, but its refinement is stored.
       return false;
     }
     return true;
