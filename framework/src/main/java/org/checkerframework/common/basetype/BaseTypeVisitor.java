@@ -61,7 +61,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -79,9 +81,11 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -293,6 +297,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /** True if "-AassumePureGetters" was passed on the command line. */
   public final boolean assumePureGetters;
+
+  /**
+   * For each lambda that is passed to a functional-interface parameter, the purity that the callee
+   * requires of it. {@link #checkFunctionalArgument} records the requirement and {@link
+   * #checkLambdaPurity} consumes it, so that each operation in the lambda's body is reported once,
+   * against both the callee's requirement and those of the methods that the lambda implements. If
+   * an override of {@link #checkLambdaPurity} or of {@link #visitLambdaExpression} does not consume
+   * it, then {@link #checkUnconsumedFunctionalArgumentRequirements} does.
+   */
+  private final Map<LambdaExpressionTree, FunctionalArgumentRequirements>
+      functionalArgumentRequirements = new HashMap<>();
+
+  /**
+   * The lambdas that {@link #checkFunctionalArgument} has added to {@link
+   * #functionalArgumentRequirements} for the invocation whose arguments {@link
+   * #recordFunctionalArguments} is checking, or null if it is checking none. This permits an
+   * invocation to finish only its own requirements, without traversing those of the enclosing
+   * invocations.
+   */
+  private @Nullable List<LambdaExpressionTree> lambdasRecordedByInvocation = null;
+
+  /**
+   * The purity that callees require of a lambda that is passed to a functional-interface parameter,
+   * together with the purity of the lambda's body.
+   *
+   * @param bodyPurity the result of checking the purity of the lambda's body
+   * @param requirements each callee that requires purity of the lambda, with the purity kinds that
+   *     it requires; used to check the body and to name the callee in a diagnostic
+   */
+  private record FunctionalArgumentRequirements(
+      PurityResult bodyPurity, Map<ExecutableElement, EnumSet<PurityKind>> requirements) {}
 
   /** True if "-AcheckCastElementType" was passed on the command line. */
   private final boolean checkCastElementType;
@@ -1790,6 +1825,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * special-cases purity annotations: that method lubs a purity argument with whatever purity
    * annotation is already present on {@code elt}.
    *
+   * <p>If {@code @SideEffectsOnly} is written on {@code elt}, this method does not infer
+   * side-effect-freedom for it: writing both {@code @SideEffectsOnly} and {@code @SideEffectFree}
+   * (or {@code @Pure}) on a method is an error ({@code purity.annotation.conflict}), and inferred
+   * annotations count as written in the next round of inference. It still infers determinism for
+   * such a method.
+   *
    * @param purityKinds the set of purity kinds to use to infer the annotation
    * @param wpi the whole program inference instance to use to do the inferring
    * @param elt the element whose purity is being inferred
@@ -1798,6 +1839,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       EnumSet<PurityKind> purityKinds, WholeProgramInference wpi, ExecutableElement elt) {
     boolean sef = purityKinds.contains(PurityKind.SIDE_EFFECT_FREE);
     boolean det = purityKinds.contains(PurityKind.DETERMINISTIC);
+    if (sef && !writtenPurityKinds(elt).contains(PurityKind.SIDE_EFFECT_FREE)) {
+      AnnotationMirror seOnly = atypeFactory.getDeclAnnotation(elt, SideEffectsOnly.class);
+      if (seOnly != null && atypeFactory.isDeclAnnotationWrittenOn(elt, seOnly)) {
+        sef = false;
+      }
+    }
 
     if (sef && det) {
       wpi.addMethodDeclarationAnnotation(elt, PURE, true);
@@ -1859,6 +1906,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       this.purityAdjective = purityAdjective;
       this.calleeAdjective = calleeAdjective;
     }
+
+    /**
+     * Returns true if the given purity kinds include a purity property that this violation lacks.
+     *
+     * @param kinds the purity kinds of a method
+     * @return true if {@code kinds} includes a purity property that this violation lacks
+     */
+    private boolean isRequiredBy(EnumSet<PurityKind> kinds) {
+      return switch (this) {
+        case DETERMINISTIC -> kinds.contains(PurityKind.DETERMINISTIC);
+        case SIDE_EFFECT_FREE -> kinds.contains(PurityKind.SIDE_EFFECT_FREE);
+        case BOTH ->
+            kinds.contains(PurityKind.DETERMINISTIC) || kinds.contains(PurityKind.SIDE_EFFECT_FREE);
+      };
+    }
   }
 
   /**
@@ -1886,6 +1948,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * of {@code callee} can assume anything about an argument to any other parameter, such as one
    * whose type is a type variable or a varargs array; see {@link
    * PurityChecker#functionalParameterPurity}.
+   *
+   * <p>This method must be called before {@code args} are scanned, because {@link
+   * #checkLambdaPurity}, which runs when a lambda argument is visited, reports the errors in the
+   * lambda's body against the requirement that this method records. {@link #visitMethodInvocation}
+   * and {@link #visitNewClass} call this method and then scan {@code args}. A subclass that calls
+   * this method from elsewhere must do the same; otherwise, only the error at the argument is
+   * reported, not the errors in the lambda's body.
    *
    * @param callee the invoked method or constructor
    * @param args the arguments to {@code callee}
@@ -1979,25 +2048,63 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private EnumSet<PurityKind> kindsSafeToInfer(
       ExecutableElement method, EnumSet<PurityKind> kinds) {
+    return kindsSafeToInfer(method, kinds, Collections.emptyList());
+  }
+
+  /**
+   * Returns the purity kinds that whole-program inference can infer for {@code method}, as {@link
+   * #kindsSafeToInfer(ExecutableElement, EnumSet)} does, but also treating each of {@code
+   * overriderParamFunctions} as the functional method of a parameter of {@code method}. Such a
+   * functional method is that of a parameter of an overrider of {@code method}, which inherits the
+   * kinds inferred for {@code method}.
+   *
+   * @param method a method or constructor
+   * @param kinds the purity kinds that might be inferred for {@code method}
+   * @param overriderParamFunctions the functional methods of parameters that an overrider of {@code
+   *     method} might have in place of parameters of {@code method}
+   * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
+   *     {@code method} and to such overriders would not newly require of arguments
+   */
+  private EnumSet<PurityKind> kindsSafeToInfer(
+      ExecutableElement method,
+      EnumSet<PurityKind> kinds,
+      List<ExecutableElement> overriderParamFunctions) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     EnumSet<PurityKind> written = writtenPurityKinds(method);
     // A superset of `written`.
     EnumSet<PurityKind> alreadyRequired =
         PurityChecker.functionalParameterKinds(atypeFactory, method, env);
+    List<ExecutableElement> paramFunctions = new ArrayList<>(overriderParamFunctions);
+    for (int i = 0; i < method.getParameters().size(); i++) {
+      ExecutableElement paramFunction = PurityChecker.parameterFunctionalMethod(method, i, env);
+      if (paramFunction != null) {
+        paramFunctions.add(paramFunction);
+      }
+    }
     EnumSet<PurityKind> result = EnumSet.copyOf(kinds);
     result.addAll(written);
     while (!result.equals(written)) {
-      // Each kind in `newlyRequired` is in `result` but not in `written`, because a written kind
-      // that is required of an argument is required already by `alreadyRequired`.
       EnumSet<PurityKind> newlyRequired = EnumSet.noneOf(PurityKind.class);
-      for (int i = 0; i < method.getParameters().size(); i++) {
-        ExecutableElement paramFunction = PurityChecker.parameterFunctionalMethod(method, i, env);
-        if (paramFunction != null) {
-          EnumSet<PurityKind> required = purityRequiredOfArgument(paramFunction, result, false);
-          required.removeAll(purityRequiredOfArgument(paramFunction, alreadyRequired, false));
-          newlyRequired.addAll(required);
-        }
+      // A call to `method` would require what both `result` and the existing requirements require.
+      // The existing requirements can cover a kind in `result`, as side-effect-freedom covers
+      // determinism for an argument that returns no value.
+      EnumSet<PurityKind> withAlreadyRequired = EnumSet.copyOf(result);
+      withAlreadyRequired.addAll(alreadyRequired);
+      for (ExecutableElement paramFunction : paramFunctions) {
+        EnumSet<PurityKind> required =
+            purityRequiredOfArgument(paramFunction, withAlreadyRequired, false);
+        required.removeAll(purityRequiredOfArgument(paramFunction, alreadyRequired, false));
+        newlyRequired.addAll(required);
       }
+      // A written kind can be in `newlyRequired`, because a larger set of kinds can require less of
+      // an argument:  for a functional method that returns no value, side-effect-freedom makes
+      // determinism unnecessary.  For example, if `method` is written `@Deterministic` and inherits
+      // `@SideEffectsOnly`, then `alreadyRequired` requires only side-effect-freedom of an
+      // argument,
+      // but `@Deterministic` alone requires determinism.  A written kind is in `alreadyRequired`,
+      // against which calls are checked, so inferring it does not change what a call requires.
+      // Retain it, so that inference does not contradict the written annotation.
+      newlyRequired.removeAll(written);
       if (newlyRequired.isEmpty()) {
         break;
       }
@@ -2094,10 +2201,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumeSideEffectFree,
               assumeDeterministic,
               assumePureGetters);
+      // The errors in the body say what violates the requirement, and the error at the argument
+      // says which callee and parameter impose it.  `checkLambdaPurity`, which runs when the
+      // lambda is visited after this method, reports the errors in the body.  It checks the body
+      // against this requirement together with the requirements of the methods that the lambda
+      // implements, so that each operation in the body is reported once, with a single message
+      // that names `callee` among the methods that require the purity.  It reuses `r` rather than
+      // checking the body again.
+      FunctionalArgumentRequirements lambdaRequirements =
+          functionalArgumentRequirements.get(lambda);
+      if (lambdaRequirements == null) {
+        lambdaRequirements = new FunctionalArgumentRequirements(r, new LinkedHashMap<>());
+        functionalArgumentRequirements.put(lambda, lambdaRequirements);
+        if (lambdasRecordedByInvocation != null) {
+          lambdasRecordedByInvocation.add(lambda);
+        }
+      }
+      lambdaRequirements
+          .requirements()
+          .merge(callee, EnumSet.copyOf(required), BaseTypeVisitor::unionOfPurityKinds);
       if (!r.isPure(required)) {
-        // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.
-        reportPurityErrors(r, required);
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
@@ -2127,15 +2250,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     MethodTree enclosingMethod = TreePathUtil.enclosingMethod(getCurrentPath());
     if (implementsParamFunction && argument instanceof MemberReferenceTree memberReference) {
       argKinds = implementationPurityKinds(memberReference);
-      // `f::apply`, where `f` is a functional-interface parameter of the enclosing method,
-      // denotes the code that the caller of that method was required to check.
-      argKinds.addAll(
-          PurityChecker.functionalParameterCallPurity(
-              atypeFactory,
-              memberReference.getQualifierExpression(),
-              TreeUtils.elementFromUse(memberReference),
-              enclosingMethod,
-              env));
     } else {
       ExecutableElement argFunction =
           functionalMethodOf(TreeUtils.typeOf(argument), paramFunction, env);
@@ -2156,6 +2270,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       reportFunctionalArgumentError(arg, argKinds, required, param, callee);
     }
   }
+
+  /**
+   * Returns true if {@code method} can be overridden.
+   *
+   * @param method a method or constructor
+   * @return true if {@code method} can be overridden
+   */
+  private static boolean isOverridable(ExecutableElement method) {
+    return method.getKind() == ElementKind.METHOD
+        && !ElementUtils.isStatic(method)
+        && !method.getModifiers().contains(Modifier.PRIVATE)
+        && !ElementUtils.isFinal(method)
+        && !ElementUtils.isFinal(method.getEnclosingElement());
+  }
+
+  /**
+   * A method through which a call can run an implementation, together with the type through which
+   * such a call is made.
+   *
+   * @param declaration a method that a call might invoke
+   * @param receiverType a type of which {@code declaration} is a member, and that every receiver of
+   *     such a call has
+   */
+  record CallableDeclaration(ExecutableElement declaration, DeclaredType receiverType) {}
 
   /**
    * Reports that an argument to a functional-interface parameter lacks the purity that the callee
@@ -2183,20 +2321,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the functional method that {@code code} implements is {@code paramFunction} or
-   * overrides it.
+   * Returns true if a call to {@code paramFunction} on the object that {@code code} evaluates to
+   * runs {@code code}. That is so if {@code paramFunction} is, or is overridden by, one of the
+   * methods that {@link #methodsThatRun} returns for {@code code}: its functional method, or a
+   * method that is override-equivalent to it, such as {@code A.get} for {@code (B & A) () -> "ok"}.
+   * It is not so if {@code paramFunction} is implemented by a separate default method.
    *
    * @param code a lambda expression or method reference
    * @param paramFunction the functional method of a parameter's type
    * @param env the processing environment
    * @return true if {@code code} implements {@code paramFunction}
    */
-  private static boolean implementsFunction(
+  private boolean implementsFunction(
       ExpressionTree code, ExecutableElement paramFunction, ProcessingEnvironment env) {
     TypeMirror functionalType = PurityChecker.functionalInterfaceType(TreeUtils.typeOf(code), env);
-    return functionalType == null
-        || PurityChecker.isSameOrOverrides(
-            TypesUtils.findFunction(functionalType, env), paramFunction, env);
+    if (functionalType == null) {
+      return true;
+    }
+    for (ExecutableElement method :
+        methodsThatRun(code, TypesUtils.findFunction(functionalType, env))) {
+      if (PurityChecker.isSameOrOverrides(method, paramFunction, env)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -2270,12 +2418,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
    * returns no value, and is not a constructor.
    *
-   * @param memberReference a method reference
+   * <p>If the method reference is {@code f::apply}, where {@code f} is an effectively final
+   * functional-interface parameter of the enclosing method and {@code apply} is the functional
+   * method of {@code f}'s type, then the result also includes the purity that the enclosing method
+   * promises for {@code f}: every caller of that method was required to check the code that {@code
+   * f} denotes. See {@link PurityChecker#functionalParameterCallPurity}. This is the same purity
+   * that a lambda {@code x -> f.apply(x)} is credited with.
+   *
+   * @param memberReference a method reference within the code that this visitor is visiting
    * @return the purity kinds of the method that {@code memberReference} refers to
    */
   EnumSet<PurityKind> implementationPurityKinds(MemberReferenceTree memberReference) {
-    return addAssumedPurityKinds(
-        referencedMethodPurityKinds(memberReference), TreeUtils.elementFromUse(memberReference));
+    ExecutableElement referenced = TreeUtils.elementFromUse(memberReference);
+    EnumSet<PurityKind> result = referencedMethodPurityKinds(memberReference);
+    result.addAll(
+        PurityChecker.functionalParameterCallPurity(
+            atypeFactory,
+            memberReference.getQualifierExpression(),
+            referenced,
+            TreePathUtil.enclosingMethod(getCurrentPath()),
+            atypeFactory.getProcessingEnv()));
+    return addAssumedPurityKinds(result, referenced);
   }
 
   /**
@@ -2352,12 +2515,55 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Reports errors found during purity checking.
+   * The methods that require the purity of the lambda body whose purity errors are being reported,
+   * each with its purity kinds; or an empty map if no lambda body's errors are being reported. Set
+   * by {@link #reportLambdaPurityErrors} for the duration of its call to {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, so that the latter can pass them to {@link
+   * #reportPurityErrors(PurityResult, EnumSet, Map)}.
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> lambdaPurityRequirements =
+      Collections.emptyMap();
+
+  /**
+   * Reports errors found during purity checking of a method body or a lambda body.
+   *
+   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}. For a lambda
+   * body, it passes the methods that require the lambda's purity, so that each error message names
+   * them. Overriding either method customizes the reporting of every purity error.
    *
    * @param result the result of the purity analysis
-   * @param expectedKinds the expected purity for the method
+   * @param expectedKinds the expected purity for the checked code
    */
   protected void reportPurityErrors(PurityResult result, EnumSet<PurityKind> expectedKinds) {
+    reportPurityErrors(result, expectedKinds, lambdaPurityRequirements);
+  }
+
+  /**
+   * Reports errors found during purity checking of a method body or a lambda body. Each error
+   * message names the methods in {@code requirements} that require a purity kind that the reported
+   * operation violates.
+   *
+   * <p>For a lambda body, {@code requirements} holds all the purity requirements collected for the
+   * lambda, not only those that the body violates: an entry might require no purity kind, or only
+   * kinds that the body has. An overriding method should not assume that every entry caused an
+   * error.
+   *
+   * <p>An overriding method that delegates to the superclass for default reporting must call this
+   * method, not {@link #reportPurityErrors(PurityResult, EnumSet)}, which calls this method.
+   *
+   * @param result the result of the purity analysis
+   * @param expectedKinds the expected purity for the checked code
+   * @param requirements each method through which a call can run the lambda whose body is checked,
+   *     and each callee that requires purity of the lambda, with the purity kinds that it requires;
+   *     or an empty map to name no method. Together the methods require {@code expectedKinds}, but
+   *     an individual method might not require a given kind, and its set might even be empty, as
+   *     for an unannotated functional method such as {@code Function.apply}. An error message for a
+   *     kind names only the methods whose set contains that kind. Used for diagnostics.
+   */
+  protected void reportPurityErrors(
+      PurityResult result,
+      EnumSet<PurityKind> expectedKinds,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
     assert !result.isPure(expectedKinds);
     EnumSet<PurityKind> violations = EnumSet.copyOf(expectedKinds);
     violations.removeAll(result.getKinds());
@@ -2372,16 +2578,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         violation = PurityViolation.BOTH;
       }
       for (ImpurityReason r : result.getNotBothReasons()) {
-        reportPurityError(violation, r);
+        reportPurityError(violation, r, requirements);
       }
       if (violations.contains(PurityKind.SIDE_EFFECT_FREE)) {
         for (ImpurityReason r : result.getNotSEFreeReasons()) {
-          reportPurityError(PurityViolation.SIDE_EFFECT_FREE, r);
+          reportPurityError(PurityViolation.SIDE_EFFECT_FREE, r, requirements);
         }
       }
       if (violations.contains(PurityKind.DETERMINISTIC)) {
         for (ImpurityReason r : result.getNotDetReasons()) {
-          reportPurityError(PurityViolation.DETERMINISTIC, r);
+          reportPurityError(PurityViolation.DETERMINISTIC, r, requirements);
         }
       }
     }
@@ -2392,8 +2598,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param violation the purity property that the method was required to have, but does not have
    * @param r the result to report
+   * @param requirements methods whose purity annotations require the purity property, each with its
+   *     purity kinds, or an empty map to name no method; used for diagnostics
    */
-  private void reportPurityError(PurityViolation violation, ImpurityReason r) {
+  private void reportPurityError(
+      PurityViolation violation,
+      ImpurityReason r,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
     String reason = r.msgId();
     Tree tree = r.tree();
     @CompilerMessageKey String msgKey =
@@ -2426,14 +2637,91 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             violation.calleeAdjective,
             calleeElement.getEnclosingElement(),
             calleeElement.getSimpleName(),
-            violation.purityAdjective
+            violation.purityAdjective,
+            requiredBy(violation, requirements)
           };
     } else {
-      args = new Object[] {violation.purityAdjective};
+      args = new Object[] {violation.purityAdjective, requiredBy(violation, requirements)};
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
-    // constructor that runs it.
-    checker.reportErrorOnce(tree, msgKey, args);
+    // constructor that runs it, and an initializer of a local class is also checked as part of the
+    // method or lambda that declares the class.  Those checks can have different requirements, so
+    // ignore the last argument, which names the requiring methods, when testing for a duplicate.
+    checker.reportErrorOnceIgnoringLastArg(tree, msgKey, args);
+  }
+
+  /**
+   * Returns the text that ends a purity error message, naming the methods in {@code requirements}
+   * that require a purity kind of {@code violation}, as in " (required by SefFunc.doNothing)". A
+   * purity error message's last argument is this text. A message whose key a checker defines (see
+   * {@link #customPurityMessageKey}) can omit it.
+   *
+   * <p>If two of the named methods have the same simple description, as overloads of a method do,
+   * then the text describes each of them as {@link #unambiguousDescription} does.
+   *
+   * @param violation a purity property that the checked code was required to have, but does not
+   * @param requirements methods whose purity annotations require purity properties, each with its
+   *     purity kinds, or an empty map to name no method
+   * @return the text that names the methods that require a purity kind of {@code violation}, or the
+   *     empty string if there are none
+   */
+  private String requiredBy(
+      PurityViolation violation, Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
+    List<ExecutableElement> requiringMethods = new ArrayList<>();
+    for (Map.Entry<ExecutableElement, EnumSet<PurityKind>> entry : requirements.entrySet()) {
+      if (violation.isRequiredBy(entry.getValue())) {
+        requiringMethods.add(entry.getKey());
+      }
+    }
+    // The method might be a constructor that a lambda is passed to.
+    List<String> descriptions =
+        CollectionsP.mapList(
+            m -> ElementUtils.getSimpleDescription(m).toString(), requiringMethods);
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < descriptions.size(); i++) {
+      String description = descriptions.get(i);
+      boolean isUnique = Collections.frequency(descriptions, description) == 1;
+      methods.add(isUnique ? description : unambiguousDescription(requiringMethods.get(i)));
+    }
+    return methods.toString();
+  }
+
+  /**
+   * Returns a description of {@code method} that differs from the description of every other
+   * method: the binary name of its declaring type, its name, and the erasures of its parameter
+   * types, as in "a.Outer$Callback.run(java.lang.Runnable)" or "a.Outer$Task
+   * constructor(java.lang.Runnable)".
+   *
+   * @param method a method or constructor
+   * @return a description of {@code method} that differs from that of every other method
+   */
+  private String unambiguousDescription(ExecutableElement method) {
+    // A binary name distinguishes local types, unlike a qualified name.  A type cannot declare two
+    // methods that have the same name and the same erased parameter types.
+    String declaringType = ElementUtils.getBinaryName((TypeElement) method.getEnclosingElement());
+    String methodName =
+        method.getKind() == ElementKind.CONSTRUCTOR ? " constructor" : "." + method.getSimpleName();
+    StringJoiner result = new StringJoiner(", ", declaringType + methodName + "(", ")");
+    for (VariableElement param : method.getParameters()) {
+      result.add(binaryTypeName(types.erasure(param.asType())));
+    }
+    return result.toString();
+  }
+
+  /**
+   * Returns the name of an erased type, like {@link TypesUtils#simpleTypeName}, but with the binary
+   * name of a class or interface, as in "a.Outer$X[]".
+   *
+   * @param type an erased type
+   * @return the name of {@code type}, without annotations
+   */
+  private static String binaryTypeName(TypeMirror type) {
+    return switch (type.getKind()) {
+      case ARRAY -> binaryTypeName(((ArrayType) type).getComponentType()) + "[]";
+      case DECLARED -> TypesUtils.binaryName(type);
+      default -> TypesUtils.simpleTypeName(type);
+    };
   }
 
   /**
@@ -2995,11 +3283,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         tree.getTypeArguments(),
         methodName,
         invokedMethod.getTypeVariables());
-    List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
-    checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+    // Before checkArguments, which scans the arguments.
+    List<LambdaExpressionTree> recorded = recordFunctionalArguments(method, tree.getArguments());
+    List<AnnotatedTypeMirror> params;
+    boolean argumentsChecked = false;
+    try {
+      params =
+          AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
+      checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
+    }
+    finishFunctionalArgumentRequirements(recorded);
     checkVarargs(invokedMethod, tree);
-    checkFunctionalArguments(method, tree.getArguments());
 
     if (ElementUtils.isMethod(
         invokedMethod.getElement(), vectorCopyInto, atypeFactory.getProcessingEnv())) {
@@ -3345,12 +3644,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     ExecutableElement superConstructor = TreeUtils.getSuperConstructor(tree);
     CharSequence constructorName = ElementUtils.getSimpleDescription(superConstructor);
 
-    checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
-    checkVarargs(constructorType, tree);
-    if (checkPurityAnnotations && !infer) {
-      // An anonymous class's arguments are passed to its super constructor.
-      checkFunctionalArguments(TreeUtils.getSuperConstructor(tree), passedArguments);
+    // An anonymous class's arguments are passed to its super constructor.  This is called before
+    // checkArguments, which scans the arguments.
+    List<LambdaExpressionTree> recorded =
+        recordFunctionalArguments(superConstructor, passedArguments);
+    boolean argumentsChecked = false;
+    try {
+      checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
     }
+    finishFunctionalArgumentRequirements(recorded);
+    checkVarargs(constructorType, tree);
 
     List<AnnotatedTypeParameterBounds> paramBounds =
         CollectionsP.mapList(AnnotatedTypeVariable::getBounds, constructorType.getTypeVariables());
@@ -3409,25 +3717,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     checkLambdaSideEffectsOnly(tree);
     checkLambdaPurity(tree, functionType);
+    checkUnconsumedFunctionalArgumentRequirements(tree);
 
     return super.visitLambdaExpression(tree, p);
   }
 
   /**
-   * If a {@code @SideEffectsOnly} annotation applies to the functional interface method that the
-   * given lambda implements -- whether that method declares the annotation or inherits it -- checks
-   * that the lambda's body side-effects at most the expressions that the annotation lists. Nothing
-   * else checks a lambda's body against that annotation: unlike an overriding method, a lambda does
-   * not inherit the annotation, and unlike a method reference, a lambda has no declaration to
-   * compare the annotation against.
+   * Checks the given lambda's body against each {@code @SideEffectsOnly} annotation that applies to
+   * a method through which a call can run the lambda (see {@link #methodsThatRun}): the functional
+   * interface method that the lambda implements, or another method of the functional interface, of
+   * one of its supertypes, or of another bound of an intersection target type. An annotation
+   * applies to a method if the method declares it or inherits it. The body must side-effect at most
+   * the expressions that each such annotation lists. Nothing else checks a lambda's body against
+   * those annotations: unlike an overriding method, a lambda does not inherit an annotation, and
+   * unlike a method reference, a lambda has no declaration to compare an annotation against.
    *
-   * <p>An expression that mentions the interface method's {@code this} is ignored. It denotes the
+   * <p>An expression that mentions an interface method's {@code this} is ignored. It denotes the
    * object that evaluating the lambda expression creates, and that object has no state that the
    * body can modify.
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
+   * <p>The body is checked even against the {@code @SideEffectsOnly} annotation of a method that is
+   * also {@code @SideEffectFree} or {@code @Pure}, as when one of the annotations is inherited.
+   * {@link #checkLambdaPurity} requires the body to be side-effect-free, but this check examines
+   * calls that {@link #checkLambdaPurity} does not, such as the implicit call to {@code iterator()}
+   * in an enhanced {@code for} loop.
    *
    * @param tree a lambda expression
    */
@@ -3435,16 +3750,51 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!checkPurityAnnotationsOption) {
       return;
     }
-    ExecutableElement interfaceMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
-    // The interface method might inherit the annotation rather than declare it, and
-    // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
-    // it; see `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
-    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
-        atypeFactory.getSideEffectsOnlyExpressionMap(interfaceMethod);
-    if (seOnlyExpressionStrings == null
-        || getPureOrSideEffectFreeAnnotation(interfaceMethod) != null) {
-      return;
+    ExecutableElement functionalMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
+    List<ExecutableElement> methods = methodsThatRun(tree, functionalMethod);
+    // The path to the lambda's body.  It is computed only if some method has a `@SideEffectsOnly`
+    // annotation, because `getPath` can be expensive and most lambdas need no such check.
+    TreePath body = null;
+    // The annotations that have been checked, as `getSideEffectsOnlyExpressionMap` returns them.
+    // A method that overrides another one in `methods` can inherit the same annotation.
+    Set<Map<ExecutableElement, List<String>>> checked = new HashSet<>();
+    for (ExecutableElement method : methods) {
+      // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
+      // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
+      // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          atypeFactory.getSideEffectsOnlyExpressionMap(method);
+      if (seOnlyExpressionStrings != null && checked.add(seOnlyExpressionStrings)) {
+        if (body == null) {
+          body = atypeFactory.getPath(tree.getBody());
+          if (body == null) {
+            // The body is not in the compilation unit that is being processed, so it cannot be
+            // checked.  This is the same conservative treatment that `visitMethod` gives a method
+            // body.
+            return;
+          }
+        }
+        checkLambdaSideEffectsOnly(tree, body, method, seOnlyExpressionStrings);
+      }
     }
+  }
+
+  /**
+   * Checks that the given lambda's body side-effects at most the expressions of the given
+   * {@code @SideEffectsOnly} annotation.
+   *
+   * @param tree a lambda expression
+   * @param body the path to the body of {@code tree}
+   * @param interfaceMethod a method through which a call can run {@code tree}; see {@link
+   *     #methodsThatRun}
+   * @param seOnlyExpressionStrings the {@code @SideEffectsOnly} expressions that apply to {@code
+   *     interfaceMethod}, indexed by the method whose declaration contains them
+   */
+  private void checkLambdaSideEffectsOnly(
+      LambdaExpressionTree tree,
+      TreePath body,
+      ExecutableElement interfaceMethod,
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<? extends VariableTree> lambdaParameters = tree.getParameters();
     if (interfaceMethod.getParameters().size() != lambdaParameters.size()) {
       // javac rejects a lambda whose arity differs from that of the interface method that the
@@ -3453,13 +3803,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           "lambda %s has %d parameters, but %s has %d",
           tree, lambdaParameters.size(), interfaceMethod, interfaceMethod.getParameters().size());
     }
-    TreePath body = atypeFactory.getPath(tree.getBody());
-    if (body == null) {
-      // The body is not in the compilation unit that is being processed, so it cannot be checked.
-      // This is the same conservative treatment that `visitMethod` gives a method body.
-      return;
-    }
-
     // Rewrite each of the interface method's formal parameters as the lambda's corresponding
     // parameter, which is what the lambda's body names it.
     JavaExpressionConverter converter =
@@ -3511,12 +3854,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * If the functional interface method that the given lambda implements is annotated
-   * {@code @SideEffectFree}, {@code @Deterministic}, or {@code @Pure}, checks the lambda's body
-   * against that annotation.
+   * Checks the lambda's body against the purity annotations ({@code @SideEffectFree},
+   * {@code @Deterministic}, or {@code @Pure}) of each method through which a call can run the
+   * lambda: the functional interface method that the lambda implements, and the other methods that
+   * {@link #methodsThatRun} returns. If the lambda is passed to a functional-interface parameter,
+   * also checks the body against the purity that the callee requires of it, which {@link
+   * #checkFunctionalArgument} recorded.
    *
-   * <p>Under {@code -Ainfer}, reports no error, but instead infers the purity of the functional
-   * interface method from the lambda's body.
+   * <p>Each error message, such as {@code purity.call}, names the methods whose annotations require
+   * the purity kind that the body lacks. Such a method might be a method of a superinterface or of
+   * another bound of an intersection target type, rather than the functional interface method, or
+   * it might be the callee that the lambda is passed to.
+   *
+   * <p>Under {@code -Ainfer}, reports no error, but instead infers the purity of those methods from
+   * the lambda's body.
    *
    * <p>The analogous check for a method reference is {@link
    * OverrideChecker#checkMethodReferencePurity}.
@@ -3526,31 +3877,49 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   protected void checkLambdaPurity(
       LambdaExpressionTree tree, AnnotatedExecutableType functionType) {
-    ExecutableElement functionalMethod = functionType.getElement();
-    EnumSet<PurityKind> purityKinds = PurityUtils.getPurityKinds(atypeFactory, functionalMethod);
-    // Do not report errors while inferring.  The purity annotations on `functionalMethod` may
-    // have been written by inference, which has not yet taken this lambda into account; the
-    // code below does that.  The annotations are checked when the inference output is
-    // type-checked.
-    boolean needToCheck = checkPurityAnnotations && !infer && !purityKinds.isEmpty();
-    if (!needToCheck && !infer) {
+    if (!checkPurityAnnotations && !infer) {
       // There is no work to do.
       return;
     }
+    List<ExecutableElement> methods = methodsThatRun(tree, functionType.getElement());
+    // The body must be at least as pure as each method through which a call can run it.
+    Map<ExecutableElement, EnumSet<PurityKind>> requirements = purityRequirements(methods);
+    // If the lambda is passed to a functional-interface parameter, the body must also have the
+    // purity that the callee requires of it; see `checkFunctionalArgument`.  The callee is named
+    // with the other methods in a diagnostic.
+    FunctionalArgumentRequirements argumentRequirements =
+        functionalArgumentRequirements.remove(tree);
+    if (argumentRequirements != null) {
+      argumentRequirements
+          .requirements()
+          .forEach((callee, kinds) ->
+              requirements.merge(callee, kinds, BaseTypeVisitor::unionOfPurityKinds));
+    }
+    EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
+    for (EnumSet<PurityKind> kinds : requirements.values()) {
+      purityKinds.addAll(kinds);
+    }
+    // Do not report errors while inferring.  The purity annotations on `methods` may have been
+    // written by inference, which has not yet taken this lambda into account; the code below does
+    // that.  The annotations are checked when the inference output is type-checked.
+    boolean needToCheck = checkPurityAnnotations && !infer && !purityKinds.isEmpty();
 
     TreePath body = new TreePath(getCurrentPath(), tree.getBody());
     if (needToCheck) {
+      // `checkFunctionalArgument` checked the body with the same enclosing method and assumptions.
       PurityResult r =
-          PurityChecker.checkPurity(
-              body,
-              atypeFactory,
-              TreePathUtil.enclosingMethod(getCurrentPath()),
-              atypeFactory.getProcessingEnv(),
-              assumeSideEffectFree,
-              assumeDeterministic,
-              assumePureGetters);
+          argumentRequirements != null
+              ? argumentRequirements.bodyPurity()
+              : PurityChecker.checkPurity(
+                  body,
+                  atypeFactory,
+                  TreePathUtil.enclosingMethod(getCurrentPath()),
+                  atypeFactory.getProcessingEnv(),
+                  assumeSideEffectFree,
+                  assumeDeterministic,
+                  assumePureGetters);
       if (!r.isPure(purityKinds)) {
-        reportPurityErrors(r, purityKinds);
+        reportLambdaPurityErrors(r, purityKinds, requirements);
       }
     }
 
@@ -3558,43 +3927,483 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       EnumSet<PurityKind> lambdaKinds =
           purityForInference(
                   Collections.singletonList(body), TreePathUtil.enclosingMethod(getCurrentPath()))
-              .getKinds()
-              .clone();
-      inferFunctionalMethodPurity(functionalMethod, lambdaKinds, tree);
+              .getKinds();
+      inferFunctionalMethodPurity(methods, lambdaKinds, tree);
     }
   }
 
   /**
-   * Records in whole-program inference the purity of the given functional interface method, and of
-   * each method that it overrides, as constrained by a lambda or a method reference that implements
-   * it. Whole-program inference lubs the recorded purity with the purity that it already has for
-   * each method. The lambda or method reference constrains the functional method's purity just as
-   * an overriding method does; see the treatment of overridden methods in {@link
-   * #checkPurityAnnotations}.
+   * Calls {@link #checkFunctionalArguments}, and returns the lambdas for which it recorded
+   * requirements. Call this before the arguments are scanned, and pass the result to {@link
+   * #finishFunctionalArgumentRequirements} after they are scanned, or to {@link
+   * #discardFunctionalArgumentRequirements} if scanning them throws an exception.
    *
-   * @param functionalMethod a functional interface method
-   * @param implementationKinds the purity kinds of a lambda or a method reference that implements
-   *     {@code functionalMethod}; this method modifies it
-   * @param tree the lambda or method reference; used for diagnostics
+   * @param callee the invoked method or constructor
+   * @param args the arguments to {@code callee}
+   * @return the lambdas for which {@link #checkFunctionalArguments} recorded requirements
+   */
+  private List<LambdaExpressionTree> recordFunctionalArguments(
+      ExecutableElement callee, List<? extends ExpressionTree> args) {
+    if (!checkPurityAnnotations || infer) {
+      // `checkFunctionalArguments` records nothing.
+      return Collections.emptyList();
+    }
+    List<LambdaExpressionTree> oldRecorded = lambdasRecordedByInvocation;
+    // An ArrayList allocates no storage until an element is added, and most invocations record
+    // nothing.
+    List<LambdaExpressionTree> recorded = new ArrayList<>();
+    lambdasRecordedByInvocation = recorded;
+    boolean succeeded = false;
+    try {
+      checkFunctionalArguments(callee, args);
+      succeeded = true;
+    } finally {
+      lambdasRecordedByInvocation = oldRecorded;
+      if (!succeeded) {
+        discardFunctionalArgumentRequirements(recorded);
+      }
+    }
+    return recorded;
+  }
+
+  /**
+   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement,
+   * during the current invocation, that the visit of the lambda did not consume, and discards the
+   * requirement. That happens only if a subclass overrides {@link #visitLambdaExpression} without
+   * calling {@code super}. A requirement that the visit of the lambda consumed is not checked
+   * again. If the arguments were not completely checked, because checking them threw an exception,
+   * call {@link #discardFunctionalArgumentRequirements} instead.
+   *
+   * <p>Requirements that an enclosing invocation recorded are not affected.
+   *
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
+   */
+  private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
+    try {
+      for (LambdaExpressionTree lambda : recorded) {
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      discardFunctionalArgumentRequirements(recorded);
+    }
+  }
+
+  /**
+   * Discards, without checking them, the requirements that {@link #checkFunctionalArguments}
+   * recorded for the current invocation. Call this instead of {@link
+   * #finishFunctionalArgumentRequirements} if checking the invocation's arguments threw an
+   * exception, so that no requirement outlives the invocation.
+   *
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
+   */
+  private void discardFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
+    for (LambdaExpressionTree lambda : recorded) {
+      functionalArgumentRequirements.remove(lambda);
+    }
+  }
+
+  /**
+   * Checks the body of {@code tree} against the purity that callees require of it, if {@link
+   * #checkLambdaPurity} did not do so. That happens only if a subclass overrides {@link
+   * #checkLambdaPurity} or {@link #visitLambdaExpression} without calling {@code super}. Each
+   * callee that requires purity of the lambda, which {@link #checkFunctionalArgument} recorded, is
+   * named in the diagnostic. In any case, discards what {@link #checkFunctionalArgument} recorded
+   * for {@code tree}.
+   *
+   * @param tree a lambda expression
+   */
+  private void checkUnconsumedFunctionalArgumentRequirements(LambdaExpressionTree tree) {
+    FunctionalArgumentRequirements argumentRequirements =
+        functionalArgumentRequirements.remove(tree);
+    if (argumentRequirements == null || !checkPurityAnnotations || infer) {
+      return;
+    }
+    EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
+    for (EnumSet<PurityKind> kinds : argumentRequirements.requirements().values()) {
+      purityKinds.addAll(kinds);
+    }
+    PurityResult r = argumentRequirements.bodyPurity();
+    if (!purityKinds.isEmpty() && !r.isPure(purityKinds)) {
+      reportLambdaPurityErrors(r, purityKinds, argumentRequirements.requirements());
+    }
+  }
+
+  /**
+   * Reports errors found during purity checking of a lambda body, by calling {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, as for a method body. Thus, a visitor that
+   * overrides that method also customizes the reporting of purity errors in a lambda body. By
+   * default, that method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)} with {@code
+   * requirements}, so that each error message names the methods that require the missing purity.
+   *
+   * @param result the result of the purity analysis
+   * @param expectedKinds the expected purity for the lambda body
+   * @param requirements the methods through which a call can run the lambda and the callees that
+   *     require purity of it, each with the purity kinds that it requires, which might not include
+   *     every kind in {@code expectedKinds}; used for diagnostics
+   */
+  private void reportLambdaPurityErrors(
+      PurityResult result,
+      EnumSet<PurityKind> expectedKinds,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
+    Map<ExecutableElement, EnumSet<PurityKind>> oldRequirements = lambdaPurityRequirements;
+    lambdaPurityRequirements = requirements;
+    try {
+      reportPurityErrors(result, expectedKinds);
+    } finally {
+      lambdaPurityRequirements = oldRequirements;
+    }
+  }
+
+  /**
+   * Returns the purity kinds of each of the given methods, for naming in a purity error message the
+   * methods that require a purity kind.
+   *
+   * @param methods methods through which a call can run a lambda; see {@link #methodsThatRun}
+   * @return the purity kinds of each method, in the order of {@code methods}
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> purityRequirements(
+      List<ExecutableElement> methods) {
+    Map<ExecutableElement, EnumSet<PurityKind>> result = new LinkedHashMap<>();
+    for (ExecutableElement method : methods) {
+      result.put(method, PurityUtils.getPurityKinds(atypeFactory, method));
+    }
+    return result;
+  }
+
+  /**
+   * Returns the union of two sets of purity kinds, without side-effecting either of them.
+   *
+   * @param kinds1 a set of purity kinds
+   * @param kinds2 a set of purity kinds
+   * @return the union of {@code kinds1} and {@code kinds2}
+   */
+  private static EnumSet<PurityKind> unionOfPurityKinds(
+      EnumSet<PurityKind> kinds1, EnumSet<PurityKind> kinds2) {
+    EnumSet<PurityKind> result = EnumSet.copyOf(kinds1);
+    result.addAll(kinds2);
+    return result;
+  }
+
+  /**
+   * Records in whole-program inference the purity of each of the given methods, as constrained by
+   * the given lambda or method reference, which a call through any of the methods can run.
+   * Whole-program inference lubs the recorded purity with the purity that it already has for each
+   * method. The lambda or method reference constrains each method's purity just as an overriding
+   * method does; see the treatment of overridden methods in {@link #checkPurityAnnotations}.
+   * Nothing is recorded for a method whose body this visitor skips (see {@link #isBodySkipped}).
+   *
+   * @param methods the methods through which a call can run {@code tree}, as {@link
+   *     #methodsThatRun} returns them
+   * @param implementationKinds the purity kinds of {@code tree}
+   * @param tree a lambda or a method reference; used for diagnostics
    */
   private void inferFunctionalMethodPurity(
-      ExecutableElement functionalMethod, EnumSet<PurityKind> implementationKinds, Tree tree) {
-    if (functionalMethod.getReturnType().getKind() == TypeKind.VOID) {
-      implementationKinds.remove(PurityKind.DETERMINISTIC);
-    }
+      List<ExecutableElement> methods, EnumSet<PurityKind> implementationKinds, Tree tree) {
     WholeProgramInference wpi = atypeFactory.getWholeProgramInference();
     if (wpi == null) {
       throw new BugInCF("No WPI while inferring purity of " + tree);
     }
-    // Do not infer a kind that would newly constrain the arguments at call sites.
-    implementationKinds = kindsSafeToInfer(functionalMethod, implementationKinds);
-    inferPurityAnno(implementationKinds, wpi, functionalMethod);
-    for (ExecutableElement overriddenElt :
-        ElementUtils.getOverriddenMethods(functionalMethod, types)) {
-      // A call to the overridden method may pass an argument that a call to `functionalMethod`
-      // may not, so the kinds that are safe to infer depend on the method.
-      inferPurityAnno(kindsSafeToInfer(overriddenElt, implementationKinds), wpi, overriddenElt);
+    // Compute the override relationships among `methods` once, rather than once per method.
+    Map<ExecutableElement, List<ExecutableElement>> inheritors = inheritorsAmong(methods);
+    for (ExecutableElement method : methods) {
+      if (isBodySkipped(method)) {
+        // Inference lubs the purity of `tree` with that of the method's body, but the body is not
+        // analyzed.  Inferring from `tree` alone could make the method purer than its body.  The
+        // checks of `tree` against the method are unaffected.
+        continue;
+      }
+      EnumSet<PurityKind> kinds = EnumSet.copyOf(implementationKinds);
+      if (method.getReturnType().getKind() == TypeKind.VOID) {
+        kinds.remove(PurityKind.DETERMINISTIC);
+      }
+      // Do not infer a kind that would newly constrain the arguments at call sites.  The methods
+      // have different parameters, so the kinds that are safe to infer depend on the method.
+      inferPurityAnno(
+          kindsSafeToInferWithInheritors(
+              method, kinds, inheritors.getOrDefault(method, Collections.emptyList())),
+          wpi,
+          method);
     }
+  }
+
+  /**
+   * Returns true if {@code method} has a body in source code that this visitor does not analyze,
+   * because of {@code -AskipDefs}, {@code -AonlyDefs}, {@code -AskipFiles}, or {@link
+   * #shouldSkipClass}.
+   *
+   * @param method a method
+   * @return true if {@code method} has a body in source code that this visitor skips
+   */
+  private boolean isBodySkipped(ExecutableElement method) {
+    if (method.getModifiers().contains(Modifier.ABSTRACT)) {
+      return false;
+    }
+    MethodTree methodTree = trees.getTree(method);
+    if (methodTree == null) {
+      // The method is not in source code.
+      return false;
+    }
+    if (checker.shouldSkipDefs(methodTree)) {
+      return true;
+    }
+    // A class that `visitClass` skips is skipped with every class nested in it.
+    for (Element enclosing = method.getEnclosingElement();
+        enclosing != null;
+        enclosing = enclosing.getEnclosingElement()) {
+      if (enclosing instanceof TypeElement enclosingType) {
+        ClassTree classTree = trees.getTree(enclosingType);
+        if (classTree != null
+            && (checker.shouldSkipDefs(classTree)
+                || checker.shouldSkipFiles(classTree)
+                || shouldSkipClass(classTree))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns a map from each of {@code methods} to the other elements of {@code methods} that
+   * override it. A method that no other element of {@code methods} overrides is not a key.
+   *
+   * @param methods methods
+   * @return a map from each method in {@code methods} to the other methods in {@code methods} that
+   *     override it
+   */
+  private Map<ExecutableElement, List<ExecutableElement>> inheritorsAmong(
+      List<ExecutableElement> methods) {
+    Set<ExecutableElement> methodSet = new HashSet<>(methods);
+    Map<ExecutableElement, List<ExecutableElement>> result = new HashMap<>();
+    for (ExecutableElement other : methods) {
+      for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(other, types)) {
+        if (!overridden.equals(other) && methodSet.contains(overridden)) {
+          List<ExecutableElement> overriders =
+              result.computeIfAbsent(overridden, k -> new ArrayList<>());
+          if (!overriders.contains(other)) {
+            overriders.add(other);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the purity kinds that whole-program inference can infer for {@code method}, as {@link
+   * #kindsSafeToInfer} does, but also accounting for each of {@code inheritors}, which override
+   * {@code method}. Such a method inherits {@code method}'s purity annotations, so a kind inferred
+   * for {@code method} must not newly constrain the arguments at calls to it either.
+   *
+   * <p>Other overriders of {@code method}, which might not even be in the program being analyzed,
+   * inherit the inferred kinds too. Such an overrider has the same parameter types as {@code
+   * method}, except that a parameter whose type is a type variable of {@code method}'s class can
+   * have a functional-interface type in the overrider, as {@code int run(Callback f)} overrides
+   * {@code int run(T f)} of {@code Parent<T>}, and a parameter whose type is a type variable of
+   * {@code method} with an intersection bound can have the erasure of that bound in the overrider.
+   * A call to that overrider would newly require purity of its argument. So, for a {@code method}
+   * that has a parameter of the former kind, the result is just the written kinds of {@code
+   * method}. For a parameter of the latter kind, the result omits only the kinds that a call to the
+   * overrider would newly require of its argument, given the purity of the functional method of the
+   * erasure. For example, if {@code Callback.get} is {@code @Pure}, then a call to {@code int
+   * run(Callback f)} requires nothing new of its argument even if {@code run} is {@code @Pure}.
+   *
+   * @param method a method
+   * @param kinds the purity kinds that might be inferred for {@code method}
+   * @param inheritors the methods, among those through which a call can run a given lambda or
+   *     method reference, that override {@code method}
+   * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
+   *     {@code method} and to its overriders would not newly require of arguments
+   */
+  private EnumSet<PurityKind> kindsSafeToInferWithInheritors(
+      ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> inheritors) {
+    if (mightHaveFunctionalParameterInOverrider(method)) {
+      return writtenPurityKinds(method);
+    }
+    List<ExecutableElement> erasedBoundFunctions = erasedBoundFunctionalMethods(method);
+    EnumSet<PurityKind> result = kindsSafeToInfer(method, kinds, erasedBoundFunctions);
+    if (inheritors.isEmpty()) {
+      return result;
+    }
+    // A kind written on `method` is inherited already, so it constrains no call newly.
+    EnumSet<PurityKind> written = writtenPurityKinds(method);
+    // Discarding a kind can make another one newly required (see `kindsSafeToInfer`), so repeat
+    // until no method's filter discards anything.  `result` never grows, so this terminates.
+    while (true) {
+      EnumSet<PurityKind> unsafe = EnumSet.noneOf(PurityKind.class);
+      for (ExecutableElement inheritor : inheritors) {
+        EnumSet<PurityKind> unsafeForInheritor = EnumSet.copyOf(result);
+        unsafeForInheritor.removeAll(kindsSafeToInfer(inheritor, result));
+        unsafe.addAll(unsafeForInheritor);
+      }
+      unsafe.removeAll(written);
+      if (unsafe.isEmpty()) {
+        return result;
+      }
+      result.removeAll(unsafe);
+      result = kindsSafeToInfer(method, result, erasedBoundFunctions);
+    }
+  }
+
+  /**
+   * Returns true if an override of {@code method} might have a functional-interface parameter, or a
+   * parameter with a different functional method, where {@code method} has a parameter whose type
+   * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
+   * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
+   * through other type variables, a type variable of the class. A type variable of the class whose
+   * effective upper bound is a class other than {@code Object}, as {@code T} in {@code interface
+   * Sink<T extends Number>}, in {@code T extends String}, or in {@code T extends Number &
+   * Runnable}, does not count, because no override can replace it by a type that holds code (see
+   * {@link #isBoundedByProperClass}): an overrider can specialize it only to a subclass, which is
+   * not a functional interface. Nor does a type variable of the class whose bound is a sealed
+   * interface whose permitted subtypes are final classes, as in {@code T extends Closed} where
+   * {@code sealed interface Closed permits Only} and {@code final class Only implements Closed}
+   * (see {@link #hasClosedSealedBound}). An overrider's other parameter types are the same as
+   * {@code method}'s, or are the erasures of intersection bounds; see {@link
+   * #erasedBoundFunctionalMethods}.
+   *
+   * @param method a method
+   * @return true if {@code method} can be overridden and has a parameter whose type is, or is
+   *     bounded by, a type variable of its class that an overrider can specialize to a functional
+   *     interface type
+   */
+  private boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
+    if (!isOverridable(method)) {
+      return false;
+    }
+    for (VariableElement param : method.getParameters()) {
+      TypeMirror type = param.asType();
+      while (type instanceof TypeVariable typeVar) {
+        if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)
+            && !isBoundedByProperClass(typeVar)
+            && !hasClosedSealedBound(typeVar)) {
+          // A type variable of a class.  An override can replace it by any type within its bound,
+          // which might be a type that holds code.
+          return true;
+        }
+        type = typeVar.getUpperBound();
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the functional methods of the parameters that an overrider of {@code method} can have
+   * in place of parameters of {@code method} whose types are type variables of {@code method} with
+   * intersection bounds. Such a parameter's type is a type variable of {@code method} whose upper
+   * bound is, directly or through other type variables, an intersection type whose erasure is a
+   * functional-interface type that holds code (see {@link PurityChecker#functionalMethodOfType}),
+   * as in {@code <T extends Callback & Extra> int run(T f)}: an overrider can take the erasure of
+   * the bound, as in {@code int run(Callback f)}, whose functional method is {@code Callback}'s. An
+   * intersection type whose erasure is a class, as in {@code <T extends Number & Comparable<T>> int
+   * put(T n)}, contributes nothing, because an overrider's parameter of type {@code Number} does
+   * not hold code.
+   *
+   * @param method a method
+   * @return the functional methods of the erasures of the intersection bounds of the parameter
+   *     types of {@code method}, or an empty list if {@code method} cannot be overridden
+   */
+  private List<ExecutableElement> erasedBoundFunctionalMethods(ExecutableElement method) {
+    if (!isOverridable(method)) {
+      return Collections.emptyList();
+    }
+    List<ExecutableElement> result = new ArrayList<>();
+    for (VariableElement param : method.getParameters()) {
+      TypeMirror type = param.asType();
+      while (type instanceof TypeVariable typeVar) {
+        type = typeVar.getUpperBound();
+      }
+      if (type.getKind() == TypeKind.INTERSECTION) {
+        ExecutableElement function =
+            PurityChecker.functionalMethodOfType(
+                types.erasure(type), atypeFactory.getProcessingEnv());
+        if (function != null && !result.contains(function)) {
+          result.add(function);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the effective upper bound of {@code typeVar} is a class other than {@code
+   * Object}, as in {@code T extends Number} or {@code T extends Number & Runnable}, possibly
+   * through other type variables or as the first component of an intersection. Every subtype of
+   * such a bound is a class type, a type variable, or an intersection with a class component, none
+   * of which is a functional interface type, so an overrider that specializes {@code typeVar}
+   * cannot have a functional-interface parameter in its place. An unbounded type variable, or one
+   * bounded by an interface, does not count: an override can replace it by a functional interface
+   * type, such as {@code Runnable}.
+   *
+   * @param typeVar a type variable
+   * @return true if the erasure of {@code typeVar} is a class other than {@code Object}
+   */
+  private boolean isBoundedByProperClass(TypeVariable typeVar) {
+    TypeMirror erasure = types.erasure(typeVar);
+    return erasure instanceof DeclaredType declaredErasure
+        && !declaredErasure.asElement().getKind().isInterface()
+        && !TypesUtils.isObject(erasure);
+  }
+
+  /**
+   * Returns true if the erasure of the upper bound of {@code typeVar}, after following any type
+   * variables, is a sealed interface whose permitted subtypes are all final classes or, in turn,
+   * such sealed interfaces, as for {@code T extends Closed} where {@code sealed interface Closed
+   * permits Only} and {@code final class Only implements Closed}. Then {@code typeVar} can stand
+   * only for such a type. None of them is a functional interface: a sealed interface is not one
+   * (JLS 9.8), and neither is a class. So an overrider that specializes {@code typeVar} cannot have
+   * a functional-interface parameter in its place.
+   *
+   * @param typeVar a type variable
+   * @return true if the erasure of the upper bound of {@code typeVar} is a sealed interface whose
+   *     permitted subtypes are all final classes or such sealed interfaces
+   */
+  private boolean hasClosedSealedBound(TypeVariable typeVar) {
+    TypeMirror bound = typeVar.getUpperBound();
+    while (bound instanceof TypeVariable boundVar) {
+      bound = boundVar.getUpperBound();
+    }
+    // The erasure of an intersection type is its first bound.  Every type that the type variable
+    // can stand for is a subtype of it.
+    TypeMirror erasure = types.erasure(bound);
+    if (erasure.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    return isClosedSealedInterface(
+        (TypeElement) ((DeclaredType) erasure).asElement(), new HashSet<>());
+  }
+
+  /**
+   * Returns true if {@code type} is a sealed interface whose permitted subtypes are all final
+   * classes or, in turn, such sealed interfaces.
+   *
+   * @param type a class or interface
+   * @param visited the sealed interfaces that the current traversal has reached; side-effected by
+   *     this method. It prevents examining a type once per path to it, which could take exponential
+   *     time because a type can be a permitted subtype of multiple interfaces.
+   * @return true if {@code type} is a sealed interface whose permitted subtypes are all final
+   *     classes or such sealed interfaces, or if {@code type} is in {@code visited}. In the latter
+   *     case, true is safe because the whole traversal fails as soon as any type in it does.
+   */
+  private static boolean isClosedSealedInterface(TypeElement type, Set<TypeElement> visited) {
+    if (!type.getKind().isInterface() || !type.getModifiers().contains(Modifier.SEALED)) {
+      return false;
+    }
+    if (!visited.add(type)) {
+      return true;
+    }
+    for (TypeMirror permitted : type.getPermittedSubclasses()) {
+      TypeElement subtype = (TypeElement) ((DeclaredType) permitted).asElement();
+      boolean isFinalClass =
+          subtype.getKind().isClass() && subtype.getModifiers().contains(Modifier.FINAL);
+      if (!isFinalClass && !isClosedSealedInterface(subtype, visited)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
@@ -3607,10 +4416,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Records in whole-program inference the purity of the functional interface method that the given
-   * method reference implements, as constrained by the purity annotations of the referenced method.
-   * This is the analogue, for a method reference, of the inference that {@link #checkLambdaPurity}
-   * performs for a lambda.
+   * Records in whole-program inference the purity of each method through which a call can run the
+   * given method reference (see {@link #methodsThatRun}), as constrained by the purity annotations
+   * of the referenced method and, if the method reference's qualifier is an effectively final
+   * functional-interface parameter of the enclosing method, by the purity that the caller of that
+   * method was required to check. This is the analogue, for a method reference, of the inference
+   * that {@link #checkLambdaPurity} performs for a lambda.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
@@ -3622,7 +4433,216 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     ExecutableElement functionalMethod =
         TreeUtils.findFunction(tree, atypeFactory.getProcessingEnv());
     // Like `purityForInference`, ignore the -Aassume* command-line options.
-    inferFunctionalMethodPurity(functionalMethod, referencedMethodPurityKinds(tree), tree);
+    EnumSet<PurityKind> referencedKinds = referencedMethodPurityKinds(tree);
+    // `f::get`, where `f` is an effectively final functional-interface parameter of the enclosing
+    // method, denotes code that the caller of that method was required to check, as in
+    // `implementationPurityKinds`.  The guarantee is empty for any other qualifier, such as a local
+    // variable.
+    referencedKinds.addAll(
+        PurityChecker.functionalParameterCallPurity(
+            atypeFactory,
+            tree.getQualifierExpression(),
+            TreeUtils.elementFromUse(tree),
+            TreePathUtil.enclosingMethod(getCurrentPath()),
+            atypeFactory.getProcessingEnv()));
+    inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
+  }
+
+  /**
+   * Returns the methods through which a call can run the given lambda or method reference: the
+   * functional interface method that it implements, and every other method of the functional
+   * interface or of its supertypes that is override-equivalent to that method in the functional
+   * interface (JLS 8.4.2). The latter include each method that the functional interface method
+   * overrides, and each abstract method that the functional interface inherits from another
+   * superinterface, as {@code A.run} and {@code B.run} in {@code interface C extends A, B}.
+   *
+   * <p>If the target of the lambda or method reference is an intersection type, as in {@code (A &
+   * B) C::m} or as for an argument whose parameter type is {@code T} where {@code <T extends A &
+   * B>}, the result also includes each method of every bound and of its supertypes that is
+   * override-equivalent to the functional interface method as a member of that bound, as javac
+   * grounds it. The object that the lambda or method reference evaluates to has every bound's type,
+   * so a call through any of those methods can run it. Likewise, for a target that is a
+   * parameterized type, the result includes each method that is override-equivalent to the
+   * functional interface method as a member of the ground target type, as {@code DefaultRun.run}
+   * for a target {@code StringRun<String>}, where {@code interface DefaultRun<T> { default void
+   * run(T x) {} }} and {@code interface StringRun<T> extends DefaultRun<T> { void run(String x);
+   * }}.
+   *
+   * <p>The result contains no method of {@code Object}. A public method of {@code Object} is never
+   * a functional interface method (JLS 9.8), and code outside {@code java.lang} cannot call a
+   * protected method of {@code Object}, such as {@code clone}, on the object that a lambda or a
+   * method reference evaluates to.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the methods through which a call can run {@code tree}, starting with {@code
+   *     functionalMethod}
+   * @see #callableDeclarationsThatRun
+   */
+  List<ExecutableElement> methodsThatRun(Tree tree, ExecutableElement functionalMethod) {
+    return callableDeclarationsThatRun(tree, functionalMethod).stream()
+        .map(CallableDeclaration::declaration)
+        .toList();
+  }
+
+  /**
+   * Returns the methods that {@link #methodsThatRun} returns, each together with the type through
+   * which a call to it can run the given lambda or method reference: the type that declares or
+   * inherits the functional interface method, or, for a method of another bound of an intersection
+   * cast, that bound.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the methods through which a call can run {@code tree}, starting with {@code
+   *     functionalMethod}, each with the type through which such a call is made
+   */
+  List<CallableDeclaration> callableDeclarationsThatRun(
+      Tree tree, ExecutableElement functionalMethod) {
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
+    TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
+    TypeMirror erasedOwner = types.erasure(owner.asType());
+    // The type that the functional method is a member of.  For an intersection target, it is one of
+    // the ground bounds.
+    DeclaredType targetType = null;
+    for (DeclaredType bound : targetBounds) {
+      if (types.isSubtype(types.erasure(bound), erasedOwner)) {
+        targetType = bound;
+        break;
+      }
+    }
+    // The ground target types, as javac attributes them, through whose members the methods that
+    // can run `tree` are found:  the bounds of an intersection target, or else the target type.
+    List<DeclaredType> groundTargets = targetBounds;
+    if (targetType == null) {
+      TypeMirror treeType = TreeUtils.typeOf(tree);
+      if (treeType instanceof DeclaredType declaredTreeType
+          && types.isSubtype(types.erasure(declaredTreeType), erasedOwner)) {
+        targetType = declaredTreeType;
+        if (declaredTreeType.getTypeArguments().stream()
+            .noneMatch(arg -> arg.getKind() == TypeKind.WILDCARD)) {
+          groundTargets = Collections.singletonList(declaredTreeType);
+        }
+      } else {
+        targetType = (DeclaredType) owner.asType();
+      }
+    }
+
+    List<CallableDeclaration> result = new ArrayList<>();
+    // The declarations in `result`, for fast membership tests.
+    Set<ExecutableElement> found = new HashSet<>();
+    result.add(new CallableDeclaration(functionalMethod, targetType));
+    found.add(functionalMethod);
+    TypeElement functionalInterface = (TypeElement) targetType.asElement();
+    // Use the functional interface's declared type, whose type arguments are its own type
+    // variables, so that a wildcard in the type of `tree` does not matter.
+    DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
+    ExecutableType functionalMethodType =
+        (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
+    for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
+      if (TypesUtils.isObject(supertype.asType())) {
+        continue;
+      }
+      for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+        if (!method.equals(functionalMethod)
+            && isOverrideEquivalent(method, interfaceType, functionalMethod, functionalMethodType)
+            && found.add(method)) {
+          result.add(new CallableDeclaration(method, targetType));
+        }
+      }
+    }
+
+    if (!groundTargets.isEmpty()) {
+      // The ground targets' type arguments are the ones that javac grounded, so compare against
+      // the functional method as a member of the target type, whose type arguments are also
+      // grounded by javac.  The target type is one of `groundTargets`, because one of them
+      // declares or inherits the functional method.
+      ExecutableType targetMethodType =
+          (ExecutableType) types.asMemberOf(targetType, functionalMethod);
+      // A supertype that the loop above visited is visited again, because one of its methods
+      // might match only as a member of a ground target.  For example, given `interface X<T> {
+      // default void run(T x) {} }` and `interface Y<T> extends X<T> { void run(String x); }`, a
+      // lambda whose target is `Y<String>` or `Y<String> & Serializable` implements `Y.run`, and
+      // `X.run` matches it as a member of `Y<String>` but not as a member of `Y<T>`.
+      Set<TypeElement> visited = new HashSet<>();
+      for (DeclaredType bound : groundTargets) {
+        for (TypeElement supertype :
+            ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
+          if (!visited.add(supertype) || TypesUtils.isObject(supertype.asType())) {
+            continue;
+          }
+          for (ExecutableElement method :
+              ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+            if (!found.contains(method)
+                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+              found.add(method);
+              result.add(new CallableDeclaration(method, bound));
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code method}, as a member of {@code type}, is an instance method that is
+   * override-equivalent to {@code functionalMethod}, whose type is {@code functionalMethodType}
+   * (JLS 8.4.2).
+   *
+   * @param method a method of {@code type} or of one of its supertypes
+   * @param type a type
+   * @param functionalMethod a functional interface method
+   * @param functionalMethodType the type of {@code functionalMethod}, as a member of a subtype or a
+   *     supertype of {@code type}
+   * @return true if {@code method} is override-equivalent to {@code functionalMethod}
+   */
+  private boolean isOverrideEquivalent(
+      ExecutableElement method,
+      DeclaredType type,
+      ExecutableElement functionalMethod,
+      ExecutableType functionalMethodType) {
+    if (!method.getSimpleName().contentEquals(functionalMethod.getSimpleName())
+        || method.getModifiers().contains(Modifier.STATIC)
+        || method.getModifiers().contains(Modifier.PRIVATE)) {
+      return false;
+    }
+    ExecutableType methodType = (ExecutableType) types.asMemberOf(type, method);
+    return types.isSubsignature(functionalMethodType, methodType)
+        || types.isSubsignature(methodType, functionalMethodType);
+  }
+
+  /**
+   * If the target of the given lambda or method reference is an intersection type, returns the
+   * bounds of that type that are class or interface types. Otherwise, returns an empty list.
+   *
+   * <p>The target is an intersection type if the lambda or method reference is cast to one, or if
+   * it is an argument whose inferred target is one, as for a parameter of type {@code T} where
+   * {@code <T extends A & B>}.
+   *
+   * <p>The bounds are those of javac's type for the lambda or method reference, not those of the
+   * written type. They are ground (JLS 9.9, 15.27.3): javac instantiates each bound with the
+   * parameter types of an explicitly typed lambda (JLS 18.5.3) and replaces it by a
+   * parameterization without wildcards. For example, the bound {@code Open<? super Callback>}
+   * becomes {@code Open<Callback>}, or {@code Open<Object>} if the lambda's parameter is declared
+   * as {@code Object}. These are the bounds that javac uses when it determines which methods the
+   * lambda or method reference implements.
+   *
+   * @param tree a lambda or a method reference
+   * @return the ground bounds, as javac attributes them, of the intersection type that is the
+   *     target of {@code tree}, or an empty list
+   */
+  private List<DeclaredType> intersectionTargetBounds(Tree tree) {
+    if (!(TreeUtils.typeOf(tree) instanceof IntersectionType intersection)) {
+      return Collections.emptyList();
+    }
+    List<DeclaredType> result = new ArrayList<>();
+    for (TypeMirror bound : intersection.getBounds()) {
+      if (bound.getKind() == TypeKind.DECLARED) {
+        result.add((DeclaredType) bound);
+      }
+    }
+    return result;
   }
 
   /**

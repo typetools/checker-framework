@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +25,7 @@ import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.basetype.BaseTypeVisitor.CallableDeclaration;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -291,6 +293,13 @@ public class OverrideChecker {
    */
   public boolean checkOverride() {
     if (visitor.checker.shouldSkipUses(overriddenType.getUnderlyingType().asElement())) {
+      // Skip the qualifier checks against the overridden method.  Still check a method
+      // reference's purity, which `-AskipUses` does not affect, as it does not affect a lambda's
+      // purity check.  The method reference might implement methods of other types as well, such
+      // as other bounds of an intersection type.
+      if (isMethodReference) {
+        return checkMethodReferencePurity();
+      }
       return true;
     }
 
@@ -299,7 +308,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      checkMethodReferencePurity();
+      result &= checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -310,40 +319,106 @@ public class OverrideChecker {
   }
 
   /**
-   * Checks that the referenced method is at least as pure as the functional interface method that
-   * the method reference implements.
+   * Checks that the referenced method is at least as pure as each method through which a call can
+   * run it: the functional interface method that the method reference implements, and the other
+   * methods that {@link BaseTypeVisitor#methodsThatRun} returns.
+   *
+   * <p>Reports an error for each of those methods that requires a purity kind that the referenced
+   * method lacks, except a method whose missing kinds are among those of another reported method.
+   * Thus, the errors together name every missing kind, and no error is redundant.
+   *
+   * <p>Like the purity check of a lambda body, this check is performed even if a method's declaring
+   * type is in {@code -AskipUses}. That option suppresses checks of uses of a type, but the purity
+   * of the code that implements a method is not a use of the type that declares the method.
    *
    * <p>Only a method reference needs this check. A method that overrides another one inherits its
    * purity annotations, and is checked by {@link BaseTypeVisitor#checkPurityAnnotations}.
    *
-   * <p>Under {@code -Ainfer}, reports no error. {@link BaseTypeVisitor#inferMethodReferencePurity}
-   * instead uses the method reference to infer the purity of the functional interface method.
+   * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
+   * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
+   * the same methods.
+   *
+   * @return true if this reported no error
    */
-  private void checkMethodReferencePurity() {
+  private boolean checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return;
+      return true;
     }
-    EnumSet<PurityKind> superPurity =
-        PurityUtils.getPurityKinds(visitor.atypeFactory, overridden.getElement());
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
     EnumSet<PurityKind> subPurity =
         visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
-    if (!subPurity.containsAll(superPurity)) {
+    // The methods to report, each paired with the purity kinds that it requires and the
+    // referenced method lacks.  No element's kinds are a subset of another element's kinds.
+    Map<CallableDeclaration, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    for (CallableDeclaration callable :
+        visitor.callableDeclarationsThatRun(overriderTree, overridden.getElement())) {
+      ExecutableElement declaration = callable.declaration();
+      EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(visitor.atypeFactory, declaration);
+      missing.removeAll(subPurity);
+      if (missing.isEmpty()
+          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+        continue;
+      }
+      toReport.values().removeIf(missing::containsAll);
+      toReport.put(callable, missing);
+    }
+
+    for (CallableDeclaration callable : toReport.keySet()) {
+      ExecutableElement declaration = callable.declaration();
+      TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
+      // The type that the error message says declares `declaration`.  It is the type that imposes
+      // the requirement, not the target type that inherits `declaration` from it.
+      AnnotatedTypeMirror declarationOwnerType;
+      AnnotatedExecutableType declarationType;
+      if (types.isSubtype(
+          types.erasure(overriddenType.getUnderlyingType()),
+          types.erasure(declaringType.asType()))) {
+        // View the declaring type as a supertype of the target type, so that its type arguments
+        // are those in the method's signature.
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory,
+                overriddenType,
+                visitor.atypeFactory.getAnnotatedType(declaringType));
+        declarationType =
+            declaration.equals(overridden.getElement())
+                ? overridden
+                : AnnotatedTypes.asMemberOf(
+                    types, visitor.atypeFactory, overriddenType, declaration);
+      } else {
+        // The declaration is in the hierarchy of another bound of an intersection target, which
+        // `callable.receiverType()` is.  View the declaring type as a supertype of that bound, so
+        // that its type arguments are those that the bound supplies, as `Wide<CharSequence>` for
+        // `Wide<T>` when the bound is `WideBound extends Wide<CharSequence>`.  The message omits
+        // qualifiers, so default qualifiers suffice.
+        AnnotatedDeclaredType bound =
+            (AnnotatedDeclaredType)
+                AnnotatedTypeMirror.createType(
+                    callable.receiverType(), visitor.atypeFactory, false);
+        visitor.atypeFactory.addDefaultAnnotations(bound);
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory, bound, visitor.atypeFactory.getAnnotatedType(declaringType));
+        declarationType =
+            AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, bound, declaration);
+      }
       visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
           UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
           UNQUALIFIED_TYPE_FORMATTER.format(overrider),
-          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
-          BaseTypeVisitor.purityKindsToString(superPurity),
-          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationOwnerType),
+          BaseTypeVisitor.purityKindsToString(
+              PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
+    return toReport.isEmpty();
   }
 
   /**
@@ -639,9 +714,7 @@ public class OverrideChecker {
         MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree);
     // These act like a traditional override
     if (methodRefKind == MemberReferenceKind.UNBOUND) {
-      AnnotatedTypeMirror overriderReceiver = overrider.getReceiverType();
-      assert overriderReceiver != null
-          : "@AssumeAssertion(nullness): an unbound method reference refers to an instance method";
+      AnnotatedTypeMirror overriderReceiver = receiverType(overrider);
       AnnotatedTypeMirror overriddenReceiver = overridden.getParameterTypes().get(0);
       boolean success = visitor.typeHierarchy.isSubtype(overriddenReceiver, overriderReceiver);
       if (!success) {
@@ -665,16 +738,13 @@ public class OverrideChecker {
       case UNBOUND:
         throw new BugInCF("Case UNBOUND should already be handled.");
       case SUPER:
-        receiverDecl = overrider.getReceiverType();
+        receiverDecl = receiverType(overrider);
         receiverArg = visitor.atypeFactory.getAnnotatedType(memberTree.getQualifierExpression());
 
-        AnnotatedTypeMirror selfType = visitor.atypeFactory.getSelfType(memberTree);
-        assert selfType != null
-            : "@AssumeAssertion(nullness): a method reference that uses super is within a class";
-        receiverArg.replaceAnnotations(selfType.getPrimaryAnnotations());
+        receiverArg.replaceAnnotations(selfType(memberTree).getPrimaryAnnotations());
         break;
       case BOUND:
-        receiverDecl = overrider.getReceiverType();
+        receiverDecl = receiverType(overrider);
         receiverArg = overriderType;
         break;
       case IMPLICIT_INNER:
@@ -687,18 +757,20 @@ public class OverrideChecker {
         // So a member reference can only refer to an inner class constructor if a type
         // that encloses the inner class can be found. So either "this" is that
         // enclosing type or "this" has an enclosing type that is that type.
-        receiverDecl = overrider.getReceiverType();
-        receiverArg = visitor.atypeFactory.getSelfType(memberTree);
-        assert receiverDecl != null && receiverArg != null
-            : "@AssumeAssertion(nullness): an inner class constructor has a receiver, and its"
-                + " method reference is within a class";
+        receiverDecl = receiverType(overrider);
+        AnnotatedDeclaredType enclosingInstance = selfType(memberTree);
         while (!TypesUtils.isErasedSubtype(
-            receiverArg.getUnderlyingType(), receiverDecl.getUnderlyingType(), types)) {
-          receiverArg = ((AnnotatedDeclaredType) receiverArg).getEnclosingType();
-          assert receiverArg != null
-              : "@AssumeAssertion(nullness): JLS 15.13.1 requires an enclosing type to exist";
+            enclosingInstance.getUnderlyingType(), receiverDecl.getUnderlyingType(), types)) {
+          AnnotatedDeclaredType enclosingType = enclosingInstance.getEnclosingType();
+          if (enclosingType == null) {
+            // javac rejects the method reference if no enclosing instance can be found.
+            throw new BugInCF(
+                "No type that encloses %s is a subtype of %s, for %s",
+                selfType(memberTree), receiverDecl, memberTree);
+          }
+          enclosingInstance = enclosingType;
         }
-
+        receiverArg = enclosingInstance;
         break;
       case TOPLEVEL:
       case STATIC:
@@ -727,15 +799,43 @@ public class OverrideChecker {
   }
 
   /**
+   * Returns the receiver type of the given method, which must have one.
+   *
+   * @param method the type of an instance method or of an inner class constructor
+   * @return the receiver type of {@code method}
+   */
+  private static AnnotatedDeclaredType receiverType(AnnotatedExecutableType method) {
+    AnnotatedDeclaredType result = method.getReceiverType();
+    if (result == null) {
+      throw new BugInCF("%s has no receiver type", method);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the type of {@code this} at the given method reference, which must be in a context that
+   * has a {@code this}.
+   *
+   * @param memberTree a method reference whose kind is {@code SUPER} or {@code IMPLICIT_INNER}
+   * @return the type of {@code this} at {@code memberTree}
+   */
+  private AnnotatedDeclaredType selfType(MemberReferenceTree memberTree) {
+    AnnotatedDeclaredType result = visitor.atypeFactory.getSelfType(memberTree);
+    if (result == null) {
+      throw new BugInCF("No type for this at %s", memberTree);
+    }
+    return result;
+  }
+
+  /**
    * Issues an "override.receiver" error if the receiver override is not valid.
    *
    * @return true if the override is legal
    */
   protected boolean checkReceiverOverride() {
-    AnnotatedDeclaredType overriderReceiver = overrider.getReceiverType();
-    AnnotatedDeclaredType overriddenReceiver = overridden.getReceiverType();
-    assert overriderReceiver != null && overriddenReceiver != null
-        : "@AssumeAssertion(nullness): only an instance method overrides another method";
+    // An overriding method and the method that it overrides are instance methods.
+    AnnotatedDeclaredType overriderReceiver = receiverType(overrider);
+    AnnotatedDeclaredType overriddenReceiver = receiverType(overridden);
     // Check the receiver type.
     // Just check primary annotations rather than using `isSubtype()`.  `isSubtype()` requires its
     // arguments to be actual subtypes with respect to the JLS, but an overrider receiver is not a
