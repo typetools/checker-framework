@@ -61,6 +61,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,8 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -4160,74 +4163,105 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code type} contains an occurrence of {@code typeParameter} whose primary
-   * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
-   * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
-   * qualifier. The bounds of type variables are not searched.
+   * Returns true if the Java type {@code exprTM} determines the type argument, qualifiers included,
+   * that instantiates {@code typeParameter} in a value whose type is both {@code exprTM} and an
+   * instantiation of {@code genericType}.
    *
-   * @param type an annotated type, such as a supertype of a generic class
-   * @param typeParameter a type parameter of the generic class
-   * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
-   *     qualifiers of its type argument
-   */
-  private boolean containsQualifierPreservingOccurrence(
-      AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
-    return containsQualifierPreservingOccurrence(
-        type, typeParameter, Collections.newSetFromMap(new IdentityHashMap<>()));
-  }
-
-  /**
-   * Implements {@link #containsQualifierPreservingOccurrence(AnnotatedTypeMirror,
-   * AnnotatedTypeVariable)}. A type can be cyclic: for example, the type argument of the raw type
-   * {@code Raw}, where {@code class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw}
-   * again. So this method does not search a type that it has already searched or is searching. The
-   * result for such a type is false, because the search that visited the type first finds any
-   * occurrence within it.
+   * <p>For example, if {@code genericType} is {@code Collection<List<T>>}, then {@code
+   * Collection<List<String>>} and {@code Collection<? extends List<String>>} determine the type
+   * argument for {@code T}, but {@code Collection<?>} and {@code Collection<E>} do not.
    *
-   * @param type an annotated type, such as a supertype of a generic class
+   * <p>An occurrence such as {@code @Nullable T} overwrites the qualifier of the type argument for
+   * {@code T}, so it does not determine that qualifier.
+   *
+   * @param exprTM the Java type of an expression, or a component of it
+   * @param genericType a generic class, or a component of one of its supertypes
    * @param typeParameter a type parameter of the generic class
-   * @param visited the types that have been searched or are being searched, compared by reference
-   *     equality
-   * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
-   *     qualifiers of its type argument
+   * @param visited the type variables in {@code exprTM} whose bounds are being searched; a type
+   *     variable whose bound mentions the type variable itself, such as {@code E extends
+   *     Comparable<E>}, determines nothing more the second time
+   * @return true if {@code exprTM} determines the type argument for {@code typeParameter}
    */
-  private boolean containsQualifierPreservingOccurrence(
-      AnnotatedTypeMirror type,
+  private boolean determinesTypeArgument(
+      TypeMirror exprTM,
+      AnnotatedTypeMirror genericType,
       AnnotatedTypeVariable typeParameter,
-      Set<AnnotatedTypeMirror> visited) {
-    if (!visited.add(type)) {
-      return false;
-    }
-    switch (type.getKind()) {
+      Set<TypeMirror> visited) {
+    switch (genericType.getKind()) {
       case TYPEVAR -> {
-        return types.isSameType(type.getUnderlyingType(), typeParameter.getUnderlyingType())
+        return types.isSameType(genericType.getUnderlyingType(), typeParameter.getUnderlyingType())
             && AnnotationUtils.areSame(
-                type.getPrimaryAnnotations(), typeParameter.getPrimaryAnnotations());
+                genericType.getPrimaryAnnotations(), typeParameter.getPrimaryAnnotations());
       }
-      case DECLARED -> {
-        AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
-        AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
-        if (enclosingType != null
-            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
-          return true;
+      case WILDCARD -> {
+        AnnotatedWildcardType wildcard = (AnnotatedWildcardType) genericType;
+        return determinesTypeArgument(exprTM, wildcard.getExtendsBound(), typeParameter, visited)
+            || determinesTypeArgument(exprTM, wildcard.getSuperBound(), typeParameter, visited);
+      }
+      default -> {
+        // handled below
+      }
+    }
+    switch (exprTM.getKind()) {
+      case TYPEVAR -> {
+        if (!visited.add(exprTM)) {
+          return false;
         }
-        for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
+        boolean result =
+            determinesTypeArgument(
+                ((TypeVariable) exprTM).getUpperBound(), genericType, typeParameter, visited);
+        visited.remove(exprTM);
+        return result;
+      }
+      case WILDCARD -> {
+        TypeMirror extendsBound = ((WildcardType) exprTM).getExtendsBound();
+        return extendsBound != null
+            && determinesTypeArgument(extendsBound, genericType, typeParameter, visited);
+      }
+      case INTERSECTION -> {
+        for (TypeMirror bound : ((IntersectionType) exprTM).getBounds()) {
+          if (determinesTypeArgument(bound, genericType, typeParameter, visited)) {
             return true;
           }
         }
         return false;
       }
       case ARRAY -> {
-        return containsQualifierPreservingOccurrence(
-            ((AnnotatedArrayType) type).getComponentType(), typeParameter, visited);
+        return genericType.getKind() == TypeKind.ARRAY
+            && determinesTypeArgument(
+                ((ArrayType) exprTM).getComponentType(),
+                ((AnnotatedArrayType) genericType).getComponentType(),
+                typeParameter,
+                visited);
       }
-      case WILDCARD -> {
-        AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
-        return containsQualifierPreservingOccurrence(
-                wildcard.getExtendsBound(), typeParameter, visited)
-            || containsQualifierPreservingOccurrence(
-                wildcard.getSuperBound(), typeParameter, visited);
+      case DECLARED -> {
+        if (genericType.getKind() != TypeKind.DECLARED
+            || !TypesUtils.isErasedSubtype(genericType.getUnderlyingType(), exprTM, types)) {
+          return false;
+        }
+        TypeMirror exprLevel = exprTM;
+        AnnotatedDeclaredType genericLevel =
+            AnnotatedTypes.asSuper(
+                atypeFactory,
+                genericType,
+                atypeFactory.getAnnotatedType((TypeElement) ((DeclaredType) exprTM).asElement()));
+        // Examine the type arguments of the class and of each of its enclosing types.
+        while (exprLevel.getKind() == TypeKind.DECLARED && genericLevel != null) {
+          List<? extends TypeMirror> exprArgs = ((DeclaredType) exprLevel).getTypeArguments();
+          List<AnnotatedTypeMirror> genericArgs = genericLevel.getTypeArguments();
+          // The sizes differ if exprLevel is raw.
+          if (exprArgs.size() == genericArgs.size()) {
+            for (int i = 0; i < exprArgs.size(); i++) {
+              if (determinesTypeArgument(
+                  exprArgs.get(i), genericArgs.get(i), typeParameter, visited)) {
+                return true;
+              }
+            }
+          }
+          exprLevel = ((DeclaredType) exprLevel).getEnclosingType();
+          genericLevel = genericLevel.getEnclosingType();
+        }
+        return false;
       }
       default -> {
         return false;
@@ -4264,7 +4298,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       to {@code List<?>}, the type argument of {@code List} is checked, because the supertype
    *       of {@code List<E>} that has the same erasure as {@code Collection<String>} is {@code
    *       Collection<E>}. In a cast from {@code Object} or {@code Runnable} to {@code List<?>}, it
-   *       is unchecked.
+   *       is unchecked. If the type parameter is nested within a type argument of the supertype,
+   *       then {@code S} must also determine the nested type argument. For example, if {@code
+   *       ListOfList<T>} implements {@code Collection<List<T>>}, then the type argument of {@code
+   *       ListOfList} is unchecked in a cast from {@code Collection<?>}. See {@link
+   *       #determinesTypeArgument}.
    * </ul>
    *
    * <p>In the last case, the type parameter must appear in the supertype without an annotation that
@@ -4339,11 +4377,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             : Collections.singletonList(exprTM);
     DeclaredType castTM = castDeclaredType.getUnderlyingType();
     TypeElement castElement = (TypeElement) castTM.asElement();
-    // The generic class of castType, such as List<E>.
-    DeclaredType genericCastType = (DeclaredType) castElement.asType();
-    // The supertypes of genericCastType that have the same erasure as a non-raw bound of exprTM,
-    // such as Collection<E>.
-    List<Type> genericCastTypeAsExprBounds = new ArrayList<>(exprBoundTMs.size());
+    // The non-raw bounds of exprTM.
+    List<TypeMirror> parameterizedExprBoundTMs = new ArrayList<>(exprBoundTMs.size());
     for (TypeMirror exprBoundTM : exprBoundTMs) {
       if (((Type) exprBoundTM).isRaw()) {
         continue;
@@ -4358,27 +4393,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // so every type argument is checked.  isCastSafeIncludingElementTypes compared them.
         return true;
       }
-      Type genericCastTypeAsExprBound =
-          (Type)
-              TypesUtils.asSuper(
-                  genericCastType, types.erasure(exprBoundTM), atypeFactory.getProcessingEnv());
-      if (genericCastTypeAsExprBound != null) {
-        genericCastTypeAsExprBounds.add(genericCastTypeAsExprBound);
-      }
+      parameterizedExprBoundTMs.add(exprBoundTM);
     }
     // The generic class of castType, with the declared bounds of its type parameters.
     AnnotatedDeclaredType annotatedGenericCastType = atypeFactory.getAnnotatedType(castElement);
-    // The annotated versions of genericCastTypeAsExprBounds, as supertypes of
-    // annotatedGenericCastType.
-    List<AnnotatedDeclaredType> annotatedGenericCastTypeAsExprBounds =
-        new ArrayList<>(genericCastTypeAsExprBounds.size());
-    for (Type genericCastTypeAsExprBound : genericCastTypeAsExprBounds) {
-      annotatedGenericCastTypeAsExprBounds.add(
-          AnnotatedTypes.asSuper(
-              atypeFactory,
-              annotatedGenericCastType,
-              atypeFactory.getAnnotatedType((TypeElement) genericCastTypeAsExprBound.asElement())));
-    }
     // Examine the type arguments of castType and of each of its enclosing types, such as the type
     // argument of Outer<?> in Outer<?>.Inner.  genericLevel is the generic class of castLevel, with
     // the declared bounds of its type parameters.
@@ -4394,11 +4412,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       for (int i = 0; i < typeParameters.size(); i++) {
         AnnotatedTypeVariable typeParameter = (AnnotatedTypeVariable) typeParameters.get(i);
-        if (annotatedGenericCastTypeAsExprBounds.stream()
-            .anyMatch(t -> containsQualifierPreservingOccurrence(t, typeParameter))) {
-          // The type parameter appears, without an annotation that overwrites the qualifier of
-          // its type argument, in some element of annotatedGenericCastTypeAsExprBounds.  So this
-          // type argument is checked; isCastSafeIncludingElementTypes compared it with that bound.
+        if (parameterizedExprBoundTMs.stream()
+            .anyMatch(t ->
+                determinesTypeArgument(
+                    t, annotatedGenericCastType, typeParameter, new HashSet<>()))) {
+          // This type argument is checked; isCastSafeIncludingElementTypes compared it with the
+          // bound that determines it.
           continue;
         }
         // The run-time check of a cast verifies only the class of the value, so in place of an
