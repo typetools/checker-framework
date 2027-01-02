@@ -574,6 +574,42 @@ public abstract class QualifierHierarchy {
   }
 
   /**
+   * Returns a qualifier for an expression whose value satisfies both {@code preferredQualifier} and
+   * {@code otherQualifier}, which are in the same hierarchy.
+   *
+   * <p>The result is usually the greatest lower bound of the two. However, a value can satisfy two
+   * qualifiers whose greatest lower bound is the bottom qualifier. For example, a value can satisfy
+   * both {@code @PolyRegex} and {@code @Regex(1)}, whose only common subtype is
+   * {@code @RegexBottom}. Using the bottom qualifier for such a value is unsound. Therefore, if the
+   * greatest lower bound is the bottom qualifier and neither argument is, this implementation
+   * returns {@code preferredQualifier}.
+   *
+   * <p>A subclass can override this method to choose more precisely. The result must describe every
+   * value that satisfies both qualifiers.
+   *
+   * @param preferredQualifier a qualifier that the value satisfies; it is the result if no
+   *     qualifier expresses both facts
+   * @param otherQualifier another qualifier that the value satisfies, in the same hierarchy
+   * @return a qualifier for a value that satisfies both {@code preferredQualifier} and {@code
+   *     otherQualifier}
+   */
+  public AnnotationMirror combineFacts(
+      AnnotationMirror preferredQualifier, AnnotationMirror otherQualifier) {
+    AnnotationMirror glb = greatestLowerBoundQualifiers(preferredQualifier, otherQualifier);
+    if (glb == null) {
+      throw new BugInCF(
+          "combineFacts(%s, %s): unrelated qualifiers", preferredQualifier, otherQualifier);
+    }
+    AnnotationMirror bottom = getBottomAnnotation(preferredQualifier);
+    if (AnnotationUtils.areSame(glb, bottom)
+        && !AnnotationUtils.areSame(preferredQualifier, bottom)
+        && !AnnotationUtils.areSame(otherQualifier, bottom)) {
+      return preferredQualifier;
+    }
+    return glb;
+  }
+
+  /**
    * Returns the greatest lower bound for the qualifiers qualifier1 and qualifier2. Returns null if
    * the qualifiers are not from the same qualifier hierarchy.
    *
