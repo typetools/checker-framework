@@ -6,6 +6,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -24,7 +25,6 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
-import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
@@ -67,7 +67,7 @@ public class MustCallTransfer extends CFTransfer {
    *
    * @param analysis the analysis
    */
-  public MustCallTransfer(CFAnalysis analysis) {
+  public MustCallTransfer(MustCallAnalysis analysis) {
     super(analysis);
     atypeFactory = (MustCallAnnotatedTypeFactory) analysis.getTypeFactory();
     noCreatesMustCallFor =
@@ -136,8 +136,18 @@ public class MustCallTransfer extends CFTransfer {
           CFStore store = result.getRegularStore();
           lubWithStoreValue(store, targetExpr, defaultType);
         }
+
+        // The invoked method might have created the obligation before throwing an exception.
+        // See https://github.com/typetools/checker-framework/issues/6050 .
+        Map<TypeMirror, CFStore> exceptionalStores = result.getExceptionalStores();
+        if (exceptionalStores != null) {
+          for (CFStore exceptionalStore : exceptionalStores.values()) {
+            lubWithStoreValue(exceptionalStore, targetExpr, defaultType);
+          }
+        }
       }
     }
+
     return result;
   }
 
