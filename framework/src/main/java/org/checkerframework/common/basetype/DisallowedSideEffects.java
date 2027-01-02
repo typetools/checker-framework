@@ -945,8 +945,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * an interface gives no such guarantee: the method that runs might be inherited from a superclass
    * that does not implement the interface, and no override check relates the two methods.
    * Otherwise, this method checks each declaration that has a side-effect contract, so that no
-   * contract hides an effect that another contract reveals. If some declaration (in a class or in an
-   * interface) has no contract, then the call might modify arbitrary state, even if another
+   * contract hides an effect that another contract reveals. If some declaration (in a class or in
+   * an interface) has no contract, then the call might modify arbitrary state, even if another
    * declaration has a contract: the method that runs might be inherited from a superclass whose
    * override check relates it only to the declaration without a contract. In every case, an
    * expression in any declaration's contract that cannot be parsed is reported.
