@@ -8,6 +8,7 @@ import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** JavaExpression for binary operations. */
 public class BinaryOperation extends JavaExpression {
@@ -73,6 +74,34 @@ public class BinaryOperation extends JavaExpression {
    */
   public JavaExpression getRight() {
     return right;
+  }
+
+  /**
+   * Returns true if this is a string concatenation that might call a {@code toString()} method that
+   * reads a field or array element that a program can assign. That is, this method returns true for
+   * a string concatenation in which some operand is not a string, a primitive, or a boxed
+   * primitive, such as {@code "" + list}.
+   *
+   * @return true if this is a string concatenation that might call a {@code toString()} method that
+   *     reads an assignable field or array element
+   */
+  public boolean toStringMightReadAssignableLocation() {
+    return TypesUtils.isString(type)
+        && !(isStringOrPrimitiveOrBoxed(left.getType())
+            && isStringOrPrimitiveOrBoxed(right.getType()));
+  }
+
+  /**
+   * Returns true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   * primitive type. Each of the classes is final, so every value of such a type is immutable.
+   *
+   * @param type a type
+   * @return true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   *     primitive type
+   */
+  static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    return TypesUtils.isString(upperBound) || TypesUtils.isPrimitiveOrBoxed(upperBound);
   }
 
   @SuppressWarnings("unchecked") // generic cast
@@ -147,6 +176,11 @@ public class BinaryOperation extends JavaExpression {
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
+    // A `toString()` method might read any field or array element, not only those reachable from
+    // the operands.  The only local variables that a concatenation reads are in its operands.
+    if (!(other instanceof LocalVariable) && toStringMightReadAssignableLocation()) {
+      return true;
+    }
     return left.containsModifiableAliasOf(store, other)
         || right.containsModifiableAliasOf(store, other);
   }

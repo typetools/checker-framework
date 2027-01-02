@@ -104,6 +104,27 @@ public class AssignmentChangesLocations {
     }
   }
 
+  static class Digits {
+    int[] elements = {0};
+    @Nullable Object f;
+
+    @Pure
+    @Override
+    public String toString() {
+      return f == null || elements[0] == 0 ? "0" : "1";
+    }
+  }
+
+  // Assigning `d.elements[0]` might change `"" + d`, because the concatenation calls
+  // `d.toString()`.
+  static void arrayIndexedByConcatenationReceiver(@Nullable Object[] a, Digits d) {
+    if (a[("" + d).length()] != null) {
+      d.elements[0] = 1;
+      // :: error: [dereference.of.nullable]
+      a[("" + d).length()].toString();
+    }
+  }
+
   static class Named {
     String name = "";
   }
