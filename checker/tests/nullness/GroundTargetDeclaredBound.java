@@ -110,4 +110,55 @@ public class GroundTargetDeclaredBound {
   void selfBounded(String s) {
     ToSelfBounded<? extends String> f = () -> s;
   }
+
+  // The declared bound is a type parameter whose type argument is a wildcard.
+
+  interface TypeVariableBound<T, R extends T> {
+    void accept(T t, R r);
+  }
+
+  void typeVariableBound() {
+    TypeVariableBound<? extends CharSequence, ? extends CharSequence> f =
+        (String t, String r) -> {};
+  }
+
+  // Both the wildcard's bound and the declared bound are intersection types.
+
+  interface I1 {
+    void i1();
+  }
+
+  interface I2 {}
+
+  interface A1 {
+    void a1();
+  }
+
+  interface A2 {}
+
+  abstract static class X implements A1, A2 {}
+
+  abstract static class Y implements A1, A2 {}
+
+  interface IntersectionConsumer<R extends I1 & I2> {
+    void accept(R r);
+  }
+
+  static class Box<T> {
+    Box(T t) {}
+
+    void consume(IntersectionConsumer<? extends T> consumer) {}
+  }
+
+  static <T> Box<T> makeBox(T t) {
+    return new Box<>(t);
+  }
+
+  void twoIntersections(boolean b, X x, Y y) {
+    var box = makeBox(b ? x : y);
+    box.consume(r -> {
+      r.i1();
+      r.a1();
+    });
+  }
 }

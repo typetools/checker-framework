@@ -5854,11 +5854,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           } else {
             // The ground type argument is the greatest lower bound of the declared bound of the
             // type parameter and the wildcard's bound (JLS 9.9), nested qualifiers included.
-            AnnotatedTypeVariable typeParameter =
-                (AnnotatedTypeVariable) getAnnotatedType(typeVariable.asElement());
+            TypeElement typeElement = (TypeElement) declaredType.asElement();
+            // `typeVariablesFromUse` viewpoint-adapts the dependent type qualifiers in the declared
+            // bound.  Its first argument is the declaration rather than `functionalType`.  If it
+            // were `functionalType`, then a declared bound such as `T` in `R extends T` could
+            // become a wildcard, which `annotatedGLB` cannot handle.
+            AnnotatedTypeMirror declaredBound =
+                typeVariablesFromUse(getAnnotatedType(typeElement), typeElement)
+                    .get(i)
+                    .getUpperBound();
             AnnotatedTypeMirror glb =
-                AnnotatedTypes.annotatedGLB(
-                    this, typeParameter.getUpperBound(), wildcardType.getExtendsBound());
+                AnnotatedTypes.annotatedGLB(this, declaredBound, wildcardType.getExtendsBound());
             if (types.isSameType(glb.getUnderlyingType(), correctArgType)) {
               newArg = glb;
             } else {
