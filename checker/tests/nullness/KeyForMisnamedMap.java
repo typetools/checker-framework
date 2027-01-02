@@ -2,6 +2,7 @@
 // whose string representation at a call site denotes a different map.
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -283,6 +284,123 @@ class KeyForMisnamedMapNoOverload extends KeyForMisnamedMapOverloadBase {
   void keyForNestedPick(@KeyFor("this.pick(this.selector())") String key) {
     super.needThisPickNested(key);
     this.needThisPickNested(key);
+  }
+}
+
+// In this class, `selector()` and `selectorField` have type `List<T>`.
+class KeyForMisnamedMapGenericBase<T> {
+  Map<String, Object> baseMap = new HashMap<>();
+
+  List<T> selectorField = new ArrayList<>();
+
+  @Pure
+  List<T> selector() {
+    return selectorField;
+  }
+
+  @Pure
+  Map<String, Object> pick(Object selector) {
+    return baseMap;
+  }
+
+  class Inner {
+    Inner(@KeyFor("pick(selector())") String key) {}
+
+    Inner(int i, @KeyFor("pick(selectorField)") String key) {}
+  }
+}
+
+// In this class, `selector()` and `selectorField` have type `List<String>`, so passing either one
+// to `pick` selects the overload that this class declares.
+class KeyForMisnamedMapGenericOverload extends KeyForMisnamedMapGenericBase<String> {
+  Map<String, Object> childMap = new HashMap<>();
+
+  @Pure
+  Map<String, Object> pick(Collection<String> selector) {
+    return childMap;
+  }
+
+  void keyForNestedCall(@KeyFor("this.pick(this.selector())") String key) {
+    // :: error: (argument)
+    new Inner(key);
+  }
+
+  void keyForNestedField(@KeyFor("this.pick(this.selectorField)") String key) {
+    // :: error: (argument)
+    new Inner(0, key);
+  }
+}
+
+// This class does not overload `pick`.
+class KeyForMisnamedMapGenericNoOverload extends KeyForMisnamedMapGenericBase<String> {
+  void keyForNestedCall(@KeyFor("this.pick(this.selector())") String key) {
+    new Inner(key);
+  }
+
+  void keyForNestedField(@KeyFor("this.pick(this.selectorField)") String key) {
+    new Inner(0, key);
+  }
+}
+
+class KeyForMisnamedMapSuperCallBase {
+  Map<String, Object> map = new HashMap<>();
+
+  Object selector = "";
+
+  @Pure
+  Map<String, Object> pick(Object selector) {
+    return map;
+  }
+}
+
+// At a call on another instance, no expression denotes the result of a call on the callee's `super`
+// of an overridable method.
+class KeyForMisnamedMapSuperCall extends KeyForMisnamedMapSuperCallBase {
+  void needSuperPick(@KeyFor("super.pick(super.selector)") String key) {}
+
+  List<@KeyFor("super.pick(super.selector)") String> superPickKeys() {
+    return new ArrayList<@KeyFor("super.pick(super.selector)") String>();
+  }
+
+  void keyForSuperPickOnOther(
+      KeyForMisnamedMapSuperCall other, @KeyFor("super.pick(#1.selector)") String key) {
+    // :: error: (argument)
+    other.needSuperPick(key);
+  }
+
+  void keyForSuperPickOnThis(@KeyFor("super.pick(super.selector)") String key) {
+    this.needSuperPick(key);
+    needSuperPick(key);
+  }
+
+  void addToSuperPickKeysOfOther(KeyForMisnamedMapSuperCall other, String key) {
+    // :: error: (argument)
+    other.superPickKeys().add(key);
+  }
+}
+
+// A misnamed map expression in a return type does not affect the other map expressions.
+class KeyForMisnamedMapReturnBase {
+  Map<String, Object> map = new HashMap<>();
+
+  @KeyFor({"#1", "this.map"}) String commonKey(Map<String, Object> m) {
+    throw new Error();
+  }
+}
+
+// This class's field `map` hides the superclass's.
+class KeyForMisnamedMapReturnHiding extends KeyForMisnamedMapReturnBase {
+  Map<String, Object> map = new HashMap<>();
+
+  Object keyForArgument(KeyForMisnamedMapReturnHiding other, Map<String, Object> m) {
+    String key = other.commonKey(m);
+    return m.get(key);
+  }
+
+  Object notKeyForHidingField(KeyForMisnamedMapReturnHiding other, Map<String, Object> m) {
+    String key = other.commonKey(m);
+    // :: error: (return)
+    return other.map.get(key);
   }
 }
 
