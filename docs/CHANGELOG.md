@@ -7,6 +7,10 @@
 
 ### User-visible changes
 
+The new RandomSetSeed Checker warns about a call to `Random.setSeed()` that
+might throw `UnsupportedOperationException`, as `setSeed()` does on the result
+of `ThreadLocalRandom.current()`.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.

@@ -1,0 +1,204 @@
+\chapterAndLabel{RandomSetSeed Checker}{random-set-seed-checker}
+
+The method
+\sunjavadoc{java.base/java/util/Random.html\#setSeed(long)}{Random.setSeed(long)}
+is an optional operation:  some subclasses of \<Random> do not support it,
+and calling it on an instance of such a subclass throws
+\<UnsupportedOperationException>.  For example, \<setSeed> throws
+\<UnsupportedOperationException> on the result of
+\sunjavadoc{java.base/java/util/concurrent/ThreadLocalRandom.html\#current()}{ThreadLocalRandom.current()}
+and on most results of
+\sunjavadoc{java.base/java/util/Random.html\#from(java.util.random.RandomGenerator)}{Random.from()}.
+
+If the RandomSetSeed Checker issues no warning, then your program is
+guaranteed not to throw \<UnsupportedOperationException> due to calling
+\<setSeed(long)> on a \<Random> that does not support it, subject to the
+limitations of Section \ref{random-set-seed-subclasses}.
+
+To run the RandomSetSeed Checker:
+
+\begin{Verbatim}
+javac -processor org.checkerframework.checker.randomsetseed.RandomSetSeedChecker MyFile.java
+\end{Verbatim}
+
+
+\sectionAndLabel{RandomSetSeed annotations}{random-set-seed-annotations}
+
+\begin{figure}
+\begin{center}
+\begin{verbatim}
+  @MaybeSettableSeed
+          |
+    @SettableSeed
+\end{verbatim}
+\end{center}
+  \caption{The type qualifier hierarchy of the RandomSetSeed Checker.
+    The polymorphic qualifier \<@PolySettableSeed> is not shown.}
+  \label{fig-random-set-seed-hierarchy}
+\end{figure}
+
+The RandomSetSeed Checker uses the following type qualifiers, which
+Figure \ref{fig-random-set-seed-hierarchy} shows.
+A qualifier is meaningful only on \<Random>, on its subtypes, and on its
+supertypes, such as \<RandomGenerator> (the formal parameter type of
+\<Random.from()>).
+
+\begin{description}
+
+\item[\refqualclass{checker/randomsetseed/qual}{MaybeSettableSeed}]
+  Calling \<setSeed(long)> on the value might throw
+  \<UnsupportedOperationException>.
+  This is the default qualifier, for every unannotated type.
+
+\item[\refqualclass{checker/randomsetseed/qual}{SettableSeed}]
+  Calling \<setSeed(long)> on the value does not throw
+  \<UnsupportedOperationException>.
+
+\item[\refqualclass{checker/randomsetseed/qual}{PolySettableSeed}]
+  The polymorphic qualifier (see Section \ref{method-qualifier-polymorphism}).
+
+\end{description}
+
+The checker issues an error at each call to \<setSeed(long)> whose receiver
+is not \<@SettableSeed>.
+
+The annotated JDK states the following:
+
+\begin{itemize}
+\item
+  The constructors of \<Random> return a \<@SettableSeed> value.
+\item
+  Every \<SecureRandom> is \<@SettableSeed>, including a formal parameter or
+  field whose declared type is \<SecureRandom>.  A subclass of
+  \<SecureRandom> must be declared \<@SettableSeed>.
+  Note that \<SecureRandom.setSeed> supplements the existing seed rather than
+  replacing it, so a \<SecureRandom> is settable but not deterministic.
+\item
+  \<ThreadLocalRandom.current()> returns a \<@MaybeSettableSeed> value.
+\item
+  \<Random.from()> returns a \<@MaybeSettableSeed> value.  It returns its
+  argument if the argument is a \<Random>, and otherwise it returns a
+  wrapper whose \<setSeed> always throws \<UnsupportedOperationException>.
+  An argument that is not a \<Random> can be \<@SettableSeed>, because
+  \<@SettableSeed> on a supertype of \<Random>, such as \<RandomGenerator>,
+  means that if the value is a \<Random>, then calling \<setSeed> on it does
+  not throw \<UnsupportedOperationException>.
+\end{itemize}
+
+Because the default qualifier is \<@MaybeSettableSeed>, a programmer writes
+\<@SettableSeed> along the path of each value that reaches a call to
+\<setSeed>:  on each field, method result, and formal parameter that the
+value passes through.
+The checker refines the type of a local variable, so the following
+code needs no annotations:
+
+\begin{Verbatim}
+  Random r = new Random();
+  r.setSeed(42);    // OK
+\end{Verbatim}
+
+The following code needs annotations:
+
+\begin{Verbatim}
+  void reseed(Random r) {
+    r.setSeed(42);  // error: r might not support setSeed
+  }
+
+  void reseed(@SettableSeed Random r) {
+    r.setSeed(42);  // OK
+  }
+\end{Verbatim}
+
+
+\sectionAndLabel{Subclasses of \<Random>}{random-set-seed-subclasses}
+
+The checker trusts a \<@SettableSeed> annotation on the result of a
+constructor.  The result of an unannotated constructor is
+\<@MaybeSettableSeed>, so to call \<setSeed> on a new instance of a subclass of
+\<Random>, write \<@SettableSeed> on the subclass's constructor:
+
+\begin{Verbatim}
+  class MyRandom extends Random {
+    @SettableSeed MyRandom() {
+      super();
+    }
+  }
+\end{Verbatim}
+
+\noindent
+A class with no explicit constructor has a constructor that javac generates,
+which you cannot annotate.  For such a class, either write an explicit
+constructor or write \<@SettableSeed> on the class declaration.  An
+annotation on the class declaration makes each use of the class
+\<@SettableSeed>, and it makes the result of each constructor of the class
+\<@SettableSeed>.
+
+The result of \<new Random() \ttlcb{} ... \ttrcb{}>, which creates an
+instance of an anonymous subclass, is \<@MaybeSettableSeed>.  To make it
+\<@SettableSeed>, write the annotation in the \<new> expression:
+\<new @SettableSeed Random() \ttlcb{} ... \ttrcb{}>.
+
+A method of a subclass that calls \<setSeed> on \<this> needs a
+\<@SettableSeed> receiver:
+
+\begin{Verbatim}
+  void reset(@SettableSeed MyRandom this) {
+    setSeed(42);
+  }
+\end{Verbatim}
+
+\noindent
+In a constructor of a final class, \<this> has the type of the constructor's
+result, so a \<@SettableSeed> constructor can call \<setSeed()>.
+In an initializer of a final class, \<this> has the type of the class, which
+is \<@MaybeSettableSeed> unless the class declaration is annotated.
+In an initializer of an anonymous class, \<this> has the type of the \<new>
+expression that creates the instance.
+In a constructor or initializer of any other class, \<this> is
+\<@MaybeSettableSeed>, because \<this> can be an instance of a subclass whose
+\<setSeed> throws \<UnsupportedOperationException>.
+The exception is a class whose declaration is annotated \<@SettableSeed>:
+there, \<this> is \<@SettableSeed>, because each named subclass must be
+declared \<@SettableSeed> too, so the checks below apply to its \<setSeed>.
+The checks below also apply to each anonymous subclass of such a class.
+
+The checker backs the trust that it places in a \<@SettableSeed>
+constructor with the following checks.  The checks treat a
+\<@PolySettableSeed> constructor like a \<@SettableSeed> one, because the
+result of a \<@PolySettableSeed> constructor is \<@SettableSeed> at a call
+whose arguments are \<@SettableSeed>.
+
+\begin{itemize}
+\item
+  A \<@SettableSeed> constructor must call (via \<this()> or \<super()>) a
+  \<@SettableSeed> constructor, unless its class overrides \<setSeed(long)>.
+\item
+  In a class that has a \<@SettableSeed> constructor, an override of
+  \<setSeed(long)> must not contain
+  \<new UnsupportedOperationException(...)>.
+\item
+  In any other class, an override of \<setSeed(long)> must not throw
+  \<UnsupportedOperationException> unconditionally.  Each constructor of
+  \<Random> calls \<setSeed>, so such an override makes each constructor
+  of the class throw.  An override can throw once construction is
+  complete, as \<ThreadLocalRandom.setSeed> does.
+\item
+  In a class that has a constructor (\<@SettableSeed> or not) whose
+  \<super()> call is not \<@SettableSeed>, a call \<super.setSeed(...)>
+  or a method reference \<super::setSeed> on a \<@SettableSeed> receiver
+  is an error, because the superclass's \<setSeed> might throw
+  \<UnsupportedOperationException>.  The checker permits a call
+  \<super.setSeed(...)> directly within the class's own override of
+  \<setSeed(long)> if the class has no \<@SettableSeed> constructor.
+\item
+  The receiver of an override of \<setSeed(long)> is \<@SettableSeed> by
+  default, and writing any other qualifier on it is an error.
+\end{itemize}
+
+These checks are not complete.  For example, the checker does not
+issue an error if a \<@SettableSeed> class's \<setSeed> calls a helper method
+that throws \<UnsupportedOperationException>.
+
+
+% LocalWords:  RandomSetSeed MaybeSettableSeed PolySettableSeed SettableSeed
+% LocalWords:  setSeed SecureRandom ThreadLocalRandom RandomGenerator reseed
