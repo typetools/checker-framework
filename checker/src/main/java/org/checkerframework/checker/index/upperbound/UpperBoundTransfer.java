@@ -1,8 +1,16 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.ArrayAccessTree;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,14 +53,19 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -171,17 +184,37 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (acNode != null) {
       // Right-hand side of assignment is an array creation expression
       List<Node> nodeList = acNode.getDimensions();
-      if (nodeList.isEmpty()) {
+      // The tree is null only for a varargs array, which is not the right-hand side of an
+      // assignment.
+      if (nodeList.isEmpty() || !(acNode.getTree() instanceof NewArrayTree newArrayTree)) {
         return result;
       }
       Node dim = acNode.getDimension(0);
 
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
-      Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
+      Predicate<String> namesTarget =
+          mightNameAssignedVariable(arrayExpr, node.getTarget(), result.getRegularStore());
       Node[] dims = nodeList.toArray(new Node[0]);
+      Node[] laterDims = nodeList.subList(1, nodeList.size()).toArray(new Node[0]);
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
+      Predicate<String> namesAssignedInLaterDims = mightNameVariableAssignedIn(laterDims);
+      // A dimension that assigns an array element, as `(rows[0] = larger)` does in
+      // `new int[rows[0].length][(rows[0] = larger).length]`, or that calls a method that is not
+      // side-effect-free, might change the value of each expression that reads the heap.
+      Tree targetTree = node.getTarget().getTree();
+      TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
+      Predicate<String> readsHeap = expression -> mightReadHeap(expression, targetPath);
+      // Use the source code of the dimensions, not the trees of their nodes, because the node for a
+      // postfix increment such as `sizes[0]++` is a use of a synthetic variable.
+      List<? extends ExpressionTree> dimTrees = newArrayTree.getDimensions();
+      if (mightWriteHeap(dimTrees)) {
+        namesAssignedInDims = namesAssignedInDims.or(readsHeap);
+      }
+      if (mightWriteHeap(dimTrees.subList(1, dimTrees.size()))) {
+        namesAssignedInLaterDims = namesAssignedInLaterDims.or(readsHeap);
+      }
       if (selectorMightName(
           arrayExpr,
           namesTarget.or(namesAssignedInDims).or(mightNameVariableAssignedIn(node.getTarget())))) {
@@ -206,8 +239,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // `stalePrevious` below), for an operand that names the variable, such as `n`, or with an
       // offset that names the variable.  A fact is still stored for an operand that the later
       // dimension does not change, such as `m`, if it does not depend on the reassigned variable.
-      Predicate<String> namesAssignedInLaterDims =
-          mightNameVariableAssignedIn(nodeList.subList(1, nodeList.size()).toArray(new Node[0]));
+      // That is the role of `namesAssignedInLaterDims`.
       // The qualifiers in `in` describe the state before the assignment, so their facts that name
       // the target are about the old array.  Remove those facts before combining the qualifiers
       // with the new bound, so that no fact about the old array is restored for the new array.
@@ -248,6 +280,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code test} is true of an expression that selects which variable {@code
    * target} denotes: the receiver of a field access, or the array or the index of an array access.
+   * A receiver {@code this} or {@code super} always denotes the current object, so this method
+   * returns false for a field access with such a receiver, without testing it.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @param test a test of Java expressions
@@ -256,7 +290,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
     if (target instanceof FieldAccess fieldAccess) {
-      return test.test(fieldAccess.getReceiver().toString());
+      JavaExpression receiver = fieldAccess.getReceiver();
+      if (receiver instanceof ThisReference || receiver instanceof SuperReference) {
+        return false;
+      }
+      return test.test(receiver.toString());
     } else if (target instanceof ArrayAccess arrayAccess) {
       return test.test(arrayAccess.getArray().toString())
           || test.test(arrayAccess.getIndex().toString());
@@ -308,14 +346,30 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns a predicate that is true of each Java expression that might name the variable that
    * {@code target} assigns, or a predicate that is always false if {@code target} is not a local
-   * variable or a field.
+   * variable, a field, or an array element.
+   *
+   * <p>If {@code target} is an array element, the predicate is true of each expression whose value
+   * the assignment might change: each expression that contains an access of an array that might be
+   * the assigned one, or a method call other than {@code String.length()} (see {@link
+   * #mightReadArrayElement}). For example, after {@code rows[0] = new int[n + 1]}, the text {@code
+   * rows[0].length} denotes the length of the new row, and after {@code rows[rows[0].length] = new
+   * int[n + 1]}, the text {@code rows[rows[0].length]} might denote a different row than the one
+   * that was assigned. But {@code cube[0][0] = new int[n + 1]}, where {@code cube} is an {@code
+   * int[][][]}, does not change {@code cube[0]}.
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
+   * @param store a store, which determines whether two arrays might be the same array
    * @return a predicate that is true of each Java expression that might name the variable that
    *     {@code target} assigns
    */
-  private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
+  private Predicate<String> mightNameAssignedVariable(
+      JavaExpression targetExpr, Node target, CFStore store) {
+    Tree targetTree = target.getTree();
+    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    if (targetExpr instanceof ArrayAccess assignedElement) {
+      return expression -> mightReadArrayElement(expression, path, assignedElement, store);
+    }
     VariableElement variable =
         targetExpr instanceof LocalVariable localVariable
             ? localVariable.getElement()
@@ -323,10 +377,178 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (variable == null) {
       return expression -> false;
     }
-    Tree targetTree = target.getTree();
-    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
+  }
+
+  /**
+   * Returns true if evaluating one of {@code trees} might assign an array element or might call a
+   * method or constructor that is not side-effect-free. An array element is assigned via an
+   * assignment, a compound assignment, or an increment or decrement whose target is an array
+   * access. A method or constructor that is not side-effect-free might assign any field or array
+   * element, as the constructor of a local class whose field initializer assigns a field does.
+   * Assignments of local variables and fields are not considered; see {@link
+   * #mightNameVariableAssignedIn}. This method is conservative: it also examines the bodies of
+   * lambda expressions and of classes, which might not be evaluated.
+   *
+   * @param trees expressions in the source code
+   * @return true if evaluating one of {@code trees} might assign an array element or might call a
+   *     method or constructor that is not side-effect-free
+   */
+  private boolean mightWriteHeap(List<? extends ExpressionTree> trees) {
+    /* Sets {@code found} if the scanned tree might write the heap. */
+    class HeapWriteFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree might write an array element or call an impure method. */
+      boolean found = false;
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+        if (!atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+          found = true;
+        }
+        return super.visitMethodInvocation(tree, p);
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree tree, Void p) {
+        if (!atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+          found = true;
+        }
+        return super.visitNewClass(tree, p);
+      }
+
+      /*
+       * Sets {@code found} if {@code target} is an array access.
+       *
+       * @param target the target of an assignment, compound assignment, increment, or decrement
+       */
+      void checkTarget(ExpressionTree target) {
+        if (TreeUtils.withoutParens(target) instanceof ArrayAccessTree) {
+          found = true;
+        }
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree tree, Void p) {
+        checkTarget(tree.getVariable());
+        return super.visitAssignment(tree, p);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+        checkTarget(tree.getVariable());
+        return super.visitCompoundAssignment(tree, p);
+      }
+
+      @Override
+      public Void visitUnary(UnaryTree tree, Void p) {
+        switch (tree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              checkTarget(tree.getExpression());
+          default -> {}
+        }
+        return super.visitUnary(tree, p);
+      }
+    }
+    HeapWriteFinder finder = new HeapWriteFinder();
+    finder.scan(trees, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if an assignment to {@code assignedElement} might change the value of {@code
+   * expression}: that is, if {@code expression} contains an access of an array that might be the
+   * same array as that of {@code assignedElement}, judging by their types, or a method call other
+   * than {@code String.length()}, or if it cannot be parsed at {@code path}.
+   *
+   * @param expression a Java expression
+   * @param path the location at which to parse {@code expression}, or null if it is not known
+   * @param assignedElement the array element that is assigned
+   * @param store a store, which determines whether two arrays might be the same array
+   * @return true if an assignment to {@code assignedElement} might change the value of {@code
+   *     expression}
+   */
+  private boolean mightReadArrayElement(
+      String expression, @Nullable TreePath path, ArrayAccess assignedElement, CFStore store) {
+    JavaExpression assignedArray = assignedElement.getArray();
+    // `canAlias` might return false for two arrays that can be the same array, if an interface
+    // type is involved.
+    return mightRead(
+        expression, path, array -> store.canAliasConservatively(array, assignedArray), false);
+  }
+
+  /**
+   * Returns true if the value of {@code expression} might depend on the heap: that is, if {@code
+   * expression} contains an array access, a method call other than {@code String.length()}, or an
+   * access of a field that is not final, or if it cannot be parsed at {@code path}. A method that
+   * is not side-effect-free might change the value of such an expression. For example, a call in a
+   * dimension of an array creation might assign the field {@code sf} that another dimension reads.
+   *
+   * @param expression a Java expression
+   * @param path the location at which to parse {@code expression}, or null if it is not known
+   * @return true if the value of {@code expression} might depend on the heap
+   */
+  private boolean mightReadHeap(String expression, @Nullable TreePath path) {
+    return mightRead(expression, path, array -> true, true);
+  }
+
+  /**
+   * Returns true if {@code expression} contains an access of an element of an array for which
+   * {@code includeArray} is true, a method call other than {@code String.length()}, or (if {@code
+   * includeFields} is true) an access of a field that is not final, or if it cannot be parsed at
+   * {@code path}.
+   *
+   * @param expression a Java expression
+   * @param path the location at which to parse {@code expression}, or null if it is not known
+   * @param includeArray true of each array whose element accesses count
+   * @param includeFields if true, an access of a field that is not final also counts
+   * @return true if {@code expression} might read an element of an array for which {@code
+   *     includeArray} is true, or (if {@code includeFields} is true) a field that is not final
+   */
+  private boolean mightRead(
+      String expression,
+      @Nullable TreePath path,
+      Predicate<JavaExpression> includeArray,
+      boolean includeFields) {
+    if (path == null) {
+      return true;
+    }
+    JavaExpression expr;
+    try {
+      expr = StringToJavaExpression.atPath(expression, path, atypeFactory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (includeArray.test(arrayAccessExpr.getArray())) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        if (!methodCallExpr.getElement().equals(stringLengthMethod)) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        if (includeFields && !fieldAccessExpr.isFinal()) {
+          result[0] = true;
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+    }.scan(expr, null);
+    return result[0] || expr.containsUnknown();
   }
 
   /**
@@ -1256,34 +1478,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. The store usually
-   * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
-   * and it keeps the qualifier that it already has if the two are incomparable. However, if the
-   * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
-   * LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
-   * UBQualifier#combineFacts} can return, then this method replaces the literal qualifier by {@code
-   * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of
-   * the literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such
-   * as the head of a loop that starts at the literal, would be {@code @UpperBoundUnknown}. Also, an
-   * expression that equals a {@code @PolyUpperBound} expression would not be polymorphic. The
-   * Constant Value Checker retains the exact value.
+   * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. If the store already
+   * has a qualifier for {@code expr}, then the store combines the two, as {@link
+   * UBQualifier#combineFacts} does.
    *
    * @param store a store, which this method side-effects
    * @param expr an expression whose qualifier to set
    * @param qual the refined qualifier of {@code expr}
    */
   private void insertRefinedQualifier(CFStore store, JavaExpression expr, UBQualifier qual) {
-    AnnotationMirror anno = atypeFactory.convertUBQualifierToAnnotation(qual);
-    if ((qual.isLessThanLengthQualifier() || qual.isPoly())
-        && CFAbstractStore.canInsertJavaExpression(expr)) {
-      UBQualifier oldQual =
-          getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), store.getValue(expr));
-      if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {
-        store.replaceValue(expr, anno);
-        return;
-      }
-    }
-    store.insertValue(expr, anno);
+    store.insertValue(expr, atypeFactory.convertUBQualifierToAnnotation(qual));
   }
 
   /**

@@ -1169,6 +1169,131 @@ public class Reassignment {
     @LTLengthOf("out") int k = sizes[box.n + Box.width];
   }
 
+  // The assignment changes `rows[0].length` if it assigns `rows[0]`, so afterward
+  // `rows[rows[0].length]` might denote a different row than the one that was assigned.
+  void arrayElementTargetSelectorReadsElement(int @MinLen(2) [][] rows, @NonNegative int n) {
+    if (rows[0].length < 2) {
+      rows[rows[0].length] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[rows[0].length]") int checked = n;
+    }
+  }
+
+  // The dimension reads the length of the old `rows[0]`, which the assignment replaces, so the
+  // bound that `+ 1` gives the old length is not a bound for the new `rows[0]`.
+  void arrayElementTargetDimensionReadsElement(int @MinLen(1) [][] rows) {
+    rows[0] = new int[rows[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("rows[0]") int checked = rows[0].length;
+  }
+
+  // The second dimension assigns `rows[0]` after the first dimension reads its length, so
+  // afterward `rows[0].length` might not be at most the length of `out`.
+  void laterDimensionAssignsArrayElement(int @MinLen(1) [][] rows, int[] larger) {
+    int[][] out = new int[rows[0].length][(rows[0] = larger).length];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int n = rows[0].length;
+  }
+
+  // The same, where the second dimension is a postfix increment of the array element.
+  void laterDimensionIncrementsArrayElement(@NonNegative int @MinLen(1) [] sizes) {
+    int[][] out = new int[sizes[0]][sizes[0]++];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int checked = sizes[0];
+  }
+
+  static @NonNegative int resetSf() {
+    sf = new int[10];
+    return 1;
+  }
+
+  // The second dimension calls a method that assigns `sf` after the first dimension reads its
+  // length.
+  void laterDimensionCallAssignsField() {
+    int[][] out = new int[sf.length][resetSf()];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sf.length;
+  }
+
+  // The length of `out` is `i`, even though the second dimension calls a method that assigns an
+  // array that the type of `i` names.
+  void laterDimensionCallKeepsNewBound(@NonNegative int i) {
+    if (i < sf.length) {
+      int[][] out = new int[i][resetSf()];
+      @LTEqLengthOf("out") int k = i;
+    }
+  }
+
+  // The same, where `i` is an operand of the first dimension.
+  void laterDimensionCallKeepsNewBoundOfOperand(@NonNegative int i) {
+    if (i < sf.length) {
+      int[][] out = new int[i + 1][resetSf()];
+      @LTLengthOf("out") int k = i;
+    }
+  }
+
+  // The second dimension creates an instance of a local class whose initializer assigns `sf` after
+  // the first dimension reads its length.
+  void laterDimensionLocalClassAssignsField() {
+    class Resetter {
+      @NonNegative int one = 1;
+
+      {
+        sf = new int[10];
+      }
+    }
+    int[][] out = new int[sf.length][new Resetter().one];
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sf.length;
+  }
+
+  interface Left {}
+
+  interface Right {}
+
+  static class LeftAndRight implements Left, Right {}
+
+  // `lefts` and `rights` might be the same `LeftAndRight[][]`.  Then the assignment changes
+  // `rights[0]`, and afterward `rights[0].length` equals `lefts[0].length`.
+  void arrayElementTargetDimensionReadsInterfaceAlias(
+      Left @MinLen(1) [][] lefts, Right @MinLen(1) [][] rights) {
+    lefts[0] = new LeftAndRight[rights[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("lefts[0]") int checked = rights[0].length;
+  }
+
+  // `n` does not depend on the assigned element, so it is less than the length of the new
+  // `rows[0]`.
+  void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
+    rows[0] = new int[n + 1];
+    @LTLengthOf("rows[0]") int checked = n;
+  }
+
+  // The type of `n` names `a[0]`, which might be the assigned element.  Nonetheless, `n` is less
+  // than the length of the new `out[0]`.
+  void arrayElementTargetOperandBoundNamesElement(int @MinLen(1) [][] a, int @MinLen(1) [][] out) {
+    int n = a[0].length;
+    out[0] = new int[n + 1];
+    @LTLengthOf("out[0]") int checked = n;
+  }
+
+  // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an
+  // element of an `int[][][]`.
+  void nestedArrayElementTargetStableSelector(
+      int @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new int[n + 1];
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
+  // An `Object[][][]` is also an `Object[][]`, so `cube[0]` might be `cube` itself.  Then the
+  // assignment changes `cube[0]`, and afterward `cube[0][0]` is an element of the new array.
+  void nestedArrayElementTargetAliasedSelector(
+      Object @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new Object[n + 1][0][];
+    // :: error: [assignment]
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
   // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
   // no longer denotes the length of `a`.  But the second dimension does not change `m`, and `n` was
   // positive when the first dimension read it, so `m` is less than the length of `a`.
