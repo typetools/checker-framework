@@ -40,7 +40,7 @@ public class InferInvariantArrayComponent {
     @Nullable Object[] a1 = arrOf(s);
     // T = @NonNull String.
     @NonNull Object[] a2 = arrOf(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull Object[] a3 = arrOf(ns);
     between(listArrOf(s), nullableArrs);
     between(listArrOf(s), nonNullArrs);
@@ -64,7 +64,7 @@ public class InferInvariantArrayComponent {
   static void multidimensional(@NonNull String s, @Nullable String ns) {
     @Nullable String[][] a1 = arr2Of(s);
     @NonNull String[][] a2 = arr2Of(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull String[][] a3 = arr2Of(ns);
   }
 
@@ -116,5 +116,16 @@ public class InferInvariantArrayComponent {
     nullableLists(arr, o.toString());
     // :: error: (argument)
     nonNullLists(narr, "x");
+  }
+
+  static <U extends @Nullable Object, T extends @Nullable U> T[] annotatedUpperBound(T t, U[] us) {
+    throw new RuntimeException();
+  }
+
+  // T's upper bound is a use of U with a primary annotation, which determines the qualifier of that
+  // use, so a lower qualifier bound of T implies nothing about U.  U = @NonNull String and
+  // T = @Nullable String is a valid solution.
+  static void annotatedUpperBoundUse(@Nullable String ns, @NonNull String[] us) {
+    @Nullable String[] out = annotatedUpperBound(ns, us);
   }
 }

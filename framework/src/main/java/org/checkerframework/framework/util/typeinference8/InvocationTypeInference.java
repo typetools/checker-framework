@@ -28,7 +28,9 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.bound.CaptureBound;
 import org.checkerframework.framework.util.typeinference8.constraint.CheckedExceptionConstraint;
@@ -129,20 +131,48 @@ public class InvocationTypeInference {
   protected final Tree inferenceExpression;
 
   /**
+   * If false, the target type of {@link #inferenceExpression} is not used: inference is performed
+   * as if the invocation were not a poly expression. See {@link
+   * DefaultTypeArgumentInference#inferTypeArgs}.
+   */
+  protected final boolean useTargetType;
+
+  /**
+   * Creates an inference problem that uses the target type of the expression, without applying the
+   * local-variable default to it.
+   *
+   * @param factory the annotated type factory to use
+   * @param pathToExpression path to the expression for which inference is performed
+   */
+  public InvocationTypeInference(AnnotatedTypeFactory factory, TreePath pathToExpression) {
+    this(factory, pathToExpression, true, false);
+  }
+
+  /**
    * Creates an inference problem.
    *
    * @param factory the annotated type factory to use
    * @param pathToExpression path to the expression for which inference is performed
+   * @param useTargetType if false, ignore the target type of the expression for which inference is
+   *     performed
+   * @param useLocalVariableDefault whether to apply the local-variable default to the target type;
+   *     see {@link Java8InferenceContext#useLocalVariableDefault}
    */
   @SuppressWarnings({
     "nullness:argument", // Java8InferenceContext doesn't use "this" during construction
     "nullness:assignment", // Java8InferenceContext doesn't use "this" during construction
     "this-escape"
   })
-  public InvocationTypeInference(AnnotatedTypeFactory factory, TreePath pathToExpression) {
+  public InvocationTypeInference(
+      AnnotatedTypeFactory factory,
+      TreePath pathToExpression,
+      boolean useTargetType,
+      boolean useLocalVariableDefault) {
     this.checker = factory.getChecker();
-    this.context = new Java8InferenceContext(factory, pathToExpression, this);
+    this.context =
+        new Java8InferenceContext(factory, pathToExpression, this, useLocalVariableDefault);
     this.inferenceExpression = pathToExpression.getLeaf();
+    this.useTargetType = useTargetType;
   }
 
   /**
@@ -250,6 +280,9 @@ public class InvocationTypeInference {
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2">JLS
    * 18.5.2</a>.
    *
+   * <p>This method does not record the types of implicitly typed lambda parameters on the type
+   * factory. A caller that uses the result should then call {@link #recordLambdaParameterTypes()}.
+   *
    * @param invocation invocation which needs inference
    * @param executableType type of the method invocation
    * @return the result of inference
@@ -260,7 +293,11 @@ public class InvocationTypeInference {
     ExecutableType e = executableType.getUnderlyingType();
     AbstractExecutableType inferenceExecutableType =
         new AbstractInvocationType(executableType, e, invocation, context);
-    ProperType target = context.inferenceTypeFactory.getTargetType();
+    Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
+    ProperType target = context.inferenceTypeFactory.getTargetType(contextTree);
+    boolean isPolyExpression = TreeUtils.isPolyExpression(invocation);
+    // If false, the target type comes from AnnotatedTypeFactory#getDummyAssignedTo.
+    boolean targetFromContext = contextTree != null;
     List<? extends ExpressionTree> args;
     if (invocation instanceof MethodInvocationTree mit) {
       args = mit.getArguments();
@@ -273,7 +310,12 @@ public class InvocationTypeInference {
             invocation, inferenceExecutableType, context);
     BoundSet b2 = createB2(invocation, inferenceExecutableType, args, map);
     BoundSet b3;
-    if (target != null && TreeUtils.isPolyExpression(invocation)) {
+    // True if inference creates constraints against a target type from the context, and inference
+    // has not already failed before it creates them.
+    boolean targetTypeConstraintsBeforeFailure = false;
+    if (target != null && isPolyExpression && useTargetType) {
+      // Check b2 before createB3, which might add bounds to it.
+      targetTypeConstraintsBeforeFailure = targetFromContext && !b2.annoInferenceFailed;
       b3 = createB3(b2, invocation, inferenceExecutableType, target, map);
     } else {
       b3 = b2;
@@ -287,11 +329,49 @@ public class InvocationTypeInference {
     // `invocation` itself.  javac likewise erases the return type of `invocation` if solving its
     // inference context needs unchecked conversion.
     b4.recordUncheckedConversionFor(invocation);
-    recordLambdaParameterTypes();
+    // True if inference ignored the target type, succeeded, and inferred a type for `invocation`
+    // that is assignable to the target type according to its Java type but not its qualifiers.
+    boolean qualifiersIncompatibleWithTarget = false;
+    if (target != null
+        && isPolyExpression
+        && !useTargetType
+        && targetFromContext
+        && !b4.annoInferenceFailed) {
+      AbstractType returnType = inferenceExecutableType.getReturnType(map).applyInstantiations();
+      if (context.needUncheckedConversion.contains(invocation)) {
+        // AnnotatedTypeFactory#methodFromUse erases the return type in this case.
+        returnType = returnType.getErased();
+      }
+      if (returnType.isProper()) {
+        ProperType properReturnType = (ProperType) returnType;
+        ProperType assignedTo = target.boxType();
+        if (target.getTypeKind().isPrimitive()
+            && TypesUtils.isBoxedPrimitive(properReturnType.getJavaType())) {
+          // Assignment to a primitive target unboxes and then may widen (JLS 5.2), as in
+          // `long x = f(i)` where `f` returns `Integer`.  `Integer` is not assignable to `Long`,
+          // the boxed target, so compare the unboxed return type to the primitive target instead.
+          AnnotatedPrimitiveType unboxed =
+              context.typeFactory.getUnboxedType(
+                  (AnnotatedDeclaredType) properReturnType.getAnnotatedType());
+          properReturnType =
+              (ProperType) properReturnType.create(unboxed, properReturnType.ignoreAnnotations);
+          assignedTo = target;
+        }
+        // The check at the invocation's context compares every annotation of the invocation's type,
+        // so do not ignore the annotations that inference ignores.  A new proper type ignores none.
+        ProperType comparedReturnType =
+            new ProperType(properReturnType.getAnnotatedType(), context);
+        qualifiersIncompatibleWithTarget =
+            comparedReturnType.isAssignable(assignedTo) == ConstraintSet.TRUE_ANNO_FAIL;
+      }
+    }
     return new InferenceResult(
         b4.getInstantiatedVariables(),
         new LinkedHashSet<>(context.needUncheckedConversion),
         b4.annoInferenceFailed,
+        targetTypeConstraintsBeforeFailure,
+        qualifiersIncompatibleWithTarget,
+        false,
         b4.errorMsg);
   }
 
@@ -299,9 +379,10 @@ public class InvocationTypeInference {
    * Records, on the type factory, the type of every implicitly typed lambda parameter that this
    * inference problem determined.
    *
-   * <p>Call this only after resolution, so that the recorded types are final.
+   * <p>Call this only after {@link #infer(ExpressionTree, AnnotatedExecutableType)}, so that the
+   * recorded types are final, and only if the result of this inference problem is used.
    */
-  private void recordLambdaParameterTypes() {
+  public void recordLambdaParameterTypes() {
     for (VariableElement param : context.lambdaParamTargets.keySet()) {
       AnnotatedTypeMirror type = getLambdaParameterType(param);
       if (type == null) {
