@@ -3144,7 +3144,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the same as {@link #methodFromUse(MethodInvocationTree)}, but without inferred type
-   * arguments.
+   * arguments. Polymorphic qualifiers are resolved only if every argument is a standalone
+   * expression.
    *
    * @param tree a method invocation tree
    * @return the type of the invoked method and any explicit type arguments
@@ -3273,7 +3274,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedExecutableType memberTypeWithOverrides =
         applyFakeOverrides(receiverType, methodElt, memberTypeWithoutOverrides);
     memberTypeWithOverrides = applyRecordTypesToAccessors(methodElt, memberTypeWithOverrides);
-    methodFromUsePreSubstitution(tree, memberTypeWithOverrides, inferTypeArgs);
+    // If every argument is a standalone expression, then no argument's type depends on an enclosing
+    // inference problem, so the arguments determine what each polymorphic qualifier stands for even
+    // when type arguments are not being inferred.  If a polymorphic qualifier were not resolved, it
+    // would be confused with that of the enclosing method.  For the same reason, resolve before the
+    // receiver's type arguments, which may contain the enclosing method's polymorphic qualifiers,
+    // are substituted into the method type.
+    boolean resolvePolyQuals =
+        inferTypeArgs
+            || (tree instanceof MethodInvocationTree mit
+                && mit.getArguments().stream().allMatch(TreeUtils::isStandaloneExpression));
+    methodFromUsePreSubstitution(tree, memberTypeWithOverrides, resolvePolyQuals);
 
     AnnotatedExecutableType methodType =
         AnnotatedTypes.asMemberOf(types, this, receiverType, methodElt, memberTypeWithOverrides);
