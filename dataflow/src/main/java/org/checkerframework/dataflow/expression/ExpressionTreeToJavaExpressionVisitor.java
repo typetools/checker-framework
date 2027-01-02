@@ -1082,8 +1082,8 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   }
 
   /**
-   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a type. A
-   * name in such a position names a type even if a variable of the same name is in scope, so this
+   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a type.
+   * A name in such a position names a type even if a variable of the same name is in scope, so this
    * method, unlike visiting the tree with this visitor, looks the name up only as a type. For
    * example, {@code String} in {@code (String) null} names a type even in a class that has a field
    * named {@code String}.
