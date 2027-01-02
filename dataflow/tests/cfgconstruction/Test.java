@@ -363,10 +363,21 @@ public class Test {
 
   // Neither of E and F is a subtype of the other, so javac requires no handler for the implicit
   // close() call.  But E and F might denote the same subclass of IOException, so the call can throw
-  // IOException.
+  // IOException, and it has an edge for the erasure IOException to the catch block for Exception.
+  // The unchecked exceptions go to the catch block for RuntimeException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
     try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but for the captured type variables of a wildcard-parameterized type, whose bound is
+  // Exception.
+  public void closeOfTwoUnboundedCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<?, ?> resource) {
+    try (CloseThrowsBothTypeVariables<?, ?> r = resource) {
     } catch (RuntimeException e) {
     } catch (Exception e) {
     }
@@ -842,15 +853,17 @@ public class Test {
 
   sealed interface GenericRoot permits GenericLeaf {}
 
-  // Every GenericLeaf is a Tag<Integer>, whatever its type argument is.
+  // Every parameterization of GenericLeaf is a Tag<Integer>, whatever its type argument is.  The
+  // raw type GenericLeaf is a subtype of the raw type Tag, but not of Tag<Integer>.
   non-sealed interface GenericLeaf<T> extends GenericRoot, Tag<Integer> {}
 
   public <E extends IOException & GenericRoot & Tag<String>> void throwGenericRootStringTagged()
       throws E {}
 
-  // close() cannot throw the primary exception of type E that the try block throws, because every
-  // GenericRoot is a GenericLeaf and thus a Tag<Integer>, so none is a Tag<String>.  So the
-  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  // close() might throw the primary exception of type E that the try block throws, because a class
+  // that implements the raw type GenericLeaf is assignable to Tag<String> by an unchecked
+  // conversion.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
   public <E extends IOException & GenericRoot & Tag<String>> void selfSuppressionSealedGeneric(
       CloseThrowsIOException resource) throws IOException {
     try (CloseThrowsIOException r = resource) {
@@ -868,6 +881,19 @@ public class Test {
           throws IOException {
     try (CloseThrowsIOException r = resource) {
       this.<E>throwGenericRootIntegerTagged();
+    }
+  }
+
+  public <E extends IOException & GenericRoot> void throwGenericRoot() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // subclass of StringTaggedNonFinalException, which implements Tag<String>, can implement
+  // GenericLeaf, whether raw or parameterized.  So the addSuppressed() call for that primary
+  // exception cannot throw IllegalArgumentException.
+  public <E extends IOException & GenericRoot> void selfSuppressionSealedGenericNonFinal(
+      CloseThrowsStringTaggedNonFinal resource) throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwGenericRoot();
     }
   }
 

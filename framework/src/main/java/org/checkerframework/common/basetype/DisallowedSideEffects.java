@@ -44,7 +44,6 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
-import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -603,7 +602,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
       List<ExecutableElement> iteratorMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               iterableType, "iterator", checker.getProcessingEnvironment());
       if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
@@ -617,7 +616,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       checkImplicitCall(
           node,
           withoutBlockedDefaultMethods(iterableType, iteratorMethods, "iterator"),
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
+          iterableType);
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -645,7 +645,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // `Iterator<Object>.next()` and an unrelated interface's `String next()`, then the method
         // that runs overrides each of them, so the check uses the contract of each of them.
         List<ExecutableElement> iteratorElems =
-            ElementUtils.resolveNoArgumentCallDeclarations(
+            ElementUtils.mostSpecificNoArgumentMethods(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
         // The method that javac's resolution chooses.
         ExecutableElement iteratorElem = iteratorElems.isEmpty() ? null : iteratorElems.get(0);
@@ -696,7 +696,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           List<ExecutableElement> declaredElems =
               !substitutedElems.isEmpty()
                   ? substitutedElems
-                  : ElementUtils.resolveNoArgumentCallDeclarations(
+                  : ElementUtils.mostSpecificNoArgumentMethods(
                       iteratorMethod.getReturnType(),
                       iteratorMethodName,
                       checker.getProcessingEnvironment());
@@ -717,7 +717,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           checkImplicitCall(
               node,
               withoutBlockedDefaultMethods(iteratorType, iteratorElems, iteratorMethodName),
-              null);
+              null,
+              iteratorType);
         }
       }
     }
@@ -915,7 +916,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       TypeMirror resourceType = TreeUtils.typeOf(resource);
       List<ExecutableElement> closeMethods =
-          ElementUtils.resolveNoArgumentCallDeclarations(
+          ElementUtils.mostSpecificNoArgumentMethods(
               resourceType, "close", checker.getProcessingEnvironment());
       if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
@@ -924,7 +925,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         checkImplicitCall(
             resource,
             withoutBlockedDefaultMethods(resourceType, closeMethods, "close"),
-            resourceExpr);
+            resourceExpr,
+            resourceType);
       }
     }
     return super.visitTry(node, aVoid);
@@ -962,13 +964,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
-   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   *     ElementUtils#mostSpecificNoArgumentMethods}; non-empty
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
    *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
    *     code being checked created
+   * @param receiverType the type of the receiver of the call
    */
   protected void checkImplicitCall(
-      Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+      Tree node,
+      List<ExecutableElement> declarations,
+      @Nullable JavaExpression receiver,
+      TypeMirror receiverType) {
     // Report a malformed contract even if another declaration's contract permits the call's side
     // effects.  The malformed contract might come from a declaration that is not being compiled,
     // whose annotation is checked nowhere else.
@@ -977,7 +983,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeElement declaringType = ElementUtils.enclosingTypeElement(declaration);
       if (declaringType != null
           && !declaringType.getKind().isInterface()
-          && (modifiesNothing(declaration) || isCoveredImplicitCall(declaration, receiver))) {
+          && (modifiesNothing(declaration)
+              || isCoveredImplicitCall(declaration, receiver, receiverType))) {
         return;
       }
     }
@@ -987,14 +994,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Nullable ExecutableElement uncontracted = null;
     for (ExecutableElement declaration : declarations) {
       if (hasSideEffectContract(declaration)) {
-        checkImplicitCall(node, declaration, receiver);
+        checkImplicitCall(node, declaration, receiver, receiverType);
       } else if (uncontracted == null) {
         uncontracted = declaration;
       }
     }
     if (uncontracted != null) {
       // This reports that the call might modify arbitrary state.
-      checkImplicitCall(node, uncontracted, receiver);
+      checkImplicitCall(node, uncontracted, receiver, receiverType);
     }
   }
 
@@ -1005,7 +1012,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param type the type of the receiver of an implicit call
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
-   *     ElementUtils#resolveNoArgumentCallDeclarations}
+   *     ElementUtils#mostSpecificNoArgumentMethods}
    * @param methodName the name of the implicitly invoked method
    * @return the declarations that might run, or {@code declarations} if none of them might
    */
@@ -1023,8 +1030,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Reports {@code purity.unparseable.sideeffectsonly} at {@code node} for each expression in the
    * {@link SideEffectsOnly} contract of any of the given declarations that cannot be parsed. This
-   * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)}
-   * reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression,
+   * TypeMirror)} reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   * The error names the method whose annotation contains the expression, so it is reported only
+   * once even if several declarations inherit that annotation.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that an implicit call might invoke
@@ -1032,7 +1041,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected void reportUnparseableSideEffectsOnly(Tree node, List<ExecutableElement> declarations) {
     for (ExecutableElement declaration : declarations) {
       if (modifiesNothing(declaration)) {
-        // checkImplicitCall(Tree, ExecutableElement, JavaExpression) does not parse the contract.
+        // checkImplicitCall(Tree, ExecutableElement, JavaExpression, TypeMirror) does not parse the
+        // contract.
         continue;
       }
       Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
@@ -1050,7 +1060,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 node,
                 "purity.unparseable.sideeffectsonly",
                 exprString,
-                ElementUtils.getSimpleDescription(declaration));
+                ElementUtils.getSimpleDescription(declaringMethod));
           }
         }
       }
@@ -1073,11 +1083,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param declaration a declaration that the implicit call might invoke
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
    *     can refer to
+   * @param receiverType the type of the receiver of the call
    * @return true if the annotation of the method being checked covers everything that {@code
    *     declaration}'s contract permits the call to modify
    */
   protected boolean isCoveredImplicitCall(
-      ExecutableElement declaration, @Nullable JavaExpression receiver) {
+      ExecutableElement declaration, @Nullable JavaExpression receiver, TypeMirror receiverType) {
     Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
         checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
     if (seOnlyExpressionStrings == null) {
@@ -1097,8 +1108,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (atDeclaration.containsOfClass(SuperReference.class)) {
           return false;
         }
+        TypeMirror type = typeAsMemberOfReceiver(atDeclaration, declaringMethod, receiverType);
         if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
-          if (!isModifiableImplicitCallEffect(atDeclaration)) {
+          if (!isModifiableImplicitCallEffect(atDeclaration, type)) {
             // The value is immutable, such as a `String` that `this.token()` returns, regardless of
             // what `this` is.
             continue;
@@ -1108,7 +1120,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         JavaExpression atCallSite =
             receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
-        if (isModifiableImplicitCallEffect(atCallSite) && !isCoveredByAnnotation(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite, type)
+            && !isCoveredByAnnotation(atCallSite)) {
           return false;
         }
       }
@@ -1129,6 +1142,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void checkImplicitCall(
       Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
+    checkImplicitCall(node, invokedElem, receiver, receiver == null ? null : receiver.getType());
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, as {@link
+   * #checkImplicitCall(Tree, ExecutableElement, JavaExpression)} does, where the type of the
+   * receiver is known even if no expression denotes the receiver.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @param receiverType the type of the receiver of the call, whose type arguments determine the
+   *     types of the expressions in the contract; or null if it is unknown
+   */
+  protected void checkImplicitCall(
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      @Nullable TypeMirror receiverType) {
     if (modifiesNothing(invokedElem)) {
       return;
     }
@@ -1160,7 +1194,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
-              ElementUtils.getSimpleDescription(invokedElem));
+              ElementUtils.getSimpleDescription(declaringMethod));
           return;
         }
         atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
@@ -1168,6 +1202,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The error has been reported.
           return;
         }
+        TypeMirror type = typeAsMemberOfReceiver(atDeclaration, declaringMethod, receiverType);
         JavaExpression atCallSite;
         if (receiver == null) {
           if (atDeclaration instanceof ThisReference) {
@@ -1176,7 +1211,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             continue;
           }
           if (atDeclaration.containedOfClass(ThisReference.class) != null) {
-            if (!isModifiableImplicitCallEffect(atDeclaration)) {
+            if (!isModifiableImplicitCallEffect(atDeclaration, type)) {
               // The value is immutable, such as a `String` that `this.token()` returns, regardless
               // of what `this` is.
               continue;
@@ -1196,7 +1231,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isModifiableImplicitCallEffect(atCallSite)
+        if (isModifiableImplicitCallEffect(atCallSite, type)
             && !isFreshlyAllocated(atCallSite)
             && !isCoveredByAnnotation(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
@@ -1209,24 +1244,83 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if the value of the given expression, which the contract of an implicitly invoked
    * method permits the call to modify, might be modifiable by other code.
    *
-   * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} for a method call. That
-   * returns false if the call's receiver and arguments are unmodifiable, even though the method
-   * might return a mutable object, as a static getter that returns a global list does. So, a method
-   * call's value is considered unmodifiable only if its type is immutable. If its type is a type
-   * variable, such as {@code T} in {@code <T extends String> T m()}, then the type variable's bound
-   * determines whether it is immutable.
+   * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} in two ways:
+   *
+   * <ul>
+   *   <li>For a method call, that method returns false if the call's receiver and arguments are
+   *       unmodifiable, even though the method might return a mutable object, as a static getter
+   *       that returns a global list does. So, a method call's value is considered unmodifiable
+   *       only if its type is immutable.
+   *   <li>For a final field, that method returns true if the receiver's type is mutable, even if
+   *       the field's type is immutable. A final field whose type is immutable, such as a {@code
+   *       static final String} field, is considered unmodifiable.
+   * </ul>
+   *
+   * <p>If the type of a method call or field is a type variable, such as {@code T} in {@code <T
+   * extends String> T m()}, then the type variable's bound determines whether it is immutable.
    *
    * @param expr an expression that an implicit call's contract permits the call to modify, written
-   *     at the call site
+   *     at the call site; or, if no expression denotes the call's receiver, written at the
+   *     declaration
+   * @param type the type of {@code expr}, as computed by {@link #typeAsMemberOfReceiver}
    * @return true if the value of {@code expr} might be modifiable by other code
    */
-  protected boolean isModifiableImplicitCallEffect(JavaExpression expr) {
-    if (!(expr instanceof MethodCall)) {
+  protected boolean isModifiableImplicitCallEffect(JavaExpression expr, TypeMirror type) {
+    boolean isMethodCall = expr instanceof MethodCall;
+    if (!isMethodCall && !(expr instanceof FieldAccess fieldAccess && fieldAccess.isFinal())) {
       return expr.isModifiableByOtherCode();
     }
     // The erasure of a type variable is the erasure of its leftmost bound.
     Types types = checker.getProcessingEnvironment().getTypeUtils();
-    return !TypesUtils.isImmutableTypeInJdk(types.erasure(expr.getType()));
+    if (TypesUtils.isImmutableTypeInJdk(types.erasure(type))) {
+      return false;
+    }
+    return isMethodCall || expr.isModifiableByOtherCode();
+  }
+
+  /**
+   * Returns the type of the given expression, where the type of an instance method call or instance
+   * field access is computed as a member of its receiver's type. For example, if {@code
+   * TokenIterator<T>} declares {@code T token()}, then the type of {@code this.token()} is {@code
+   * String} if the type of {@code this} is {@code TokenIterator<String>}. By contrast, {@link
+   * JavaExpression#getType} returns {@code T} for an expression that was parsed at a declaration in
+   * {@code TokenIterator}, even after viewpoint adaptation.
+   *
+   * <p>The receiver's type is not the type of an enclosing instance such as {@code Outer.this},
+   * even if the receiver's class extends {@code Outer}. The type of an enclosing instance is the
+   * type that the {@link ThisReference} records, in which the type parameters of {@code Outer} are
+   * not instantiated.
+   *
+   * @param expr an expression, written at the declaration of {@code declaringMethod}
+   * @param declaringMethod the method whose contract contains {@code expr}
+   * @param receiverType the type of the receiver of a call to {@code declaringMethod}, or null to
+   *     use the type that the {@link ThisReference} records
+   * @return the type of the given expression
+   */
+  private TypeMirror typeAsMemberOfReceiver(
+      JavaExpression expr, ExecutableElement declaringMethod, @Nullable TypeMirror receiverType) {
+    if (expr instanceof ThisReference && receiverType != null) {
+      // Compare to the class that declares the method, not to the receiver's class, which might be
+      // a subclass that is not nested in the enclosing class.
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(declaringMethod);
+      if (declaringClass != null
+          && !isPossiblyEnclosingInstance(expr.getType(), declaringClass.asType())) {
+        return receiverType;
+      }
+    }
+    if (expr instanceof MethodCall methodCall && !ElementUtils.isStatic(methodCall.getElement())) {
+      return TypesUtils.substituteMethodReturnType(
+          methodCall.getElement(),
+          typeAsMemberOfReceiver(methodCall.getReceiver(), declaringMethod, receiverType),
+          checker.getProcessingEnvironment());
+    }
+    if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      return TypesUtils.substituteFieldType(
+          fieldAccess.getField(),
+          typeAsMemberOfReceiver(fieldAccess.getReceiver(), declaringMethod, receiverType),
+          checker.getProcessingEnvironment());
+    }
+    return expr.getType();
   }
 
   /**
@@ -1504,11 +1598,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * or value are syntactically equal. The rewriting makes two changes:
    *
    * <ul>
-   *   <li>The receiver of every access to a static field becomes the class that declares the field.
-   *       A static field can be written in several ways, such as {@code global}, {@code
-   *       Node.global}, and {@code p.global}, all of which denote the same location. After this
-   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
-   *       through {@code p}.
+   *   <li>The receiver of every access to a static field becomes the class that declares the field;
+   *       see {@link JavaExpression#qualifyStaticFieldsByDeclaringClass}. After this rewriting,
+   *       {@code p.global} is no longer reached through {@code p}.
    *   <li>The method of every call that dispatches virtually becomes the method that {@link
    *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
    *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
@@ -1542,28 +1634,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeMirror thisType,
       AnnotatedTypeFactory atypeFactory,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
-    if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
-      return expr;
-    }
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    JavaExpression result = JavaExpression.qualifyStaticFieldsByDeclaringClass(expr, types);
+    if (!result.containsOfClass(MethodCall.class)) {
+      return result;
+    }
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
-          @Override
-          protected JavaExpression visitFieldAccess(FieldAccess fieldAccessExpr, Void unused) {
-            if (!fieldAccessExpr.isStatic()) {
-              return super.visitFieldAccess(fieldAccessExpr, unused);
-            }
-            VariableElement field = fieldAccessExpr.getField();
-            TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
-            if (declaringClass == null) {
-              return fieldAccessExpr;
-            }
-            return new FieldAccess(
-                new ClassName(types.erasure(declaringClass.asType())),
-                fieldAccessExpr.getType(),
-                field);
-          }
-
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
             MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
@@ -1592,18 +1669,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               return converted;
             }
             // Use the return type of `representative`, which can differ from that of `method`,
-            // because the representative of an enclosing method call depends on it.
-            DeclaredType receiverDeclaredType =
-                receiverType instanceof DeclaredType declaredType
-                    ? declaredType
-                    : (DeclaredType) receiverClass.asType();
+            // because the representative of an enclosing method call depends on it.  If the
+            // receiver's type is a type variable, this uses the type arguments in its bound.
             TypeMirror returnType =
-                ((ExecutableType) types.asMemberOf(receiverDeclaredType, representative))
-                    .getReturnType();
+                TypesUtils.substituteMethodReturnType(
+                    representative, receiverType, atypeFactory.getProcessingEnv());
             return new MethodCall(returnType, representative, receiver, converted.getArguments());
           }
         };
-    return converter.convert(expr);
+    return converter.convert(result);
   }
 
   /**

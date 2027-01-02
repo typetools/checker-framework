@@ -182,17 +182,22 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
     }
-    // Two unrelated type variables, or a type variable and a class, might denote the same exception
-    // class at run time, so close() throws the more specific of their erasures.
-    for (String methodName :
-        List.of(
-            "closeOfTwoTypeVariables",
-            "closeOfTwoCapturedTypeVariables",
-            "closeOfClassAndTypeVariable")) {
+    // In each of these methods, close() inherits two throws clauses, and neither thrown type is a
+    // subtype of the other, so javac's merged close() throws no checked exception.  But two
+    // unrelated type variables, or a type variable and a class, might denote the same exception
+    // class at run time, so close() throws the more specific of their erasures.  That edge leads to
+    // the catch block for Exception.
+    Map<String, String> expectedOverlapLabels =
+        Map.of(
+            "closeOfTwoTypeVariables", "java.io.IOException",
+            "closeOfTwoCapturedTypeVariables", "java.io.IOException",
+            "closeOfTwoUnboundedCapturedTypeVariables", "java.lang.Exception",
+            "closeOfClassAndTypeVariable", "java.io.IOException");
+    for (Map.Entry<String, String> entry : expectedOverlapLabels.entrySet()) {
+      String methodName = entry.getKey();
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      checkCloseThrowsCheckedExceptionTo(
-          cfg, "java.io.IOException", "java.lang.Exception", methodName);
+      checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.lang.Exception", methodName);
     }
     // The type variable T, whose bound is the intersection type `Exception & Marker`, is checked.
     String checkedIntersectionMethodName = "closeThrowingCheckedTypeVariableWithIntersectionBound";
@@ -366,14 +371,22 @@ public class CFGConstruction {
             inputFile, "selfSuppressionSealedSplitBound", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSplitLeft", "E", false);
-    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but a bound of E is
-    // Tag<String> (in selfSuppressionSealedGeneric).
+    // Likewise if the permitted subclass is generic and extends Tag<Integer>, but close() throws a
+    // non-generic class that implements Tag<String> (in selfSuppressionSealedGenericNonFinal).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedGenericNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwGenericRoot", "E", false);
+    // It can if close() throws any IOException and a bound of E is Tag<String> (in
+    // selfSuppressionSealedGeneric):  a class that implements the raw type of the permitted
+    // subclass is assignable to Tag<String> by an unchecked conversion.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionSealedGeneric", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
-        cfg, "throwGenericRootStringTagged", "E", false);
+        cfg, "throwGenericRootStringTagged", "E", true);
     // It can if the bound of E is Tag<Integer> (in selfSuppressionSealedGenericMatching).
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(

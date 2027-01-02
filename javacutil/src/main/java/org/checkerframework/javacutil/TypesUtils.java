@@ -34,6 +34,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
@@ -1189,22 +1190,8 @@ public final class TypesUtils {
     }
     List<TypeMirror> boundsA = erasedBounds(a, types);
     List<TypeMirror> boundsB = erasedBounds(b, types);
-    // An object that has both types has every erased bound of each.  The run-time class of the
-    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
-    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
-    // has both types, even if an interface bound of one is related to a bound of the other.  For
-    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
-    // though `Thread[]` is a subtype of `Runnable[]`.
-    for (TypeMirror boundA : boundsA) {
-      if (isClassBound(boundA)) {
-        for (TypeMirror boundB : boundsB) {
-          if (isClassBound(boundB)
-              && !types.isSubtype(boundA, boundB)
-              && !types.isSubtype(boundB, boundA)) {
-            return false;
-          }
-        }
-      }
+    if (!classBoundsAreRelated(boundsA, boundsB, types)) {
+      return false;
     }
     // Do not reject two types merely because a final class bound of one does not satisfy an
     // interface bound of the other.  A generic array creation, such as for a varargs parameter of
@@ -1222,6 +1209,78 @@ public final class TypesUtils {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if every class bound of {@code a} is a subtype or a supertype of every class bound
+   * of {@code b}, where the class bounds of a type are its erased bounds (see {@link
+   * #erasedBounds}) that are class types or arrays of class types (see {@link #isClassBound}). If
+   * {@code a} or {@code b} is a union type, returns true if that holds for at least one of its
+   * alternatives. For example, if {@code E1}, {@code E2}, and {@code E3} are unrelated subclasses
+   * of {@code Base}, this method returns false for {@code E1 | E2} and {@code E3}.
+   *
+   * <p>If this method returns false, then an expression of type {@code a} and an expression of type
+   * {@code b} never evaluate to the same object. That is, unlike {@link #canAlias}, this method is
+   * conservative even when an interface type is involved. It is less precise than {@link
+   * #canAlias}: for example, it returns true for {@code Integer} and {@code Runnable}, and for
+   * {@code Integer[]} and {@code Runnable[]}, because it does not consider interface bounds. It
+   * returns false for {@code T[]} and {@code Thread[]}, if {@code T extends Number & Runnable},
+   * because no class is a subclass of both {@code Number} and {@code Thread}.
+   *
+   * @param a the type of an expression
+   * @param b the type of another expression
+   * @param types the type utilities
+   * @return true if every class bound of {@code a} (or of one of its alternatives, if it is a union
+   *     type) is related by subtyping to every class bound of {@code b} (or of one of its
+   *     alternatives, if it is a union type)
+   */
+  public static boolean classBoundsAreRelated(TypeMirror a, TypeMirror b, Types types) {
+    // As in `canAlias()`, consider each alternative of a union type separately, because the erased
+    // bounds of a union type are those of the alternatives' least upper bound, which is imprecise.
+    if (a.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+        if (classBoundsAreRelated(alternative, b, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.getKind() == TypeKind.UNION) {
+      return classBoundsAreRelated(b, a, types);
+    }
+    return classBoundsAreRelated(erasedBounds(a, types), erasedBounds(b, types), types);
+  }
+
+  /**
+   * Returns true if every class bound in {@code boundsA} is a subtype or a supertype of every class
+   * bound in {@code boundsB} (see {@link #isClassBound}).
+   *
+   * @param boundsA the erased bounds of a type
+   * @param boundsB the erased bounds of another type
+   * @param types the type utilities
+   * @return true if every class bound in {@code boundsA} is related by subtyping to every class
+   *     bound in {@code boundsB}
+   */
+  private static boolean classBoundsAreRelated(
+      List<TypeMirror> boundsA, List<TypeMirror> boundsB, Types types) {
+    // An object that has both types has every erased bound of each.  The run-time class of the
+    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
+    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
+    // though `Thread[]` is a subtype of `Runnable[]`.
+    for (TypeMirror boundA : boundsA) {
+      if (isClassBound(boundA)) {
+        for (TypeMirror boundB : boundsB) {
+          if (isClassBound(boundB)
+              && !types.isSubtype(boundA, boundB)
+              && !types.isSubtype(boundB, boundA)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -1719,6 +1778,26 @@ public final class TypesUtils {
     Type site = (Type) upperBoundForMemberLookup(receiverType);
     site = types.capture(site);
     return types.memberType(site, (Symbol) methodElement).getReturnType();
+  }
+
+  /**
+   * Returns the type of the given field as a member of the given receiver type. For example, if
+   * {@code class Box<T>} declares the field {@code T value}, and {@code receiverType} is {@code
+   * Box<String>}, then the result is {@code String}.
+   *
+   * @param fieldElement the field, which is a member of {@code receiverType}
+   * @param receiverType the type of a receiver expression
+   * @param env the processing environment
+   * @return the type of {@code fieldElement} as a member of {@code receiverType}, which might
+   *     contain captured type variables
+   */
+  public static TypeMirror substituteFieldType(
+      VariableElement fieldElement, TypeMirror receiverType, ProcessingEnvironment env) {
+    com.sun.tools.javac.code.Types types =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    // Capture the upper bound, as `substituteMethodReturnType` does.
+    Type site = types.capture((Type) upperBoundForMemberLookup(receiverType));
+    return types.memberType(site, (Symbol) fieldElement);
   }
 
   /**
