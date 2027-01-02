@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+New Confidential Checker to identify sensitive information exposure.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.

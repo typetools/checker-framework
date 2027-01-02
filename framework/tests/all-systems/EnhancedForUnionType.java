@@ -3,7 +3,10 @@
 
 import java.util.List;
 
-@SuppressWarnings("ainfertest") // only check WPI for crashes
+@SuppressWarnings({
+  "ainfertest", // only check WPI for crashes
+  "confidential" // true positive: thrown exception might be @UnknownConfidential
+})
 public class EnhancedForUnionType {
 
   static class E1 extends Exception {}
