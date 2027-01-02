@@ -61,6 +61,8 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+import com.sun.tools.javac.tree.JCTree.JCLambda;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -515,9 +517,27 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (underlyingAST.getKind() == UnderlyingAST.Kind.LAMBDA) {
         LambdaExpressionTree lambdaTree = ((UnderlyingAST.CFGLambda) underlyingAST).getLambdaTree();
         if (lambdaTree.getBodyKind() == LambdaExpressionTree.BodyKind.EXPRESSION) {
-          Node resultNode =
-              new LambdaResultExpressionNode((ExpressionTree) lambdaTree.getBody(), finalNode);
-          extendWithNode(resultNode);
+          TypeMirror returnType = getReturnType(lambdaTree);
+          Node convertedNode =
+              (returnType.getKind() == TypeKind.VOID)
+                  ? finalNode
+                  : assignConvert(finalNode, returnType);
+          ExpressionTree bodyTree = (ExpressionTree) lambdaTree.getBody();
+          Node resultNode = new LambdaResultExpressionNode(bodyTree, convertedNode);
+          @SuppressWarnings("interning:not.interned") // identity comparison of nodes
+          boolean isConverted = convertedNode != finalNode;
+          if (!isConverted || !treeToCfgNodes.containsKey(bodyTree)) {
+            extendWithNode(resultNode);
+          } else {
+            // The result node has the value after conversion, so like the conversion nodes, it
+            // belongs in the lookup map for implicitly converted values.  Otherwise, a lookup of
+            // the body tree would merge the values before and after conversion, such as `int` and
+            // `Integer` for `Supplier<Integer> s = () -> 1`.
+            treeToImplicitlyConvertedCfgNodes
+                .computeIfAbsent(bodyTree, k -> new IdentityArraySet<>(1))
+                .add(resultNode);
+            extendWithExtendedNode(new NodeHolder(resultNode));
+          }
         }
       }
 
@@ -763,6 +783,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     addToLookupMap(node);
     insertExtendedNodeAfter(new NodeHolder(node), pred);
     return node;
+  }
+
+  /**
+   * Inserts {@code node}, which is an implicit conversion of {@code pred}, after {@code pred} in
+   * the list of extended nodes, or appends to the list if {@code pred} is not present.
+   *
+   * <p>Adds {@code node} only to the lookup map for implicitly converted values. If it were also in
+   * the lookup map for values before implicit conversion, then a lookup of its tree would merge the
+   * values before and after conversion, such as {@code char} and {@code short} for {@code 'a'} in
+   * {@code short f() { return 'a'; }}.
+   *
+   * @param node the implicit conversion node to add; its tree is the tree of {@code pred}
+   * @param pred the node that is converted, which is the desired predecessor of {@code node}
+   */
+  private void insertImplicitConversionNodeAfter(Node node, Node pred) {
+    addToImplicitlyConvertedLookupMap(node);
+    insertExtendedNodeAfter(new NodeHolder(node), pred);
   }
 
   /**
@@ -1135,8 +1172,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         : "widening must be applied to primitive types";
     if (types.isSubtype(node.getType(), destType) && !types.isSameType(node.getType(), destType)) {
       Node widened = new WideningConversionNode(node.getTree(), node, destType);
-      addToImplicitlyConvertedLookupMap(widened);
-      insertNodeAfter(widened, node);
+      insertImplicitConversionNodeAfter(widened, node);
       return widened;
     } else {
       return node;
@@ -1166,8 +1202,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // The conversion from the type of node to destType is a narrowing conversion (or, for byte
       // to char, a widening and narrowing conversion).
       Node narrowed = new NarrowingConversionNode(node.getTree(), node, destType);
-      addToImplicitlyConvertedLookupMap(narrowed);
-      insertNodeAfter(narrowed, node);
+      insertImplicitConversionNodeAfter(narrowed, node);
       return narrowed;
     } else {
       return node;
@@ -3408,7 +3443,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // TODO: also have a return-node if nothing is returned
     ReturnNode result = null;
     if (ret != null) {
-      Node node = scan(ret, p);
+      Tree methodOrLambda = TreePathUtil.enclosingMethodOrLambda(getCurrentPath());
+      if (methodOrLambda == null) {
+        throw new BugInCF("return statement outside a method or lambda: %s", tree);
+      }
+      Node node = assignConvert(scan(ret, p), getReturnType(methodOrLambda));
       result = new ReturnNode(tree, node, env.getTypeUtils());
       returnNodes.add(result);
       extendWithNode(result);
@@ -3417,6 +3456,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     extendWithExtendedNode(new UnconditionalJump(this.returnTargetLC.accessLabel()));
 
     return result;
+  }
+
+  /**
+   * Returns the return type of the given method or lambda expression. For a lambda expression, the
+   * return type is that of the function type of the lambda's target type; for example, it is {@code
+   * Byte} for {@code () -> 1} in {@code Supplier<Byte> s = () -> 1;}.
+   *
+   * @param methodOrLambda a method declaration or a lambda expression
+   * @return the return type of the method or lambda expression
+   */
+  private TypeMirror getReturnType(Tree methodOrLambda) {
+    if (methodOrLambda instanceof MethodTree methodTree) {
+      return TreeUtils.elementFromDeclaration(methodTree).getReturnType();
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(((JavacProcessingEnvironment) env).getContext());
+    return ((JCLambda) methodOrLambda).getDescriptorType(javacTypes).getReturnType();
   }
 
   @Override

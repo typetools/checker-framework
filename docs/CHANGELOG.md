@@ -54,9 +54,10 @@ cast.
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
 `visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitTypeCast()`; for the target of an unboxing or boxing call, when the input
+has a then-store and an else-store, `visitMethodAccess()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
@@ -65,9 +66,27 @@ the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
 that overrides `visitNode()` must also override these methods to keep its
 behavior for them.
 
+For an unboxing call that the CFG inserts, such as `b.booleanValue()`, or for the
+call that performs a boxing conversion, the input to
+`CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
+merged store, so an override that modifies the input's store must modify both
+the then-store and the else-store.
+
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
-already computed.
+already computed.  `CFAbstractTransfer.visitWideningConversion()` and
+`CFAbstractTransfer.visitNarrowingConversion()` now pass their result value to
+`finishValue()`.
+
+`AnalysisResult.getValue(Tree)` and `AnalysisResult.getNodesForTree()` no longer
+account for an implicit widening or narrowing primitive conversion of the tree,
+other than numeric promotion.  For example, for `'a'` in `short s = 'a';`,
+`getValue()` returns the value of the `char`, not its least upper bound with the
+value of the `short`.
+
+New method `BaseTypeVisitor.canReturn()` returns false if a return statement
+certainly does not return a given boolean value, even if the value is boxed.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
