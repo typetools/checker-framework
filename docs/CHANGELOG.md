@@ -7,6 +7,23 @@
 
 ### User-visible changes
 
+An assignment to a local variable (including a formal parameter) or field that
+the declared type of another local variable or formal parameter
+in scope names is an error, `reassignment.invalidates.type`, unless the
+checker can prove that the declared type still holds for the new value.  An
+increment, decrement, or compound assignment of such a variable is always an
+error, even one such as `a += 0` that preserves the declared type.  For example,
+after `a = c`, a local variable declared as `@IndexFor("a") int i` might not be
+an index for `c`.  An assignment to an array element is not checked in this way.
+A self-assignment such as `a = a` is not an error.  This affects every type
+system with expressions in its annotations, such as the Index Checker and
+`@KeyFor`.  In a constructor, a formal parameter's type that names a field
+refers to the field's value when the constructor body starts, which is its
+default value if neither a field initializer nor an instance initializer block
+has assigned the field; to relate formal parameters, usually write `#2` rather
+than the field name.  See the manual section "Reassigning a variable that a type
+names", which also describes constructors that need a warning suppression.
+
 The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
@@ -138,30 +155,39 @@ qualifiers would choose.
 When a local variable or a field is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
-`CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
-and `DependentTypesHelper.mightName()`.  If the result of the new method
-`CFAbstractTransfer.valueNotNaming()` for such a value is informative according
-to the new method `CFAbstractTransfer.isInformative()`, and if it does not
-itself name the assigned variable, that result replaces the value instead.  By
-default, `isInformative()` returns true if the value has an annotation other
-than top; an override can also consider other facts, as `KeyForTransfer` does
-for the maps of a `KeyForValue`.  If the assigned value itself
-names the assigned variable, the variable gets the value that
-`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment, such as
-`m = m`, is an exception:  it neither removes nor replaces the values that name
-the variable, and the variable gets the assigned value even if that value names
-the variable.  Matching text is not enough:  the two sides must perform the same
-conversions, and every part of the target must be deterministic and
-side-effect-free, so `c.take().arr = c.take().arr` is not a self-assignment if
-`take()` has side effects; see `DependentTypesHelper.isSelfAssignment()`.  The
-store is otherwise updated as for any assignment; for example, assigning a
-field removes the values of method calls.
+`CFAbstractStore.removeValuesThatMightName()` and `CFAbstractValue.mightName()`.
+If the result of the new method `CFAbstractTransfer.valueNotNaming()` for such a
+value is informative according to the new method
+`CFAbstractTransfer.isInformative()`, and if it does not itself name the
+assigned variable, that result replaces the value instead.  By default,
+`isInformative()` returns true if the value has an annotation other than top;
+an override can also consider other facts, as `KeyForTransfer` does for the maps
+of a `KeyForValue`.  If the assigned value itself names the assigned variable,
+the variable gets the value that `CFAbstractTransfer.valueNotNaming()` returns.
+A self-assignment, such as `m = m`, is an exception:  it neither removes nor
+replaces the values that name the variable, and the variable gets the assigned
+value even if that value names the variable.  Matching text is not enough:  the
+two sides must perform the same conversions, and every part of the target must
+be deterministic and side-effect-free, so `c.take().arr = c.take().arr` is not
+a self-assignment if `take()` has side effects; see
+`DependentTypesHelper.isSelfAssignment()`.  The store is otherwise updated as
+for any assignment; for example, assigning a field removes the values of method
+calls.
 `CFAbstractTransfer.processCommonAssignment()` now returns the value of the
 assignment expression, possibly null, instead of `void`, and its `rhsValue`
 parameter can be null; this is an incompatible change.  An override must
 return that value, which is usually the result of its call to
-`super.processCommonAssignment()`.  The new method
-`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+`super.processCommonAssignment()`.  At an assignment,
+`BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
+which calls the new method `isValidAfterReassignment()`; override the latter to
+permit a reassignment by using facts other than subtyping.  New methods
+`DependentTypesHelper.mightName()`, `DependentTypesHelper.substitute()`,
+`DependentTypesHelper.substitutionIsAmbiguous()`,
+`DependentTypesHelper.declarationMightNameEnclosingInstance()`, and
+`DependentTypesHelper.refersOnlyToCurrentObject()` support them.
+`DependentTypesHelper.hasDependentType()` is now public.
+The new method `DependentTypesHelper.mightNameVariableAssignedIn()` returns true
+if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method
 `DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
