@@ -328,6 +328,16 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   @Override
+  public @Nullable AnnotationMirror canonicalAnnotationForAliasName(String aliasName) {
+    // The canonical annotation of @MinLen depends on its value, and the BottomVal that the
+    // constructor registers for @MinLen is a placeholder.
+    if (aliasName.equals(MINLEN_NAME)) {
+      return null;
+    }
+    return super.canonicalAnnotationForAliasName(aliasName);
+  }
+
+  @Override
   protected Set<Class<? extends Annotation>> createSupportedTypeQualifiers() {
     // Because the Value Checker includes its own alias annotations,
     // the qualifiers have to be explicitly defined.

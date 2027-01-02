@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <!-- @MinLen(3) means @ArrayLenRange(from = 3), not the placeholder BottomVal that the Value
+       Checker registers for @MinLen. -->
+  <item name="java.lang.String byte[] getBytes()">
+    <annotation name="org.checkerframework.common.value.qual.MinLen">
+      <val val="3" />
+    </annotation>
+  </item>
+  <!-- @MinLen without an element value means @ArrayLenRange(from = 0). -->
+  <item name="java.lang.Class java.lang.reflect.Method[] getMethods()">
+    <annotation name="org.checkerframework.common.value.qual.MinLen" />
+  </item>
+</root>
