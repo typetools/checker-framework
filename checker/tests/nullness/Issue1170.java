@@ -1,5 +1,6 @@
 // Test case for https://github.com/typetools/checker-framework/issues/1170
 
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
 
 public class Issue1170 {
@@ -29,5 +30,18 @@ public class Issue1170 {
 
   @PolyNull String quoted4(@PolyNull String arg) {
     return arg != null ? "\"" + arg + "\"" : arg;
+  }
+
+  // `@PolyNull` in the return type is replaced separately for each operand of the conditional
+  // expression.
+
+  @PolyNull String nullableOperand1(@PolyNull String arg, @Nullable String other) {
+    // :: error: [return]
+    return arg == null ? null : other;
+  }
+
+  @PolyNull String nullableOperand2(@PolyNull String arg, @Nullable String other) {
+    // :: error: [return]
+    return arg != null ? other : null;
   }
 }
