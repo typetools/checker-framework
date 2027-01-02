@@ -22,6 +22,85 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
+`CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
+assignment node.  It also returns a value (see below).  If you override it,
+update your override to the new signature, and pass the assignment node in each
+call to `super.processCommonAssignment`.  The old signature is deprecated and
+final, so an override of it does not compile; `visitAssignment` does not call
+it.  A call to the old signature compiles, but it does not account for an
+assignment that changes the location that its target denotes.  An override that
+calls `super.processCommonAssignment` with the assignment node keeps the default
+store update, which accounts for such an assignment.  An override that updates
+the store itself, such as by calling `store.updateForAssignment` or by
+discarding the assigned value, must account for that too (see
+`rhsMayRelocateTarget()`).  New method
+`CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
+assignment's right-hand side, or the write that the assignment performs, might
+change the location that its target denotes, as in `n.next = (n = o)`.
+
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.  New method
+`CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
+`nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
+completes rather than when an enclosing comparison completes.  New method
+`CFAbstractTransfer.targetMayDenoteDifferentLocation()` returns true if the
+right-hand side of an assignment might change which location the expression
+for its target denotes, as `h = other` does in `h.a = new int[(h = other).n]`.
+
+New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
+test for whether an expression that an operand's type depends on might change
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
+
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.  If the
+  operand has no source path, the test cannot parse the expressions in an
+  annotation, so it treats every annotation that contains an expression as
+  changed.
+* `sourcePath()` returns the path to the source tree that a node represents.
+  If the node has no tree in the compilation unit, as for a node that the
+  control flow graph introduces, it returns the path to the postfix increment
+  or decrement whose value the node holds, or else the path for the node's
+  first operand that has one; so the path might be that of an operand rather
+  than of the node.  It returns null if there is no such path, as for an
+  artificial variable that has no operands.  A caller must check for null
+  before using the path, for example to parse an expression; a null result does
+  not mean that the node's value or the expressions in its annotations are
+  unchanged.
+
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.
+
+`CalledMethodsTransfer` calls a new four-argument overload of
+`accumulateInExceptionalStores()`, which takes the value of the target before
+the invocation.  The three-argument overload is deprecated.  A subclass that
+overrides the three-argument overload should override the four-argument one
+instead.  Likewise, `AccumulationTransfer` calls a new four-argument overload of
+`updateValueAndInsertIntoStore()`, and the three-argument overload is
+deprecated.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.
@@ -29,6 +108,13 @@ of it.
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
+
+`CFAbstractStore.insertValue()` inserts the greatest lower bound of the old and
+new values, rather than the more specific of the two.  New method
+`QualifierHierarchy.combineFacts()` determines the result when a value satisfies
+two qualifiers whose greatest lower bound is the bottom qualifier.  By default,
+`insertValue()` then keeps the old qualifier, and `insertOrRefine()`, which
+processes postconditions, uses the new one.
 
 New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
 specific declaration of the method that a no-argument call invokes, whereas
@@ -74,6 +160,11 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `CFAbstractTransfer.viewpointAdaptPostconditionAnnotation()`
+viewpoint-adapts the annotation of a postcondition to a method or constructor
+invocation.  Override it to adapt the Java expressions in the annotation
+differently than the expression that the postcondition is about.
+
 New method `Store.canAliasConservatively()` returns a conservative aliasing
 judgment, even when `Store.canAlias()` does not.  Its default implementation
 calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
@@ -84,11 +175,13 @@ assignment to a field or array element discards.  Therefore, a checker that
 overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
 also override `CFAbstractStore.canAliasConservatively()`.
 
-New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
-unboxing conversion.  A type system that adapts qualifiers at boxing or
-unboxing should override those methods rather than `getBoxedType()` and
-`getUnboxedType()`.
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+New method `CFAbstractTransfer.nodesWithValueOfWhereEvaluated()` is like
+`nodesWithValueOf()`, but it ignores the code that is evaluated after the node,
+for a refinement that holds where the node is evaluated, such as of the
+receiver of a field access.
 
 Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
@@ -135,7 +228,7 @@ differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
-When a local variable or a field is assigned,
+When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
@@ -165,11 +258,10 @@ return that value, which is usually the result of its call to
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method
 `DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
-assigned variable.  The new method
-`CFAbstractTransfer.mightDenoteOtherValueAfter()` returns true if, after a
-comparison such as `x == f(x = y)`, an expression might denote a different value
-than the one that was compared; a transfer function should not refine such an
-expression.
+assigned variable.  After a comparison such as `x == f(x = y)`, an expression
+might denote a different value than the one that was compared; a transfer
+function should not refine such an expression, which
+`CFAbstractTransfer.nodesWithValueOf()` omits.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
@@ -178,12 +270,28 @@ reassigned, its transfer function should override
 `CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
 as `KeyForTransfer` does.
 
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
+Assigning an array element does not account for an array element that a method
+reads within its body:  assigning `arrs[0]` does not remove a value that names
+`this.getArray()`, even if `getArray()` returns `arrs[0]`.  This omission is
+unsound.
+
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
 
 If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
+
+New method `DependentTypesHelper.isPureThroughout()` returns true if a Java
+expression and each of its subexpressions are deterministic and side-effect-free.
+New method `CFAbstractTransfer.isSelfAssignment()` returns true if an assignment
+does not change the value of its target, as in `a = a`.
 
 The result of `CFAbstractTransfer.visitMethodInvocation()` has a store for each
 exception that the invocation might throw.  Removed

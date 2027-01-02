@@ -692,13 +692,29 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
         return superRange.contains(subLongRange);
       }
       case ValueAnnotatedTypeFactory.INTRANGE_NAME + ValueAnnotatedTypeFactory.DOUBLEVAL_NAME -> {
-        Range subRange = atypeFactory.getRange(subAnno);
-        if (subRange.isWiderThan(ValueAnnotatedTypeFactory.MAX_VALUES)) {
-          return false;
+        // The range is a subtype if the conversion to `double` of each integer in it is one of the
+        // values of `superAnno`.  A range that is too wide to enumerate can satisfy that, because
+        // converting an integer beyond 2^53 to `double` rounds it:  each `long` from 2^62 - 256
+        // to 2^62 + 512 converts to 2^62.  Conversion is monotonic, and each integral `double` in
+        // the range of `long` (or 2^63, the conversion of `Long.MAX_VALUE`) is the conversion of
+        // an integer, so the conversions of the integers in the range are the integral `double`s
+        // from the conversion of its lower bound to the conversion of its upper bound.
+        Range subRange = getNonNullRange(subAnno);
+        if (subRange.isNothing()) {
+          return true;
         }
         List<Double> superDoubleValues = atypeFactory.getDoubleValues(superAnno);
-        List<Double> subDoubleValues = ValueCheckerUtils.getValuesFromRange(subRange, Double.class);
-        return superDoubleValues.containsAll(subDoubleValues);
+        double last = (double) subRange.to;
+        // Each iteration that does not return visits a distinct value of `superDoubleValues`, so
+        // the loop terminates after at most `superDoubleValues.size() + 1` iterations.
+        for (double d = (double) subRange.from;
+            d <= last;
+            d = Math.abs(d) < 0x1p53 ? d + 1 : Math.nextUp(d)) {
+          if (!superDoubleValues.contains(d)) {
+            return false;
+          }
+        }
+        return true;
       }
       case ValueAnnotatedTypeFactory.INTRANGE_NAME + ValueAnnotatedTypeFactory.INTVAL_NAME,
           ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME

@@ -4,7 +4,9 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.EnsuresQualifier;
 
 public class SideEffectsOnlyTest2 {
-  @Tainted Object w;
+  // A String, which cannot be `this`.  If `w` were an Object, then a call that side-effects `w`
+  // might modify the object that it holds, which might be `this`, and so might change `this.x`.
+  @Tainted String w;
   @Tainted Object x;
 
   void test0() {

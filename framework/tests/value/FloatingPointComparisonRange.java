@@ -121,7 +121,7 @@ public class FloatingPointComparisonRange {
     if (d == i) {
       // `d` might be 2.0.
       // :: error: (assignment)
-      @DoubleVal(99.0) double e = d;
+      @DoubleVal(1.5) double e = d;
     }
   }
 

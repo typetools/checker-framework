@@ -18,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -52,6 +53,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 // The Lock Checker also supports "<self>" as a JavaExpression, but that is implemented in the Lock
@@ -263,17 +265,10 @@ public abstract class JavaExpression {
    *
    * <p>A method call in the result does not necessarily denote the same value as in the argument:
    * {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code this.m()}
-   * dispatches on the run-time class of the receiver. So this method is appropriate for a {@link
-   * SuperReference} that stands for the receiver object, such as one that results from
-   * viewpoint-adapting an expression to a call site of the form {@code super.m()}: there, the
-   * callee's {@code this} becomes {@code super}, but calls on it still dispatch virtually, and the
-   * caller would write the same object as {@code this}. Rewriting makes such an expression
-   * comparable to expressions written in the caller.
-   *
-   * <p>For an expression in which {@code super.m()} was written literally, the result conflates
-   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that may
-   * over-approximate, such as deciding whether a stored expression might be side-effected; {@link
-   * #superToThisExceptCallReceivers} does not conflate the two.
+   * dispatches on the run-time class of the receiver. The result conflates the two. That is
+   * acceptable only for a comparison that over-approximates, such as deciding whether a stored
+   * expression might be side-effected; {@link #superToThisExceptCallReceivers} does not conflate
+   * the two.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
@@ -386,15 +381,22 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns true if and only if {@code other} appears anywhere in this or an expression appears in
-   * this such that {@code other} might alias this expression, and that expression is modifiable.
+   * Returns true if assigning {@code other} might change the value of this expression: that is, if
+   * {@code other} might denote a location (a variable, field, or array element) that this
+   * expression or one of its subexpressions reads. For example, assigning {@code y.f} might change
+   * the value of {@code x.f.g} if {@code x} and {@code y} might be the same object, but assigning
+   * {@code y.h} does not change the value of {@code x.f.g}, nor of the local variable {@code x}.
    *
-   * <p>This is always true, except for cases where the Java type information prevents aliasing and
-   * none of the subexpressions can alias 'other'.
+   * <p>This implementation conservatively returns true. A subclass that knows the locations it
+   * reads overrides it.
+   *
+   * @param store the store, which determines whether two expressions might alias
+   * @param other a local variable, field access, or array access that is assigned
+   * @return true if assigning {@code other} might change the value of this expression
    */
   @Pure
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    return this.equals(other) || store.canAlias(this, other);
+    return true;
   }
 
   /**
@@ -448,6 +450,36 @@ public abstract class JavaExpression {
     return containedOfClass(Unknown.class);
   }
 
+  /**
+   * Returns true if this expression, which is written in a contract of {@code constructor}, refers
+   * to the object under construction, as {@code this} or as {@code super}. No expression at an
+   * invocation {@code new C()} or {@code outer.new C()} denotes that object. In particular, it is
+   * neither the caller's {@code this} nor the enclosing instance {@code outer}.
+   *
+   * <p>A {@code this} whose type is an enclosing class, such as the implicit receiver of a field of
+   * an enclosing class, does not denote the object under construction.
+   *
+   * @param constructor the constructor in whose scope this expression was parsed
+   * @return true if this expression refers to the object under construction
+   */
+  public final boolean containsObjectUnderConstruction(ExecutableElement constructor) {
+    if (containsOfClass(SuperReference.class)) {
+      return true;
+    }
+    Element constructedClass = constructor.getEnclosingElement();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        if (Objects.equals(constructedClass, TypesUtils.getTypeElement(thisExpr.getType()))) {
+          found[0] = true;
+        }
+        return null;
+      }
+    }.scan(this, null);
+    return found[0];
+  }
+
   //
   // Viewpoint adaptation
   //
@@ -494,10 +526,11 @@ public abstract class JavaExpression {
    * call site's expressions are normalized; the parts of the result that come from this expression
    * are not.
    *
-   * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} turns a
-   * receiver {@code super} into {@code this}, so that a call written on the callee's {@code this}
-   * remains a virtual call, while preserving a call such as {@code super.m()} that is written
-   * literally in an argument.
+   * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} rewrites
+   * a field access such as {@code super.f} in terms of {@code this}, while preserving a call such
+   * as {@code super.m()} that is written literally in an argument. In any event, a receiver {@code
+   * super} becomes {@code this}, so that a call written on the callee's {@code this} remains a
+   * virtual call; see {@code calleeThisAtCall}.
    *
    * @param methodInvocationTree a method invocation
    * @param normalizer a function to apply to the receiver and to each argument of {@code
@@ -506,7 +539,8 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
-    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
+    JavaExpression receiverJe =
+        calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,
@@ -524,10 +558,32 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationNode invocationNode) {
-    JavaExpression receiverJe = fromNode(invocationNode.getTarget().getReceiver());
+    JavaExpression receiverJe =
+        calleeThisAtCall(fromNode(invocationNode.getTarget().getReceiver()));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(JavaExpression::fromNode, invocationNode.getArguments());
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
+  }
+
+  /**
+   * Returns the expression that replaces the callee's {@code this} when viewpoint-adapting to a
+   * method invocation whose receiver is {@code receiverJe}: {@code receiverJe} itself, or {@code
+   * this} if {@code receiverJe} is {@code super}.
+   *
+   * <p>The receiver {@code super} of a call {@code super.m()} only selects which method to invoke;
+   * the callee's {@code this} is the object that the caller calls {@code this}. Within the callee,
+   * a call {@code this.n()} dispatches on the run-time class of that object, just as the caller's
+   * {@code this.n()} does. Replacing the callee's {@code this} by {@code super} would yield {@code
+   * super.n()}, which invokes the superclass's {@code n} directly.
+   *
+   * @param receiverJe the receiver of a method invocation
+   * @return the expression that replaces the callee's {@code this}
+   */
+  private static JavaExpression calleeThisAtCall(JavaExpression receiverJe) {
+    if (receiverJe instanceof SuperReference) {
+      return new ThisReference(receiverJe.getType());
+    }
+    return receiverJe;
   }
 
   /**
@@ -543,7 +599,8 @@ public abstract class JavaExpression {
     List<JavaExpression> argumentsJe =
         argumentTreesToJavaExpressions(
             TreeUtils.getSuperConstructor(newClassTree), newClassTree, newClassTree.getArguments());
-    return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
+    return ViewpointAdaptJavaExpression.viewpointAdaptToConstructorInvocation(
+        this, receiverJe, argumentsJe);
   }
 
   //
