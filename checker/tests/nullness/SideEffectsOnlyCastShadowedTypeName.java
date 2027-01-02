@@ -2,6 +2,7 @@
 // name is in scope.  The type may be an inherited member class or a type parameter of an enclosing
 // class.
 
+import java.util.function.Supplier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -236,6 +237,154 @@ public class SideEffectsOnlyCastShadowedTypeName {
     @SideEffectsOnly("this.lookup((String) null)")
     void clearLookupNull() {
       lookup((String) null).content = null;
+    }
+  }
+
+  static class SelfNamedBase {
+    static class SelfNamed {}
+  }
+
+  // An inherited member class shadows the enclosing class of the same name.
+  static class SelfNamed extends SelfNamedBase {
+    Box objectBox = new Box();
+    Box memberBox = new Box();
+
+    @Pure
+    Box lookup(@Nullable Object key) {
+      return objectBox;
+    }
+
+    @Pure
+    Box lookup(SelfNamedBase.@Nullable SelfNamed key) {
+      return memberBox;
+    }
+
+    @SideEffectsOnly("this.lookup((SelfNamed) null)")
+    void clearLookupNull() {
+      lookup((SelfNamed) null).content = null;
+    }
+  }
+
+  // The type parameter of a class cannot be used in a local class that is declared in a static
+  // context.
+  static class LocalClassHolder<String> {
+    static void staticMethod() {
+      class Local {
+        @Pure
+        @Nullable Box lookup(@Nullable Object key) {
+          return null;
+        }
+
+        @SideEffectsOnly("this.lookup((String) null)")
+        // :: error: (flowexpr.parse.error.sideeffectsonly)
+        void clearLookupNull() {}
+      }
+    }
+
+    static {
+      class Local {
+        @Pure
+        @Nullable Box lookup(@Nullable Object key) {
+          return null;
+        }
+
+        @SideEffectsOnly("this.lookup((String) null)")
+        // :: error: (flowexpr.parse.error.sideeffectsonly)
+        void clearLookupNull() {}
+      }
+    }
+
+    static Object staticField =
+        new Object() {
+          @Pure
+          @Nullable Box lookup(@Nullable Object key) {
+            return null;
+          }
+
+          @SideEffectsOnly("this.lookup((String) null)")
+          // :: error: (flowexpr.parse.error.sideeffectsonly)
+          void clearLookupNull() {}
+        };
+
+    void instanceMethod() {
+      class Local {
+        Box box = new Box();
+
+        @Pure
+        Box lookup(@Nullable Object key) {
+          return box;
+        }
+
+        @SideEffectsOnly("this.lookup((String) null)")
+        void clearLookupNull() {
+          lookup((String) null).content = null;
+        }
+      }
+    }
+  }
+
+  static class InnerBase<T> {
+    class Inner implements Supplier<T> {
+      @Override
+      public T get() {
+        throw new Error();
+      }
+    }
+
+    Box box = new Box();
+
+    @Pure
+    Box lookupInner(@Nullable Inner key) {
+      return box;
+    }
+
+    // `Inner` is `InnerBase<T>.Inner`.
+    @SideEffectsOnly("this.lookupInner((Inner) null)")
+    void clearLookupInnerNull() {
+      lookupInner((Inner) null).content = null;
+    }
+
+    @Pure
+    Box lookupInners(Inner @Nullable [] key) {
+      return box;
+    }
+
+    @SideEffectsOnly("this.lookupInners((Inner[]) null)")
+    void clearLookupInnersNull() {
+      lookupInners((Inner[]) null).content = null;
+    }
+  }
+
+  static class InnerHolder extends InnerBase<Integer> {
+    Box objectBox = new Box();
+    Box supplierBox = new Box();
+
+    @Pure
+    Box lookup(@Nullable Object key) {
+      return objectBox;
+    }
+
+    @Pure
+    Box lookup(@Nullable Supplier<String> key) {
+      return supplierBox;
+    }
+
+    // `Inner` is `InnerBase<Integer>.Inner`, so the annotation's call is to `lookup(Object)`.
+    @SideEffectsOnly("this.lookup((Inner) null)")
+    void clearLookupNull() {
+      lookup((Inner) null).content = null;
+    }
+
+    @SideEffectsOnly("this.lookup((InnerHolder.Inner) null)")
+    void clearLookupNullQualified() {
+      lookup((InnerHolder.Inner) null).content = null;
+    }
+
+    // `InnerBase.Inner` is a raw type, so the annotation's call is to `lookup(Supplier)`.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    @SideEffectsOnly("this.lookup((InnerBase.Inner) null)")
+    void clearLookupNullRaw() {
+      lookup((InnerBase.Inner) null).content = null;
     }
   }
 

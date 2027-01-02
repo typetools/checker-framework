@@ -281,6 +281,11 @@ public abstract class JavaExpression {
    * not definitely reached through {@code [a.f]}. Callers must therefore pass the arguments in the
    * intended order, and must not rely on it as an equivalence relation.
    *
+   * <p>As a special case, an access of a static field that is qualified by a class name, such as
+   * {@code C.f}, is definitely reached through the class literal {@code C.class}, though no object
+   * reaches a static field. An access such as {@code p.f} of a static field is not definitely
+   * reached through {@code p}.
+   *
    * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
    * a list that contains an expression syntactically equal to the call: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a

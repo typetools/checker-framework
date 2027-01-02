@@ -149,9 +149,11 @@ public class FieldAccess extends JavaExpression {
   public boolean isDefinitelyReachedThrough(
       AnnotationProvider provider, List<? extends JavaExpression> reachers) {
     // The value of a static field does not depend on the receiver, even if the receiver is written
-    // as an expression such as `p` in `p.staticField`.
+    // as an expression such as `p` in `p.staticField`.  However, listing a class, as in `C.class`,
+    // covers the class's static fields.
     return syntacticEqualsAny(reachers)
-        || (!isStatic() && receiver.isDefinitelyReachedThrough(provider, reachers));
+        || ((!isStatic() || receiver instanceof ClassName)
+            && receiver.isDefinitelyReachedThrough(provider, reachers));
   }
 
   @Override
