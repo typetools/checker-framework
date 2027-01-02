@@ -1265,15 +1265,38 @@ public class ValueTransfer extends CFTransfer {
     LESS_THAN_EQ;
   }
 
+  /**
+   * Returns the possible results of the comparison {@code leftNode op rightNode}. Also refines the
+   * values of {@code leftNode} and {@code rightNode} in {@code thenStore} and {@code elseStore}.
+   * For example, if {@code x} is {@code @IntVal({1, 2})}, then for {@code x < 2} the result is
+   * {@code [true, false]}, {@code x} becomes {@code @IntVal(1)} in {@code thenStore}, and {@code x}
+   * becomes {@code @IntVal(2)} in {@code elseStore}.
+   *
+   * @param leftNode the left operand
+   * @param leftValue the abstract value of {@code leftNode}, or null if it is unknown
+   * @param rightNode the right operand
+   * @param rightValue the abstract value of {@code rightNode}, or null if it is unknown
+   * @param op a comparison operator
+   * @param thenStore the store for when the comparison is true; side-effected by this method
+   * @param elseStore the store for when the comparison is false; side-effected by this method
+   * @param isLoopCondition true if the comparison is a loop condition
+   * @return the possible results of the comparison, or null if this method does not determine them,
+   *     as when an operand's value is null or is an integer range. The list is empty if an
+   *     operand's value is bottom.
+   */
   private @Nullable List<Boolean> calculateBinaryComparison(
       Node leftNode,
-      CFValue leftValue,
+      @Nullable CFValue leftValue,
       Node rightNode,
-      CFValue rightValue,
+      @Nullable CFValue rightValue,
       ComparisonOperators op,
       CFStore thenStore,
       CFStore elseStore,
       boolean isLoopCondition) {
+    if (leftValue == null || rightValue == null) {
+      // The value of an operand is unknown, as for a case label whose switch selector has no value.
+      return null;
+    }
 
     AnnotationMirror leftAnno;
     AnnotationMirror rightAnno;
@@ -1841,8 +1864,8 @@ public class ValueTransfer extends CFTransfer {
       TransferResult<CFValue, CFStore> transferResult,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     if (firstValue == null) {
       return transferResult;

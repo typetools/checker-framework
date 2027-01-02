@@ -11,6 +11,12 @@ The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A constructor call discards type refinements that the constructor might
+invalidate, just as a method call does.  For example, after `new C(x)`, the
+Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
+non-null.  To retain the refinements, annotate the constructor as
+`@SideEffectFree`.
+
 Purity checking and purity inference account for the implicit call to `close()`
 at the end of a try-with-resources statement.  In a method or lambda that must
 be side-effect-free or deterministic, there is a `purity.call` error if a
@@ -21,6 +27,43 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
 ### Changes for type system implementers
+
+The `CaseNode` constructor takes five new boolean arguments, after the list of
+case expressions and before the `Types` argument:
+
+* `labelsUntested`: the CFG omits the test of the case's labels, as for the
+  last case of an exhaustive switch.
+* `sideEffectSinceSelector`: code that might have side effects, such as an
+  earlier case's guard or a record accessor that a record pattern invokes,
+  can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and whose effects the store might not apply, can run between the evaluation
+  of the selector expression and the case.  Examples are a record accessor
+  that a record pattern invokes, a `toString()` call in string conversion, and
+  an impure constructor, whose effects the store does not apply if the
+  constructor throws an exception.
+* `labelsMightHaveSideEffects`: testing the case's labels might have a side
+  effect, because a record pattern invokes a record accessor that is not
+  side-effect-free.
+* `guardMightHaveSideEffects`: the case's guard might have a side effect.
+
+Each has a getter method of the same name.  The former four-argument
+constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
+returns the nodes of the case's guard that might have a side effect.  It returns
+an empty set if the guard cannot have a side effect, and null if the nodes are
+unknown because a side effect might occur at no node of the CFG; in that case,
+a transfer function must account for the side effects before the guard runs.
+
+New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
+information that code with arbitrary side effects might invalidate, for code
+that no CFG node represents.  `CFAbstractTransfer.visitInstanceOf()` calls it
+for an `instanceof` whose record pattern invokes a record accessor that is not
+side-effect-free.  A subclass of `CFAbstractStore` that overrides
+`updateForMethodCall()` to remove or keep additional information should
+override `updateForUnknownSideEffect()` in the same way, as `LockStore` does.
+New method `CFAbstractTransfer.instanceOfPatternMightChangeOperand()` returns
+true if such an accessor might change the operand of an `instanceof`; then a
+transfer function should not refine the operand from a successful match.
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
@@ -53,10 +96,10 @@ cast.
 
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
-`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitMarker()`, `visitObjectCreation()`, `visitReturn()`,
+`visitTernaryExpression()`, `visitTypeCast()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
@@ -205,6 +248,11 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
+New method `CFAbstractStore.updateForObjectCreation()` is like
+`updateForMethodCall()`, but for a constructor call.  A subclass that overrides
+`updateForMethodCall()` should probably also override
+`updateForObjectCreation()`.
+
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
 `instanceof`, and the binding variable of a type pattern in an `instanceof` or a
@@ -231,6 +279,30 @@ than by extending `AbstractQualifierPolymorphism`, must implement it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value that the case matches, instead of
+a `VariableTree` and the selector expression.  The value that the case matches
+is the value of the switch temporary variable, reconciled with the current value
+of the selector expression if code with side effects, such as a guard, might
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  The value is
+narrowed by the earlier cases that did not match, but its qualifiers can differ
+from the temporary variable's:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.  So an override should not assume that the value has the
+qualifiers of the switch temporary variable.
+
+Its new signature is `refineCaseLabelBindingVariable(S store, JavaExpression
+bindingExpr, @Nullable V matchedValue)`.
+
+`CFAbstractTransfer.refineBindingVariable()` takes the qualifiers of the
+matched value as an `AnnotationMirrorSet`, instead of an `AnnotatedTypeMirror`;
+the caller supplies the qualifiers directly.  Its new signature is
+`refineBindingVariable(S store, JavaExpression bindingExpr, AnnotationMirrorSet
+matchedAnnos)`.  The overload that takes an
+`AnnotatedTypeMirror` has been removed, so a subclass that overrides it must
+override the new signature instead, or the base transfer will not call it.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.

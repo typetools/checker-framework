@@ -30,8 +30,8 @@ public class InheritedTypeShadows {
       Irrelevant irrelevantField;
 
       void assignField() {
-        field = getSibling1();
         irrelevantField = new Irrelevant();
+        field = getSibling1();
       }
 
       void useField() {
@@ -55,8 +55,8 @@ public class InheritedTypeShadows {
         Irrelevant irrelevantField;
 
         void assignField() {
-          field = getSibling1();
           irrelevantField = new Irrelevant();
+          field = getSibling1();
         }
 
         void useField() {
