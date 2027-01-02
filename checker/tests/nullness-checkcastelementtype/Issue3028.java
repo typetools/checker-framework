@@ -262,6 +262,49 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  <T extends Collection<@Nullable String>> void typeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // javac reports an unchecked cast, though the cast from the first bound of T is checked.
+  @SuppressWarnings("unchecked")
+  <T extends Collection<@Nullable String> & Serializable>
+      void intersectionTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The second bound of T, rather than its erasure Serializable, checks the type argument of
+  // ArrayList.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The erasure Runnable[] of T[] is unrelated to ArrayList[], so the second bound of T must be
+  // compared with the cast type.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Collection<@Nullable String>>
+      void intersectionUnrelatedErasureTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // An upcast.  The second bound of T, a generic interface, must be compared with the cast type.
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayUpcast(T[] a) {
+    // :: warning: [cast.unsafe]
+    Collection<@NonNull String>[] c = (Collection<@NonNull String>[]) a;
+    Collection<@Nullable String>[] c2 = (Collection<@Nullable String>[]) a;
+  }
+
   // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
   @SuppressWarnings("unchecked")
   void arrayDowncastFromNonArray(Object o) {
