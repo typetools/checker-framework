@@ -22,6 +22,9 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+The Checker Framework now enforces `@TargetLocations` restrictions on explicitly
+written type qualifiers.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.

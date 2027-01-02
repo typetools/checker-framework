@@ -565,8 +565,8 @@ public class ChapterExamples {
 
   private static final Object NULL_KEY = new Object();
 
-  // A guardsatisfied.location.disallowed error is issued for the cast.
-  @SuppressWarnings({"cast.unsafe", "guardsatisfied.location.disallowed"})
+  // A type.annotations.on.location error is issued for the cast.
+  @SuppressWarnings({"cast.unsafe", "type.annotations.on.location"})
   private static @GuardSatisfied(1) Object maskNull(@GuardSatisfied(1) Object key) {
     return (key == null ? (@GuardSatisfied(1) Object) NULL_KEY : key);
   }

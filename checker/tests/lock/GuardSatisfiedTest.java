@@ -218,16 +218,16 @@ public class GuardSatisfiedTest {
   // definition, fields and non-parameter local variables cannot be in one of these locations on a
   // method declaration, but other locations can be.
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   @GuardSatisfied Object field;
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   void testGuardSatisfiedOnArrayElementAndLocalVariable(@GuardSatisfied Object[] array) {
-    // :: error: [guardsatisfied.location.disallowed]
+    // :: error: [type.annotations.on.location]
     @GuardSatisfied Object local;
   }
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   <T extends @GuardSatisfied Object> T testGuardSatisfiedOnBound(T t) {
     return t;
   }
@@ -240,16 +240,16 @@ public class GuardSatisfiedTest {
         MyParameterizedClass1<T> @GuardSatisfied [] array) {}
 
     void testGuardSatisfiedOnArrayComponentOfParameterizedType(
-        // :: error: [guardsatisfied.location.disallowed]
+        // :: error: [type.annotations.on.location]
         @GuardSatisfied MyParameterizedClass1<T>[] array) {}
   }
 
   void testGuardSatisfiedOnWildCardExtendsBound(
-      // :: error: [guardsatisfied.location.disallowed]
+      // :: error: [type.annotations.on.location]
       MyParameterizedClass1<? extends @GuardSatisfied Object> l) {}
 
   void testGuardSatisfiedOnWildCardSuperBound(
-      // :: error: [guardsatisfied.location.disallowed]
+      // :: error: [type.annotations.on.location]
       MyParameterizedClass1<? super @GuardSatisfied String> l) {}
 
   @GuardSatisfied(1) Object testGuardSatisfiedOnParameters(
@@ -262,14 +262,61 @@ public class GuardSatisfiedTest {
 
   void testGuardSatisfiedOnArray1(Object @GuardSatisfied [][][] array) {}
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   void testGuardSatisfiedOnArray2(@GuardSatisfied Object[][][] array) {}
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   void testGuardSatisfiedOnArray3(Object[] @GuardSatisfied [][] array) {}
 
-  // :: error: [guardsatisfied.location.disallowed]
+  // :: error: [type.annotations.on.location]
   void testGuardSatisfiedOnArray4(Object[][] @GuardSatisfied [] array) {}
+
+  // The @TargetLocations of @GuardSatisfied does not forbid the locations below, so the Lock
+  // Checker itself issues the error.
+
+  // :: error: [guardsatisfied.location.disallowed]
+  <@GuardSatisfied T> void testGuardSatisfiedOnTypeParameter(T t) {}
+
+  enum GuardSatisfiedOnEnumConstant {
+    // :: error: [guardsatisfied.location.disallowed]
+    @GuardSatisfied CONSTANT;
+  }
+
+  void testGuardSatisfiedOnLambdaParameter() {
+    // :: error: [guardsatisfied.location.disallowed]
+    java.util.function.Consumer<Object> c1 = (@GuardSatisfied Object o) -> {};
+    // :: error: [type.annotations.on.location]
+    // :: error: [lambda.param]
+    java.util.function.Consumer<Object[]> c2 = (@GuardSatisfied Object[] o) -> {};
+    java.util.function.Consumer<MyParameterizedClass1<Object>> c3 =
+        // :: error: [guardsatisfied.location.disallowed]
+        (GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> o) -> {};
+  }
+
+  void testGuardSatisfiedOnArrayCreation() {
+    // :: error: [guardsatisfied.location.disallowed]
+    // :: error: [assignment]
+    Object[] elements = new @GuardSatisfied Object[1];
+    // :: error: [guardsatisfied.location.disallowed]
+    Object[] array = new Object @GuardSatisfied [1];
+  }
+
+  void testGuardSatisfiedOnObjectCreation() {
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o1 = new @GuardSatisfied Object();
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o2 = new @GuardSatisfied MyParameterizedClass1<String>();
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o3 = new @GuardSatisfied Object() {};
+    // :: error: [guardsatisfied.location.disallowed]
+    Object o4 = new @GuardSatisfied Object[1][];
+  }
+
+  void testGuardSatisfiedOnParameterizedType(
+      GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> p) {
+    // :: error: [type.annotations.on.location]
+    GuardSatisfiedTest.@GuardSatisfied MyParameterizedClass1<Object> local;
+  }
 }
 
 class Foo {
