@@ -836,6 +836,7 @@ public final class Main {
           boolean receiverInserted = false;
           boolean newInserted = false;
           boolean constructorInserted = false;
+          boolean boundInserted = false;
           Set<String> seen = new TreeSet<>();
           List<Insertion> toInsertList = new ArrayList<>(positions.get(pair));
           // The Multimap interface doesn't seem to have a way to specify the order of elements in
@@ -891,15 +892,14 @@ public final class Main {
 
             if (iToInsert.getKind() == Insertion.Kind.ANNOTATION) {
               AnnotationInsertion ai = (AnnotationInsertion) iToInsert;
-              if (ai.isGenerateBound()) { // avoid multiple ampersands
-                try {
-                  String s = src.substring(pos, pos + 9);
-                  if ("Object & ".equals(s)) {
-                    ai.setGenerateBound(false);
-                    precedingChar = '.'; // suppress leading space
-                  }
-                } catch (StringIndexOutOfBoundsException e) {
+              if (ai.isGenerateBound() && !ai.isInserted()) {
+                if (!boundInserted) { // avoid multiple ampersands
+                  src.insert(pos, "Object & ");
+                  boundInserted = true;
+                  // The previous insertions are on the bound that follows "Object & ".
+                  seen.clear();
                 }
+                ai.setGenerateBound(false);
               }
               if (ai.isGenerateExtends()) { // avoid multiple "extends"
                 try {
@@ -1123,7 +1123,10 @@ public final class Main {
    * Primary sort criterion: put declaration annotations (which go on a separate line) last, so that
    * they *precede* type annotations when inserted.
    *
-   * <p>Secondary sort criterion: for determinism, put annotations in reverse alphabetic order (so
+   * <p>Secondary sort criterion: put annotations on a generated {@code Object} bound last, so that
+   * they and the generated bound *precede* the annotations on the existing bound when inserted.
+   *
+   * <p>Tertiary sort criterion: for determinism, put annotations in reverse alphabetic order (so
    * that they are alphabetized when inserted).
    */
   private static Comparator<Insertion> insertionSorter =
@@ -1134,9 +1137,13 @@ public final class Main {
           return 1;
         } else if (separateLine2 && !separateLine1) {
           return -1;
-        } else {
-          return i2.getText().compareTo(i1.getText());
         }
+        boolean generateBound1 = i1 instanceof AnnotationInsertion ai1 && ai1.isGenerateBound();
+        boolean generateBound2 = i2 instanceof AnnotationInsertion ai2 && ai2.isGenerateBound();
+        if (generateBound1 != generateBound2) {
+          return generateBound1 ? 1 : -1;
+        }
+        return i2.getText().compareTo(i1.getText());
       };
 
   /** Maps from binary class name to whether the class has any explicit constructor. */
