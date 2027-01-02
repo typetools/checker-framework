@@ -60,7 +60,7 @@ lombok = "org.projectlombok:lombok:1.18.48"
 
 options = "org.plumelib:options:3.0.0"
 
-plume-util = "org.plumelib:plume-util:2.0.0"
+plume-util = "org.plumelib:plume-util:2.1.0-SNAPSHOT"
 
 reflection-util = "org.plumelib:reflection-util:2.0.0"
 
