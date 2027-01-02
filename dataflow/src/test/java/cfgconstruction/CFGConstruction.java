@@ -333,6 +333,14 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwTagged", "java.lang.RuntimeException", true);
+    // A permitted subclass of the sealed SealedTag replaces SealedTag<String> only if it might be a
+    // SealedTag<String> (in selfSuppressionSealedParameterized).  The permitted subclass that is an
+    // OpenFailureException is a SealedTag<Integer>, so close() cannot throw the primary exception.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedParameterized", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringSealedTag", "E", false);
     // Likewise if several paths lead through the sealed hierarchy to each final class (in
     // selfSuppressionSealedDiamond).
     cfg =
