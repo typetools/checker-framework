@@ -20,6 +20,10 @@ Pass `-Astubs=paths-have-names-and-parents.astub` to make the Nullness Checker
 unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 `File.getParent()`, and `File.getParentFile()` return a non-null value.
 
+`SignednessUtil.toUnsignedInt(char)`, `toUnsignedLong(char)`, and
+`toUnsignedShort(char)` no longer drop the high byte of the `char`, and
+`SignednessUtil.writeUnsignedChar()` writes the whole `char`.
+
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
