@@ -4034,11 +4034,12 @@ public abstract class CFAbstractTransfer<
       // be such an expression, and it is the last part.  Do this even if another part has a value:
       // in `switch (saved = b ? xs : ys)`, the value of `saved` might be just its declared type,
       // which is less specific than the values of `xs` and `ys`.
-      List<Node> selectorParts = splitAssignments(n.getSwitchOperand().getExpression());
+      List<Node> selectorParts = splitAssignments(selector);
       selectorValue =
           moreSpecificValue(
               selectorValue,
-              getCurrentSelectorValue(n, store, selectorParts.get(selectorParts.size() - 1)));
+              getCurrentSelectorValue(
+                  store, selectorParts.get(selectorParts.size() - 1), selector));
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
@@ -4077,25 +4078,26 @@ public abstract class CFAbstractTransfer<
    * (field = xs) : ys)}. A guard that changes the object through {@code field} does not unrefine
    * its alias {@code xs}, whose refinement is then stale.
    *
-   * <p>The result is also null if {@code expr} names a variable that the selector expression
-   * assigns, such as {@code x.next} in {@code switch (x = (saved = x.next))}, because afterward
-   * {@code expr} denotes a different value than the one that the switch tests.
+   * <p>The result is also null if an expression whose value is needed names a variable that the
+   * selector expression assigns, such as {@code x.next} in {@code switch (x = (saved = x.next))} or
+   * in {@code switch (x = (b ? x.next : ys))}, because afterward the expression denotes a different
+   * value than the one that the switch tests.
    *
-   * @param n a case node
-   * @param store the store before {@code n}, in which the switch temporary variable has no value
+   * @param store the store before a case node, in which the switch temporary variable has no value
    * @param expr the switch selector expression, or a part of it
+   * @param selector the whole switch selector expression
    * @return the current value of the object that {@code expr} evaluated to, or null if it is
    *     unknown
    */
-  private @Nullable V getCurrentSelectorValue(CaseNode n, S store, Node expr) {
+  private @Nullable V getCurrentSelectorValue(S store, Node expr, Node selector) {
     if (expr instanceof TypeCastNode cast
         && !cast.getType().getKind().isPrimitive()
         && !cast.getOperand().getType().getKind().isPrimitive()) {
-      return getCurrentSelectorValue(n, store, cast.getOperand());
+      return getCurrentSelectorValue(store, cast.getOperand(), selector);
     }
     if (expr instanceof TernaryExpressionNode ternary) {
-      V thenValue = getCurrentSelectorValue(n, store, ternary.getThenOperand());
-      V elseValue = getCurrentSelectorValue(n, store, ternary.getElseOperand());
+      V thenValue = getCurrentSelectorValue(store, ternary.getThenOperand(), selector);
+      V elseValue = getCurrentSelectorValue(store, ternary.getElseOperand(), selector);
       return thenValue == null || elseValue == null ? null : thenValue.leastUpperBound(elseValue);
     }
     JavaExpression je = JavaExpression.fromNode(expr);
@@ -4104,9 +4106,7 @@ public abstract class CFAbstractTransfer<
       // expression, such as an assignment, that this method does not handle.
       return null;
     }
-    AssignmentNode switchOperand = n.getSwitchOperand();
-    if (mightDenoteOtherValueAfter(
-        expr, je, switchOperand.getTarget(), switchOperand.getExpression())) {
+    if (mightDenoteOtherValueAfter(expr, je, expr, selector)) {
       // The selector expression assigns a variable that `expr` names, so `expr` might denote a
       // different value than the one that the switch tests.
       return null;
