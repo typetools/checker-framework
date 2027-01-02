@@ -56,6 +56,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssertionErrorNode;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
@@ -469,20 +470,61 @@ public class NullnessTransfer
       NullChkNode n, TransferInput<NullnessValue, NullnessStore> p) {
     TransferResult<NullnessValue, NullnessStore> result = super.visitNullChk(n, p);
     // A null check throws NullPointerException if its operand is null.  A reference cast does not
-    // change whether a value is null, so also refine the operand of a reference cast.
-    Node operand = n.getOperand();
-    while (operand instanceof TypeCastNode cast
-        && !cast.getType().getKind().isPrimitive()
-        && !cast.getOperand().getType().getKind().isPrimitive()) {
-      operand = cast.getOperand();
+    // change whether a value is null, so also refine the operand of a reference cast.  Each side of
+    // an assignment has the value of the assignment, so also refine both sides of an assignment.
+    List<Node> assignmentTargets = new ArrayList<>();
+    Node operand = withoutReferenceCasts(n.getOperand());
+    while (operand instanceof AssignmentNode assignment) {
+      assignmentTargets.add(assignment.getTarget());
+      operand = withoutReferenceCasts(assignment.getExpression());
     }
-    makeNonNull(result, operand);
+    for (Node target : assignmentTargets) {
+      makeNonNullUnlessReassigned(result, target, operand, n.getOperand());
+    }
+    makeNonNullUnlessReassigned(result, operand, operand, n.getOperand());
     // The operand has no abstract value if it is unreachable, as in `b ? stop() + "" : s` where
     // `stop()` terminates execution.
     if (result.getResultValue() != null) {
       refineToNonNull(result);
     }
     return result;
+  }
+
+  /**
+   * Returns {@code node}, without any enclosing casts from a reference type to a reference type.
+   *
+   * @param node a node
+   * @return {@code node}, without any enclosing casts from a reference type to a reference type
+   */
+  private static Node withoutReferenceCasts(Node node) {
+    while (node instanceof TypeCastNode cast
+        && !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive()) {
+      node = cast.getOperand();
+    }
+    return node;
+  }
+
+  /**
+   * Sets {@code part} to non-null in {@code result}, unless {@code part} might denote a different
+   * value after {@code wholeOperand} has been evaluated. For example, after the null check of
+   * {@code x = x.next}, {@code x} is non-null, but {@code x.next} is a field of the new value of
+   * {@code x}, so it might be null.
+   *
+   * @param result the transfer result to side-effect
+   * @param part the target of an assignment within {@code wholeOperand}, or {@code finalRhs}
+   * @param finalRhs the right-hand side of the innermost assignment of {@code wholeOperand}, or
+   *     {@code wholeOperand} without casts if it is not an assignment
+   * @param wholeOperand the operand of a null check
+   */
+  private void makeNonNullUnlessReassigned(
+      TransferResult<NullnessValue, NullnessStore> result,
+      Node part,
+      Node finalRhs,
+      Node wholeOperand) {
+    if (!mightDenoteOtherValueAfter(part, JavaExpression.fromNode(part), finalRhs, wholeOperand)) {
+      makeNonNull(result, part);
+    }
   }
 
   @Override

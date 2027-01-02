@@ -8,7 +8,9 @@ public class SwitchSelectorNonNull {
 
   enum Color {
     RED,
-    GREEN
+    GREEN;
+
+    @Nullable Color next;
   }
 
   @NonNull String string(@Nullable String s) {
@@ -50,9 +52,10 @@ public class SwitchSelectorNonNull {
     return i;
   }
 
-  // The Nullness Checker does not refine the sides of an assignment that is a switch selector, nor
-  // the operand of a cast to a boxed primitive.  It refines only the selector's value.  It does
-  // refine the operand of a reference cast that is a switch selector.
+  // The Nullness Checker refines both sides of an assignment that is a switch selector, and the
+  // operand of a reference cast that is a switch selector.  It refines neither the sides of an
+  // assignment to a boxed primitive nor the operand of a cast to a boxed primitive, because the
+  // switch unboxes such a selector.
 
   @NonNull Integer boxedAssignment(@Nullable Integer i, @Nullable Integer j) {
     // :: error: [switching.nullable]
@@ -82,8 +85,58 @@ public class SwitchSelectorNonNull {
       default:
         break;
     }
-    // :: error: [return]
+    t.toString();
     return s;
+  }
+
+  @NonNull Color enumAssignment(@Nullable Color c, @Nullable Color d) {
+    // :: error: [switching.nullable]
+    switch (c = d) {
+      case RED:
+        c.toString();
+        d.toString();
+        break;
+      default:
+        c.toString();
+        d.toString();
+        break;
+    }
+    return c;
+  }
+
+  @NonNull String nestedAssignment(@Nullable String s, @Nullable String t, @Nullable String u) {
+    // :: error: [switching.nullable]
+    switch (s = t = u) {
+      default:
+        break;
+    }
+    s.toString();
+    t.toString();
+    return u;
+  }
+
+  // After the assignment to `c`, `c.next` is a field of a different object than the one whose field
+  // the switch tests, so the null check of the selector does not refine `c.next`.
+  @NonNull Color selectorReassignsReceiver(Color color) {
+    @Nullable Color c = color;
+    // :: error: [switching.nullable]
+    switch (c = c.next) {
+      default:
+        break;
+    }
+    // :: error: [dereference.of.nullable]
+    c.next.toString();
+    return c;
+  }
+
+  @NonNull Color selectorDoesNotReassignReceiver(Color c, @Nullable Color d) {
+    // :: error: [switching.nullable]
+    switch (d = c.next) {
+      default:
+        break;
+    }
+    c.next.toString();
+    return d;
   }
 
   @NonNull Object cast(@Nullable Object o) {
@@ -110,7 +163,7 @@ public class SwitchSelectorNonNull {
       default:
         break;
     }
-    // :: error: [return]
+    s.toString();
     return o;
   }
 
@@ -120,9 +173,7 @@ public class SwitchSelectorNonNull {
       default:
         break;
     }
-    // :: error: [dereference.of.nullable]
     s.toString();
-    // :: error: [return]
     return t;
   }
 
@@ -133,11 +184,8 @@ public class SwitchSelectorNonNull {
       default:
         break;
     }
-    // :: error: [dereference.of.nullable]
     s.toString();
-    // :: error: [dereference.of.nullable]
     u.toString();
-    // :: error: [return]
     return t;
   }
 
