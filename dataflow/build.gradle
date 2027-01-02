@@ -119,7 +119,8 @@ def testDataflowAnalysis(taskName, dirName, className, runDiff) {
     if (runDiff) {
       inputs.file("tests/${dirName}/Expected.txt")
     }
-    inputs.file("tests/${dirName}/Test.java")
+    // Every source file in the directory is an input; some tests read more than Test.java.
+    inputs.files(fileTree("tests/${dirName}") { include("*.java") })
 
     outputs.file("tests/${dirName}/Out.txt")
     outputs.file("tests/${dirName}/Test.class")
