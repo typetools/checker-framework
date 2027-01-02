@@ -1,0 +1,4 @@
+ParenthesizedExpressionValidatedOnce.java:17:17: compiler.warn.proc.messager: [conflicting.annos]
+ParenthesizedExpressionValidatedOnce.java:21:17: compiler.warn.proc.messager: [conflicting.annos]
+ParenthesizedExpressionValidatedOnce.java:25:17: compiler.warn.proc.messager: [conflicting.annos]
+3 warnings
