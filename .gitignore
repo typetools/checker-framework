@@ -274,6 +274,8 @@ annotation-file-utilities/tests/enum-imports/*.output
 annotation-file-utilities/tests/issue155/Issue155.diff
 annotation-file-utilities/tests/issue155/Issue155.log
 annotation-file-utilities/tests/issue155/Issue155.output
+annotation-file-utilities/tests/multiple-versions/*.output
+annotation-file-utilities/tests/multiple-versions/output
 annotation-file-utilities/tests/source-extension/*.diff
 annotation-file-utilities/tests/source-extension/*.log
 annotation-file-utilities/tests/source-extension/*.output

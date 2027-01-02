@@ -1,0 +1,19 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @BoundA: @java.lang.annotation.Target(value={TYPE_USE})
+annotation @BoundB: @java.lang.annotation.Target(value={TYPE_USE})
+
+class BoundMultiple:
+
+    method method(Ljava/lang/Comparable;)V:
+        bound 0 & 0: @BoundA @BoundB
+
+class BoundMultiple$Two:
+bound 0 & 0: @BoundA @BoundB
+
+class BoundMultiple$SameOnInterface:
+bound 0 & 0: @BoundA @BoundB
+bound 0 & 1: @BoundA
+
+class BoundMultiple$EarlierOnInterface:
+bound 0 & 0: @BoundB
+bound 0 & 1: @BoundA

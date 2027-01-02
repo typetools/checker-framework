@@ -1,0 +1,28 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @SignatureDecl:
+
+class MethodAnnotatedSignature:
+
+    method genericBound(Ljava/lang/Comparable;)V: @SignatureDecl
+
+    method qualifiedBound(Ljava/lang/Number;)V: @SignatureDecl
+
+    method qualifiedParameter(Ljava/lang/Number;)V: @SignatureDecl
+
+    method arrayParameter([Ljava/lang/Number;)V: @SignatureDecl
+
+    method secondArrayDimension([[Ljava/lang/Number;)V: @SignatureDecl
+
+    method varargs([Ljava/lang/Number;)V: @SignatureDecl
+
+    method typeArgument(Ljava/util/List;)V: @SignatureDecl
+
+    method annotationArgument(Ljava/util/List;)V: @SignatureDecl
+
+    method memberType(Ljava/util/Map$Entry;)V: @SignatureDecl
+
+    method qualifiedReturn()Ljava/lang/Number;: @SignatureDecl
+
+class MethodAnnotatedSignature$ClassBound:
+
+    method classBound(Ljava/lang/Comparable;)V: @SignatureDecl
