@@ -644,7 +644,8 @@ possible type of the propagating exception, unless the list ignores that
 type; this ensures that the propagating exception is still rethrown.  So the
 Resource Leak Checker might follow the \<IllegalArgumentException> from
 \<addSuppressed()> even if the list ignores every exception type that
-\<close()> might throw.
+\<close()> might throw.  It does not follow that path if the list ignores
+both those types and the type of the propagating exception.
 
 
 \sectionAndLabel{Closing a resource only if an operation fails}{resource-leak-success-flag}

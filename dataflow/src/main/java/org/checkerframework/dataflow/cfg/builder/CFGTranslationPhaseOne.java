@@ -74,7 +74,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -318,6 +317,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * finally block. See {@link #handleFinally}.
    */
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
+
+  /**
+   * The maximum number of sets of types that one search for a common subclass examines. See {@link
+   * #mayHaveCommonSubclass(List, List, Set)}.
+   */
+  private static final int COMMON_SUBCLASS_SEARCH_BUDGET = 1_000;
 
   /**
    * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
@@ -1031,7 +1036,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       @Override
-      public boolean isBoolean() {
+      public boolean isBooleanAfterUnboxing() {
         return isBoolean;
       }
 
@@ -1215,10 +1220,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
    * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
-   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * that unboxing conversion converts to one of them, such as {@code Short}. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, assignment conversion
    * converts such a constant to the primitive type of varType, even by a narrowing conversion,
-   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
-   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
+   * before boxing it if varType is a wrapper class (JLS 5.2), as in {@code byte b = 1;}, {@code
+   * Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this conversion if the
+   * value is not representable, as in {@code byte b = 128;}, nor to other types that unbox to one
+   * of those primitive types, such as a type variable {@code T extends Short}: {@code T t = 1;} is
+   * illegal. This method does not check representability.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
@@ -1241,11 +1251,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
-   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
-   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
-   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
-   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
-   * {@code Short s = (byte) 1;}.
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them. The
+   * conversion widens or narrows the constant to the primitive type of varType, then, if varType is
+   * not primitive, boxes it to the wrapper class of that primitive type. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, this is what assignment
+   * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
+   * representable, nor to any other type, such as a type variable {@code T extends Short}. For
+   * example, this method boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s =
+   * (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
    *     {@code char}, or {@code int}
@@ -3019,22 +3033,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    ExecutableElement closeMethod = closeCallNode.getTarget().getMethod();
     // The close() call terminates execution if any close() declaration that it might invoke is
-    // annotated @TerminatesExecution.
-    boolean closeTerminatesExecution =
-        implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree);
-    // The suppressing exception types label edges only if close() terminates execution (see
-    // addSuppressingCloseCallForResource).
-    Set<TypeMirror> extraExceptionTypes =
-        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
-    closeCallNode.setSuppressingExceptionTypes(extraExceptionTypes);
-    ExtendedNode closeExtendedNode =
-        extendWithInvocationNode(
-            closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
-    if (closeTerminatesExecution) {
-      closeExtendedNode.setTerminatesExecution(true);
-    }
+    // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
+    // requires handling every exception that the close() of any of its AutoCloseable components
+    // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
+    // all of them.  The suppressing exception types label edges only if close() terminates
+    // execution (see addSuppressingCloseCallForResource).
+    extendWithImplicitMethodInvocationNode(
+        closeCallNode,
+        (ExpressionTree) receiverTree,
+        throwsClauseOfClose,
+        suppressingExceptionTypes);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3137,8 +3146,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
    * {@code resourceDeclarationTree} declares or names, as {@link
-   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
-   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * ElementUtils#resolveTryWithResourcesCloseThrownTypes} computes them. The result can differ from
+   * the {@code throws} clause of the declaration of {@code close}. For example, if the resource has
    * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
    * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
    * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
@@ -3164,10 +3173,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     resource
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
-    return thrownTypesOfClose(
-        resourceDeclarationTree,
-        type -> ElementUtils.getThrownTypesOfNoArgumentCall(type, "close", env),
-        /* intersect= */ false);
+    TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    List<TypeMirror> result =
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(resourceType, env);
+    if (result == null) {
+      throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
+    }
+    return result;
   }
 
   /**
@@ -3177,10 +3189,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * #throwsClauseOfClose}, which gives the labels of the exceptional edges of the {@code close}
    * call, the result accounts for exceptions that the method that runs might throw even though the
    * substituted {@code throws} clause does not permit them. For example, if the resource has type
-   * {@code R<?, ?>}, where {@code R<E extends Exception, F extends Exception>} inherits {@code void
-   * close() throws E} and {@code void close() throws F}, then {@link #throwsClauseOfClose} is empty
-   * but the result is {@code [Exception]}. The result is used to decide whether {@code close} might
-   * throw the primary exception itself.
+   * {@code R<OtherException>}, where {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, then {@link #throwsClauseOfClose} is {@code [OtherException]} but the result is
+   * {@code [Exception]}, because javac permits, with an unchecked warning, an override that throws
+   * another exception. The result is used to decide whether {@code close} might throw the primary
+   * exception itself.
    *
    * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
    * the {@code close} method that runs overrides the {@code close} method of each bound, so it can
@@ -3195,67 +3208,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @return a bound on the checked exceptions that {@code close} might throw at run time
    */
   private List<? extends TypeMirror> runtimeThrownTypesBoundOfClose(Tree resourceDeclarationTree) {
-    return thrownTypesOfClose(
-        resourceDeclarationTree,
-        type -> ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(type, "close", env),
-        /* intersect= */ true);
-  }
-
-  /**
-   * Returns the thrown types of the {@code close} method of the resource that {@code
-   * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
-   * the type of the resource, or for each bound of an intersection type. For an intersection type,
-   * the result is the union of the thrown types of the bounds that are subtypes of {@code
-   * AutoCloseable} (see {@link #throwsClauseOfClose}) if {@code intersect} is false, and the
-   * intersection (as in JLS 15.12.2.5) of the thrown types of the bounds that have an instance
-   * {@code close()} method if {@code intersect} is true. A bound that is not a subtype of {@code
-   * AutoCloseable} counts in the latter case, because the {@code close} method that runs overrides
-   * its {@code close()} method too.
-   *
-   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
-   *     resource
-   * @param thrownTypesOfMember computes the thrown types of {@code close} as a member of a given
-   *     type, or returns null if the type has no {@code close} method
-   * @param intersect if true, intersect the thrown types of the bounds of an intersection type
-   *     rather than taking their union
-   * @return the thrown types of {@code close}
-   */
-  private List<? extends TypeMirror> thrownTypesOfClose(
-      Tree resourceDeclarationTree,
-      Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember,
-      boolean intersect) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
     if (resourceType.getKind() == TypeKind.UNION) {
       // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
       // such as `K extends I, J` by its intersection bound.
       resourceType = ((Type.UnionClassType) resourceType).getLub();
     }
-    if (resourceType.getKind() != TypeKind.INTERSECTION) {
-      List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
-      if (result == null) {
-        throw new BugInCF(
-            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
-      }
-      return result;
-    }
-    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
+    List<? extends TypeMirror> bounds =
+        resourceType.getKind() == TypeKind.INTERSECTION
+            ? ((IntersectionType) resourceType).getBounds()
+            : Collections.singletonList(resourceType);
     List<TypeMirror> result = null;
-    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
+    for (TypeMirror bound : bounds) {
       // javac resolves close() only in the bounds that are subtypes of AutoCloseable, so those
-      // give the labels of the edges.  But the close() method that runs also overrides the
-      // instance close() method of every other bound, so it obeys that method's throws clause
-      // too.  A bound that has no such method does not constrain the result.
-      if (!intersect && !types.isSubtype(types.erasure(bound), autoCloseable)) {
-        continue;
-      }
-      List<TypeMirror> thrownTypes = thrownTypesOfMember.apply(bound);
+      // give the labels of the edges (see throwsClauseOfClose).  But the close() method that runs
+      // also overrides the instance close() method of every other bound, so it obeys that method's
+      // throws clause too.  A bound that has no such method does not constrain the result.
+      List<TypeMirror> thrownTypes =
+          ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(bound, "close", env);
       if (thrownTypes == null) {
         continue;
       }
       if (result == null) {
         result = new ArrayList<>();
         addAllIfAbsent(thrownTypes, result);
-      } else if (intersect) {
+      } else {
         List<TypeMirror> intersection = new ArrayList<>();
         for (TypeMirror thrownType : result) {
           if (isSubtypeOfAny(thrownType, thrownTypes)) {
@@ -3268,8 +3245,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           }
         }
         result = intersection;
-      } else {
-        addAllIfAbsent(thrownTypes, result);
       }
     }
     if (result == null) {
@@ -3314,8 +3289,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
    * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
    * type in {@code thrownTypes} or an unchecked exception type (see {@link
-   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
-   * {@code catch (IOException | SQLException e)}, as its alternatives.
+   * #mayHaveCommonSubclass(TypeMirror, TypeMirror)}). This method treats a union type, such as the
+   * type of the parameter of {@code catch (IOException | SQLException e)}, as its alternatives.
    *
    * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3339,14 +3314,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         alternatives.add(exceptionType);
       }
     }
-    // A sealed hierarchy can reach the same list of types along many paths.
-    Map<List<TypeMirror>, Boolean> cache = new HashMap<>();
     for (TypeMirror exceptionType : alternatives) {
       for (TypeMirror thrownType : mayThrow) {
-        List<TypeMirror> conjuncts = new ArrayList<>();
-        addConjuncts(exceptionType, conjuncts);
-        addConjuncts(thrownType, conjuncts);
-        if (mayHaveCommonSubclass(conjuncts, cache)) {
+        if (mayHaveCommonSubclass(exceptionType, thrownType)) {
           return true;
         }
       }
@@ -3355,283 +3325,267 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Adds to {@code conjuncts} the types that a subtype of {@code type} must be a subtype of. A
-   * type variable, such as one in a {@code throws} clause, is replaced by its upper bound, and an
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
+   * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
+   * bound, and an intersection type as its bounds. A single class must be a subtype of every bound
+   * of both types. For example, no class is a subtype of both {@code E extends IOException & Tag}
+   * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
+   * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
+   * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
+   * parameterizations of the same interface. A final class that implements a raw type, such as
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. If a bound is a sealed
+   * type, then one of its permitted subclasses must have a common subclass with all the other
+   * bounds. That permitted subclass must be a subtype of the sealed type with its type arguments:
+   * if the sealed type is {@code Tag<String>}, a permitted subclass that implements {@code
+   * Tag<Integer>} is not considered.
+   *
+   * <p>If either type is itself an intersection type, rather than a type variable whose bound is
+   * one, then this method disregards the type arguments of its bounds. Such a type usually comes
+   * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at
+   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}. An
+   * intersection type that is inferred, as for {@code throw b ? x : y}, is treated the same way,
+   * because the type does not indicate where it came from. For it, the result might be true even
+   * though the type arguments conflict.
+   *
+   * <p>This method assumes that an exception whose type is a type variable satisfies every bound of
+   * the variable. That can be false if a method declared {@code throws E} has an override that
+   * javac accepts with an unchecked warning and that throws an exception that satisfies only the
+   * erasure of {@code E}. Then the result might be false even though the exceptions can be the
+   * same.
+   *
+   * @param exceptionType the type of an exception
+   * @param thrownType a type in a {@code throws} clause
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
+   *     thrownType}
+   */
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
+    List<TypeMirror> bounds = new ArrayList<>();
+    for (TypeMirror type : List.of(exceptionType, thrownType)) {
+      List<TypeMirror> boundsOfType = new ArrayList<>();
+      addBounds(type, boundsOfType);
+      if (type instanceof IntersectionType) {
+        // The type might come from an unchecked cast, which does not check type arguments.
+        boundsOfType.replaceAll(types::erasure);
+      }
+      bounds.addAll(boundsOfType);
+    }
+    for (int i = 1; i < bounds.size(); i++) {
+      if (!mayOverlapEach(bounds.get(i), bounds.subList(0, i))) {
+        return false;
+      }
+    }
+    return mayHaveCommonSubclass(bounds, mostSpecificTypes(bounds), new HashSet<>());
+  }
+
+  /**
+   * Adds {@code type} to {@code result}, replacing a type variable by its upper bound and an
    * intersection type by its bounds.
    *
    * @param type a type
-   * @param conjuncts a list of types; is side-effected by this method
+   * @param result the list to add to; side-effected by this method
    */
-  private static void addConjuncts(TypeMirror type, List<TypeMirror> conjuncts) {
+  private static void addBounds(TypeMirror type, List<TypeMirror> result) {
     if (type instanceof TypeVariable typeVariable) {
-      addConjuncts(typeVariable.getUpperBound(), conjuncts);
+      addBounds(typeVariable.getUpperBound(), result);
     } else if (type instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
-        addConjuncts(bound, conjuncts);
+        addBounds(bound, result);
       }
     } else {
-      conjuncts.add(type);
+      result.add(type);
     }
   }
 
   /**
-   * Returns true if some class might be a subtype of every type in {@code conjuncts}, none of which
-   * is a type variable or an intersection type (see {@link #addConjuncts}). For example, no class
-   * is a subtype of all of {@code IOException}, {@code Tag}, and a final class that extends {@code
-   * IOException} but does not implement {@code Tag}. Nor is any class a subtype of both {@code
-   * Tag<String>} and a final class that implements {@code Tag<Integer>}, or even a non-final one,
-   * because a class cannot implement two different parameterizations of the same interface. A
-   * final class that implements a raw type, such as {@code Tag}, might be a {@code Tag<String>} by
-   * an unchecked conversion.
+   * Returns true if some class might be a subtype of every type in {@code bounds} and every type in
+   * {@code current}. This is a helper method for {@link #mayHaveCommonSubclass(TypeMirror,
+   * TypeMirror)}. It searches the permitted subclasses of the sealed types in {@code current}.
    *
-   * <p>A sealed type has a common subclass with the other types only if one of its permitted
-   * subclasses does. A single permitted subclass must be a subtype of all the other types: if
-   * {@code close()} throws a sealed exception class whose final permitted subclasses implement
-   * {@code L} and {@code R} respectively, then no subclass of it is an {@code IOException & L & R}.
-   * A permitted subclass replaces the sealed type only if it might be a subtype of the sealed type
-   * with its type arguments: if the sealed type is {@code Tag<String>}, a permitted subclass that
-   * implements {@code Tag<Integer>} is not considered.
-   * Each pair of the other types must have a common subclass, which is necessary but not
-   * sufficient for all of them to have one.
+   * <p>A permitted subclass of a sealed type might be reachable along many paths, as when two
+   * sealed interfaces permit the same two interfaces. {@code visited} prevents examining the same
+   * types once per path, because the number of paths can be exponential in the depth of the sealed
+   * hierarchy. The elements of {@code current} determine the result of a search for given {@code
+   * bounds}, because each type in {@code current} is either in {@code bounds} or is the declared
+   * type of a permitted subclass. Searches for different {@code bounds} must not share {@code
+   * visited}.
    *
-   * @param conjuncts types, none of which is a type variable or an intersection type
-   * @param cache the results of earlier calls, keyed by {@code conjuncts}; is side-effected by this
-   *     method
-   * @return true if some class might be a subtype of every type in {@code conjuncts}
+   * <p>The number of different sets of types can be exponential in the number of sealed types in
+   * {@code bounds}. So, once the search has examined {@link #COMMON_SUBCLASS_SEARCH_BUDGET} sets,
+   * it gives up and conservatively returns true.
+   *
+   * @param bounds the types that the search started with, none of which is a type variable or an
+   *     intersection type
+   * @param current types that result from {@code bounds} by replacing sealed types by permitted
+   *     subclasses and removing each type that is a supertype of another one. Every two types in
+   *     {@code bounds} and {@code current} satisfy {@link #mayOverlap}.
+   * @param visited the sets of the elements of {@code current} that this search has already
+   *     examined; side-effected by this method
+   * @return true if some class might be a subtype of every type in {@code bounds} and {@code
+   *     current}, or if the search exhausts its budget; false if the elements of {@code current}
+   *     are in {@code visited}
    */
   private boolean mayHaveCommonSubclass(
-      List<TypeMirror> conjuncts, Map<List<TypeMirror>, Boolean> cache) {
-    Boolean cached = cache.get(conjuncts);
-    if (cached != null) {
-      return cached;
+      List<TypeMirror> bounds, List<TypeMirror> current, Set<Set<Element>> visited) {
+    if (current.size() == 1) {
+      return true;
     }
-    boolean result = computeMayHaveCommonSubclass(conjuncts, cache);
-    cache.put(conjuncts, result);
+    Set<Element> elements = new HashSet<>();
+    for (TypeMirror type : current) {
+      Element element = types.asElement(type);
+      if (element != null) {
+        elements.add(element);
+      }
+    }
+    if (!visited.add(elements)) {
+      // The search stops as soon as it finds a possible common subclass, so these types have none.
+      return false;
+    }
+    if (visited.size() > COMMON_SUBCLASS_SEARCH_BUDGET) {
+      // The search is too expensive to complete.  Every caller stops when this returns true.
+      return true;
+    }
+    for (int i = 0; i < current.size(); i++) {
+      if (!(types.asElement(current.get(i)) instanceof TypeElement typeElement)
+          || !typeElement.getModifiers().contains(Modifier.SEALED)) {
+        continue;
+      }
+      List<? extends TypeMirror> permittedSubclasses = typeElement.getPermittedSubclasses();
+      if (permittedSubclasses.isEmpty()) {
+        // The permitted subclasses are not known.
+        continue;
+      }
+      // No type in `current` is a subtype of another, so a common subclass is a proper subclass of
+      // the sealed type.  Therefore, it is a subtype of one of the permitted subclasses.
+      for (TypeMirror permitted : permittedSubclasses) {
+        // Do not erase `permitted`.  If it is generic, its erasure has no parameterized supertypes,
+        // so mayOverlap would not detect that, for example, no subtype of an interface `Leaf<T>`
+        // that extends Tag<Integer> is a Tag<String>.
+        if (mayOverlapEach(permitted, bounds) && mayOverlapEach(permitted, current)) {
+          List<TypeMirror> next = new ArrayList<>(current);
+          next.set(i, permitted);
+          if (mayHaveCommonSubclass(bounds, mostSpecificTypes(next), visited)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    // Every two of the types may overlap, and no sealed type restricts their subclasses.
+    return true;
+  }
+
+  /**
+   * Returns the types in {@code typesToFilter} whose erasure is not a supertype of the erasure of
+   * another type in {@code typesToFilter}. If several types have the same erasure, at most one of
+   * them is in the result.
+   *
+   * @param typesToFilter types
+   * @return the most specific types in {@code typesToFilter}
+   */
+  private List<TypeMirror> mostSpecificTypes(List<TypeMirror> typesToFilter) {
+    List<TypeMirror> result = new ArrayList<>(typesToFilter.size());
+    for (TypeMirror type : typesToFilter) {
+      TypeMirror erased = types.erasure(type);
+      boolean hasSubtype = false;
+      for (TypeMirror other : result) {
+        if (types.isSubtype(types.erasure(other), erased)) {
+          hasSubtype = true;
+          break;
+        }
+      }
+      if (!hasSubtype) {
+        result.removeIf(other -> types.isSubtype(erased, types.erasure(other)));
+        result.add(type);
+      }
+    }
     return result;
   }
 
   /**
-   * Returns true if some class might be a subtype of every type in {@code conjuncts}, as {@link
-   * #mayHaveCommonSubclass} does, without consulting the cache for {@code conjuncts}.
+   * Returns true if {@link #mayOverlap} is true of {@code type} and each type in {@code others}.
    *
-   * @param conjuncts types, none of which is a type variable or an intersection type
-   * @param cache the results of earlier calls of {@link #mayHaveCommonSubclass}; is side-effected
-   *     by this method
-   * @return true if some class might be a subtype of every type in {@code conjuncts}
+   * @param type a type
+   * @param others types
+   * @return true if {@code type} may overlap each type in {@code others}
    */
-  private boolean computeMayHaveCommonSubclass(
-      List<TypeMirror> conjuncts, Map<List<TypeMirror>, Boolean> cache) {
-    // Every subclass of a sealed type is a subtype of one of its permitted subclasses, so the
-    // types have a common subclass only if they do after replacing the sealed type by one of its
-    // permitted subclasses.  Each permitted subclass is lower in the hierarchy than the sealed
-    // type, so this recursion terminates.
-    for (int i = 0; i < conjuncts.size(); i++) {
-      TypeMirror sealedType = conjuncts.get(i);
-      Element element = types.asElement(types.erasure(sealedType));
-      if (element instanceof TypeElement typeElement
-          && typeElement.getModifiers().contains(Modifier.SEALED)) {
-        List<? extends TypeMirror> permittedSubclasses = typeElement.getPermittedSubclasses();
-        if (permittedSubclasses.isEmpty()) {
-          // The permitted subclasses are not known, so treat the type as not sealed.
-          continue;
-        }
-        for (TypeMirror permitted : permittedSubclasses) {
-          TypeMirror permittedErased = types.erasure(permitted);
-          // The erasure discards the type arguments of the sealed type:  if it is Tag<String>, a
-          // permitted subclass that implements Tag<Integer> is not a subclass of it.
-          if (!mayHaveCommonSubclass(permittedErased, sealedType)) {
-            continue;
-          }
-          List<TypeMirror> replaced = new ArrayList<>(conjuncts);
-          replaced.set(i, permittedErased);
-          if (mayHaveCommonSubclass(replaced, cache)) {
-            return true;
-          }
-        }
+  private boolean mayOverlapEach(TypeMirror type, List<TypeMirror> others) {
+    for (TypeMirror other : others) {
+      if (!mayOverlap(type, other)) {
         return false;
-      }
-    }
-    for (int i = 0; i < conjuncts.size(); i++) {
-      for (int j = i + 1; j < conjuncts.size(); j++) {
-        if (!mayHaveCommonSubclass(conjuncts.get(i), conjuncts.get(j))) {
-          return false;
-        }
       }
     }
     return true;
   }
 
   /**
-   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
-   * thrownType}, neither of which is a type variable or an intersection type. This method treats a
-   * sealed type as if it were not sealed; {@link #computeMayHaveCommonSubclass} handles sealed
-   * types.
+   * Returns true if some class might be a subtype of both {@code a} and {@code b}, disregarding
+   * that a sealed type restricts its subclasses.
    *
-   * @param exceptionType a type, such as the type of an exception or a bound of one
-   * @param thrownType a type, such as a type in a {@code throws} clause or a bound of one
-   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
-   *     thrownType}
+   * @param a a type that is not a type variable or an intersection type
+   * @param b a type that is not a type variable or an intersection type
+   * @return true if some class might be a subtype of both {@code a} and {@code b}
    */
-  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
-    TypeMirror exceptionErased = types.erasure(exceptionType);
-    TypeMirror thrownErased = types.erasure(thrownType);
-    Element thrownElement = types.asElement(thrownErased);
-    Element exceptionElement = types.asElement(exceptionErased);
+  private boolean mayOverlap(TypeMirror a, TypeMirror b) {
+    TypeMirror aErased = types.erasure(a);
+    TypeMirror bErased = types.erasure(b);
+    Element aElement = types.asElement(aErased);
+    Element bElement = types.asElement(bErased);
     // A final class that has no type parameters has no subclass other than itself, so the two types
     // have a common subclass only if that class is a subtype of the other type.  Erasure would
     // discard the type arguments of the other type:  a final class that implements Tag<Integer> is
     // not a subtype of Tag<String>.  If those type arguments contain a type variable, which might
     // denote any type, compare the erased types instead.
-    if (isFinalClassWithoutTypeParameters(thrownElement) && !containsTypeVariable(exceptionType)) {
-      return isSubtypeUnchecked(thrownErased, exceptionType);
+    if (isFinalClassWithoutTypeParameters(bElement) && !containsTypeVariable(a)) {
+      return isSubtypeUnchecked(bErased, a);
     }
-    if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
-      return isSubtypeUnchecked(exceptionErased, thrownType);
+    if (isFinalClassWithoutTypeParameters(aElement) && !containsTypeVariable(b)) {
+      return isSubtypeUnchecked(aErased, b);
     }
     // A class cannot be a subtype of two different parameterizations of the same generic type
     // (JLS 8.1.5), so no subclass of a class that implements Tag<Integer> implements Tag<String>.
     // Erasure would discard that distinction.
-    if (haveConflictingParameterizations(exceptionType, thrownType)) {
+    if (haveConflictingParameterizations(a, b)) {
       return false;
     }
-    if (types.isSubtype(exceptionErased, thrownErased)
-        || types.isSubtype(thrownErased, exceptionErased)) {
+    if (types.isSubtype(aErased, bErased) || types.isSubtype(bErased, aErased)) {
       return true;
     }
     // A class has a single superclass, but a subclass of one type might implement the other type
     // if that is an interface, unless the first type is a final class.
-    if (thrownElement == null || exceptionElement == null) {
+    if (aElement == null || bElement == null) {
       return true;
     }
-    boolean thrownIsInterface = thrownElement.getKind().isInterface();
-    boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
-    return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
-        || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+    return (bElement.getKind().isInterface() && !aElement.getModifiers().contains(Modifier.FINAL))
+        || (aElement.getKind().isInterface() && !bElement.getModifiers().contains(Modifier.FINAL));
   }
 
   /**
    * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
    * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
-   * its supertype that is an instance of the generic type of {@code sup} is raw, since unchecked
-   * conversion applies only to a raw type. For example, a class that implements the raw type {@code
-   * Tag} is assignable to {@code Tag<String>}, but a class that implements {@code Tag<Integer>} is
-   * not assignable to {@code Tag<String>} or to {@code Tag<? extends CharSequence>}.
+   * {@code sub} or one of its supertypes is the raw type that corresponds to {@code sup}. For
+   * example, a class that implements the raw type {@code Tag} is assignable to {@code Tag<String>}
+   * and to {@code Tag<? extends Number>}. A class that implements {@code Tag<Integer>} is not
+   * assignable to {@code Tag<String>}, and a class that implements {@code Tag<String>} is not
+   * assignable to {@code Tag<? extends Number>}.
    *
    * @param sub a type
    * @param sup a type
    * @return true if {@code sub} is assignable to {@code sup}, possibly with an unchecked conversion
    */
   private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
-    if (types.isSubtype(sub, sup)) {
-      return true;
-    }
-    if (!types.isSubtype(sub, types.erasure(sup))) {
-      return false;
-    }
-    Element supElement = types.asElement(sup);
-    if (supElement == null) {
-      return false;
-    }
-    // Find the supertype of `sub` that is an instance of the generic type of `sup`.  The direct
-    // supertypes of a raw type are erased, so a supertype reached through a raw type is raw.
-    Set<Element> visited = new HashSet<>();
-    List<TypeMirror> worklist = new ArrayList<>();
-    worklist.add(sub);
-    while (!worklist.isEmpty()) {
-      TypeMirror t = worklist.remove(worklist.size() - 1);
-      if (t.getKind() != TypeKind.DECLARED) {
-        continue;
-      }
-      Element element = types.asElement(t);
-      if (element == null || !visited.add(element)) {
-        continue;
-      }
-      if (element.equals(supElement)) {
-        return ((DeclaredType) t).getTypeArguments().isEmpty();
-      }
-      worklist.addAll(types.directSupertypes(t));
-    }
-    return false;
+    return types.isSubtype(sub, sup)
+        || (types.isSubtype(sub, types.erasure(sup)) && hasRawSupertype(sub, types.asElement(sup)));
   }
 
   /**
-   * Returns true if {@code a} and {@code b} (or their supertypes) are incompatible
-   * parameterizations of the same generic type, such as {@code Tag<String>} and {@code
-   * Tag<Integer>}, or {@code Tag<String>} and {@code Tag<? extends Number>}. Then no class is a
-   * subtype of both, because a class has only one parameterization of a generic supertype (JLS
-   * 8.1.5). Only parameterizations whose type arguments contain no type variable, and that contain
-   * a wildcard only as a type argument, are compared; for others, the result is false. Two
-   * parameterizations that both contain a wildcard are not compared either.
+   * Returns true if {@code type} or one of its supertypes is the raw type that corresponds to the
+   * generic type {@code genericElement}.
    *
-   * @param a a type
-   * @param b a type
-   * @return true if {@code a} and {@code b} have conflicting parameterizations of a generic
-   *     supertype
+   * @param type a type
+   * @param genericElement the element of a type, or null; if null, the result is false
+   * @return true if {@code type} or one of its supertypes is the raw type of {@code genericElement}
    */
-  private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
-    if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
-      return false;
-    }
-    Map<Element, TypeMirror> aSupertypes = parameterizedSupertypes(a);
-    if (aSupertypes.isEmpty()) {
-      return false;
-    }
-    for (TypeMirror bSupertype : parameterizedSupertypes(b).values()) {
-      TypeMirror aSupertype = aSupertypes.get(types.asElement(bSupertype));
-      if (aSupertype == null) {
-        continue;
-      }
-      boolean aHasWildcard = hasWildcardTypeArgument(aSupertype);
-      boolean bHasWildcard = hasWildcardTypeArgument(bSupertype);
-      if (!aHasWildcard && !bHasWildcard) {
-        if (!types.isSameType(aSupertype, bSupertype)) {
-          return true;
-        }
-      } else if (!aHasWildcard) {
-        // A class whose parameterization of the generic type is `aSupertype` is a subtype of
-        // `bSupertype` only if `aSupertype` is.
-        if (!types.isSubtype(aSupertype, bSupertype)) {
-          return true;
-        }
-      } else if (!bHasWildcard) {
-        if (!types.isSubtype(bSupertype, aSupertype)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if some type argument of {@code type} is a wildcard.
-   *
-   * @param type a declared type
-   * @return true if some type argument of {@code type} is a wildcard
-   */
-  private static boolean hasWildcardTypeArgument(TypeMirror type) {
-    for (TypeMirror typeArgument : ((DeclaredType) type).getTypeArguments()) {
-      if (typeArgument.getKind() == TypeKind.WILDCARD) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns the parameterized supertypes of {@code type}, including {@code type} itself, whose type
-   * arguments contain no type variable and contain a wildcard only as a type argument, keyed by the
-   * element of the generic type. For example, the result might contain {@code Tag<String>} and
-   * {@code Tag<? extends Number>}, but not {@code Tag<List<? extends Number>>}. The supertypes of a
-   * type with wildcard type arguments substitute the wildcards for type parameters, which is
-   * imprecise in a nested position: if {@code SubTag<T> extends Tag<List<T>>}, then the supertype
-   * of {@code SubTag<? extends Number>} is {@code Tag<List<? extends Number>>}, but a subclass of
-   * {@code SubTag<Integer>} is a {@code Tag<List<Integer>>}, which is not a subtype of it.
-   *
-   * @param type a declared type
-   * @return the parameterized supertypes of {@code type}
-   */
-  private Map<Element, TypeMirror> parameterizedSupertypes(TypeMirror type) {
-    Map<Element, TypeMirror> result = new HashMap<>();
+  private boolean hasRawSupertype(TypeMirror type, @Nullable Element genericElement) {
     Set<Element> visited = new HashSet<>();
     List<TypeMirror> worklist = new ArrayList<>();
     worklist.add(type);
@@ -3644,8 +3598,132 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (element == null || !visited.add(element)) {
         continue;
       }
-      if (isComparableParameterization((DeclaredType) t)) {
-        result.put(element, t);
+      if (element.equals(genericElement)) {
+        // A class has only one supertype whose element is `genericElement` (JLS 8.1.5).
+        return TypesUtils.isRaw(t);
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b} (or their supertypes) are parameterizations of the same
+   * generic type that cannot have a common subclass, such as {@code Tag<String>} and {@code
+   * Tag<Integer>} (JLS 8.1.5), or {@code Tag<String>} and {@code Tag<? extends Number>}. This
+   * method is conservative: if it cannot tell whether two type arguments conflict, as when one is a
+   * type variable or both are wildcards, then it assumes that they do not.
+   *
+   * @param a a type
+   * @param b a type
+   * @return true if {@code a} and {@code b} have conflicting parameterizations of a generic
+   *     supertype
+   */
+  private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
+    if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    Map<Element, DeclaredType> aSupertypes = parameterizedSupertypes(a);
+    if (aSupertypes.isEmpty()) {
+      return false;
+    }
+    for (Map.Entry<Element, DeclaredType> entry : parameterizedSupertypes(b).entrySet()) {
+      DeclaredType aSupertype = aSupertypes.get(entry.getKey());
+      if (aSupertype == null) {
+        continue;
+      }
+      DeclaredType bSupertype = entry.getValue();
+      if (!containsTypeVariableOrWildcard(aSupertype)
+          && !containsTypeVariableOrWildcard(bSupertype)) {
+        // This also compares the type arguments of enclosing types.
+        if (!types.isSameType(aSupertype, bSupertype)) {
+          return true;
+        }
+        continue;
+      }
+      List<? extends TypeMirror> aArguments = aSupertype.getTypeArguments();
+      List<? extends TypeMirror> bArguments = bSupertype.getTypeArguments();
+      for (int i = 0; i < aArguments.size(); i++) {
+        if (areConflictingTypeArguments(aArguments.get(i), bArguments.get(i))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b}, which are type arguments for the same type parameter
+   * in two captured types, definitely do not denote the same type. That is the case if they are
+   * different types that contain no type variable and no wildcard, or if one is such a type and the
+   * other is a captured type variable whose bounds exclude that type.
+   *
+   * @param a a type argument
+   * @param b a type argument
+   * @return true if {@code a} and {@code b} definitely do not denote the same type
+   */
+  private boolean areConflictingTypeArguments(TypeMirror a, TypeMirror b) {
+    boolean aIsFixed = !containsTypeVariableOrWildcard(a);
+    boolean bIsFixed = !containsTypeVariableOrWildcard(b);
+    if (aIsFixed && bIsFixed) {
+      return !types.isSameType(a, b);
+    }
+    if (aIsFixed && TypesUtils.isCapturedTypeVariable(b)) {
+      return !mayBeWithinBounds(a, (TypeVariable) b);
+    }
+    if (bIsFixed && TypesUtils.isCapturedTypeVariable(a)) {
+      return !mayBeWithinBounds(b, (TypeVariable) a);
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code type} might be within the bounds of {@code typeVariable}. Disregards any
+   * bound that contains a type variable, which might denote any type.
+   *
+   * @param type a type that contains no type variable and no wildcard
+   * @param typeVariable a type variable
+   * @return true if {@code type} might be within the bounds of {@code typeVariable}
+   */
+  private boolean mayBeWithinBounds(TypeMirror type, TypeVariable typeVariable) {
+    List<TypeMirror> upperBounds = new ArrayList<>();
+    addBounds(typeVariable.getUpperBound(), upperBounds);
+    for (TypeMirror bound : upperBounds) {
+      if (!containsTypeVariable(bound) && !types.isSubtype(type, bound)) {
+        return false;
+      }
+    }
+    // If the type variable has no lower bound, `lowerBound` is the null type, which is a subtype of
+    // every reference type.
+    TypeMirror lowerBound = typeVariable.getLowerBound();
+    return containsTypeVariable(lowerBound) || types.isSubtype(lowerBound, type);
+  }
+
+  /**
+   * Returns the parameterized supertypes of the capture of {@code type}, including the capture
+   * itself, keyed by the element of the generic type. Because of the capture, a wildcard that is a
+   * type argument of {@code type} is represented by a captured type variable.
+   *
+   * @param type a declared type
+   * @return the parameterized supertypes of the capture of {@code type}
+   */
+  private Map<Element, DeclaredType> parameterizedSupertypes(TypeMirror type) {
+    Map<Element, DeclaredType> result = new HashMap<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(types.capture(type));
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      DeclaredType declaredType = (DeclaredType) t;
+      if (!declaredType.getTypeArguments().isEmpty()) {
+        result.put(element, declaredType);
       }
       worklist.addAll(types.directSupertypes(t));
     }
@@ -3653,53 +3731,28 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if {@code type} has type arguments, contains no type variable, and contains a
-   * wildcard only as a type argument (whose bounds may contain wildcards). For example, returns
-   * true for {@code Tag<String>} and {@code Tag<? extends List<?>>}, but false for {@code
-   * Tag<List<?>>}.
-   *
-   * @param type a declared type
-   * @return true if {@code type} is a parameterization that {@link
-   *     #haveConflictingParameterizations} compares
-   */
-  private static boolean isComparableParameterization(DeclaredType type) {
-    List<? extends TypeMirror> typeArguments = type.getTypeArguments();
-    if (typeArguments.isEmpty()
-        || containsTypeVariable(type)
-        || containsWildcard(type.getEnclosingType())) {
-      return false;
-    }
-    for (TypeMirror typeArgument : typeArguments) {
-      if (typeArgument.getKind() != TypeKind.WILDCARD && containsWildcard(typeArgument)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Returns true if {@code type} contains a wildcard, possibly as a type argument or a type
-   * argument of an enclosing type.
+   * Returns true if {@code type} contains a type variable or a wildcard, possibly as a type
+   * argument or a type argument of an enclosing type.
    *
    * @param type a type
-   * @return true if {@code type} contains a wildcard
+   * @return true if {@code type} contains a type variable or a wildcard
    */
-  private static boolean containsWildcard(TypeMirror type) {
+  private static boolean containsTypeVariableOrWildcard(TypeMirror type) {
     switch (type.getKind()) {
-      case WILDCARD -> {
+      case TYPEVAR, WILDCARD -> {
         return true;
       }
       case ARRAY -> {
-        return containsWildcard(((ArrayType) type).getComponentType());
+        return containsTypeVariableOrWildcard(((ArrayType) type).getComponentType());
       }
       case DECLARED -> {
         DeclaredType declaredType = (DeclaredType) type;
         for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
-          if (containsWildcard(typeArgument)) {
+          if (containsTypeVariableOrWildcard(typeArgument)) {
             return true;
           }
         }
-        return containsWildcard(declaredType.getEnclosingType());
+        return containsTypeVariableOrWildcard(declaredType.getEnclosingType());
       }
       default -> {
         return false;
@@ -3884,12 +3937,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
-    // The groups that share a copy might differ in the predicates of enclosing finally blocks.  The
-    // enclosing finally blocks still give them different copies, but their stores have already
-    // merged in the shared copy of this finally block.  For example, if an exception that close()
-    // of an enclosing try-with-resources statement might throw shares a copy with one that it
-    // cannot throw, then the store of the latter reaches the IllegalArgumentException edge of the
-    // former's copy of the synthetic finally block.  That loses precision, but it is sound.
+    // Groups that differ only in the predicate of an enclosing finally block, or only in where the
+    // copy rethrows them, then share a copy.  The enclosing finally blocks still give them
+    // different copies, but their stores have already merged in the shared copy of this finally
+    // block.  That is sound but loses precision.  For example, if an exception that close() of an
+    // enclosing try-with-resources statement might throw shares a copy with one that it cannot
+    // throw, then the store of the latter reaches the IllegalArgumentException edge of the former's
+    // copy of the synthetic finally block, which might cause a false positive warning in a handler
+    // for that IllegalArgumentException.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
@@ -4513,9 +4568,36 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
+    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes, Collections.emptySet());
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, as {@link #extendWithImplicitMethodInvocationNode(MethodInvocationNode,
+   * ExpressionTree)} does, but with the given exception types.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @param thrownTypes the exception types that the invocation is declared to throw
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the invocation throws, or the empty set if there is none. If the invocation
+   *     terminates execution, these types label exceptional edges of {@code node}, in addition to
+   *     the types of the exceptions that the invocation might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node,
+      ExpressionTree receiverTree,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> suppressingExceptionTypes) {
+    ExecutableElement method = node.getTarget().getMethod();
+    boolean terminatesExecution = implicitCallTerminatesExecution(node, receiverTree);
+    Set<TypeMirror> extraExceptionTypes =
+        terminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
+    node.setSuppressingExceptionTypes(extraExceptionTypes);
     ExtendedNode extendedNode =
-        extendWithInvocationNode(node, method, thrownTypes, Collections.emptySet());
-    if (implicitCallTerminatesExecution(node, receiverTree)) {
+        extendWithInvocationNode(node, method, thrownTypes, extraExceptionTypes);
+    if (terminatesExecution) {
       extendedNode.setTerminatesExecution(true);
     }
   }
@@ -5319,8 +5401,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
           left = binaryNumericPromotion(left, promotedType);
           right = binaryNumericPromotion(right, promotedType);
-        } else if (leftInfo.isBoolean()
-            && rightInfo.isBoolean()
+        } else if (leftInfo.isBooleanAfterUnboxing()
+            && rightInfo.isBooleanAfterUnboxing()
             && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
           left = unboxAsNeeded(left, leftInfo.isUnboxable());
