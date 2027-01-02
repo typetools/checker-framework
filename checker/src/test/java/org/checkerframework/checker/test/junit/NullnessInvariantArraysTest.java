@@ -18,7 +18,11 @@ public class NullnessInvariantArraysTest extends CheckerFrameworkPerDirectoryTes
         testFiles,
         org.checkerframework.checker.nullness.NullnessChecker.class,
         "nullness",
-        "-AinvariantArrays");
+        "-AinvariantArrays",
+        // The expected errors are about nullness qualifiers.  The Path Shape Checker rejects some
+        // assignments that are safe for nullness, such as from `N[]` to `Object[]`, because `N`
+        // might be `@HasName Path`.
+        "-AnoPathShape");
   }
 
   @Parameters

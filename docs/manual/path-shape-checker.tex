@@ -100,6 +100,32 @@ The Nullness Checker refines the result of these methods to \<@NonNull>:
 \end{itemize}
 
 
+\sectionAndLabel{Path shapes of type arguments}{path-shape-type-arguments}
+
+The Path Shape Checker infers path shapes of some type arguments.  For
+example, the elements of \<Files.list(dir)> and of
+\<Files.newDirectoryStream(dir)> are \<@HasParent> if \<dir> is
+\<@HasName>, and \<@HasName> otherwise.  The elements of
+\<Files.walk(start)> have the same path shape as \<start>, because the
+first element is \<start> itself.  So \<Files.list(dir)> might have type
+\<Stream<@HasName Path>>.
+
+Ordinarily, type arguments are invariant
+(Section~\ref{covariant-type-parameters}).  The Path Shape Checker treats the
+type argument of \<Iterable>, \<Iterator>, \<Spliterator>, \<Optional>,
+\<Stream>, and \<DirectoryStream> as covariant, so it accepts code such
+as \<Stream<Path> s = Files.list(dir);>.  This is sound, because these
+interfaces have no methods that insert elements.
+Likewise, \<Stream.toList()> returns an unmodifiable list, so the Path Shape
+Checker treats the type argument of its result as covariant.  It accepts
+code such as \<return Files.list(dir).toList();> in a method whose return
+type is \<List<Path>>.
+
+A local variable whose type is written, such as \<s> in \<Stream<Path> s =
+Files.list(dir);>, does not take the type arguments of its initializer.  To
+make a variable take them, declare it with \<var>.
+
+
 \sectionAndLabel{Limitations}{path-shape-limitations}
 
 The Path Shape Checker assumes that implementations of \<Path> follow the
@@ -112,9 +138,17 @@ shape.  That is not true on Windows:  \<new File("//server/share")> has a
 parent, \<\textbackslash{}\textbackslash{}server>, but its \<toPath()> is a
 root.
 
+A rule that refines a type argument can make the Path Shape Checker reject
+some correct code.  For example, \<Files.list(dir).findFirst()> has type
+\<Optional<@HasName Path>> or \<Optional<@HasParent Path>>, so the Path
+Shape Checker rejects \<Files.list(dir).findFirst().orElse(dir)> unless
+\<dir> is \<@HasParent>.  You can cast the result of \<findFirst()> to
+\<Optional<Path>>, or you can suppress the warning.
+
 %% LocalWords:  pathshape HasName HasParent UnknownPathShape PathShapeBottom
 %% LocalWords:  PolyPathShape AnoPathShape getParent getParentFile getName
 %% LocalWords:  getFileName toAbsolutePath getAbsoluteFile resolveSibling
-%% LocalWords:  toFile toPath isRegularFile isFile subpath toRealPath
-%% LocalWords:  getCanonicalFile
+%% LocalWords:  toFile toPath isRegularFile isFile listFiles subpath dir
+%% LocalWords:  newDirectoryStream createTempFile createTempDirectory toList
+%% LocalWords:  toRealPath getCanonicalFile Spliterator DirectoryStream
 %% LocalWords:  FileSystemProvider AsuppressWarnings myfile
