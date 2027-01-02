@@ -27,6 +27,9 @@ class ValueMethodIdentifier {
   /** The {@code java.lang.Math#max()} methods. */
   private final List<ExecutableElement> mathMaxMethods;
 
+  /** {@code Enum.valueOf(Class, String)} method. */
+  private final ExecutableElement enumValueOfMethod;
+
   /** Arrays.copyOf() methods. */
   private final List<ExecutableElement> copyOfMethods;
 
@@ -42,6 +45,7 @@ class ValueMethodIdentifier {
     endsWithMethod = TreeUtils.getMethod("java.lang.String", "endsWith", 1, processingEnv);
     mathMinMethods = TreeUtils.getMethods("java.lang.Math", "min", 2, processingEnv);
     mathMaxMethods = TreeUtils.getMethods("java.lang.Math", "max", 2, processingEnv);
+    enumValueOfMethod = TreeUtils.getMethod("java.lang.Enum", "valueOf", 2, processingEnv);
     copyOfMethods = TreeUtils.getMethods("java.util.Arrays", "copyOf", 2, processingEnv);
     copyOfMethods.add(TreeUtils.getMethod("java.util.Arrays", "copyOf", 3, processingEnv));
   }
@@ -132,6 +136,17 @@ class ValueMethodIdentifier {
   public boolean isEndsWithMethod(ExecutableElement method) {
     // equals (rather than ElementUtils.ismethod) because String.length cannot be overridden
     return method.equals(endsWithMethod);
+  }
+
+  /**
+   * Returns true if a method is the {@code Enum.valueOf(Class, String)} method.
+   *
+   * @param method a method
+   * @return true if the method is {@code Enum.valueOf(Class, String)}
+   */
+  public boolean isEnumValueOfMethod(ExecutableElement method) {
+    // equals (rather than ElementUtils.isMethod) because a static method cannot be overridden
+    return method.equals(enumValueOfMethod);
   }
 
   /**
