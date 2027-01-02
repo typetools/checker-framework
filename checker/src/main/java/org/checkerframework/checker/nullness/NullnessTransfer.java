@@ -349,7 +349,9 @@ public class NullnessTransfer
       List<Node> secondParts = splitAssignments(secondNode);
       for (Node secondPart : secondParts) {
         JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-        if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
+        // In `(x = x.next) != null`, do not refine `x.next`, which now denotes a different value.
+        if (CFAbstractStore.canInsertJavaExpression(secondInternal)
+            && !mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
           thenStore = thenStore == null ? res.getThenStore() : thenStore;
           elseStore = elseStore == null ? res.getElseStore() : elseStore;
           if (notEqualTo) {
