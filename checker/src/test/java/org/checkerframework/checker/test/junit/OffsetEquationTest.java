@@ -91,6 +91,9 @@ public class OffsetEquationTest {
     assertParsed("1", "- -1");
     assertParsed("2147483647", "- -2147483647");
     assertParsed("-2147483648", "- 2147483648");
+    assertParsed("x + -2147483648", "x + -2147483648");
+    assertParsed("x + -2147483648", "x - 2147483648");
+    assertParsed("x - 2147483647", "x - 2147483647");
     String[] outOfRange = {
       "2147483648", "- -2147483648", "x - -2147483648", "-2147483649", "99999999999999999999"
     };
@@ -104,7 +107,19 @@ public class OffsetEquationTest {
   @Test
   public void roundTrip() {
     String[] expressions = {
-      "x + -y", "x + +y", "x - -y", "x - +y", "- -y", "x - -1", "-y + x", "x + -y * z - 1"
+      "x + -y",
+      "x + +y",
+      "x - -y",
+      "x - +y",
+      "- -y",
+      "x - -1",
+      "-y + x",
+      "x + -y * z - 1",
+      "x + -2147483648",
+      "x - 2147483648",
+      "x - 2147483647",
+      "x + 2147483647",
+      "-2147483648"
     };
     for (String expression : expressions) {
       OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
