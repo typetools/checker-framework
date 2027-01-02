@@ -20,6 +20,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -28,6 +29,8 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
@@ -445,6 +448,93 @@ public class SameLenTransfer extends CFTransfer {
     }
 
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Furthermore, if the superclass refines the parts of the switch selector expression
+   * separately, this method gives them the same length as one another. For example, in {@code
+   * switch (x = (this.field = stable))}, a guard might have reassigned {@code this.field}, but
+   * {@code x} and {@code stable} both still hold the value that the switch tests.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitCase(
+      CaseNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitCase(n, in);
+    if (!IndexUtil.isSequenceType(n.getSwitchOperand().getExpression().getType())) {
+      return result;
+    }
+    List<Node> selectorParts = getSelectorPartsToRefine(n);
+    if (selectorParts.size() < 2) {
+      // `strengthenAnnotationOfEqualTo` has already related all the parts of a single node.
+      return result;
+    }
+    Node firstPart = selectorParts.get(0);
+    TreePath path = atypeFactory.getPath(firstPart.getTree());
+    if (path == null) {
+      return result;
+    }
+
+    CFStore inStore = in.getThenStore();
+    CFStore thenStore = result.getThenStore();
+    List<JavaExpression> exprs = new ArrayList<>();
+    List<AnnotationMirror> annos = new ArrayList<>();
+    for (Node selectorPart : selectorParts) {
+      for (Node internal : splitAssignments(selectorPart)) {
+        JavaExpression expr = JavaExpression.fromNode(internal);
+        if (!SameLenAnnotatedTypeFactory.mayAppearInSameLen(expr)
+            || !CFAbstractStore.canInsertJavaExpression(expr)) {
+          continue;
+        }
+        exprs.add(expr);
+        // Also use the value from before this case, because refining a part on its own discards
+        // what was known about the part.
+        annos.add(withoutAssignableExpressions(inStore.getValue(expr), path));
+        annos.add(withoutAssignableExpressions(thenStore.getValue(expr), path));
+      }
+    }
+    if (exprs.size() >= 2) {
+      propagateCombinedSameLen(
+          atypeFactory.createCombinedSameLen(exprs, annos), firstPart, thenStore);
+    }
+    return result;
+  }
+
+  /**
+   * Returns the SameLen annotation of {@code value}, without each expression whose value other
+   * code, such as a method that the guard of a case calls, might have changed. The store does not
+   * discard such an expression from the annotation of a local variable when a method is called.
+   *
+   * @param value an abstract value, or null
+   * @param path the location at which to parse the expressions in the annotation
+   * @return the SameLen annotation of {@code value}, without each expression whose value other code
+   *     might have changed; {@code @SameLenUnknown} if none remain
+   */
+  private AnnotationMirror withoutAssignableExpressions(@Nullable CFValue value, TreePath path) {
+    AnnotationMirror anno =
+        value == null
+            ? null
+            : atypeFactory
+                .getQualifierHierarchy()
+                .findAnnotationInHierarchy(value.getAnnotations(), UNKNOWN);
+    if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return UNKNOWN;
+    }
+    List<String> kept = new ArrayList<>();
+    for (String exprString :
+        AnnotationUtils.getElementValueArray(
+            anno, atypeFactory.sameLenValueElement, String.class)) {
+      try {
+        JavaExpression expr = atypeFactory.parseJavaExpressionString(exprString, path);
+        if (!expr.isAssignableByOtherCode() && !expr.containsOfClass(MethodCall.class)) {
+          kept.add(exprString);
+        }
+      } catch (JavaExpressionParseException e) {
+        // Omitting the expression only loses precision.
+      }
+    }
+    return kept.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(kept);
   }
 
   /** Overridden to ensure that SameLen annotations on method parameters are symmetric. */
