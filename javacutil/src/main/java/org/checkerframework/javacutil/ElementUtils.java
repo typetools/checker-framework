@@ -27,6 +27,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -881,6 +882,33 @@ public final class ElementUtils {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if {@code methodElement} is a signature polymorphic method (JLS 15.12.3), such as
+   * {@code MethodHandle.invoke}, {@code MethodHandle.invokeExact}, or {@code VarHandle.set}. A
+   * signature polymorphic method is a native method of {@code java.lang.invoke.MethodHandle} or
+   * {@code java.lang.invoke.VarHandle} whose only formal parameter is a variable arity parameter of
+   * type {@code Object[]}. At each call to such a method, javac uses the types of the actual
+   * arguments as the parameter types, so a call {@code mh.invokeExact(5L)} passes a {@code long},
+   * not an {@code Object[]}.
+   *
+   * @param methodElement a method element
+   * @return true if {@code methodElement} is a signature polymorphic method
+   */
+  public static boolean isSignaturePolymorphic(ExecutableElement methodElement) {
+    if (!methodElement.isVarArgs() || !methodElement.getModifiers().contains(Modifier.NATIVE)) {
+      return false;
+    }
+    List<? extends VariableElement> parameters = methodElement.getParameters();
+    if (parameters.size() != 1
+        || !(parameters.get(0).asType() instanceof ArrayType parameterType)
+        || !TypesUtils.isObject(parameterType.getComponentType())) {
+      return false;
+    }
+    Name className = ((TypeElement) methodElement.getEnclosingElement()).getQualifiedName();
+    return className.contentEquals("java.lang.invoke.MethodHandle")
+        || className.contentEquals("java.lang.invoke.VarHandle");
   }
 
   /**

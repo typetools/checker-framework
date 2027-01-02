@@ -1142,17 +1142,17 @@ public class MustCallConsistencyAnalyzer {
         // This satisfies case 1.
         return true;
       } else {
-        Obligation toRemove = null;
-        Obligation toAdd = null;
+        // The expression can be a resource alias in more than one Obligation, such as the result of
+        // a call whose @MustCallAlias parameter corresponds to several arguments.  Replace each
+        // such
+        // Obligation.
+        List<Obligation> toRemove = new ArrayList<>(1);
+        List<Obligation> toAdd = new ArrayList<>(1);
         for (Obligation obligation : obligations) {
           ResourceAlias alias = obligation.getResourceAlias(expression);
           if (alias != null) {
             // This satisfies case 2 above. Remove all its aliases, then return below.
-            if (toRemove != null) {
-              throw new TypeSystemError(
-                  "tried to remove multiple sets containing a reset expression at once");
-            }
-            toRemove = obligation;
+            toRemove.add(obligation);
             // -AcountMustCall treats the invocation as creating a new resource, which toAdd
             // tracks.  Treating the invocation as creating a resource could over-count, because
             // @CreatesMustCallFor doesn't guarantee that a new resource is created: it just
@@ -1170,14 +1170,15 @@ public class MustCallConsistencyAnalyzer {
                     ? countFoundObligation(
                         new CreatesMustCallForKey(invocation, expression), expression.getType())
                     : obligation.countKeys;
-            toAdd = new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce, countKeys);
+            toAdd.add(new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce, countKeys));
           }
         }
 
-        if (toRemove != null) {
-          assert toAdd != null : "@AssumeAssertion(nullness): toAdd is set whenever toRemove is";
-          obligations.remove(toRemove);
-          addObligation(obligations, toAdd);
+        if (!toRemove.isEmpty()) {
+          obligations.removeAll(toRemove);
+          for (Obligation obligation : toAdd) {
+            addObligation(obligations, obligation);
+          }
           // This satisfies case 2.
           return true;
         }
@@ -1510,14 +1511,17 @@ public class MustCallConsistencyAnalyzer {
           // check if parameter has an @Owning annotation
           VariableElement parameter = parameters.get(i);
           if (cmAtf.hasOwning(parameter)) {
-            Obligation localObligation = getObligationForVar(obligations, local);
+            // Transfer ownership!  The local can be a resource alias in more than one Obligation,
+            // such as the result of a call whose @MustCallAlias parameter corresponds to several
+            // arguments.
             // Passing to an owning parameter is not sufficient to resolve the
             // obligation created from a MustCallAlias parameter, because the
             // enclosing method must actually return the value.
-            if (!localObligation.derivedFromMustCallAlias()) {
-              // Transfer ownership!
-              obligations.remove(localObligation);
-            }
+            removeObligationsContainingVar(
+                obligations,
+                local,
+                MustCallAliasHandling.RETAIN_OBLIGATIONS_DERIVED_FROM_A_MUST_CALL_ALIAS_PARAMETER,
+                MethodExitKind.ALL);
           }
         }
       }
@@ -2581,7 +2585,10 @@ public class MustCallConsistencyAnalyzer {
     List<Node> args = getArgumentsOfInvocation(callNode);
     List<? extends VariableElement> parameters = callee.getParameters();
     for (int i = 0; i < args.size(); i++) {
-      if (cmAtf.hasMustCallAlias(parameters.get(i))) {
+      // The varargs parameter of a signature polymorphic method, such as
+      // `MethodHandle.invokeExact`, corresponds to every argument.
+      VariableElement parameter = parameters.get(Math.min(i, parameters.size() - 1));
+      if (cmAtf.hasMustCallAlias(parameter)) {
         result.add(removeCastsAndGetTmpVarIfPresent(args.get(i)));
       }
     }
@@ -2652,9 +2659,11 @@ public class MustCallConsistencyAnalyzer {
    * <p>The i-th element of the result is the formal parameter for the i-th element of {@link
    * #getArgumentsOfInvocation}. A varargs parameter corresponds to the single array argument that
    * the CFG creates for it. The enclosing instance {@code outer} in {@code outer.new Inner(...)
-   * {...}} is neither an argument nor a parameter. The two lists have the same length, except that
-   * the implicit {@code super()} call in an enum constructor has no arguments, but its callee
-   * {@code Enum(String, int)} has two parameters.
+   * {...}} is neither an argument nor a parameter. The two lists have the same length, except in
+   * two cases. First, the implicit {@code super()} call in an enum constructor has no arguments,
+   * but its callee {@code Enum(String, int)} has two parameters. Second, a call to a signature
+   * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, has any number of
+   * arguments, but its callee has one varargs parameter.
    *
    * @param node a method invocation or object creation node
    * @return a list of the declarations of the formal parameters of the method or constructor being

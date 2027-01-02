@@ -644,6 +644,12 @@ public class MustCallInference {
       return;
     }
     List<Node> arguments = mcca.getArgumentsOfInvocation(invocation);
+    if (arguments.size() != calleeParams.size()) {
+      // The arguments do not correspond to the parameters.  This happens for the implicit
+      // `super()` call in an enum constructor and for a call to a signature polymorphic method,
+      // such as `MethodHandle.invokeExact`, whose varargs parameter is not @Owning.
+      return;
+    }
 
     for (int i = 0; i < arguments.size(); i++) {
       if (!resourceLeakAtf.hasOwning(calleeParams.get(i))) {

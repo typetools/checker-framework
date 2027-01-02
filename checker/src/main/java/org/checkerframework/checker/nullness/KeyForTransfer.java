@@ -1,8 +1,11 @@
 package org.checkerframework.checker.nullness;
 
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.util.TreePath;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -60,6 +63,18 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
       JavaExpression receiverJe = JavaExpression.fromNode(receiver);
       String mapName = receiverJe.toString();
       JavaExpression keyExpr = JavaExpression.fromNode(node.getArgument(0));
+
+      // The call is about the original map and key.  After the call, an expression for either one
+      // might denote a different object, as in `m.put(k, m = other)` or `m.put(k, k = other)`.
+      // A call that has no tree does not appear in source code, so its arguments assign nothing.
+      MethodInvocationTree tree = node.getTree();
+      if (tree != null) {
+        List<? extends ExpressionTree> arguments = tree.getArguments();
+        if (mightAssignTo(receiverJe, arguments)
+            || mightAssignTo(keyExpr, arguments.subList(1, arguments.size()))) {
+          return result;
+        }
+      }
 
       LinkedHashSet<String> keyForMaps = new LinkedHashSet<>();
       keyForMaps.add(mapName);
