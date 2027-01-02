@@ -22,6 +22,7 @@ import com.sun.tools.javac.tree.JCTree.JCWildcard;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,24 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    */
   private final Map<TypeParameterTree, AnnotatedTypeVariable> visitedTypeParameter =
       new HashMap<>();
+
+  /**
+   * Maps the type of each type parameter whose bounds are being visited (that is, each value of
+   * {@link #visitedTypeParameter}) to the uses of the type parameter that are annotated within the
+   * bounds that have been visited so far. For example, while the bound of {@code S extends
+   * Box<@Untainted S>} is being visited, this maps the type of {@code S} to a list that contains
+   * the type of {@code @Untainted S}.
+   *
+   * <p>Each annotated use is also a key, which maps to the list that contains it. Thus, a copy of
+   * an annotated use is added to the same list. For example, in {@code T extends Box<@Untainted S>,
+   * S extends @Tainted T}, the upper bound of {@code @Untainted S} is a copy of {@code @Tainted T}.
+   *
+   * <p>An annotated use is a different object than the type of the type parameter, because the
+   * annotation applies only to that use. {@link #visitTypeParameter} sets the bounds of each use
+   * after it has visited all the bounds of the type parameter.
+   */
+  private final IdentityHashMap<AnnotatedTypeMirror, List<AnnotatedTypeVariable>>
+      annotatedRecursiveUses = new IdentityHashMap<>();
 
   @Override
   public AnnotatedTypeMirror visitAnnotatedType(AnnotatedTypeTree tree, AnnotatedTypeFactory f) {
@@ -103,10 +122,52 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
                 + underlyingTree.getKind());
       }
     } else {
+      // `annotatedRecursiveUses` is non-empty while the bounds of a type parameter are being
+      // visited.
+      if (type instanceof AnnotatedTypeVariable typeVar && !annotatedRecursiveUses.isEmpty()) {
+        type = annotatableUse(typeVar);
+      }
       type.addAnnotations(annos);
     }
 
     return type;
+  }
+
+  /**
+   * Given a use of a type variable, returns a new type variable that is equal to {@code typeVar}
+   * and to which annotations can be added without affecting any other use of a type parameter.
+   *
+   * <p>The result must be a new object because {@code typeVar} can also represent the unannotated
+   * uses of its type parameter within the type parameter's own bound. For example, in {@code C
+   * extends Box<C>, B extends @Untainted C}, a single object represents the type parameter {@code
+   * C} and the use of {@code C} in {@code Box<C>}, and the annotation on {@code C} in the bound of
+   * {@code B} must not affect that use.
+   *
+   * <p>If the upper bound of {@code typeVar} is a type variable, then the upper bound of the result
+   * is also a new object, because adding an annotation to a type variable also adds it to the upper
+   * bound. For example, in {@code T extends Box<@Untainted S>, S extends T}, the annotation on
+   * {@code S} must not affect the other uses of {@code T}.
+   *
+   * @param typeVar a use of a type variable
+   * @return a type variable to which annotations can be added
+   */
+  private AnnotatedTypeVariable annotatableUse(AnnotatedTypeVariable typeVar) {
+    AnnotatedTypeVariable use = typeVar.shallowCopy();
+    List<AnnotatedTypeVariable> annotatedUses = annotatedRecursiveUses.get(typeVar);
+    if (annotatedUses != null) {
+      // The bounds of the type parameter that `typeVar` is a use of are being visited.
+      // `visitTypeParameter` will set the bounds of `use`.
+      annotatedUses.add(use);
+      annotatedRecursiveUses.put(use, annotatedUses);
+      return use;
+    }
+    AnnotatedTypeMirror upperBound = typeVar.getUpperBound();
+    use.setUpperBound(
+        upperBound instanceof AnnotatedTypeVariable upperBoundTypeVar
+            ? annotatableUse(upperBoundTypeVar)
+            : copyBound(upperBound, typeVar));
+    use.setLowerBound(copyBound(typeVar.getLowerBound(), typeVar));
+    return use;
   }
 
   @Override
@@ -207,6 +268,8 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     // If this type parameter is recursive and it is found again while visiting the bounds, then
     // use the same AnnotateTypeVariable object.
     visitedTypeParameter.put(tree, result);
+    List<AnnotatedTypeVariable> annotatedUses = new ArrayList<>(1);
+    annotatedRecursiveUses.put(result, annotatedUses);
 
     List<AnnotatedTypeMirror> bounds = new ArrayList<>(tree.getBounds().size());
     for (Tree t : tree.getBounds()) {
@@ -227,7 +290,39 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       }
     }
 
+    for (AnnotatedTypeVariable use : annotatedUses) {
+      use.setUpperBound(copyBound(result.getUpperBound(), result));
+      use.setLowerBound(copyBound(result.getLowerBound(), result));
+    }
+    annotatedRecursiveUses.remove(result);
+    for (AnnotatedTypeVariable use : annotatedUses) {
+      annotatedRecursiveUses.remove(use);
+    }
+
     return result;
+  }
+
+  /**
+   * Returns a copy of {@code bound} in which {@code typeVar}, and each use of a type parameter
+   * whose bounds are being visited, is the same object as in {@code bound}. For example, the copy
+   * of the bound of {@code S extends Box<@Untainted S>} is a different {@code Box} type with the
+   * same type argument. Thus, the copy can be a bound of {@code @Untainted S}, which makes
+   * {@code @Untainted S} recursive.
+   *
+   * @param bound a bound of {@code typeVar}
+   * @param typeVar a type variable
+   * @return a copy of {@code bound} that shares {@code typeVar} and the uses of each type parameter
+   *     whose bounds are being visited
+   */
+  private AnnotatedTypeMirror copyBound(AnnotatedTypeMirror bound, AnnotatedTypeVariable typeVar) {
+    IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy =
+        new IdentityHashMap<>();
+    originalToCopy.put(typeVar, typeVar);
+    // The keys are the visited type parameters and their annotated uses.
+    for (AnnotatedTypeMirror visitedTypeVar : annotatedRecursiveUses.keySet()) {
+      originalToCopy.put(visitedTypeVar, visitedTypeVar);
+    }
+    return new AnnotatedTypeCopier().visit(bound, originalToCopy);
   }
 
   @Override
@@ -296,9 +391,12 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       // This works the same as the case above.  Even though `meth` itself is not a
       // type declaration tree, the elements of `meth.getTypeParameters()` still are.
       AnnotatedTypeVariable result =
-          visitTypeParameter(meth.getTypeParameters().get(idx), f).shallowCopy();
-      result.setDeclaration(false);
-      return result;
+          visitTypeParameter(meth.getTypeParameters().get(idx), f).asUse();
+      // While the bounds of a type parameter are being visited, a single object must represent the
+      // type parameter and its unannotated uses.  Otherwise, return a new object, because the
+      // caller might annotate it.  For example, in `<S extends Box<S>> void m(@Untainted S s)`, the
+      // annotation on the type of `s` must not affect the use of `S` in `Box<S>`.
+      return annotatedRecursiveUses.isEmpty() ? annotatableUse(result) : result;
     } else if (TypesUtils.isCapturedTypeVariable(typeVar)) {
       // Captured type variables can have a generic element (owner) that is
       // not an element at all, namely Symtab.noSymbol.
