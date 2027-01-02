@@ -972,12 +972,39 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       if (castClass == String.class) {
         return UNKNOWNVAL;
       } else {
-        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+        return createIntRangeAnnotation(
+            roundToFloatingPoint(NumberUtils.castRange(castType, range), castType));
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
+    }
+  }
+
+  /**
+   * Returns the range that results from rounding each value in {@code range} to {@code castType}, if
+   * {@code castType} is a floating-point type; otherwise returns {@code range}. For example, {@code
+   * (float) Integer.MAX_VALUE} is 2147483648, so if {@code castType} is {@code float}, then the
+   * upper bound {@link Integer#MAX_VALUE} becomes 2147483648. A bound that rounds to a value greater
+   * than {@link Long#MAX_VALUE} becomes {@link Long#MAX_VALUE}.
+   *
+   * @param range a range of values that a cast converts
+   * @param castType the type that the cast converts the values to
+   * @return the range of the converted values
+   */
+  private static Range roundToFloatingPoint(Range range, TypeMirror castType) {
+    if (range.isNothing()) {
+      return range;
+    }
+    // Rounding is monotonic, so it suffices to round the bounds.
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (castKind == TypeKind.FLOAT) {
+      return Range.create((long) (float) range.from, (long) (float) range.to);
+    } else if (castKind == TypeKind.DOUBLE) {
+      return Range.create((long) (double) range.from, (long) (double) range.to);
+    } else {
+      return range;
     }
   }
 

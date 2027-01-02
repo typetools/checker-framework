@@ -335,15 +335,16 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
   }
 
   /**
-   * Scans the type and the operand of {@code tree}, without checking the cast itself. This checks
-   * the operand, such as the arguments of a method call in the operand, even when the cast needs no
-   * check.
+   * Scans the type and the operand of {@code tree}, without checking that the cast is safe. This
+   * checks the operand, such as the arguments of a method call in the operand, even when the cast
+   * needs no safety check. This also checks whether the cast is redundant.
    *
    * @param tree a typecast
    * @param p the parameter of the visitor
    * @return the result of scanning the operand
    */
   private Void scanTypeCastParts(TypeCastTree tree, Void p) {
+    checkTypecastRedundancy(tree);
     scan(tree.getType(), p);
     return scan(tree.getExpression(), p);
   }

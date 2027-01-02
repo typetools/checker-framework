@@ -47,4 +47,23 @@ public class UnknownOperandCast {
     // :: error: (assignment)
     @IntRange(from = 0, to = 127) byte b2 = (byte) i;
   }
+
+  // A cast to a floating-point type rounds.  For example, `(float) Integer.MAX_VALUE` is 2147483648.
+  void roundedByFloat(int i) {
+    // :: error: (assignment)
+    @IntRange(from = Integer.MIN_VALUE, to = Integer.MAX_VALUE) long l1 = (long) (float) (int) i;
+    @IntRange(from = Integer.MIN_VALUE, to = 2147483648L) long l2 = (long) (float) (int) i;
+  }
+
+  // Every int is exactly representable as a double.
+  void intToDoubleIsExact(int i) {
+    @IntRange(from = Integer.MIN_VALUE, to = Integer.MAX_VALUE) long l = (long) (double) (int) i;
+  }
+
+  // `(double) 9007199254740993L` is 9007199254740992.
+  void roundedByDouble(@IntRange(from = 9007199254740993L, to = 9007199254741993L) long x) {
+    // :: error: (assignment)
+    @IntRange(from = 9007199254740993L, to = 9007199254741993L) long l1 = (long) (double) x;
+    @IntRange(from = 9007199254740992L, to = 9007199254741992L) long l2 = (long) (double) x;
+  }
 }
