@@ -56,6 +56,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssertionErrorNode;
+import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -503,8 +504,26 @@ public class NullnessTransfer
   protected void refineCaseLabelBindingVariable(
       NullnessStore store, JavaExpression bindingExpr, @Nullable NullnessValue matchedValue) {
     super.refineCaseLabelBindingVariable(store, bindingExpr, matchedValue);
-    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    // A type pattern that is a case label does not match null (JLS 14.11.1.2).
     store.insertValue(bindingExpr, NONNULL);
+  }
+
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitDeconstructorPattern(
+      DeconstructorPatternNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitDeconstructorPattern(n, p);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      // A type pattern that is not unconditional for the type of its record component does not
+      // match null (JLS 14.30.2).
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar
+          && !nullnessTypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        makeNonNull(result, bindingVar);
+      }
+    }
+    return result;
   }
 
   @Override
@@ -734,8 +753,9 @@ public class NullnessTransfer
       preserveNonNullInExceptionalStores(result, receiver, storeForNonNullAssumption);
     }
 
-    // The refinements below examine the arguments in the tree.  A synthetic invocation without a
-    // tree is not refined.
+    // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
+    // unboxing call, might have no tree.  An unboxing call has no arguments and is not a call to
+    // Map.get.
     if (tree == null) {
       return result;
     }
@@ -793,7 +813,8 @@ public class NullnessTransfer
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(n.getTree());
+        @SuppressWarnings("nullness:assignment") // Map.get has a receiver
+        @NonNull AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
@@ -1696,17 +1717,27 @@ public class NullnessTransfer
               }
               JavaExpression iterableExpr = JavaExpression.fromTree(tree.getExpression());
               for (ExecutableElement iteratorMethod : iteratorMethods) {
-                TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
-                // The receiver of hasNext() and next() is the iterator, which no expression
-                // denotes.  As for a record pattern, a `@SideEffectsOnly` annotation on hasNext()
-                // or next() is used only if none of its expressions refers to the iterator, as
-                // `Counter.ticks` does not.
-                JavaExpression iterator = new Unknown(iteratorType);
-                if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
+                if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)) {
                   return true;
                 }
+              }
+              // Do not use the return types of iteratorMethods.  For an intersection type,
+              // noArgMethods chooses methods by their side-effect contracts, so it might omit the
+              // method with the most specific return type.
+              ExecutableElement resolvedMethod =
+                  ElementUtils.resolveNoArgumentCall(iterableType, "iterator", analysis.getEnv());
+              if (resolvedMethod == null) {
+                return true;
+              }
+              TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, resolvedMethod);
+              // The receiver of hasNext() and next() is the iterator, which no expression denotes.
+              // As for a record pattern, a `@SideEffectsOnly` annotation on hasNext() or next() is
+              // used only if none of its expressions refers to the iterator, as `Counter.ticks`
+              // does not.
+              JavaExpression iterator = new Unknown(iteratorType);
+              if (noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
+                  || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
+                return true;
               }
             }
             return super.visitEnhancedForLoop(tree, p);
