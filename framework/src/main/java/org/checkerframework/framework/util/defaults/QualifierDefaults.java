@@ -1,15 +1,20 @@
 package org.checkerframework.framework.util.defaults;
 
+import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,6 +31,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
@@ -457,7 +463,7 @@ public class QualifierDefaults {
       }
     }
 
-    applyDefaultsElement(elt, type);
+    applyDefaultsElement(elt, type, BoundContext.NONE);
   }
 
   /**
@@ -495,9 +501,16 @@ public class QualifierDefaults {
 
     for (Tree t : path) {
       switch (t.getKind()) {
-        case ANNOTATED_TYPE, ANNOTATION -> {
+        case ANNOTATION -> {
           // If the tree is in an annotation, then there is no relevant scope.
           return null;
+        }
+        case ANNOTATED_TYPE -> {
+          // A type within an annotated type, such as `Sub<String>` in `Sub<String>.@NonNull Inner`,
+          // is in the scope of the enclosing declaration.
+          if (prev == null) {
+            return null;
+          }
         }
         case VARIABLE -> {
           VariableTree vtree = (VariableTree) t;
@@ -548,14 +561,20 @@ public class QualifierDefaults {
    * @param tree the tree associated with the type
    * @param type the type to which defaults will be applied
    * @see #applyDefaultsElement(javax.lang.model.element.Element,
-   *     org.checkerframework.framework.type.AnnotatedTypeMirror)
+   *     org.checkerframework.framework.type.AnnotatedTypeMirror, BoundContext)
    */
   private void applyDefaults(Tree tree, AnnotatedTypeMirror type) {
 
     // The location to take defaults from.
     Element elt;
     switch (tree.getKind()) {
-      case MEMBER_SELECT -> elt = TreeUtils.elementFromUse((MemberSelectTree) tree);
+      case MEMBER_SELECT -> {
+        elt = TreeUtils.elementFromUse((MemberSelectTree) tree);
+        if (ElementUtils.isTypeDeclaration(elt)) {
+          // If the member select is a type, then use the scope of the tree.
+          elt = nearestEnclosingExceptLocal(tree);
+        }
+      }
       case IDENTIFIER -> {
         elt = TreeUtils.elementFromUse((IdentifierTree) tree);
         if (ElementUtils.isTypeDeclaration(elt)) {
@@ -584,8 +603,73 @@ public class QualifierDefaults {
             && elt != null
             && ElementUtils.isLocalVariable(elt)
             && type.getKind() == TypeKind.TYPEVAR;
-    applyDefaultsElement(elt, type);
+    applyDefaultsElement(elt, type, prefixBoundContext(tree));
     applyToTypeVar = false;
+  }
+
+  /**
+   * The bound, of a wildcard or a type variable, that contains a type.
+   *
+   * @param isLowerBound true if the type is within a lower bound
+   * @param isUpperBound true if the type is within an upper bound
+   * @param boundType the bound type of the wildcard or type variable; {@code UNBOUNDED} if the type
+   *     is not within a bound
+   */
+  private record BoundContext(boolean isLowerBound, boolean isUpperBound, BoundType boundType) {
+
+    /** The context of a type that is not within a bound. */
+    static final BoundContext NONE = new BoundContext(false, false, BoundType.UNBOUNDED);
+
+    /** The context of a type that is within an explicit lower bound. */
+    static final BoundContext EXPLICIT_LOWER = new BoundContext(true, false, BoundType.LOWER);
+
+    /** The context of a type that is within an explicit upper bound. */
+    static final BoundContext EXPLICIT_UPPER = new BoundContext(false, true, BoundType.UPPER);
+  }
+
+  /**
+   * If {@code tree} is the prefix of a member type, returns the innermost bound that contains it.
+   * For example, for {@code Child<String>} in {@code List<? extends Child<String>.Inner>}, returns
+   * {@link BoundContext#EXPLICIT_UPPER}.
+   *
+   * <p>If the member class is inherited, then the type that the prefix writes is not part of the
+   * member type, so the prefix is defaulted by itself rather than as part of the type that contains
+   * the bound. Therefore, the bound must be determined from the tree.
+   *
+   * @param tree a tree
+   * @return the innermost bound that contains {@code tree}, or {@link BoundContext#NONE} if {@code
+   *     tree} is not the prefix of a member type or is not within a bound
+   */
+  private BoundContext prefixBoundContext(Tree tree) {
+    // Ignore an identifier, which has no type arguments or annotations to validate.
+    if (!(tree instanceof ParameterizedTypeTree
+        || tree instanceof AnnotatedTypeTree
+        || (tree instanceof MemberSelectTree memberSelectTree
+            && TreeUtils.elementFromUse(memberSelectTree) instanceof TypeElement))) {
+      return BoundContext.NONE;
+    }
+    TreePath path = atypeFactory.getPath(tree);
+    TreePath parentPath = path == null ? null : path.getParentPath();
+    if (parentPath == null || !(parentPath.getLeaf() instanceof MemberSelectTree)) {
+      return BoundContext.NONE;
+    }
+    for (Tree t : parentPath) {
+      if (t instanceof WildcardTree) {
+        return t.getKind() == Tree.Kind.SUPER_WILDCARD
+            ? BoundContext.EXPLICIT_LOWER
+            : BoundContext.EXPLICIT_UPPER;
+      } else if (t instanceof TypeParameterTree) {
+        return BoundContext.EXPLICIT_UPPER;
+      } else if (!(t instanceof MemberSelectTree
+          || t instanceof ParameterizedTypeTree
+          || t instanceof AnnotatedTypeTree
+          || t instanceof ArrayTypeTree
+          || t instanceof IntersectionTypeTree)) {
+        // `t` is not part of a type, so no bound contains `tree`.
+        return BoundContext.NONE;
+      }
+    }
+    return BoundContext.NONE;
   }
 
   /** The default {@code value} element for a @DefaultQualifier annotation. */
@@ -896,14 +980,17 @@ public class QualifierDefaults {
    * @param annotationScope the element representing the nearest enclosing default annotation scope
    *     for the type
    * @param type the type to which defaults will be applied
+   * @param boundContext the bound that contains {@code type}
    * @checker_framework.manual #effective-qualifier The effective qualifier on a type (defaults and
    *     inference)
    * @checker_framework.manual #annotating-libraries Annotating libraries
    */
-  private void applyDefaultsElement(@Nullable Element annotationScope, AnnotatedTypeMirror type) {
+  private void applyDefaultsElement(
+      @Nullable Element annotationScope, AnnotatedTypeMirror type, BoundContext boundContext) {
     ScopeDefaults scopeDefaults = defaultsAt(annotationScope);
     DefaultApplierElement applier =
         createDefaultApplierElement(atypeFactory, annotationScope, type, applyToTypeVar);
+    applier.boundContext = boundContext;
 
     for (Default def : scopeDefaults.inApplicationOrder()) {
       applier.applyDefault(def);
@@ -976,6 +1063,9 @@ public class QualifierDefaults {
 
     /** Location to which to apply the default. (Should only be set by the applyDefault method.) */
     protected TypeUseLocation location;
+
+    /** The bound that contains {@link #type}. */
+    private BoundContext boundContext = BoundContext.NONE;
 
     /** The default element applier implementation. */
     protected final DefaultApplierElementImpl impl;
@@ -1218,9 +1308,9 @@ public class QualifierDefaults {
       @Override
       public void reset() {
         super.reset();
-        impl.isLowerBound = false;
-        impl.isUpperBound = false;
-        impl.boundType = BoundType.UNBOUNDED;
+        impl.isLowerBound = boundContext.isLowerBound();
+        impl.isUpperBound = boundContext.isUpperBound();
+        impl.boundType = boundContext.boundType();
       }
 
       /** True if the lower bound of a type variable or wildcard is currently being defaulted. */
