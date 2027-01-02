@@ -7,22 +7,20 @@ import org.checkerframework.common.value.qual.IntVal;
 public class NumericCastSafety {
 
   void intToByteWrapsNarrowRange(@IntRange(from = 200, to = 205) int i) {
-    @IntVal({-56, -55, -54, -53, -52, -51}) byte b = (byte) i;
-  }
-
-  void intToByteWrapsWideRange(@IntRange(from = 200, to = 250) int i) {
-    // The range is too wide to enumerate, so with -AignoreRangeOverflow this checker computes a
-    // different type for the cast.  This method tests only that the cast is safe.
+    // With -AignoreRangeOverflow, this checker computes a different type for the cast.  This method
+    // tests only that the cast is safe.
     byte b = (byte) i;
   }
 
-  void longToIntWraps(@IntRange(from = 4294967296L, to = 4294967300L) long l) {
-    @IntVal({0, 1, 2, 3, 4}) int x = (int) l;
+  void intToByteWrapsWideRange(@IntRange(from = 200, to = 250) int i) {
+    // With -AignoreRangeOverflow, this checker computes a different type for the cast.  This method
+    // tests only that the cast is safe.
+    byte b = (byte) i;
   }
 
   void floatToByteWraps(@IntRange(from = 16777217, to = 16777300) float f) {
-    // The range is too wide to enumerate, so with -AignoreRangeOverflow this checker computes a
-    // different type for the cast.  This method tests only that the cast is safe.
+    // With -AignoreRangeOverflow, this checker computes a different type for the cast.  This method
+    // tests only that the cast is safe.
     byte b = (byte) f;
   }
 

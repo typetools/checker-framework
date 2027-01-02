@@ -1,6 +1,9 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -18,6 +21,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
@@ -28,6 +32,28 @@ public final class ValueCheckerUtils {
   /** Do not instantiate. */
   private ValueCheckerUtils() {
     throw new TypeSystemError("do not instantiate");
+  }
+
+  /**
+   * Returns true if {@code castTree} contains an explicit {@code @Unsigned} annotation on the cast
+   * type, as in {@code (@Unsigned byte) i}.
+   *
+   * @param castTree a typecast
+   * @return true if the type in {@code castTree} is explicitly annotated as {@code @Unsigned}
+   */
+  static boolean isUnsignedCast(TypeCastTree castTree) {
+    if (castTree.getType() instanceof IntersectionTypeTree) {
+      // `getExplicitAnnotationTrees` does not accept an intersection type.
+      return false;
+    }
+    // I would like to call
+    //   ((AnnotatedTypeTree) castTree).hasPrimaryAnnotation(Unsigned.class),
+    // but `Unsigned` is in the checker package and this code is in the common package.
+    List<? extends AnnotationTree> annoTrees =
+        TreeUtils.getExplicitAnnotationTrees(null, castTree.getType());
+    List<AnnotationMirror> annos = TreeUtils.annotationsFromTypeAnnotationTrees(annoTrees);
+    return AnnotationUtils.containsSameByName(
+        annos, "org.checkerframework.checker.signedness.qual.Unsigned");
   }
 
   /**
