@@ -14,6 +14,8 @@ import java.util.StringJoiner;
  * platform that it is running on. Therefore, this class calls the JDK only for a string that every
  * platform parses the same way. For any other string, such as {@code C:\foo}, this class returns
  * {@link PathShape#UNKNOWN}, which is correct but might be imprecise.
+ *
+ * @checker_framework.manual #path-shape-checker Path Shape Checker
  */
 public final class PathStringToPathShape {
 
