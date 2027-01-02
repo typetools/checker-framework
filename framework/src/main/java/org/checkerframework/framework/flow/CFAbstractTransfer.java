@@ -1037,8 +1037,10 @@ public abstract class CFAbstractTransfer<
    * lambda expression within {@code scope} might run at any time while the code of {@code scope}
    * runs, or afterward. The result omits final and effectively final local variables, such as a
    * blank final local variable that is assigned once after its declaration: that assignment
-   * precedes every use of the variable, so it does not change the binding that a fact about the
-   * variable describes.
+   * precedes every use of the variable, so it precedes every fact about the variable. A fact that
+   * precedes the assignment but contains the variable's name is about a different variable that has
+   * the same name; the analysis discards such a fact because of the variable's declaration rather
+   * than its assignment (see {@link #removeFactsNamingNewVariable} and {@link #declaredAfter}).
    *
    * @param scope the body of a method, lambda expression, or initializer
    * @return the local variables, other than final and effectively final ones, and the fields that
@@ -1067,8 +1069,9 @@ public abstract class CFAbstractTransfer<
             (variable, path) -> {
               // A final or effectively final local variable is assigned only once, as `m` is in
               // `final Map<K, V> m; m = Map.of();`, and that assignment precedes every use of the
-              // variable, so it precedes every fact that names the variable.  It does not change
-              // the binding that such a fact describes.
+              // variable, so it precedes every fact about the variable and invalidates none of
+              // them.  A fact about a different variable with the same name is discarded elsewhere;
+              // see the documentation of this method.
               if (variable.getKind().isField() || !ElementUtils.isEffectivelyFinal(variable)) {
                 result.add(new AssignedVariable(variable, path));
               }
