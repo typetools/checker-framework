@@ -137,6 +137,10 @@ public class OffsetEquation {
       char op = intValue > 0 ? '+' : '-';
       if (terms.isEmpty()) {
         terms += intValue;
+      } else if (intValue == Integer.MIN_VALUE) {
+        // The absolute value is not an int.  In Java, the literal 2147483648 is legal only as the
+        // operand of a unary minus, so "x + -2147483648" is legal but "x - 2147483648" is not.
+        terms += " + " + intValue;
       } else {
         terms += " " + op + " " + Math.abs(intValue);
       }
