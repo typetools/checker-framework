@@ -114,8 +114,10 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
     } else {
       mapToJavaExpr = stringToJavaExpr;
     }
-    return super.viewpointAdaptPostconditionAnnotation(
-        postcondition, mapToJavaExpr, invocationNode);
+    // Do not call the overridden method.  It ignores the whole postcondition of a constructor if
+    // any map expression refers to the new object, but the other map expressions are valid.
+    return postcondition.viewpointAdaptDependentTypeAnnotation(
+        analysis.getTypeFactory(), mapToJavaExpr, /* errorTree= */ null);
   }
 
   /**
