@@ -4,6 +4,20 @@ annotation @Resource: @Target(value={TYPE,FIELD,METHOD})
 package org.checkerframework.checker.nullness.qual:
 annotation @Nullable:
 
+package p:
+annotation @Ambiguous:
+    String value
+annotation @Unique:
+    String value
+
+package q:
+annotation @Ambiguous:
+    String value
+annotation @AmbiguousMarker:
+
+package r:
+annotation @AmbiguousMarker:
+
 package :
 class C1:
 
@@ -14,3 +28,17 @@ class C1:
         return:
         parameter #0:
             type: @org.checkerframework.checker.nullness.qual.Nullable
+
+class C2:
+
+    field pAmbiguous:
+        type: @p.Ambiguous(value="x")
+
+    field qAmbiguous:
+        type: @q.Ambiguous(value="a.b")
+
+    field ambiguousMarker:
+        type: @q.AmbiguousMarker
+
+    field unique:
+        type: @p.Unique(value="x")

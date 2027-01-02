@@ -258,16 +258,22 @@ public abstract class Insertion {
   /**
    * An annotation, split into its package name and the rest of it.
    *
-   * @param packageName the annotation's package name, or null if the package was not removed
-   * @param annotation the annotation without its package name
+   * @param packageName the annotation's fully-qualified name, such as {@code com.foo.bar}, or null
+   *     if {@link #removePackage} did not remove a package name
+   * @param annotation the annotation, including its arguments; it lacks its package name unless
+   *     {@code packageName} is null
    */
   public record PackageAndAnnotation(@Nullable String packageName, String annotation) {}
 
   /**
-   * Removes and returns the leading package.
+   * Returns the given annotation without its package name, along with its fully-qualified name. For
+   * example, given {@code @com.foo.bar(baz)}, returns {@code com.foo.bar} and {@code @bar(baz)}.
    *
-   * @param s the string representation of an annotation
-   * @return given {@code @com.foo.bar(baz)} it returns {@code com.foo} and {@code @bar(baz)}
+   * <p>If the annotation has no package name, or if {@link #getAlwaysQualify} contains its name
+   * without the package name, returns null and {@code s}.
+   *
+   * @param s the string representation of an annotation, with or without the leading "@"
+   * @return the annotation's fully-qualified name, and the annotation without its package name
    */
   public static PackageAndAnnotation removePackage(String s) {
     int nameEnd = s.indexOf('(');
@@ -276,8 +282,10 @@ public abstract class Insertion {
     }
     int dotIndex = s.lastIndexOf('.', nameEnd);
     if (dotIndex != -1) {
+      // The annotation without its package name, but with its arguments.
       String basename = s.substring(dotIndex + 1);
-      if (!alwaysQualify.contains(basename)) {
+      // `alwaysQualify` contains names, without arguments.
+      if (!alwaysQualify.contains(s.substring(dotIndex + 1, nameEnd))) {
         String packageName = s.substring(0, nameEnd);
         if (packageName.startsWith("@")) {
           return new PackageAndAnnotation(packageName.substring(1), "@" + basename);
