@@ -3437,7 +3437,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * implements the raw type of a generic interface {@code Leaf<T> extends Tag<Integer>} might be a
    * {@code Tag<String>}, because the supertypes of a raw type are erased. If a bound is a sealed
    * type, then one of its permitted subclasses must have a common subclass with all the other
-   * bounds.
+   * bounds. That permitted subclass must be a subtype of the sealed type with its type arguments:
+   * if the sealed type is {@code Tag<String>}, a permitted subclass that implements {@code
+   * Tag<Integer>} is not considered.
    *
    * <p>If either type is itself an intersection type, rather than a type variable whose bound is
    * one, then this method disregards the type arguments of its bounds. Such a type usually comes
@@ -4052,9 +4054,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
     // Groups that differ only in the predicate of an enclosing finally block, or only in where the
-    // copy rethrows them, then share a copy.  That merges their stores, which is sound but loses
-    // precision:  for example, it might cause a false positive warning in a handler for the
-    // IllegalArgumentException of an enclosing try-with-resources statement.
+    // copy rethrows them, then share a copy.  The enclosing finally blocks still give them
+    // different copies, but their stores have already merged in the shared copy of this finally
+    // block.  That is sound but loses precision.  For example, if an exception that close() of an
+    // enclosing try-with-resources statement might throw shares a copy with one that it cannot
+    // throw, then the store of the latter reaches the IllegalArgumentException edge of the former's
+    // copy of the synthetic finally block, which might cause a false positive warning in a handler
+    // for that IllegalArgumentException.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
