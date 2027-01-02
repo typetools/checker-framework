@@ -46,6 +46,8 @@ public class InferTypeArgsPolyChecker<OUTER_SCOPE_TV> {
     return null;
   }
 
+  void requireOuterScopeTv(OUTER_SCOPE_TV os) {}
+
   void contextD(OUTER_SCOPE_TV os1, @H1S1 @H2S1 OUTER_SCOPE_TV os2) {
     OUTER_SCOPE_TV osNaked1 = methodD(os1, os1, os2);
 
@@ -86,8 +88,10 @@ public class InferTypeArgsPolyChecker<OUTER_SCOPE_TV> {
 
     // :: error: [type.arguments.not.inferred]
     String str = methodD2(os2, os1, "");
-    // :: error: [type.arguments.not.inferred]
+    // `osNaked3` is a local variable, so it can hold a value of type `@H1S1 @H2S1 OUTER_SCOPE_TV`.
     OUTER_SCOPE_TV osNaked3 = methodD2(os1, os1, os2);
+    // :: error: [argument]
+    requireOuterScopeTv(osNaked3);
   }
 
   // ----------------------------------------------------------
