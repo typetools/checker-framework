@@ -209,7 +209,7 @@ public abstract class AbstractType {
    *
    * @return the type that this type was made from, or null
    */
-  @Nullable InferenceType getOrigin() {
+  public @Nullable InferenceType getOrigin() {
     return null;
   }
 
@@ -636,6 +636,10 @@ public abstract class AbstractType {
    * client that reasons about all the type arguments that a type contains -- as JLS 18.2.3 and
    * 18.2.4 do -- must recurse through this method as well as through {@link #getTypeArguments}.
    *
+   * <p>The result ignores its primary annotations (see {@link #ignoreAnnotations}), because the
+   * type hierarchy ignores the primary annotations of an enclosing type; see {@link
+   * Java8InferenceContext#areMutualSubtypesIncludingEnclosingTypes}.
+   *
    * @return this type's enclosing type, or null if this type is not an inner class type
    */
   public @Nullable AbstractType getEnclosingType() {
@@ -643,7 +647,7 @@ public abstract class AbstractType {
     if (atm instanceof AnnotatedDeclaredType annotatedDeclaredType) {
       AnnotatedDeclaredType enclosing = annotatedDeclaredType.getEnclosingType();
       if (enclosing != null) {
-        return create(enclosing, false);
+        return create(enclosing, true);
       }
     }
     return null;
@@ -751,7 +755,7 @@ public abstract class AbstractType {
     }
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForSubtype(
-            this, superType, typeFactory.getQualifierHierarchy(), context.modelTypes);
+            this, superType, typeFactory, context.modelTypes);
     AnnotatedTypeMirror subATM = compared.type1();
     AnnotatedTypeMirror superATM = compared.type2();
     if (typeFactory.getTypeHierarchy().isSubtype(subATM, superATM)) {
