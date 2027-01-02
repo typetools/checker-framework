@@ -553,26 +553,34 @@ public class OverrideChecker {
       // static.
       return;
     }
+    // The overrider is not a method reference, so it is a method declaration.
+    MethodTree overriderMethodTree = (MethodTree) overriderTree;
 
     ContractsFromMethod contractsUtils = visitor.atypeFactory.getContractsFromMethod();
 
     // Check preconditions
     Set<Precondition> superPre = contractsUtils.getPreconditions(overridden.getElement());
     Set<Precondition> subPre = contractsUtils.getPreconditions(overrider.getElement());
-    Set<LocalizedContract> superPre2 = parseAndLocalizeContracts(superPre, overridden);
-    Set<LocalizedContract> subPre2 = parseAndLocalizeContracts(subPre, overrider);
+    Set<LocalizedContract> superPre2 =
+        parseAndLocalizeContracts(superPre, overridden, overriderMethodTree);
+    Set<LocalizedContract> subPre2 =
+        parseAndLocalizeContracts(subPre, overrider, overriderMethodTree);
     @SuppressWarnings("compilermessages")
     @CompilerMessageKey String premsg = "contracts.precondition." + msgKey;
-    checkContractsSubset(overriderType, overriddenType, subPre2, superPre2, premsg);
+    checkContractsSubset(
+        overriderMethodTree, overriderType, overriddenType, subPre2, superPre2, premsg);
 
     // Check postconditions
     Set<Postcondition> superPost = contractsUtils.getPostconditions(overridden.getElement());
     Set<Postcondition> subPost = contractsUtils.getPostconditions(overrider.getElement());
-    Set<LocalizedContract> superPost2 = parseAndLocalizeContracts(superPost, overridden);
-    Set<LocalizedContract> subPost2 = parseAndLocalizeContracts(subPost, overrider);
+    Set<LocalizedContract> superPost2 =
+        parseAndLocalizeContracts(superPost, overridden, overriderMethodTree);
+    Set<LocalizedContract> subPost2 =
+        parseAndLocalizeContracts(subPost, overrider, overriderMethodTree);
     @SuppressWarnings("compilermessages")
     @CompilerMessageKey String postmsg = "contracts.postcondition." + msgKey;
-    checkContractsSubset(overriderType, overriddenType, superPost2, subPost2, postmsg);
+    checkContractsSubset(
+        overriderMethodTree, overriderType, overriddenType, superPost2, subPost2, postmsg);
 
     // Check conditional postconditions
     Set<ConditionalPostcondition> superCPost =
@@ -582,23 +590,36 @@ public class OverrideChecker {
     // consider only 'true' postconditions
     Set<Postcondition> superCPostTrue = filterConditionalPostconditions(superCPost, true);
     Set<Postcondition> subCPostTrue = filterConditionalPostconditions(subCPost, true);
-    Set<LocalizedContract> superCPostTrue2 = parseAndLocalizeContracts(superCPostTrue, overridden);
-    Set<LocalizedContract> subCPostTrue2 = parseAndLocalizeContracts(subCPostTrue, overrider);
+    Set<LocalizedContract> superCPostTrue2 =
+        parseAndLocalizeContracts(superCPostTrue, overridden, overriderMethodTree);
+    Set<LocalizedContract> subCPostTrue2 =
+        parseAndLocalizeContracts(subCPostTrue, overrider, overriderMethodTree);
     @SuppressWarnings("compilermessages")
     @CompilerMessageKey String posttruemsg = "contracts.conditional.postcondition.true." + msgKey;
     checkContractsSubset(
-        overriderType, overriddenType, superCPostTrue2, subCPostTrue2, posttruemsg);
+        overriderMethodTree,
+        overriderType,
+        overriddenType,
+        superCPostTrue2,
+        subCPostTrue2,
+        posttruemsg);
 
     // consider only 'false' postconditions
     Set<Postcondition> superCPostFalse = filterConditionalPostconditions(superCPost, false);
     Set<Postcondition> subCPostFalse = filterConditionalPostconditions(subCPost, false);
     Set<LocalizedContract> superCPostFalse2 =
-        parseAndLocalizeContracts(superCPostFalse, overridden);
-    Set<LocalizedContract> subCPostFalse2 = parseAndLocalizeContracts(subCPostFalse, overrider);
+        parseAndLocalizeContracts(superCPostFalse, overridden, overriderMethodTree);
+    Set<LocalizedContract> subCPostFalse2 =
+        parseAndLocalizeContracts(subCPostFalse, overrider, overriderMethodTree);
     @SuppressWarnings("compilermessages")
     @CompilerMessageKey String postfalsemsg = "contracts.conditional.postcondition.false." + msgKey;
     checkContractsSubset(
-        overriderType, overriddenType, superCPostFalse2, subCPostFalse2, postfalsemsg);
+        overriderMethodTree,
+        overriderType,
+        overriddenType,
+        superCPostFalse2,
+        subCPostFalse2,
+        postfalsemsg);
   }
 
   /**
@@ -911,13 +932,18 @@ public class OverrideChecker {
   }
 
   /**
-   * Issues an error about the parameter at {@code index} if it is not valid. If {@code
-   * -Ashowchecks} is passed, also prints a message about the check.
+   * Issues an error message or log message about checking an overriding parameter type: an error if
+   * the check failed, and a log message if {@code -Ashowchecks} was passed.
    *
-   * @param success true if the parameter at {@code index} is valid
+   * @param success true if the overridden method's parameter type at {@code index} is a subtype of
+   *     the overriding method's parameter type at {@code index}
    * @param index the index of the parameter that was checked
-   * @param overriderParams the parameter types of the overriding method
-   * @param overriddenParams the parameter types of the overridden method
+   * @param overriderParams the parameter types of the overriding method; for a method reference
+   *     whose referenced method has varargs, they are expanded to correspond to {@code
+   *     overriddenParams}
+   * @param overriddenParams the parameter types of the overridden method; for an unbound method
+   *     reference, they omit the first parameter, which corresponds to the receiver of the
+   *     referenced method
    */
   private void checkParametersMsg(
       boolean success,
@@ -1065,9 +1091,7 @@ public class OverrideChecker {
    * expression in {@code mustSubset} there must be the same expression in {@code set}, with the
    * same (or a stronger) annotation.
    *
-   * <p>This uses field {@link BaseTypeVisitor#methodTree} to determine where to issue an error
-   * message.
-   *
+   * @param overriderMethodTree the declaration of the overriding method, where an error is issued
    * @param overriderType the subtype
    * @param overriddenType the supertype
    * @param mustSubset annotations that should be weaker
@@ -1075,6 +1099,7 @@ public class OverrideChecker {
    * @param messageKey message key for error messages
    */
   private void checkContractsSubset(
+      MethodTree overriderMethodTree,
       AnnotatedTypeMirror overriderType,
       AnnotatedDeclaredType overriddenType,
       Set<LocalizedContract> mustSubset,
@@ -1141,14 +1166,11 @@ public class OverrideChecker {
           overriderAnno = strongRelevantAnnos;
         }
 
-        MethodTree methodTree = visitor.methodTree;
-        assert methodTree != null
-            : "@AssumeAssertion(nullness): contracts are checked only for a method declaration";
         visitor.checker.reportError(
-            methodTree,
+            overriderMethodTree,
             messageKey,
             jexpr,
-            methodTree.getName(),
+            overriderMethodTree.getName(),
             overriddenTypeString,
             overriddenAnno,
             overriderTypeString,
@@ -1216,8 +1238,7 @@ public class OverrideChecker {
   }
 
   /**
-   * Localizes some contracts -- that is, viewpoint-adapts them to some method body, according to
-   * the value of {@link BaseTypeVisitor#methodTree}.
+   * Localizes some contracts -- that is, viewpoint-adapts them to the given method body.
    *
    * <p>The input is a set of {@link Contract}s, each of which contains an expression string and an
    * annotation. In a {@link Contract}, Java expressions are exactly as written in source code, not
@@ -1225,25 +1246,23 @@ public class OverrideChecker {
    *
    * <p>The output is a set of {@link LocalizedContract}s, each of which pairs a {@link
    * JavaExpression} (parsed expression string) with a standardized annotation (with respect to the
-   * path of {@link BaseTypeVisitor#methodTree}). This method discards any contract whose expression
-   * cannot be parsed into a JavaExpression.
+   * path of {@code methodTree}). This method discards any contract whose expression cannot be
+   * parsed into a JavaExpression.
    *
    * @param contractSet a set of contracts
    * @param methodType the type of the method that the contracts are for
+   * @param methodTree the method declaration where the contracts are used, which might or might not
+   *     be where they are defined. For example, {@code methodTree} might be an overriding
+   *     declaration, and the contracts might be those of the method that it overrides.
    * @return localized contracts
    */
   private Set<LocalizedContract> parseAndLocalizeContracts(
-      Set<? extends Contract> contractSet, AnnotatedExecutableType methodType) {
+      Set<? extends Contract> contractSet,
+      AnnotatedExecutableType methodType,
+      MethodTree methodTree) {
     if (contractSet.isEmpty()) {
       return Collections.emptySet();
     }
-
-    // This is the path to a place where the contract is being used, which might or might not be
-    // where the contract was defined.  For example, methodTree might be an overriding
-    // definition, and the contract might be for a superclass.
-    MethodTree methodTree = visitor.methodTree;
-    assert methodTree != null
-        : "@AssumeAssertion(nullness): contracts are checked only for a method declaration";
 
     StringToJavaExpression stringToJavaExpr =
         expression -> {
