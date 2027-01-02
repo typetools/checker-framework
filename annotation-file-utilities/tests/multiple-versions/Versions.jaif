@@ -1,0 +1,23 @@
+package org.checkerframework.afu.annotator.tests:
+annotation @VersionsA: @java.lang.annotation.Target(value={TYPE_USE})
+
+class Versions$UnboundedThenInterface:
+bound 0 & 0: @VersionsA
+
+class Versions$UnboundedThenClass:
+bound 0 & 0: @VersionsA
+
+class Versions$InterfaceThenUnbounded:
+bound 0 & 0: @VersionsA
+
+class Versions$InterfaceThenInterface:
+bound 0 & 0: @VersionsA
+
+class Versions$InterfaceThenClass:
+bound 0 & 0: @VersionsA
+
+class Versions$ClassThenUnbounded:
+bound 0 & 0: @VersionsA
+
+class Versions$ClassThenInterface:
+bound 0 & 0: @VersionsA

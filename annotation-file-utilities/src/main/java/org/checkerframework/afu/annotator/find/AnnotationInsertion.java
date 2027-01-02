@@ -100,6 +100,17 @@ public class AnnotationInsertion extends Insertion {
   }
 
   /**
+   * Makes this insertion generate neither a bound nor "extends". Call this method before computing
+   * the position of this insertion in a Java file, because processing a previous Java file might
+   * have set the flags.
+   */
+  public void resetGenerateFlags() {
+    generateBound = false;
+    generateExtends = false;
+    wasGenerateExtends = false;
+  }
+
+  /**
    * Gets the insertion text.
    *
    * @param abbreviate if true, the package name will be removed from the annotation
