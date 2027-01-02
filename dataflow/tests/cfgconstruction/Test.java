@@ -363,10 +363,21 @@ public class Test {
 
   // Neither of E and F is a subtype of the other, so javac requires no handler for the implicit
   // close() call.  But E and F might denote the same subclass of IOException, so the call can throw
-  // IOException.
+  // IOException, and it has an edge for the erasure IOException to the catch block for Exception.
+  // The unchecked exceptions go to the catch block for RuntimeException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
     try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but for the captured type variables of a wildcard-parameterized type, whose bound is
+  // Exception.
+  public void closeOfTwoUnboundedCapturedTypeVariables(
+      CloseThrowsBothTypeVariables<?, ?> resource) {
+    try (CloseThrowsBothTypeVariables<?, ?> r = resource) {
     } catch (RuntimeException e) {
     } catch (Exception e) {
     }
@@ -707,6 +718,35 @@ public class Test {
       CloseThrowsSealed resource) throws IOException {
     try (CloseThrowsSealed r = resource) {
       this.<E>throwTagged();
+    }
+  }
+
+  // A sealed generic interface.  Its only permitted subclass that is a Tag<String> is not an
+  // OpenFailureException.
+  sealed interface SealedTag<T> permits IntegerSealedTagException, StringSealedTagException {}
+
+  static class OpenFailureException extends IOException {}
+
+  static final class IntegerSealedTagException extends OpenFailureException
+      implements SealedTag<Integer> {}
+
+  static final class StringSealedTagException extends IOException implements SealedTag<String> {}
+
+  interface CloseThrowsOpenFailure extends AutoCloseable {
+    @Override
+    void close() throws OpenFailureException;
+  }
+
+  public <E extends IOException & SealedTag<String>> void throwStringSealedTag() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws:  the only
+  // permitted subclass of SealedTag that is an OpenFailureException implements SealedTag<Integer>,
+  // not SealedTag<String>.  So the addSuppressed() call for that primary exception cannot throw
+  // IllegalArgumentException.
+  public <E extends IOException & SealedTag<String>> void selfSuppressionSealedParameterized(
+      CloseThrowsOpenFailure resource) throws IOException {
+    try (CloseThrowsOpenFailure r = resource) {
+      this.<E>throwStringSealedTag();
     }
   }
 
