@@ -9095,8 +9095,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
-   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
-   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
+   * type that its type parameter permits. Only a wildcard can: its upper bound must permit every
+   * qualifier that the type parameter's upper bound permits (see {@link
+   * #upperBoundPermitsAllQualifiers}), and its lower bound must be a subtype of the type
    * parameter's lower bound, qualifiers included.
    *
    * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
@@ -9300,13 +9301,58 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) typeArg;
-        if (!typeHierarchy.isSubtype(typeParameter.getUpperBound(), wildcard.getExtendsBound())
+        if (!upperBoundPermitsAllQualifiers(
+                wildcard.getExtendsBound(), typeParameter.getUpperBound())
             || !typeHierarchy.isSubtype(wildcard.getSuperBound(), typeParameter.getLowerBound())) {
           return false;
         }
       }
     }
     return true;
+  }
+
+  /**
+   * Returns true if {@code wildcardBound} permits every qualifier that a type argument for a type
+   * parameter whose upper bound is {@code typeParameterBound} can have.
+   *
+   * <p>If the Java type of {@code typeParameterBound} is a subtype of that of {@code
+   * wildcardBound}, this method returns whether {@code typeParameterBound} is a subtype of {@code
+   * wildcardBound}, qualifiers included.
+   *
+   * <p>Otherwise, {@link TypeHierarchy#isSubtype} cannot compare the two types. An example is the
+   * bounds {@code List<String>} and {@code Object} of the wildcard and the type parameter in a cast
+   * from {@code Shared<@Nullable List<String>>} to {@code B<? extends List<String>>}, where {@code
+   * B<T>} extends {@code Shared<@Nullable T>}. The cast is checked, so the Java type of the type
+   * argument is within {@code wildcardBound}, but its qualifiers are unknown. This method returns
+   * true if the primary qualifiers of {@code wildcardBound} (of its lower bound, if it is a type
+   * variable) are supertypes of those of {@code typeParameterBound}, and the type arguments and
+   * array components of {@code wildcardBound} permit every qualifier.
+   *
+   * @param wildcardBound the upper bound of a wildcard that is an unchecked type argument of a cast
+   *     type
+   * @param typeParameterBound the upper bound of the type parameter that corresponds to the
+   *     wildcard
+   * @return true if {@code wildcardBound} permits every qualifier that a type argument for the type
+   *     parameter can have
+   */
+  private boolean upperBoundPermitsAllQualifiers(
+      AnnotatedTypeMirror wildcardBound, AnnotatedTypeMirror typeParameterBound) {
+    // Test Java subtyping rather than subtyping of the erasures, because TypeHierarchy#isSubtype
+    // throws an exception for some types that are related only by erasure, such as Comparable<T>
+    // and Comparable<Integer>.
+    if (types.isSubtype(
+        typeParameterBound.getUnderlyingType(), wildcardBound.getUnderlyingType())) {
+      return typeHierarchy.isSubtype(typeParameterBound, wildcardBound);
+    }
+    // A type variable permits only the qualifiers that every instantiation of it permits, which are
+    // those that its lower bound permits.
+    AnnotatedTypeMirror qualifierBound = wildcardBound;
+    while (qualifierBound.getKind() == TypeKind.TYPEVAR) {
+      qualifierBound = ((AnnotatedTypeVariable) qualifierBound).getLowerBound();
+    }
+    return typeHierarchy.isSubtypeShallowEffective(typeParameterBound, qualifierBound)
+        && uncheckedTypeArgumentsContainAllPermittedTypes(
+            wildcardBound, TypesUtils.getObjectTypeMirror(atypeFactory.getProcessingEnv()));
   }
 
   /**
