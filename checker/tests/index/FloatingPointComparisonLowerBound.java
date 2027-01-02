@@ -4,8 +4,8 @@ import org.checkerframework.checker.index.qual.Positive;
 
 // A comparison of a floating-point value with an integer does not imply an integral bound for the
 // floating-point value.  The Lower Bound Checker does not permit annotations on floating-point
-// types, so these tests observe the bound of a floating-point variable through a cast to `int`,
-// whose bound the Lower Bound Checker takes from the Constant Value Checker.
+// types, so most of these tests observe the bound of a floating-point variable through a cast to
+// `int`, whose bound the Lower Bound Checker takes from the Constant Value Checker.
 public class FloatingPointComparisonLowerBound {
 
   // For a floating-point value d, `d > 0` does not imply `d >= 1`:  d might be 0.5.
@@ -35,6 +35,24 @@ public class FloatingPointComparisonLowerBound {
     if (d >= limit && d != 0) {
       // :: error: (assignment)
       @Positive int pos = (int) d;
+    }
+  }
+
+  // If `d` is 0.5, then `d - 1` is -0.5, so `i` might be 0.
+  void doubleMinusConstant(double d, int i) {
+    if (d > 0) {
+      if (i > d - 1) {
+        // :: error: (assignment)
+        @Positive int pos = i;
+      }
+    }
+  }
+
+  void intMinusConstant(int n, int i) {
+    if (n > 0) {
+      if (i > n - 1) {
+        @Positive int pos = i;
+      }
     }
   }
 
