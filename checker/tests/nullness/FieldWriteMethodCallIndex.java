@@ -59,6 +59,22 @@ public class FieldWriteMethodCallIndex {
     }
   }
 
+  // `s.length()` does not read the field `value`, so the refinement is kept.
+  void stringLengthInIndex(StringBox[] boxes, String s) {
+    boxes[s.length()].value = "x";
+    boxes[s.length()].value.toString();
+  }
+
+  // If `h` is `boxes[1]` and `h.value` is "a", then the assignment changes `h.value.length()`,
+  // after which `boxes[h.value.length()]` might denote a different element.
+  void lengthOfAssignedFieldInIndex(StringBox[] boxes, StringBox h) {
+    if (h.value != null) {
+      boxes[h.value.length()].value = "xyz";
+      // :: error: [dereference.of.nullable]
+      boxes[h.value.length()].value.toString();
+    }
+  }
+
   // An index that reads no field is not changed by the assignment, so the refinement is kept.
   void writeKeepsRefinementWithLiteralIndex(StringBox[] boxes, StringBox other) {
     if (boxes[0].value != null) {

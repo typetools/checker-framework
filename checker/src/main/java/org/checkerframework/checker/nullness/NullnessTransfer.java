@@ -561,7 +561,12 @@ public class NullnessTransfer
     if (nullnessTypeFactory.isMapGet(n)) {
       boolean isKeyFor;
       if (keyForTypeFactory != null) {
-        String mapName = JavaExpression.fromNode(receiver).toString();
+        // `super` and `this` denote the same map.  The KeyFor Checker writes the map `super` as
+        // `this`, both in a declared `@KeyFor` annotation and in a key that a call such as
+        // `super.containsKey(k)` refines, so a key for either one is a key for the map, whichever
+        // of the two is the receiver.
+        String mapName =
+            KeyForAnnotatedTypeFactory.superMapToThis(JavaExpression.fromNode(receiver)).toString();
         isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
       } else {
         isKeyFor = assumeKeyFor;
