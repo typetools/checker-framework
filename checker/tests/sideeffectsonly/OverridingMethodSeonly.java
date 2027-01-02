@@ -230,6 +230,43 @@ public class OverridingMethodSeonly {
     }
   }
 
+  interface HasContent {
+    @Pure
+    Box contentBox();
+  }
+
+  interface HasMoreContent extends HasContent {
+    @Override
+    @Pure
+    Box contentBox();
+  }
+
+  interface ReturnsHasContent {
+    @Pure
+    HasContent get();
+
+    @SideEffectsOnly("this.get().contentBox()")
+    void modify();
+  }
+
+  interface ReturnsHasMoreContent {
+    @Pure
+    HasMoreContent get();
+
+    @SideEffectsOnly("this.get().contentBox()")
+    void modify();
+  }
+
+  // On a `ReturnsBoth`, `this.get()` returns a `HasMoreContent`, so `this.get().contentBox()`
+  // denotes the same object in both inherited annotations, even though it names
+  // `HasContent.contentBox` in one and `HasMoreContent.contentBox` in the other.
+  abstract static class ReturnsBoth implements ReturnsHasContent, ReturnsHasMoreContent {
+    @Override
+    public void modify() {
+      get().contentBox().content = null;
+    }
+  }
+
   // `Inner` is nested in `Outer` and extends it.  Within `Inner`, `Outer.this` is the enclosing
   // instance, which is not `this`, so `Outer.this.box()` is not `this.box()`.
   static class Outer {
@@ -265,5 +302,85 @@ public class OverridingMethodSeonly {
         this.box().content = null;
       }
     }
+  }
+
+  interface Inner1 {
+    @Pure
+    Object inner();
+  }
+
+  interface Inner2 {
+    @Pure
+    Box inner();
+  }
+
+  interface Inner12 extends Inner1, Inner2 {}
+
+  interface GenericI<X extends Inner2> {
+    @Pure
+    X box();
+  }
+
+  interface GenericC<X extends Inner2> extends GenericI<X> {
+    @Override
+    @Pure
+    X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearInner(GenericI<Inner12> c) {
+    c.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearInner(GenericC<Inner12> c) {
+    clearInner(c);
+  }
+
+  // The type of `c.box()` is `Inner12`, the type argument in the bound of `T`, rather than
+  // `Inner2`, the bound of `GenericC`'s type parameter.  The method that represents `inner()`
+  // depends on that type.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends GenericC<Inner12>> void callsClearInnerTypeVariable(T c) {
+    clearInner(c);
+  }
+
+  // The same, where both declarations of `inner()` have the same return type, and where an abstract
+  // class rather than an interface overrides `GenericI.box`.
+
+  interface AnInner {
+    @Pure
+    Box inner();
+  }
+
+  interface NarrowInner extends AnInner, Inner2 {}
+
+  abstract static class AbstractGenericC<X extends Inner2> implements GenericI<X> {
+    @Override
+    @Pure
+    public abstract X box();
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void clearNarrowInner(GenericI<NarrowInner> g) {
+    g.box().inner().content = null;
+  }
+
+  @SideEffectsOnly("#1.box().inner()")
+  static void callsClearNarrowInner(AbstractGenericC<NarrowInner> c) {
+    clearNarrowInner(c);
+  }
+
+  // The type of `c.box()` is `NarrowInner`, from the bound of `T`, not `X extends Inner2`, from
+  // the declaration of `AbstractGenericC`.
+  @SideEffectsOnly("#1.box().inner()")
+  static <T extends AbstractGenericC<NarrowInner>> void callsClearNarrowInnerOnTypeVariable(T c) {
+    clearNarrowInner(c);
+  }
+
+  // The bound of `T` is an intersection type, only one of whose components declares `box()`.
+  @SideEffectsOnly("#1.box()")
+  static <T extends Object & I> void clearsBoxOfIntersectionBound(T i) {
+    i.box().content = null;
   }
 }

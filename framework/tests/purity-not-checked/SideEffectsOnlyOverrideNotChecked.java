@@ -28,9 +28,11 @@ public class SideEffectsOnlyOverrideNotChecked {
     void m(Cell c);
   }
 
-  /** Inherits the union of what two supertypes permit, which is more than either one permits. */
-  static class SubOfTwo extends Super implements I {
+  /** Side-effects `#1.g`, which one of the two supertypes does not permit. */
+  static class SubOfTwoModifies extends Super implements I {
     @Override
-    public void m(Cell c) {}
+    public void m(Cell c) {
+      c.g = null;
+    }
   }
 }

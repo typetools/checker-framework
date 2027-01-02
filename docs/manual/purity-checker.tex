@@ -355,14 +355,16 @@ through one that the overridden method lists.  For example, an override of a
 \<@SideEffectsOnly("\#2")>.
 
 A method that overrides methods in two or more supertypes, and that has no
-purity annotation of its own, inherits the \<@SideEffectsOnly> expressions of
-all of the overridden methods.  If those methods' annotations differ, the
-union of their expressions permits more side effects than an overridden
-method permits, so the Checker Framework issues a
-\<purity.sideeffectsonly.overriding> error for each overridden method that
-permits less than the union.  To fix the errors, write, on the overriding
-method, a \<@SideEffectsOnly> annotation that every overridden method permits,
-or a stronger purity annotation.
+purity annotation of its own, must obey the \<@SideEffectsOnly> annotation of
+every overridden method.  The method inherits each expression of an
+overridden method's annotation that the annotation of every other overridden
+method lists or reaches, as in an expression that is reached through a listed
+expression.  For example, a method that overrides a
+\<@SideEffectsOnly(\{"\#1.f", "\#1.g"\})> method and a
+\<@SideEffectsOnly("\#1.g")> method inherits \<@SideEffectsOnly("\#1.g")>,
+and a method that overrides a \<@SideEffectsOnly("\#1.f")> method and a
+\<@SideEffectsOnly("\#1.g")> method inherits permission to side-effect
+nothing.
 \fi
 
 
