@@ -39,6 +39,29 @@ public class ConsecutiveComparisons {
     }
   }
 
+  // A range of at most 10 values is represented as @IntVal rather than as @IntRange.
+  void byteComparedToSmallRange(
+      byte b, @IntRange(from = 125, to = 130) int i, @IntRange(from = 125, to = 130) int j) {
+    if (b == i) {
+      @IntRange(from = 125, to = 127) byte ok = b;
+      // :: error: (assignment)
+      @IntVal(125) byte wrongB = b;
+      if (b == j) {
+        @IntRange(from = 125, to = 130) int r = j;
+        // :: error: (assignment)
+        @IntVal(125) int wrongJ = j;
+      }
+    }
+  }
+
+  void smallRangeInLoopCondition(@IntRange(from = 120, to = 127) byte b) {
+    while (b < 130) {
+      @IntRange(from = 120, to = 127) byte ok = b;
+      // :: error: (assignment)
+      @IntVal(120) byte wrong = b;
+    }
+  }
+
   void loopCondition(byte b) {
     while (b < 1000) {
       if (b > 5) {
