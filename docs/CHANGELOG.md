@@ -293,6 +293,10 @@ expression and each of its subexpressions are deterministic and side-effect-free
 New method `CFAbstractTransfer.isSelfAssignment()` returns true if an assignment
 does not change the value of its target, as in `a = a`.
 
+The result of `CFAbstractTransfer.visitMethodInvocation()` has a store for each
+exception that the invocation might throw.  Removed
+`CalledMethodsTransfer.makeExceptionalStores()`, which is no longer needed.
+
 New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
 array type is a subtype of another only if their component types have the same
 qualifiers, as with `-AinvariantArrays`.

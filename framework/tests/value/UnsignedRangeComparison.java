@@ -54,6 +54,36 @@ public class UnsignedRangeComparison {
     }
   }
 
+  @Unsigned @IntRange(from = 200, to = 250) byte byteField;
+
+  void assignmentOfUnsignedByte(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    int x;
+    if ((x = b) < 225) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void assignmentOfUnsignedByteField() {
+    int x;
+    if ((x = this.byteField) < 225) {
+      @IntRange(from = 200, to = 250) byte same = this.byteField;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = this.byteField;
+    }
+  }
+
+  // 4278190079 is another way to write -16777217, which promotion to float rounds to -16777216.
+  void unsignedIntRangeComparedToFloat(
+      @Unsigned @IntRange(from = 4278190060L, to = 4278190079L) int i, @IntVal(-16777216) float f) {
+    if (i < f) {
+    } else {
+      // :: error: (assignment)
+      @IntVal(42) float wrong = f;
+    }
+  }
+
   void charValueRefinesInt(int j) {
     char c = 0;
     c--;
