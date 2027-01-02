@@ -1381,6 +1381,12 @@ public class Issue3028 {
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
   }
 
+  // The value of `inner` can be an `EnclosingTypeChild<@Nullable String>`.
+  void unsafeDowncastThroughEnclosingType(Outer<@Nullable String>.Inner inner) {
+    // :: warning: [cast.unsafe]
+    EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
   static class InvariantOuterOfCovariant<X> {
     @Covariant(0)
     class CovariantInner<Y> {}
