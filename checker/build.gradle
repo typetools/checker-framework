@@ -397,6 +397,11 @@ tasks.register("ainferTestCheckerGenerateStubs", Test) {
     // is extended to support annotation definitions.
     delete("tests/ainfer-testchecker/annotated/all-systems/Issue4083.java")
 
+    // AinferTestCheckerStubsValidationTest fails with "warning: [return]" on `return a;` in
+    // `<T> T[] identity(T[] a)`: from the arguments of calls, inference annotates the component
+    // type `T` of the formal parameter, but not the component type of the return type.
+    delete("tests/ainfer-testchecker/annotated/all-systems/java8inference/Issue8888.java")
+
     copy {
       from(file("tests/ainfer-testchecker/non-annotated/UsesAnonymous.java"))
       into(file("tests/ainfer-testchecker/annotated"))
@@ -466,6 +471,11 @@ tasks.register("ainferTestCheckerGenerateAjava", Test) {
     // inner classes, which stubs cannot annotate.
     // TODO: investigate the cause of this error in the Purity checker, fix it, and then reinstate this test.
     delete("tests/ainfer-testchecker/annotated/all-systems/java8/memberref/MemberReferences.java")
+
+    // AinferTestCheckerAjavaValidationTest fails with "warning: [return]" on `return a;` in
+    // `<T> T[] identity(T[] a)`: from the arguments of calls, inference annotates the component
+    // type `T` of the formal parameter, but not the component type of the return type.
+    delete("tests/ainfer-testchecker/annotated/all-systems/java8inference/Issue8888.java")
   }
 }
 

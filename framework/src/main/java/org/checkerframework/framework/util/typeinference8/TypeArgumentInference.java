@@ -62,6 +62,19 @@ public interface TypeArgumentInference {
   }
 
   /**
+   * Returns true if {@code expression} is the tree for which an inference that is currently running
+   * is inferring type arguments. Until that inference finishes, the type of {@code expression}
+   * lacks the type arguments that it has not determined yet.
+   *
+   * @param expression an expression
+   * @return true if an inference that is currently running is inferring type arguments for {@code
+   *     expression}
+   */
+  default boolean isInferring(ExpressionTree expression) {
+    return false;
+  }
+
+  /**
    * Discards all inference results that this has cached. The type factory calls this when it starts
    * to process a new compilation unit, and when the type that it records for an implicitly typed
    * lambda parameter changes (because a cached result may depend on the old type).
