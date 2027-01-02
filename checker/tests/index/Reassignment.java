@@ -1169,6 +1169,63 @@ public class Reassignment {
     @LTLengthOf("out") int k = sizes[box.n + Box.width];
   }
 
+  // The assignment changes `rows[0].length` if it assigns `rows[0]`, so afterward
+  // `rows[rows[0].length]` might denote a different row than the one that was assigned.
+  void arrayElementTargetSelectorReadsElement(int @MinLen(2) [][] rows, @NonNegative int n) {
+    if (rows[0].length < 2) {
+      rows[rows[0].length] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[rows[0].length]") int checked = n;
+    }
+  }
+
+  // The dimension reads the length of the old `rows[0]`, which the assignment replaces, so the
+  // bound that `+ 1` gives the old length is not a bound for the new `rows[0]`.
+  void arrayElementTargetDimensionReadsElement(int @MinLen(1) [][] rows) {
+    rows[0] = new int[rows[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("rows[0]") int checked = rows[0].length;
+  }
+
+  interface Left {}
+
+  interface Right {}
+
+  static class LeftAndRight implements Left, Right {}
+
+  // `lefts` and `rights` might be the same `LeftAndRight[][]`.  Then the assignment changes
+  // `rights[0]`, and afterward `rights[0].length` equals `lefts[0].length`.
+  void arrayElementTargetDimensionReadsInterfaceAlias(
+      Left @MinLen(1) [][] lefts, Right @MinLen(1) [][] rights) {
+    lefts[0] = new LeftAndRight[rights[0].length + 1];
+    // :: error: [assignment]
+    @LTLengthOf("lefts[0]") int checked = rights[0].length;
+  }
+
+  // `n` does not depend on the assigned element, so it is less than the length of the new
+  // `rows[0]`.
+  void arrayElementTargetIndependentOperand(int @MinLen(1) [][] rows, @NonNegative int n) {
+    rows[0] = new int[n + 1];
+    @LTLengthOf("rows[0]") int checked = n;
+  }
+
+  // The assignment assigns an element of an `int[][]`, so it does not change `cube[0]`, which is an
+  // element of an `int[][][]`.
+  void nestedArrayElementTargetStableSelector(
+      int @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new int[n + 1];
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
+  // An `Object[][][]` is also an `Object[][]`, so `cube[0]` might be `cube` itself.  Then the
+  // assignment changes `cube[0]`, and afterward `cube[0][0]` is an element of the new array.
+  void nestedArrayElementTargetAliasedSelector(
+      Object @MinLen(1) [] @MinLen(1) [][] cube, @NonNegative int n) {
+    cube[0][0] = new Object[n + 1][0][];
+    // :: error: [assignment]
+    @LTLengthOf("cube[0][0]") int checked = n;
+  }
+
   // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
   // no longer denotes the length of `a`.  But the second dimension does not change `m`, and `n` was
   // positive when the first dimension read it, so `m` is less than the length of `a`.
