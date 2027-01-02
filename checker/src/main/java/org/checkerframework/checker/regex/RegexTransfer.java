@@ -84,7 +84,8 @@ public class RegexTransfer extends CFTransfer {
       CFStore thenStore = result.getRegularStore();
       CFStore elseStore = thenStore.copy();
       ConditionalTransferResult<CFValue, CFStore> newResult =
-          new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+          new ConditionalTransferResult<>(
+              result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
       JavaExpression firstParam = JavaExpression.fromNode(n.getArgument(0));
 
       // add annotation with correct group count (if possible,
