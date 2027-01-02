@@ -52,4 +52,53 @@ public class SameLenSwitchGuardAssignment {
       default -> {}
     }
   }
+
+  // A guard might reassign `this.field`, but `x` and `stable` still hold the tested value.
+  void nestedAssignment(String stable) {
+    String x;
+    switch (x = (this.field = stable)) {
+      case String t when reassignFields() -> {}
+      case "a" -> {
+        @SameLen("stable") String y = x;
+        @SameLen("x") String z = stable;
+        // :: error: (assignment)
+        @SameLen("this.field") String u = x;
+        // :: error: (assignment)
+        @SameLen("this.field") String v = stable;
+      }
+      default -> {}
+    }
+  }
+
+  // The selector expression was related to `this.selector` only before the guard.
+  void nestedAssignmentRelatedField(String stable) {
+    this.selector = stable;
+    String x;
+    switch (x = (this.field = stable)) {
+      case String t when reassignFields() -> {}
+      case "a", "b" -> {
+        @SameLen("stable") String y = x;
+        // :: error: (assignment)
+        @SameLen("this.selector") String u = x;
+        // :: error: (assignment)
+        @SameLen("this.selector") String v = stable;
+      }
+      default -> {}
+    }
+  }
+
+  // A guard does not affect the relationship between the selector expression and a local variable.
+  void relatedLocalVariable(String stable) {
+    String other = stable;
+    String x;
+    switch (x = (this.field = stable)) {
+      case String t when noSideEffect() -> {}
+      case String t when reassignFields() -> {}
+      case "a" -> {
+        @SameLen({"stable", "other"}) String y = x;
+        @SameLen({"x", "other"}) String z = stable;
+      }
+      default -> {}
+    }
+  }
 }
