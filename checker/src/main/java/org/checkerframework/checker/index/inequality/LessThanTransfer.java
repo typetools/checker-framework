@@ -67,7 +67,8 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         // right is already bottom, nothing to refine.
         return;
       }
-      String leftString = leftJe.toString();
+      String leftString =
+          LessThanAnnotatedTypeFactory.markFloatingPointArithmetic(leftJe).toString();
       if (!lessThanExpressions.contains(leftString)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         JavaExpression rightJe = JavaExpression.fromNode(right);
@@ -125,10 +126,12 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         // left - right < left iff 0 < right
         List<String> expressions = getLessThanExpressions(n.getLeftOperand());
         if (!isDoubleOrFloatLiteral(leftJe)) {
+          String leftString =
+              LessThanAnnotatedTypeFactory.markFloatingPointArithmetic(leftJe).toString();
           if (expressions == null) {
-            expressions = Collections.singletonList(leftJe.toString());
+            expressions = Collections.singletonList(leftString);
           } else {
-            expressions = CollectionsP.append(expressions, leftJe.toString());
+            expressions = CollectionsP.append(expressions, leftString);
           }
         }
         AnnotationMirror refine = factory.createLessThanQualifier(expressions);

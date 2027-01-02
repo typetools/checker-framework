@@ -134,34 +134,6 @@ public final class Subsequence {
     return parseResult.atFieldAccess(fieldAccess.getReceiver()).toString();
   }
 
-  /**
-   * Returns the additive inverse of the given String. That is, if the result of this method is some
-   * String s', then s + s' == 0 will evaluate to true. Note that this relies on the fact that the
-   * JavaExpression parser cannot parse multiplication, so it naively just changes '-' to '+' and
-   * vice versa.
-   *
-   * @param s a Java expression string
-   * @return the negated string
-   */
-  public static String negateString(String s) {
-    String original = s;
-    StringBuilder result = new StringBuilder(original.length() + 1);
-    if (!original.startsWith("-")) {
-      result.append('-');
-    }
-    for (int i = 0; i < original.length(); i++) {
-      char c = original.charAt(i);
-      if (c == '-') {
-        result.append('+');
-      } else if (c == '+') {
-        result.append('-');
-      } else {
-        result.append(c);
-      }
-    }
-    return result.toString();
-  }
-
   @Override
   public String toString() {
     return "Subsequence(array=" + this.array + ", from=" + this.from + ", to=" + this.to + ")";
