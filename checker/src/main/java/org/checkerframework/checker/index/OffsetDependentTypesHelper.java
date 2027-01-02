@@ -1,6 +1,10 @@
 package org.checkerframework.checker.index;
 
 import com.sun.source.tree.MemberSelectTree;
+import java.util.List;
+import java.util.Map;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ExecutableElement;
 import org.checkerframework.checker.index.upperbound.OffsetEquation;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
@@ -12,6 +16,7 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesTreeAnnotator;
 import org.checkerframework.javacutil.TreeUtils;
+import org.plumelib.util.CollectionsP;
 
 /**
  * Dependent type helper for array offset expressions. Each array offset expression can be the
@@ -24,32 +29,45 @@ public class OffsetDependentTypesHelper extends DependentTypesHelper {
 
   @Override
   protected @Nullable JavaExpression transform(JavaExpression javaExpr) {
-    JavaExpression result = ValueCheckerUtils.optimize(javaExpr, factory);
-    if (permitsUnrepresentableOffset()) {
-      return result;
+    return ValueCheckerUtils.optimize(javaExpr, factory);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation replaces each offset that an {@link OffsetEquation} cannot represent,
+   * such as {@code n + 2147483647 + 1}, by an error, which is reported where the annotation is
+   * written. Otherwise, a declared type that contains such an offset would silently be treated as
+   * top, and every value could be assigned to it.
+   *
+   * <p>It checks only {@code offset} elements. Other elements are not necessarily offsets. For
+   * example, the {@code value} element of {@code @LTLengthOf} is a sequence, which might be a string
+   * concatenation such as {@code s + 2147483647 + 1}.
+   */
+  @Override
+  protected AnnotationMirror buildAnnotation(
+      AnnotationMirror originalAnno, Map<ExecutableElement, List<JavaExpression>> elementMap) {
+    for (Map.Entry<ExecutableElement, List<JavaExpression>> entry : elementMap.entrySet()) {
+      if (entry.getKey().getSimpleName().contentEquals("offset")) {
+        entry.setValue(CollectionsP.mapList(this::checkOffset, entry.getValue()));
+      }
     }
-    String expression = result.toString();
+    return super.buildAnnotation(originalAnno, elementMap);
+  }
+
+  /**
+   * Returns the given offset, or an error if an {@link OffsetEquation} cannot represent it.
+   *
+   * @param offset an offset expression, or an expression error
+   * @return {@code offset}, or an error if {@code offset} is not representable
+   */
+  private JavaExpression checkOffset(JavaExpression offset) {
+    String expression = offset.toString();
     if (!DependentTypesError.isExpressionError(expression)
         && OffsetEquation.createOffsetFromJavaExpression(expression).hasError()) {
       return createError(expression, "the offset is not representable, perhaps due to overflow");
     }
-    return result;
-  }
-
-  /**
-   * Returns true if an annotation may contain an expression that an {@link OffsetEquation} cannot
-   * represent, such as {@code n + 2147483647 + 1}. If this method returns false, then such an
-   * expression is an error, which is reported where the annotation is written.
-   *
-   * <p>This implementation returns false. A subclass should return true only if its type system
-   * does not treat an annotation that contains such an expression as the top qualifier. If a
-   * declared type were silently treated as top, then every value could be assigned to it.
-   *
-   * @return true if an annotation may contain an expression that an {@link OffsetEquation} cannot
-   *     represent
-   */
-  protected boolean permitsUnrepresentableOffset() {
-    return false;
+    return offset;
   }
 
   @Override

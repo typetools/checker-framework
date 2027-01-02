@@ -43,4 +43,24 @@ public class OffsetOutOfRange {
     // :: error: [return]
     return 5;
   }
+
+  // A partial sum of the literals is outside the range of int, but the final sum is not.
+  void partialSum(
+      int[] a, long n, @LTLengthOf(value = "#1", offset = "#2 + 2147483647 + 1 - 1") int i) {
+    @LTLengthOf(value = "a", offset = "n + 2147483647") int j = i;
+  }
+
+  // The sequence is a string concatenation, not a sum.
+  void concatenation(String s, @LTLengthOf("#1 + 2147483647 + 1") int i) {
+    @LTLengthOf("s + 2147483647 + 1") int j = i;
+    // :: error: [assignment]
+    @LTLengthOf("s") int k = i;
+  }
+
+  // An offset is a number, so a string concatenation is not a valid offset.
+  void concatenationOffset(
+      int[] a,
+      String s,
+      // :: error: [expression.unparsable]
+      @LTLengthOf(value = "#1", offset = "#2 + 2147483647 + 1") int i) {}
 }

@@ -63,8 +63,11 @@ public class OffsetEquation {
    */
   private final List<String> subtractedTerms;
 
-  /** The integer offset. */
-  private int intValue;
+  /**
+   * The integer offset. It is within the range of {@code int}, except possibly while this equation
+   * is being created from an expression. See {@link #checkIntRange}.
+   */
+  private long intValue;
 
   /** Non-null if an error has occurred. */
   private @Nullable String error;
@@ -250,7 +253,7 @@ public class OffsetEquation {
    * @return the int part of this equation
    */
   public int getIntPart() {
-    return intValue;
+    return (int) intValue;
   }
 
   /**
@@ -287,6 +290,9 @@ public class OffsetEquation {
    * whose value (with the operator applied) is outside the range of {@code int}, then this equation
    * gets an error.
    *
+   * <p>This method does not check the range of the resulting int value. After adding all the terms,
+   * a client that might have added integer literals must call {@link #checkIntRange}.
+   *
    * @param operator '+' or '-'
    * @param term an int value or Java expression to add to this equation
    */
@@ -310,13 +316,7 @@ public class OffsetEquation {
         error = term;
         return;
       }
-      // An overflow would make this equation equal to one that represents a different value.
-      long sum = intValue + value;
-      if (sum < Integer.MIN_VALUE || sum > Integer.MAX_VALUE) {
-        error = term;
-        return;
-      }
-      intValue = (int) sum;
+      intValue += value;
       return;
     }
     if (operator == '-') {
@@ -333,6 +333,23 @@ public class OffsetEquation {
       }
     } else {
       assert false;
+    }
+  }
+
+  /**
+   * If the int value of this equation is outside the range of {@code int}, gives this equation an
+   * error. Wrapping around instead would make this equation equal to one that represents a
+   * different value.
+   *
+   * <p>Call this only after adding all the terms, because a partial sum may be outside the range of
+   * {@code int}. For example, {@code n + 2147483647 + 1 - 1} is representable.
+   */
+  private void checkIntRange() {
+    if (intValue < Integer.MIN_VALUE || intValue > Integer.MAX_VALUE) {
+      if (error == null) {
+        error = String.valueOf(intValue);
+      }
+      intValue = 0;
     }
   }
 
@@ -371,12 +388,13 @@ public class OffsetEquation {
   }
 
   /**
-   * Adds the given value to the int part of this equation, side-effecting this equation.
+   * Adds the given value to the int part of this equation, side-effecting this equation. The sum
+   * wraps around if it overflows.
    *
    * @param value the value to add to the int part of this equation
    */
   private void addInt(int value) {
-    intValue += value;
+    intValue = (int) (intValue + value);
   }
 
   /**
@@ -421,7 +439,7 @@ public class OffsetEquation {
    *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation. It has an error if an integer
-   *     literal, or a sum of the integer literals, is outside the range of {@code int}.
+   *     literal, or the sum of all the integer literals, is outside the range of {@code int}.
    */
   public static OffsetEquation createOffsetFromJavaExpression(String expressionEquation) {
     expressionEquation = expressionEquation.trim();
@@ -450,6 +468,7 @@ public class OffsetEquation {
       equation.addSignedTerm(operator, expressionEquation.substring(index, endIndex));
       index = endIndex;
     }
+    equation.checkIntRange();
     return equation;
   }
 
@@ -559,11 +578,12 @@ public class OffsetEquation {
     assert op == '+' || op == '-';
     OffsetEquation eq = new OffsetEquation();
     createOffsetFromNode(node, factory, eq, op);
+    eq.checkIntRange();
     return eq;
   }
 
   /**
-   * Updates an offset equation from a Node.
+   * Updates an offset equation from a Node. The caller must call {@link #checkIntRange} afterward.
    *
    * @param node the Node from which to create an offset equation
    * @param factory an AnnotationProvider
