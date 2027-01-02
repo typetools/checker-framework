@@ -2744,7 +2744,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the same as {@link #methodFromUse(MethodInvocationTree)}, but without inferred type
-   * arguments.
+   * arguments. Polymorphic qualifiers are resolved only if every argument is a standalone
+   * expression.
    *
    * @param tree a method invocation tree
    * @return the type of the invoked method and any explicit type arguments
@@ -2873,7 +2874,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedExecutableType memberTypeWithOverrides =
         applyFakeOverrides(receiverType, methodElt, memberTypeWithoutOverrides);
     memberTypeWithOverrides = applyRecordTypesToAccessors(methodElt, memberTypeWithOverrides);
-    methodFromUsePreSubstitution(tree, memberTypeWithOverrides, inferTypeArgs);
+    // If every argument is a standalone expression, then no argument's type depends on an enclosing
+    // inference problem, so the arguments determine what each polymorphic qualifier stands for even
+    // when type arguments are not being inferred.  If a polymorphic qualifier were not resolved, it
+    // would be confused with that of the enclosing method.  For the same reason, resolve before the
+    // receiver's type arguments, which may contain the enclosing method's polymorphic qualifiers,
+    // are substituted into the method type.
+    boolean resolvePolyQuals =
+        inferTypeArgs
+            || (tree instanceof MethodInvocationTree mit
+                && mit.getArguments().stream().allMatch(TreeUtils::isStandaloneExpression));
+    methodFromUsePreSubstitution(tree, memberTypeWithOverrides, resolvePolyQuals);
 
     AnnotatedExecutableType methodType =
         AnnotatedTypes.asMemberOf(types, this, receiverType, methodElt, memberTypeWithOverrides);
@@ -5720,28 +5731,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return methodExe.getReturnType();
       }
       case CONDITIONAL_EXPRESSION -> {
-        ConditionalExpressionTree conditionalExpressionTree =
-            (ConditionalExpressionTree) parentTree;
-        AnnotatedTypeMirror trueType =
-            getAnnotatedType(conditionalExpressionTree.getTrueExpression());
-        AnnotatedTypeMirror falseType =
-            getAnnotatedType(conditionalExpressionTree.getFalseExpression());
-        // Known cases where we must use LUB because falseType/trueType will not be equal:
-        // a) when one of the types is a type variable that extends a functional interface
-        //    or extends a type variable that extends a functional interface
-        // b) When one of the two sides of the expression is a reference to a sub-interface.
-        //   e.g.   interface ConsumeStr {
-        //              public void consume(String s)
-        //          }
-        //          interface SubConsumer extends ConsumeStr {
-        //              default void someOtherMethod() { ... }
-        //          }
-        //   SubConsumer s = ...;
-        //   ConsumeStr stringConsumer = (someCondition) ? s : System.out::println;
-        AnnotatedTypeMirror conditionalType =
-            AnnotatedTypes.leastUpperBound(this, trueType, falseType);
-        assertIsFunctionalInterface(conditionalType.getUnderlyingType(), parentTree, tree);
-        return conditionalType;
+        // The target type of an operand of a poly conditional expression is the target type of the
+        // conditional expression.  It is not the least upper bound of the types of the operands:
+        // the type of an operand that is a lambda or method reference has only default qualifiers.
+        return getFunctionalInterfaceType(parentTree);
       }
       case CASE -> {
         // Get the functional interface type of the whole switch expression.
