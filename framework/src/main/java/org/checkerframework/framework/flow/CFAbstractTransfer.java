@@ -23,6 +23,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntPredicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -119,6 +120,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -2248,8 +2250,6 @@ public abstract class CFAbstractTransfer<
       DeconstructorPatternNode n, TransferInput<V, S> in) {
     Tree recordPattern = n.getTree();
     assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
-    List<AnnotatedTypeMirror> componentTypes =
-        analysis.atypeFactory.getRecordPatternComponentTypes(recordPattern);
     // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
     // new store, so call it just once and return a result that contains that store.
     S store = in.getRegularStore();
@@ -2261,11 +2261,96 @@ public abstract class CFAbstractTransfer<
     if (isOutermostRecordPattern(recordPattern)
         && analysis.atypeFactory.patternMightHaveSideEffects(recordPattern)) {
       store.updateForArbitrarySideEffects();
+      if (analysis.atypeFactory.sideEffectsUnrefineAliases) {
+        // The call above discarded the refinements of all the binding variables, including those
+        // in nested record patterns.
+        refineBindingVariablesAfterSideEffects(store, n, false);
+        return new RegularTransferResult<>(finishValue(null, store), store);
+      }
     }
+    refineBindingVariables(store, n, i -> true);
+    return new RegularTransferResult<>(finishValue(null, store), store);
+  }
+
+  /**
+   * Refines each binding variable in {@code n}, including those in nested record patterns, to the
+   * type of its record component, unless an accessor that is not side-effect-free might be invoked
+   * after the accessor that returned the binding variable's value. Call this method only if side
+   * effects unrefine aliases.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param n a record pattern
+   * @param laterSideEffects true if an enclosing record pattern might cause side effects after
+   *     {@code n} is matched
+   */
+  private void refineBindingVariablesAfterSideEffects(
+      S store, DeconstructorPatternNode n, boolean laterSideEffects) {
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    AnnotatedTypeFactory atypeFactory = analysis.atypeFactory;
+    List<ExecutableElement> accessors = atypeFactory.getRecordPatternAccessors(recordPattern);
+    List<? extends Tree> nestedPatternTrees =
+        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    int size = nestedPatterns.size();
+
+    // The element at index i is true if side effects might occur after the nested pattern at index
+    // i is matched.
+    boolean[] sideEffectsAfterMatch = new boolean[size];
+    boolean followingSideEffects = laterSideEffects;
+    for (int i = size - 1; i >= 0; i--) {
+      sideEffectsAfterMatch[i] = followingSideEffects;
+      followingSideEffects =
+          followingSideEffects
+              || !atypeFactory.isSideEffectFree(accessors.get(i))
+              || atypeFactory.patternMightHaveSideEffects(nestedPatternTrees.get(i));
+    }
+
+    // The element at index i is true if side effects might occur after the accessor at index i
+    // returns, other than those of the nested pattern at index i.  A Java compiler can invoke all
+    // the accessors of a record pattern before it matches any nested pattern, so the side effects
+    // of a preceding nested pattern might occur after the accessor returns.
+    boolean[] sideEffectsAfterAccessor = new boolean[size];
+    boolean precedingNestedSideEffects = false;
+    for (int i = 0; i < size; i++) {
+      sideEffectsAfterAccessor[i] = sideEffectsAfterMatch[i] || precedingNestedSideEffects;
+      precedingNestedSideEffects =
+          precedingNestedSideEffects
+              || atypeFactory.patternMightHaveSideEffects(nestedPatternTrees.get(i));
+    }
+
+    refineBindingVariables(store, n, i -> !sideEffectsAfterAccessor[i]);
+    for (int i = 0; i < size; i++) {
+      if (nestedPatterns.get(i) instanceof DeconstructorPatternNode nestedRecordPattern) {
+        refineBindingVariablesAfterSideEffects(
+            store, nestedRecordPattern, sideEffectsAfterMatch[i]);
+      }
+    }
+  }
+
+  /**
+   * Refines binding variables that are nested patterns of {@code n} to the types of their record
+   * components. Does not refine the binding variables in nested record patterns.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param n a record pattern
+   * @param shouldRefine given the index of a nested pattern whose binding variable has a mutable
+   *     type, returns true if that binding variable should be refined. A binding variable whose
+   *     type is immutable is always refined, because no side effect can invalidate its refinement.
+   */
+  private void refineBindingVariables(
+      S store, DeconstructorPatternNode n, IntPredicate shouldRefine) {
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<AnnotatedTypeMirror> componentTypes =
+        analysis.atypeFactory.getRecordPatternComponentTypes(recordPattern);
     List<Node> nestedPatterns = n.getNestedPatterns();
     for (int i = 0; i < nestedPatterns.size(); i++) {
       if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
         JavaExpression bindingExpr = JavaExpression.fromNode(bindingVar);
+        if (bindingExpr.isModifiableByOtherCode() && !shouldRefine.test(i)) {
+          continue;
+        }
         AnnotatedTypeMirror componentType = componentTypes.get(i);
         if (componentType.getKind() == TypeKind.TYPEVAR
             && componentType.getPrimaryAnnotations().isEmpty()
@@ -2285,7 +2370,6 @@ public abstract class CFAbstractTransfer<
         refineBindingVariable(store, bindingExpr, componentType);
       }
     }
-    return new RegularTransferResult<>(finishValue(null, store), store);
   }
 
   /**

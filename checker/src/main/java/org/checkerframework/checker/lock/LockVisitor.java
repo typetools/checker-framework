@@ -28,6 +28,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
@@ -46,6 +47,7 @@ import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.ParameterizedExecutableType;
@@ -82,6 +84,10 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
   /** A pattern for spotting self receiver. */
   protected static final Pattern SELF_RECEIVER_PATTERN = Pattern.compile("^<self>(\\.(.*))?$");
+
+  /** Matches a sequence of field accesses and calls with no arguments, such as "f.m().g". */
+  private static final Pattern MEMBER_SEQUENCE_PATTERN =
+      Pattern.compile("[\\w$]+(\\(\\))?(\\.[\\w$]+(\\(\\))?)*");
 
   /**
    * Constructs a {@link LockVisitor}.
@@ -1370,8 +1376,14 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       self = new Unknown(tree);
     }
 
+    // The Java type of the values that a record pattern matches can be more specific than that of
+    // `self`.
+    TypeMirror matchedType =
+        TreeUtils.isDeconstructionPatternTree(tree) ? TreeUtils.typeOf(tree) : null;
+
     return CollectionsP.mapList(
-        expression -> parseExpressionString(expression, currentPath, self), expressions);
+        expression -> parseExpressionString(expression, currentPath, self, matchedType),
+        expressions);
   }
 
   /**
@@ -1380,10 +1392,12 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    * @param expression the Java expression
    * @param path the path to the expression
    * @param itself the self expression
+   * @param matchedType the type of the record pattern that {@code itself} is matched against, or
+   *     null if the lock is not being checked for a record pattern
    * @return the parsed expression
    */
   private LockExpression parseExpressionString(
-      String expression, TreePath path, JavaExpression itself) {
+      String expression, TreePath path, JavaExpression itself, @Nullable TypeMirror matchedType) {
 
     LockExpression lockExpression = new LockExpression(expression);
     if (DependentTypesError.isExpressionError(expression)) {
@@ -1404,8 +1418,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
           return lockExpression;
         } else {
           lockExpression.lockExpression =
-              StringToJavaExpression.atPath(
-                  itself.toString() + "." + remainingExpression, path, checker);
+              parseMemberOfSelf(remainingExpression, path, itself, matchedType);
           if (!atypeFactory.isExpressionEffectivelyFinal(lockExpression.lockExpression)) {
             checker.reportError(
                 path.getLeaf(), "lock.expression.not.final", lockExpression.lockExpression);
@@ -1419,6 +1432,39 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     } catch (JavaExpressionParseException ex) {
       lockExpression.error = new DependentTypesError(expression, ex);
       return lockExpression;
+    }
+  }
+
+  /**
+   * Parses the Java expression {@code itself.member}.
+   *
+   * @param member the part of a lock expression that follows {@code <self>.}
+   * @param path the path at which to parse the expression
+   * @param itself the self expression
+   * @param matchedType the type of the record pattern that {@code itself} is matched against, or
+   *     null if the lock is not being checked for a record pattern
+   * @return the parsed expression
+   * @throws JavaExpressionParseException if the expression cannot be parsed
+   */
+  private JavaExpression parseMemberOfSelf(
+      String member, TreePath path, JavaExpression itself, @Nullable TypeMirror matchedType)
+      throws JavaExpressionParseException {
+    try {
+      return StringToJavaExpression.atPath(itself.toString() + "." + member, path, checker);
+    } catch (JavaExpressionParseException e) {
+      // The type of `itself` might not declare the member, but `matchedType` might.  For example,
+      // the record component's type is Object, and the nested record pattern's type is a record
+      // that declares the lock.  Do not handle a member that has arguments, because names in an
+      // argument should not be looked up in `matchedType`.
+      if (matchedType == null || !MEMBER_SEQUENCE_PATTERN.matcher(member).matches()) {
+        throw e;
+      }
+      TypeElement matchedElement = TypesUtils.getTypeElement(matchedType);
+      if (matchedElement == null) {
+        throw e;
+      }
+      return ViewpointAdaptJavaExpression.viewpointAdapt(
+          StringToJavaExpression.atTypeDecl("this." + member, matchedElement, checker), itself);
     }
   }
 

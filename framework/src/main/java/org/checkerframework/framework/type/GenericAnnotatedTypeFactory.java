@@ -1218,12 +1218,16 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
-   * Returns the store immediately before a given {@link Tree}.
+   * Returns the store immediately before a given {@link Tree}. Returns null if this type factory
+   * does not use flow analysis.
    *
    * @param tree the tree
-   * @return the store immediately before a given {@link Tree}
+   * @return the store immediately before a given {@link Tree}, or null if there is none
    */
   public @Nullable Store getStoreBefore(Tree tree) {
+    if (!everUseFlow) {
+      return null;
+    }
     if (analysis.isRunning()) {
       return analysis.getStoreBefore(tree, flowResultAnalysisCaches);
     }
@@ -1903,6 +1907,26 @@ public abstract class GenericAnnotatedTypeFactory<
     useFlow = oldUseFlow;
     shouldCache = oldShouldCache;
     return res;
+  }
+
+  /**
+   * Returns the type of {@code expression} without dataflow type refinement.
+   *
+   * @param expression an expression
+   * @return the type of {@code expression} without dataflow type refinement
+   */
+  public AnnotatedTypeMirror getAnnotatedTypeWithoutFlow(ExpressionTree expression) {
+    boolean oldUseFlow = useFlow;
+    boolean oldShouldCache = shouldCache;
+    useFlow = false;
+    // Don't cache the result, because other callers expect flow-sensitive type refinements.
+    shouldCache = false;
+    try {
+      return getAnnotatedType(expression);
+    } finally {
+      useFlow = oldUseFlow;
+      shouldCache = oldShouldCache;
+    }
   }
 
   /**

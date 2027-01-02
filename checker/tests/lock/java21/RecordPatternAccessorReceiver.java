@@ -83,6 +83,27 @@ public class RecordPatternAccessorReceiver {
     }
   }
 
+  record HasLock(int i) {
+    static final Object LOCK = new Object();
+
+    @Override
+    public int i(@GuardSatisfied HasLock this) {
+      return i;
+    }
+  }
+
+  record ObjectOuter(@GuardedBy("<self>.LOCK") Object inner) {}
+
+  // The declared type of the record component, Object, has no field `LOCK`, but the type that the
+  // nested record pattern matches does.
+  void guardedByFieldOfSelfNested(final ObjectOuter o) {
+    synchronized (HasLock.LOCK) {
+      if (o instanceof ObjectOuter(HasLock(int i))) {}
+    }
+    // :: error: [lock.not.held]
+    if (o instanceof ObjectOuter(HasLock(int i))) {}
+  }
+
   static final Object staticLock = new Object();
 
   record ReleasingOuter(

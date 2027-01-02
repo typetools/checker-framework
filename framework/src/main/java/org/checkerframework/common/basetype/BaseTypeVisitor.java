@@ -516,14 +516,67 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // The accessors receive only the values that the record pattern matches, which exclude null
     // (JLS 14.30.2).
     AnnotatedTypeMirror receiverType = typeTestMatchedType(patternType);
-    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+    List<AnnotatedExecutableType> accessorTypes = atypeFactory.getRecordAccessorTypes(patternType);
+    // Like `receiverType` and `accessorTypes`, but without the facts about the matched value that
+    // the side effects of an accessor might invalidate.  They are null until they are needed.
+    AnnotatedTypeMirror unrefinedReceiverType = null;
+    List<AnnotatedExecutableType> unrefinedAccessorTypes = null;
+    for (int i = 0; i < accessorTypes.size(); i++) {
+      ExecutableElement accessor = accessorTypes.get(i).getElement();
       // As for an explicit invocation, skip the check if the checker skips uses of the accessor.
-      if (checker.shouldSkipUses(accessorType.getElement())) {
+      if (checker.shouldSkipUses(accessor)) {
         continue;
       }
-      checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
-      checkRecordAccessorPreconditions(recordPattern, accessorType.getElement(), receiverType);
+      if (atypeFactory.sideEffectsUnrefineAliases
+          && matchedValueMightBeSideEffected(recordPattern, accessor)) {
+        if (unrefinedReceiverType == null || unrefinedAccessorTypes == null) {
+          AnnotatedDeclaredType unrefinedPatternType =
+              getUnrefinedRecordPatternType(recordPattern, patternType);
+          unrefinedReceiverType = typeTestMatchedType(unrefinedPatternType);
+          unrefinedAccessorTypes = atypeFactory.getRecordAccessorTypes(unrefinedPatternType);
+        }
+        checkRecordAccessorReceiver(
+            recordPattern, unrefinedAccessorTypes.get(i), unrefinedReceiverType);
+        checkRecordAccessorPreconditions(recordPattern, accessor, unrefinedReceiverType);
+      } else {
+        checkRecordAccessorReceiver(recordPattern, accessorTypes.get(i), receiverType);
+        checkRecordAccessorPreconditions(recordPattern, accessor, receiverType);
+      }
     }
+  }
+
+  /**
+   * Returns {@code patternType}, but with primary qualifiers that side effects do not invalidate.
+   * If {@code recordPattern} is matched against an expression, they are the qualifiers that the
+   * expression has without dataflow refinement: as for an explicit invocation, a side effect does
+   * not change a declared type. If {@code recordPattern} is nested in another record pattern, they
+   * are the top qualifiers, because the matched value is like the value of a local variable that is
+   * declared using {@code var}, whose primary qualifiers come from dataflow refinement.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param patternType the type of {@code recordPattern}
+   * @return {@code patternType}, with primary qualifiers that side effects do not invalidate
+   */
+  private AnnotatedDeclaredType getUnrefinedRecordPatternType(
+      Tree recordPattern, AnnotatedDeclaredType patternType) {
+    ExpressionTree matchedExpression = null;
+    TreePath path = atypeFactory.getPath(recordPattern);
+    if (path != null) {
+      TreePath parentPath = path.getParentPath();
+      if (parentPath.getLeaf() instanceof InstanceOfTree instanceofTree) {
+        matchedExpression = instanceofTree.getExpression();
+      } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parentPath.getLeaf())) {
+        matchedExpression = TreePathUtil.switchSelectorOfCaseLabel(parentPath);
+      }
+    }
+    AnnotationMirrorSet annos =
+        matchedExpression == null
+            ? new AnnotationMirrorSet(qualHierarchy.getTopAnnotations())
+            : atypeFactory.getAnnotatedTypeWithoutFlow(matchedExpression).getAnnotations();
+    AnnotatedDeclaredType result = patternType.deepCopy();
+    result.replaceAnnotations(
+        atypeFactory.getQualifierUpperBounds().limitToBound(result.getUnderlyingType(), annos));
+    return result;
   }
 
   /**
@@ -542,7 +595,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
    * @param accessor the accessor of a record component of {@code recordPattern}
-   * @param receiverType the type of the values that {@code recordPattern} matches
+   * @param receiverType the type of the values that {@code recordPattern} matches, at the time that
+   *     {@code accessor} is invoked on them
    */
   protected void checkRecordAccessorPreconditions(
       Tree recordPattern, ExecutableElement accessor, AnnotatedTypeMirror receiverType) {
@@ -559,9 +613,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 StringToJavaExpression.atMethodDecl(stringExpr, accessor, checker),
                 receiver,
                 Collections.emptyList());
-    @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
-    CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(recordPattern);
-    assert store != null : "@AssumeAssertion(nullness): a reachable record pattern has a store";
+    CFAbstractStore<?, ?> store = getStoreBeforeOrEmpty(recordPattern);
     if (earlierAccessorsMightHaveSideEffects(recordPattern, accessor)) {
       store = store.copy();
       store.updateForArbitrarySideEffects();
@@ -574,6 +626,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     AnnotatedTypeMirror arbitraryMatchedType = typeTestMatchedType(arbitraryType);
     checkPreconditions(
         recordPattern,
+        accessor,
         accessor.getSimpleName().toString(),
         stringToJavaExpr,
         () -> receiverType,
@@ -602,15 +655,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   protected boolean earlierAccessorsMightHaveSideEffects(
       Tree recordPattern, ExecutableElement accessor) {
-    List<ExecutableElement> accessors = atypeFactory.getRecordPatternAccessors(recordPattern);
-    List<? extends Tree> nestedPatterns =
-        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
-    int index = accessors.indexOf(accessor);
-    for (int i = 0; i < index; i++) {
-      if (!atypeFactory.isSideEffectFree(accessors.get(i))
-          || atypeFactory.patternMightHaveSideEffects(nestedPatterns.get(i))) {
-        return true;
-      }
+    if (precedingComponentsMightHaveSideEffects(recordPattern, accessor)) {
+      return true;
     }
 
     TreePath path = atypeFactory.getPath(recordPattern);
@@ -634,6 +680,73 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       child = parent;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if an accessor that is not side-effect-free might be invoked for a component of
+   * {@code recordPattern} that precedes that of {@code accessor}: either the component's accessor
+   * or an accessor that the corresponding nested pattern invokes.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param accessor the accessor of a record component of {@code recordPattern}
+   * @return true if the components that precede that of {@code accessor} might have side effects
+   */
+  private boolean precedingComponentsMightHaveSideEffects(
+      Tree recordPattern, ExecutableElement accessor) {
+    List<ExecutableElement> accessors = atypeFactory.getRecordPatternAccessors(recordPattern);
+    List<? extends Tree> nestedPatterns =
+        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
+    int index = accessors.indexOf(accessor);
+    for (int i = 0; i < index; i++) {
+      if (!atypeFactory.isSideEffectFree(accessors.get(i))
+          || atypeFactory.patternMightHaveSideEffects(nestedPatterns.get(i))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if an accessor that is not side-effect-free might be invoked after the value that
+   * is matched against {@code recordPattern} is computed and before {@code recordPattern} invokes
+   * {@code accessor} on that value. Unlike {@link #earlierAccessorsMightHaveSideEffects}, this
+   * method ignores side effects that occur before the value is computed. For example, if {@code
+   * recordPattern} is nested in another record pattern, it ignores the side effects of the accessor
+   * that returns the value.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param accessor the accessor of a record component of {@code recordPattern}
+   * @return true if side effects might change the matched value before {@code accessor} is invoked
+   */
+  private boolean matchedValueMightBeSideEffected(Tree recordPattern, ExecutableElement accessor) {
+    if (precedingComponentsMightHaveSideEffects(recordPattern, accessor)) {
+      return true;
+    }
+    TreePath path = atypeFactory.getPath(recordPattern);
+    if (path == null) {
+      return true;
+    }
+    Tree parent = path.getParentPath().getLeaf();
+    if (!TreeUtils.isDeconstructionPatternTree(parent)) {
+      return false;
+    }
+    // A Java compiler can invoke all the accessors of `parent` before it matches any nested
+    // pattern.  So, the accessors of the following components and the nested patterns of the
+    // preceding components might be invoked after the accessor that returns the matched value.
+    List<ExecutableElement> parentAccessors = atypeFactory.getRecordPatternAccessors(parent);
+    List<? extends Tree> siblings = DeconstructionPatternUtils.getNestedPatterns(parent);
+    int index = siblings.indexOf(recordPattern);
+    for (int i = 0; i < index; i++) {
+      if (atypeFactory.patternMightHaveSideEffects(siblings.get(i))) {
+        return true;
+      }
+    }
+    for (int i = index + 1; i < parentAccessors.size(); i++) {
+      if (!atypeFactory.isSideEffectFree(parentAccessors.get(i))) {
+        return true;
+      }
     }
     return false;
   }
@@ -3390,17 +3503,55 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
 
-    @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
-    CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(tree);
-    assert store != null : "@AssumeAssertion(nullness): a reachable method invocation has a store";
     checkPreconditions(
         tree,
+        TreeUtils.elementFromUse(tree),
         tree.getMethodSelect().toString(),
         stringExpr -> StringToJavaExpression.atMethodInvocation(stringExpr, tree, checker),
         () -> atypeFactory.getReceiverType(tree),
         null,
-        store,
+        getStoreBeforeOrEmpty(tree),
         preconditions);
+  }
+
+  /**
+   * Returns the store immediately before {@code tree}, or an empty store if there is none. A checker
+   * that does not use flow analysis, such as the Units Checker, has no stores.
+   *
+   * @param tree a reachable tree
+   * @return the store immediately before {@code tree}, or an empty store
+   */
+  private CFAbstractStore<?, ?> getStoreBeforeOrEmpty(Tree tree) {
+    CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(tree);
+    return store != null ? store : atypeFactory.getEmptyStore();
+  }
+
+  /**
+   * Returns true if {@code expressionString}, written in a contract on {@code method}, denotes the
+   * receiver of {@code method}. Examples are "this" and "(this)".
+   *
+   * @param expressionString a Java expression, as written in a contract on {@code method}
+   * @param method a method
+   * @return true if {@code expressionString} denotes the receiver of {@code method}
+   */
+  private boolean denotesReceiver(String expressionString, ExecutableElement method) {
+    if (expressionString.equals("this")) {
+      return true;
+    }
+    // This test is an optimization; it avoids parsing.
+    if (!expressionString.contains("this")) {
+      return false;
+    }
+    try {
+      JavaExpression expression =
+          StringToJavaExpression.atMethodDecl(expressionString, method, checker);
+      // `Outer.this` is also a ThisReference, but its type is not the class that declares `method`.
+      return expression instanceof ThisReference
+          && types.isSameType(
+              expression.getType(), ElementUtils.enclosingTypeElement(method).asType());
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
   }
 
   /**
@@ -3409,6 +3560,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param tree the tree that invokes the method; immediately prior to it, the preconditions must
    *     hold true; errors are reported at it
+   * @param method the invoked method
    * @param methodName the name of the invoked method, for error messages
    * @param stringToJavaExpr converts a precondition expression, as written at the declaration of
    *     the invoked method, to a {@code JavaExpression} at {@code tree}; never returns null
@@ -3423,6 +3575,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private void checkPreconditions(
       Tree tree,
+      ExecutableElement method,
       String methodName,
       StringToJavaExpression stringToJavaExpr,
       Supplier<@Nullable AnnotatedTypeMirror> receiverType,
@@ -3452,8 +3605,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotationMirrorSet annos = value.getAnnotations();
         inferredAnno = qualHierarchy.findAnnotationInSameHierarchy(annos, anno);
       }
-      if (expressionString.equals("this")) {
-        // If the store has no value for "this", then get the type of the method receiver.
+      if (denotesReceiver(expressionString, method)) {
+        // If the store has no value for the receiver, then get the type of the method receiver.
         // TODO: There are other expressions that can be converted to trees, "#1" for
         // example.
         if (value == null) {

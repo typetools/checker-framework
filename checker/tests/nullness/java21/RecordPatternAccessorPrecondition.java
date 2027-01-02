@@ -234,4 +234,41 @@ public class RecordPatternAccessorPrecondition {
       case RequiresThis(var v) -> {}
     }
   }
+
+  record RequiresParenthesizedThis(String value) {
+    @Override
+    @Pure
+    @RequiresNonNull("(this)")
+    public String value() {
+      return value;
+    }
+  }
+
+  void matchedReceiverParenthesized(@Nullable RequiresParenthesizedThis r) {
+    if (r instanceof RequiresParenthesizedThis(var v)) {
+      r.value();
+    }
+  }
+
+  record RequiresThisAfterSideEffect(int reset, String value) {
+    @Override
+    public int reset() {
+      state = null;
+      return reset;
+    }
+
+    @Override
+    @RequiresNonNull("this")
+    public String value() {
+      return value;
+    }
+  }
+
+  static @Nullable RequiresThisAfterSideEffect field;
+
+  // The side effects of `reset()` cannot make the matched value null.
+  void matchedReceiverAfterSideEffect(@Nullable RequiresThisAfterSideEffect r) {
+    if (r instanceof RequiresThisAfterSideEffect(var a, var b)) {}
+    if (field instanceof RequiresThisAfterSideEffect(var a, var b)) {}
+  }
 }
