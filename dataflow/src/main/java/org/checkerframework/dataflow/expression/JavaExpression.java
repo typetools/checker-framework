@@ -15,6 +15,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -24,6 +25,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
@@ -52,6 +55,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.plumelib.util.CollectionsP;
 
 // The Lock Checker also supports "<self>" as a JavaExpression, but that is implemented in the Lock
@@ -1067,6 +1071,8 @@ public abstract class JavaExpression {
 
   /**
    * Converts method or constructor arguments from Trees to JavaExpressions, accounting for varargs.
+   * An argument whose value the invocation might round is converted to an {@link Unknown}; see
+   * {@link #asParameterValue}.
    *
    * @param method the method or constructor being invoked
    * @param invocation the method or constructor invocation
@@ -1077,25 +1083,71 @@ public abstract class JavaExpression {
       ExecutableElement method,
       ExpressionTree invocation,
       List<? extends ExpressionTree> argTrees) {
+    List<? extends VariableElement> parameters = method.getParameters();
     // A call that passes an array to the varargs parameter is not a varargs call.
     if (method.isVarArgs() && TreeUtils.isVarargsCall(invocation)) {
-      List<JavaExpression> result = new ArrayList<>(method.getParameters().size());
-      for (int i = 0; i < method.getParameters().size() - 1; i++) {
-        result.add(fromTree(argTrees.get(i)));
+      List<JavaExpression> result = new ArrayList<>(parameters.size());
+      for (int i = 0; i < parameters.size() - 1; i++) {
+        result.add(asParameterValue(fromTree(argTrees.get(i)), parameters.get(i).asType()));
       }
 
-      List<JavaExpression> varargArgs =
-          new ArrayList<>(argTrees.size() - method.getParameters().size() + 1);
-      for (int i = method.getParameters().size() - 1; i < argTrees.size(); i++) {
-        varargArgs.add(fromTree(argTrees.get(i)));
-      }
-      Element varargsElement = method.getParameters().get(method.getParameters().size() - 1);
+      List<JavaExpression> varargArgs = new ArrayList<>(argTrees.size() - parameters.size() + 1);
+      Element varargsElement = parameters.get(parameters.size() - 1);
       TypeMirror tm = ElementUtils.getType(varargsElement);
+      TypeMirror componentType = ((ArrayType) tm).getComponentType();
+      for (int i = parameters.size() - 1; i < argTrees.size(); i++) {
+        varargArgs.add(asParameterValue(fromTree(argTrees.get(i)), componentType));
+      }
       result.add(new ArrayCreation(tm, Collections.emptyList(), varargArgs));
 
       return result;
     }
 
-    return CollectionsP.mapList(JavaExpression::fromTree, argTrees);
+    List<JavaExpression> result = new ArrayList<>(argTrees.size());
+    for (int i = 0; i < argTrees.size(); i++) {
+      result.add(asParameterValue(fromTree(argTrees.get(i)), parameters.get(i).asType()));
+    }
+    return result;
+  }
+
+  /**
+   * Returns an expression for the value that a formal parameter holds when {@code argument} is
+   * passed to it. The result is {@code argument}, unless converting it to the parameter's type
+   * might round it, as when an {@code int} is passed to a {@code float} parameter (JLS 5.1.2). In
+   * that case, the parameter might hold a different value than {@code argument}, so the result is
+   * an {@link Unknown}.
+   *
+   * @param argument an argument of a method or constructor call
+   * @param parameterType the type of the corresponding formal parameter, or the component type if
+   *     the argument is an element of a varargs array
+   * @return an expression for the value of the formal parameter
+   */
+  private static JavaExpression asParameterValue(
+      JavaExpression argument, TypeMirror parameterType) {
+    TypeKind argumentKind = TypeKindUtils.primitiveOrBoxedToTypeKind(argument.getType());
+    if (argumentKind == null
+        || !TypeKindUtils.mightRound(argumentKind, parameterType.getKind())
+        || (argument instanceof ValueLiteral literal
+            && isExactlyRepresentable(literal.getValue(), parameterType.getKind()))) {
+      return argument;
+    }
+    return new Unknown(parameterType, argument.toString());
+  }
+
+  /**
+   * Returns true if converting the given value to the given floating-point type does not round it.
+   *
+   * @param value the value of a literal
+   * @param floatingPointKind {@code FLOAT} or {@code DOUBLE}
+   * @return true if {@code value} is an int or long that the floating-point type represents exactly
+   */
+  private static boolean isExactlyRepresentable(
+      @Nullable Object value, TypeKind floatingPointKind) {
+    if (!(value instanceof Integer || value instanceof Long)) {
+      return false;
+    }
+    long exact = ((Number) value).longValue();
+    double converted = floatingPointKind == TypeKind.FLOAT ? (float) exact : (double) exact;
+    return new BigDecimal(converted).compareTo(BigDecimal.valueOf(exact)) == 0;
   }
 }

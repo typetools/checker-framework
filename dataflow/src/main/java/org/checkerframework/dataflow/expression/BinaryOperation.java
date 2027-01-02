@@ -2,12 +2,14 @@ package org.checkerframework.dataflow.expression;
 
 import com.sun.source.tree.Tree;
 import java.util.Objects;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypeKindUtils;
 
 /** JavaExpression for binary operations. */
 public class BinaryOperation extends JavaExpression {
@@ -22,6 +24,18 @@ public class BinaryOperation extends JavaExpression {
   protected final JavaExpression right;
 
   /**
+   * For a comparison of numbers, the type to which binary numeric promotion (JLS 5.6) converts the
+   * operands: {@code DOUBLE}, {@code FLOAT}, or {@code LONG}. {@code LONG} also stands for {@code
+   * INT}, because comparing two ints as longs yields the same result. For a comparison of booleans,
+   * {@code BOOLEAN}. For any other operation, including {@code ==} or {@code !=} on two references
+   * (even if their types are boxed primitives), {@code NONE}.
+   *
+   * <p>Viewpoint adaptation does not change this, even if it replaces an operand by one of a
+   * different type; see {@link #withOperands}.
+   */
+  private final TypeKind comparisonKind;
+
+  /**
    * Creates a binary operation.
    *
    * @param type the result type
@@ -31,10 +45,30 @@ public class BinaryOperation extends JavaExpression {
    */
   public BinaryOperation(
       TypeMirror type, Tree.Kind operationKind, JavaExpression left, JavaExpression right) {
+    this(type, operationKind, left, right, comparisonKind(operationKind, left, right));
+  }
+
+  /**
+   * Creates a binary operation.
+   *
+   * @param type the result type
+   * @param operationKind the operator
+   * @param left the left operand
+   * @param right the right operand
+   * @param comparisonKind the type in which the operation compares its operands; see {@link
+   *     #comparisonKind}
+   */
+  private BinaryOperation(
+      TypeMirror type,
+      Tree.Kind operationKind,
+      JavaExpression left,
+      JavaExpression right,
+      TypeKind comparisonKind) {
     super(type);
     this.operationKind = operationKind;
     this.left = left;
     this.right = right;
+    this.comparisonKind = comparisonKind;
   }
 
   /**
@@ -46,6 +80,55 @@ public class BinaryOperation extends JavaExpression {
    */
   public BinaryOperation(BinaryOperationNode node, JavaExpression left, JavaExpression right) {
     this(node.getType(), node.getTree().getKind(), left, right);
+  }
+
+  /**
+   * Returns the value of {@link #comparisonKind} for the given operation.
+   *
+   * @param operationKind an operator
+   * @param left the left operand
+   * @param right the right operand
+   * @return the type in which the operation compares its operands, or {@code NONE} if the operation
+   *     does not compare primitive values
+   */
+  private static TypeKind comparisonKind(
+      Tree.Kind operationKind, JavaExpression left, JavaExpression right) {
+    switch (operationKind) {
+      case EQUAL_TO, NOT_EQUAL_TO, LESS_THAN, LESS_THAN_EQUAL, GREATER_THAN, GREATER_THAN_EQUAL -> {
+        if ((operationKind == Tree.Kind.EQUAL_TO || operationKind == Tree.Kind.NOT_EQUAL_TO)
+            && !left.getType().getKind().isPrimitive()
+            && !right.getType().getKind().isPrimitive()) {
+          // Reference equality (JLS 15.21.3):  the operands are not unboxed.
+          return TypeKind.NONE;
+        }
+        TypeKind leftKind = TypeKindUtils.primitiveOrBoxedToTypeKind(left.getType());
+        TypeKind rightKind = TypeKindUtils.primitiveOrBoxedToTypeKind(right.getType());
+        if (leftKind == null || rightKind == null) {
+          return TypeKind.NONE;
+        }
+        if (leftKind == TypeKind.BOOLEAN && rightKind == TypeKind.BOOLEAN) {
+          return TypeKind.BOOLEAN;
+        }
+        TypeKind promoted = TypeKindUtils.widenedNumericType(leftKind, rightKind);
+        return promoted == TypeKind.INT ? TypeKind.LONG : promoted;
+      }
+      default -> {
+        return TypeKind.NONE;
+      }
+    }
+  }
+
+  /**
+   * Returns this operation, with its operands replaced. The result has the same type as this and
+   * compares its operands in the same type as this does, even if a new operand has a narrower type
+   * than the operand that it replaces.
+   *
+   * @param newLeft the new left operand
+   * @param newRight the new right operand
+   * @return this operation, with its operands replaced
+   */
+  BinaryOperation withOperands(JavaExpression newLeft, JavaExpression newRight) {
+    return new BinaryOperation(type, operationKind, newLeft, newRight, comparisonKind);
   }
 
   /**
@@ -133,7 +216,14 @@ public class BinaryOperation extends JavaExpression {
     if (!(je instanceof BinaryOperation other)) {
       return false;
     }
+    // Viewpoint adaptation can replace an operand by one of a narrower type.  For example, the
+    // operation `#1 + 1`, where `#1` is a long, becomes `i + 1`, where `i` is an int.  The adapted
+    // operation still has type long, so it has a different value than the int operation `i + 1` if
+    // the latter overflows.  Likewise, `#1 == #2`, where `#1` is a double, compares doubles even if
+    // the argument for `#1` is an int.
     return operationKind == other.getOperationKind()
+        && getType().getKind() == other.getType().getKind()
+        && comparisonKind == other.comparisonKind
         && left.syntacticEquals(other.left)
         && right.syntacticEquals(other.right);
   }
