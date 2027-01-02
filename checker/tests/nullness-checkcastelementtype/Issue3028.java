@@ -997,7 +997,7 @@ public class Issue3028 {
   interface SharedEnclosingOnly<T> extends SharedPair<@NonNull String, Outer<T>.Inner> {}
 
   // The subtype check does not compare the type argument of the enclosing type of a type argument,
-  // so Outer<T>.Inner does not determine T.  The value of `s` can be an
+  // so Outer<T>.Inner does not determine T.  The value of `s` can be a
   // `SharedEnclosingOnly<@Nullable String>`.
   void unsafeDowncastThroughEnclosingTypeOfTypeArgument(
       SharedPair<@NonNull String, Outer<@Nullable String>.Inner> s) {
@@ -1006,10 +1006,10 @@ public class Issue3028 {
   }
 
   // TODO: This warning is a false positive.  Every `SharedEnclosingOnly` that is a
-  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is an
+  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is a
   // `SharedEnclosingOnly<@NonNull String>`, but the subtype check does not compare the type
-  // argument of
-  // `Outer`, so the checker cannot distinguish this cast from the unsafe cast above.
+  // argument of `Outer`, so the checker cannot distinguish this cast from the unsafe cast
+  // above.
   void safeDowncastThroughEnclosingTypeOfTypeArgument(
       SharedPair<@NonNull String, Outer<@NonNull String>.Inner> s) {
     // :: warning: [cast.unsafe]
