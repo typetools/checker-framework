@@ -4,7 +4,6 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -266,8 +265,8 @@ public class NullnessTransfer
       TransferResult<NullnessValue, NullnessStore> res,
       Node firstNode,
       Node secondNode,
-      NullnessValue firstValue,
-      NullnessValue secondValue,
+      @Nullable NullnessValue firstValue,
+      @Nullable NullnessValue secondValue,
       boolean notEqualTo) {
     res =
         super.strengthenAnnotationOfEqualTo(
@@ -279,7 +278,10 @@ public class NullnessTransfer
       List<Node> secondParts = splitAssignments(secondNode);
       for (Node secondPart : secondParts) {
         JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-        if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
+        // In `(x = x.next) != null`, do not refine `x.next`, which now denotes a different value.
+        // In `(a.next = b.next) != null`, do refine `b.next`, which still denotes the tested value.
+        if (CFAbstractStore.canInsertJavaExpression(secondInternal)
+            && !mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
           thenStore = thenStore == null ? res.getThenStore() : thenStore;
           elseStore = elseStore == null ? res.getElseStore() : elseStore;
           if (notEqualTo) {
@@ -411,10 +413,10 @@ public class NullnessTransfer
 
   @Override
   protected void refineCaseLabelBindingVariable(
-      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
-    super.refineCaseLabelBindingVariable(store, varTree, selector);
+      NullnessStore store, JavaExpression bindingExpr, @Nullable NullnessValue matchedValue) {
+    super.refineCaseLabelBindingVariable(store, bindingExpr, matchedValue);
     // A type pattern that is a case label does not match null (JLS 14.11.1.2).
-    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+    store.insertValue(bindingExpr, NONNULL);
   }
 
   @Override
