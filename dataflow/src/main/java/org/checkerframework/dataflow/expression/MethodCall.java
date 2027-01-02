@@ -3,9 +3,11 @@ package org.checkerframework.dataflow.expression;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -147,6 +149,18 @@ public class MethodCall extends JavaExpression {
     return method.equals(other.method)
         && (receiver.equals(other.receiver) || isComparingSuperWithThis)
         && arguments.equals(other.arguments);
+  }
+
+  /**
+   * Returns true if the given method cannot be overridden, so that a call of it always invokes the
+   * method itself. That holds if the method is final or private.
+   *
+   * @param method a method
+   * @return true if the method cannot be overridden
+   */
+  /*package-private*/ static boolean cannotBeOverridden(ExecutableElement method) {
+    Set<Modifier> modifiers = method.getModifiers();
+    return modifiers.contains(Modifier.FINAL) || modifiers.contains(Modifier.PRIVATE);
   }
 
   @Override

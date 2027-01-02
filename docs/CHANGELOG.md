@@ -22,6 +22,14 @@ unsoundly assume that `Path.getFileName()`, `Path.getParent()`,
 
 ### Changes for type system implementers
 
+`CalledMethodsTransfer` calls a new four-argument overload of
+`accumulateInExceptionalStores()`, which takes the value of the target before
+the invocation.  The three-argument overload is deprecated.  A subclass that
+overrides the three-argument overload should override the four-argument one
+instead.  Likewise, `AccumulationTransfer` calls a new four-argument overload of
+`updateValueAndInsertIntoStore()`, and the three-argument overload is
+deprecated.
+
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
 exactly `throw new E(...)`, where `E` is a given exception class or a subclass
 of it.
@@ -29,6 +37,13 @@ of it.
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
+
+`CFAbstractStore.insertValue()` inserts the greatest lower bound of the old and
+new values, rather than the more specific of the two.  New method
+`QualifierHierarchy.combineFacts()` determines the result when a value satisfies
+two qualifiers whose greatest lower bound is the bottom qualifier.  By default,
+`insertValue()` then keeps the old qualifier, and `insertOrRefine()`, which
+processes postconditions, uses the new one.
 
 New method `ElementUtils.mostSpecificNoArgumentMethods()` returns every most
 specific declaration of the method that a no-argument call invokes, whereas
@@ -73,6 +88,11 @@ already computed.
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+New method `CFAbstractTransfer.viewpointAdaptPostconditionAnnotation()`
+viewpoint-adapts the annotation of a postcondition to a method or constructor
+invocation.  Override it to adapt the Java expressions in the annotation
+differently than the expression that the postcondition is about.
 
 New method `Store.canAliasConservatively()` returns a conservative aliasing
 judgment, even when `Store.canAlias()` does not.  Its default implementation
@@ -135,7 +155,7 @@ differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
-When a local variable or a field is assigned,
+When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
@@ -177,6 +197,17 @@ name variables, as `KeyForValue` does, should override
 reassigned, its transfer function should override
 `CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
 as `KeyForTransfer` does.
+
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
+Assigning an array element does not account for an array element that a method
+reads within its body:  assigning `arrs[0]` does not remove a value that names
+`this.getArray()`, even if `getArray()` returns `arrs[0]`.  This omission is
+unsound.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
