@@ -1663,6 +1663,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the annotated type of {@code tree} before capture conversion: each wildcard type
+   * argument is a wildcard, not a captured type variable. {@link #getAnnotatedType(Tree)} returns
+   * the capture of this type. As for {@link #getAnnotatedType(Tree)}, the defaults that apply to
+   * the cast type are those of the lexical scope of {@code tree}.
+   *
+   * @param tree a type cast
+   * @return the annotated type of {@code tree} before capture conversion
+   */
+  public AnnotatedTypeMirror getUncapturedAnnotatedType(TypeCastTree tree) {
+    AnnotatedTypeMirror type = fromExpression(tree);
+    addComputedTypeAnnotations(tree, type);
+    return type;
+  }
+
+  /**
    * Called by {@link BaseTypeVisitor#visitClass(ClassTree, Void)} before the classTree is type
    * checked.
    *
@@ -2145,9 +2160,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       return fromTypeTreeCache.get(tree).deepCopy();
     }
 
+    int truncatedBefore = TypeFromTree.getTruncatedEnclosingTypeCount();
     AnnotatedTypeMirror result = TypeFromTree.fromTypeTree(this, tree);
 
-    if (shouldCache) {
+    // Do not cache a type that lacks qualifiers written in `tree`, because computing them required
+    // the type of a class that was still being computed.  A later call computes them.
+    if (shouldCache && TypeFromTree.getTruncatedEnclosingTypeCount() == truncatedBefore) {
       fromTypeTreeCache.put(tree, result.deepCopy());
     }
     return result;
