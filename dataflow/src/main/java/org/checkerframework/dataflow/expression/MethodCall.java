@@ -103,7 +103,7 @@ public class MethodCall extends JavaExpression {
       // method might be declared in a supertype, such as `CharSequence.charAt()`.
       type = receiver.getType();
     }
-    return isStringOrPrimitiveOrBoxed(type) && argumentsAreImmutable();
+    return BinaryOperation.isStringOrPrimitiveOrBoxed(type) && argumentsAreImmutable();
   }
 
   /**
@@ -112,20 +112,8 @@ public class MethodCall extends JavaExpression {
    * @return true if every argument is a string, a primitive, or a boxed primitive
    */
   private boolean argumentsAreImmutable() {
-    return arguments.stream().allMatch(arg -> isStringOrPrimitiveOrBoxed(arg.getType()));
-  }
-
-  /**
-   * Returns true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
-   * primitive type. Each of the classes is final, so every value of such a type is immutable.
-   *
-   * @param type a type
-   * @return true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
-   *     primitive type
-   */
-  static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
-    TypeMirror upperBound = TypesUtils.upperBound(type);
-    return TypesUtils.isString(upperBound) || TypesUtils.isPrimitiveOrBoxed(upperBound);
+    return arguments.stream()
+        .allMatch(arg -> BinaryOperation.isStringOrPrimitiveOrBoxed(arg.getType()));
   }
 
   /**

@@ -87,8 +87,21 @@ public class BinaryOperation extends JavaExpression {
    */
   public boolean toStringMightReadAssignableLocation() {
     return TypesUtils.isString(type)
-        && !(MethodCall.isStringOrPrimitiveOrBoxed(left.getType())
-            && MethodCall.isStringOrPrimitiveOrBoxed(right.getType()));
+        && !(isStringOrPrimitiveOrBoxed(left.getType())
+            && isStringOrPrimitiveOrBoxed(right.getType()));
+  }
+
+  /**
+   * Returns true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   * primitive type. Each of the classes is final, so every value of such a type is immutable.
+   *
+   * @param type a type
+   * @return true if the upper bound of {@code type} is {@code String}, a primitive type, or a boxed
+   *     primitive type
+   */
+  static boolean isStringOrPrimitiveOrBoxed(TypeMirror type) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    return TypesUtils.isString(upperBound) || TypesUtils.isPrimitiveOrBoxed(upperBound);
   }
 
   @SuppressWarnings("unchecked") // generic cast
