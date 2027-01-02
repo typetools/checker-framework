@@ -24,4 +24,22 @@ public class IterableIntersection {
   void capturedWildcard(ItemsSource<? extends Marker> source) {
     for (String s : source.get()) {}
   }
+
+  interface MarkerSource<T extends Marker> {
+    T get();
+  }
+
+  // The upper bound of the captured wildcard is `U & Marker`, whose Iterable bound is a type
+  // variable.
+  <U extends Iterable<String>> void capturedWildcardTypeVariableBound(
+      MarkerSource<? extends U> source) {
+    for (String s : source.get()) {}
+  }
+
+  interface Other {}
+
+  // The capture is `U & Marker`, and the erasure of `U` is `Other`, which is not Iterable.
+  <U extends Other & Iterable<String>> void capturedTypeVariable(MarkerSource<? extends U> source) {
+    for (String s : source.get()) {}
+  }
 }
