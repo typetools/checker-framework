@@ -352,6 +352,24 @@ public final class TreeUtils {
     return result;
   }
 
+  /**
+   * Returns true if the given resource of a try-with-resources statement is definitely null: it is
+   * a variable declaration whose initializer is the literal {@code null}, possibly parenthesized or
+   * cast. A try-with-resources statement does not call {@code close()} on a null resource (JLS
+   * 14.20.3.1). The result is false for a resource that is an expression, such as a variable.
+   *
+   * @param resource a resource of a try-with-resources statement
+   * @return true if the resource is definitely null
+   */
+  public static boolean isDefinitelyNullResource(Tree resource) {
+    if (!(resource instanceof VariableTree variableTree)) {
+      return false;
+    }
+    ExpressionTree initializer = variableTree.getInitializer();
+    return initializer != null
+        && withoutParensOrCasts(initializer).getKind() == Tree.Kind.NULL_LITERAL;
+  }
+
   // Obtaining Elements from Trees.
   // There are three sets of methods:
   //  * use elementFromDeclaration whenever the tree is a declaration

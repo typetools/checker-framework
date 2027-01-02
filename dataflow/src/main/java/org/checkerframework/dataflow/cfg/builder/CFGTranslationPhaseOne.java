@@ -84,7 +84,6 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
@@ -1011,7 +1010,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       @Override
-      public boolean isBoolean() {
+      public boolean isBooleanAfterUnboxing() {
         return isBoolean;
       }
 
@@ -1195,10 +1194,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
    * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
-   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * that unboxing conversion converts to one of them, such as {@code Short}. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, assignment conversion
    * converts such a constant to the primitive type of varType, even by a narrowing conversion,
-   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
-   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
+   * before boxing it if varType is a wrapper class (JLS 5.2), as in {@code byte b = 1;}, {@code
+   * Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this conversion if the
+   * value is not representable, as in {@code byte b = 128;}, nor to other types that unbox to one
+   * of those primitive types, such as a type variable {@code T extends Short}: {@code T t = 1;} is
+   * illegal. This method does not check representability.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
@@ -1221,11 +1225,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
-   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
-   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
-   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
-   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
-   * {@code Short s = (byte) 1;}.
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them. The
+   * conversion widens or narrows the constant to the primitive type of varType, then, if varType is
+   * not primitive, boxes it to the wrapper class of that primitive type. When varType is {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, this is what assignment
+   * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
+   * representable, nor to any other type, such as a type variable {@code T extends Short}. For
+   * example, this method boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s =
+   * (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
    *     {@code char}, or {@code int}
@@ -2928,14 +2936,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    ExtendedNode closeExtendedNode =
-        extendWithInvocationNode(
-            closeCallNode, closeCallNode.getTarget().getMethod(), throwsClauseOfClose);
     // The close() call terminates execution if any close() declaration that it might invoke is
-    // annotated @TerminatesExecution.
-    if (implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree)) {
-      closeExtendedNode.setTerminatesExecution(true);
-    }
+    // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
+    // requires handling every exception that the close() of any of its AutoCloseable components
+    // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
+    // all of them.
+    extendWithImplicitMethodInvocationNode(
+        closeCallNode, (ExpressionTree) receiverTree, throwsClauseOfClose);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -2945,8 +2952,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
    * {@code resourceDeclarationTree} declares or names, as {@link
-   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
-   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * ElementUtils#resolveTryWithResourcesCloseThrownTypes} computes them. The result can differ from
+   * the {@code throws} clause of the declaration of {@code close}. For example, if the resource has
    * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
    * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
    * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
@@ -2982,40 +2989,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
-    if (resourceType.getKind() == TypeKind.UNION) {
-      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
-      // such as `K extends I, J` by its intersection bound.
-      resourceType = ((Type.UnionClassType) resourceType).getLub();
-    }
-    if (resourceType.getKind() != TypeKind.INTERSECTION) {
-      List<TypeMirror> result =
-          ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
-      if (result == null) {
-        throw new BugInCF(
-            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
-      }
-      return result;
-    }
-    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
-    List<TypeMirror> result = new ArrayList<>();
-    boolean anyCloseable = false;
-    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
-      if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
-        continue;
-      }
-      List<TypeMirror> thrownTypes =
-          ElementUtils.getThrownTypesOfNoArgumentCall(bound, "close", env);
-      if (thrownTypes == null) {
-        continue;
-      }
-      anyCloseable = true;
-      for (TypeMirror thrownType : thrownTypes) {
-        if (result.stream().noneMatch(other -> types.isSameType(other, thrownType))) {
-          result.add(thrownType);
-        }
-      }
-    }
-    if (!anyCloseable) {
+    List<TypeMirror> result =
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(resourceType, env);
+    if (result == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     return result;
@@ -3739,6 +3715,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
+    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes);
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, as {@link #extendWithImplicitMethodInvocationNode(MethodInvocationNode,
+   * ExpressionTree)} does, but with the given exception types.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @param thrownTypes the exception types that the invocation is declared to throw
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node,
+      ExpressionTree receiverTree,
+      List<? extends TypeMirror> thrownTypes) {
+    ExecutableElement method = node.getTarget().getMethod();
     ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
     if (implicitCallTerminatesExecution(node, receiverTree)) {
       extendedNode.setTerminatesExecution(true);
@@ -4535,8 +4528,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
           left = binaryNumericPromotion(left, promotedType);
           right = binaryNumericPromotion(right, promotedType);
-        } else if (leftInfo.isBoolean()
-            && rightInfo.isBoolean()
+        } else if (leftInfo.isBooleanAfterUnboxing()
+            && rightInfo.isBooleanAfterUnboxing()
             && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
           left = unboxAsNeeded(left, leftInfo.isUnboxable());

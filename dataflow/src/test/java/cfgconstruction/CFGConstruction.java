@@ -27,9 +27,12 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.MethodCall;
 
 public class CFGConstruction {
 
@@ -60,6 +63,10 @@ public class CFGConstruction {
     if (cfg.getDeclaredClasses().size() != 1) {
       throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
     }
+
+    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, "boxAndUnbox", clazz, null);
+    cfg.checkInvariants();
+    checkTreelessConversions(cfg);
 
     // Each exception type gets its own exceptional finally-block copy, because each goes to a
     // different catch block.
@@ -105,23 +112,41 @@ public class CFGConstruction {
             "closeInheritedFromTwoInterfaces",
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
+            "closeOfTypeVariablesWithDisjointBounds",
             "closeThrowingUncheckedException",
             "closeThrowingUncheckedTypeVariableWithIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
       String expectedUncheckedLabel = expectedUncheckedLabels.get(methodName);
-      if (expectedUncheckedLabel != null
-          && !closeThrowsLabels(cfg).contains(expectedUncheckedLabel)) {
-        throw new Error(
-            "Expected close() in "
-                + methodName
-                + " to have an exceptional edge for "
-                + expectedUncheckedLabel
-                + ", found "
-                + closeThrowsLabels(cfg));
+      if (expectedUncheckedLabel != null) {
+        // The declared unchecked exception labels an edge of each close() call, in addition to the
+        // general RuntimeException edge.
+        checkEveryCloseThrows(cfg, expectedUncheckedLabel);
       }
     }
+    // If the resource's type inherits several close() methods, then each type that every one of
+    // them throws labels its own edge, even if another such type is a supertype of it.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkEveryCloseThrows(cfg, "java.lang.Exception");
+    checkEveryCloseThrows(cfg, "java.io.IOException");
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithUncheckedSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
+    checkEveryCloseThrows(cfg, "java.lang.IllegalArgumentException");
+    checkEveryCloseThrows(cfg, "java.lang.NumberFormatException");
+    // An unchecked type that only one of the inherited close() methods declares labels an edge.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithOneSidedUncheckedLabel", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
+    checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
     // If the resource's type is an intersection type, then the implicit close() call throws the
     // checked exceptions of the close() method of each bound, each to its own catch block.  The
     // same holds if the resource is a multi-catch parameter, whose type is a union type whose
@@ -149,15 +174,17 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
     }
-    // In closeOfTwoTypeVariables and closeOfTwoCapturedTypeVariables, close() inherits
-    // `throws E` and `throws F`.  Neither type variable is a subtype of the other, so javac's
-    // merged close() throws no checked exception.  But both type variables can denote the same
-    // exception at run time, so close() has an edge for their common erasure, which leads to the
-    // catch block for Exception.
+    // In each of these methods, close() inherits two throws clauses, and neither thrown type is a
+    // subtype of the other, so javac's merged close() throws no checked exception.  But two
+    // unrelated type variables, or a type variable and a class, might denote the same exception
+    // class at run time, so close() throws the more specific of their erasures.  That edge leads to
+    // the catch block for Exception.
     Map<String, String> expectedOverlapLabels =
         Map.of(
             "closeOfTwoTypeVariables", "java.io.IOException",
-            "closeOfTwoCapturedTypeVariables", "java.lang.Exception");
+            "closeOfTwoCapturedTypeVariables", "java.io.IOException",
+            "closeOfTwoUnboundedCapturedTypeVariables", "java.lang.Exception",
+            "closeOfClassAndTypeVariable", "java.io.IOException");
     for (Map.Entry<String, String> entry : expectedOverlapLabels.entrySet()) {
       String methodName = entry.getKey();
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
@@ -204,11 +231,11 @@ public class CFGConstruction {
             "enhancedForUnboxingRawIteratorIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      if (!hasMethodAccess(cfg, "intValue")) {
+      if (!hasUnboxedNextAssignment(cfg, "x")) {
         throw new Error(
             "Expected the enhanced for loop in "
                 + methodName
-                + " to unbox each element by calling intValue()");
+                + " to assign to x the result of calling intValue() on the result of next()");
       }
     }
     // In enhancedForUnboxingWildcard and enhancedForUnboxingTypeVariableWildcard, the loop variable
@@ -328,9 +355,50 @@ public class CFGConstruction {
   }
 
   /**
+   * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a call to
+   * {@code intValue()} whose receiver is the result of a call to {@code next()}, or of a widening
+   * conversion of such a call.
+   *
+   * @param cfg a control flow graph
+   * @param varName the name of the assigned variable
+   * @return true if {@code cfg} contains the described assignment
+   */
+  private static boolean hasUnboxedNextAssignment(ControlFlowGraph cfg, String varName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof AssignmentNode assignment
+          && assignment.getTarget() instanceof LocalVariableNode target
+          && target.getName().equals(varName)) {
+        Node expression = assignment.getExpression();
+        if (expression instanceof WideningConversionNode widening) {
+          expression = widening.getOperand();
+        }
+        if (isIntValueOfNext(expression)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code node} is a call to {@code intValue()} that returns an int and whose
+   * receiver is the result of a call to {@code next()}.
+   *
+   * @param node a node
+   * @return true if {@code node} is a call to {@code intValue()} on the result of {@code next()}
+   */
+  private static boolean isIntValueOfNext(Node node) {
+    return node instanceof MethodInvocationNode invocation
+        && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
+        && invocation.getType().getKind() == TypeKind.INT
+        && invocation.getTarget().getReceiver() instanceof MethodInvocationNode receiver
+        && receiver.getTarget().getMethod().getSimpleName().contentEquals("next");
+  }
+
+  /**
    * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
-   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code receiverType}.
+   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver is
+   * the result of a call to {@code next()} and has the type {@code receiverType}.
    *
    * @param cfg a control flow graph
    * @param varName the name of the assigned variable
@@ -347,10 +415,13 @@ public class CFGConstruction {
           && target.getName().equals(varName)
           && assignment.getExpression() instanceof WideningConversionNode widening
           && widening.getType().getKind() == widenedKind
-          && widening.getOperand() instanceof MethodInvocationNode invocation
-          && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
-          && invocation.getType().getKind() == TypeKind.INT
-          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
+          && isIntValueOfNext(widening.getOperand())
+          && ((MethodInvocationNode) widening.getOperand())
+              .getTarget()
+              .getReceiver()
+              .getType()
+              .toString()
+              .equals(receiverType)) {
         return true;
       }
     }
@@ -378,6 +449,50 @@ public class CFGConstruction {
   }
 
   /**
+   * Throws an Error unless {@code cfg} contains one boxing conversion and one unboxing conversion,
+   * and each of them has the same {@link JavaExpression} as a node that is like it but has no tree,
+   * as a custom CFG might contain.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkTreelessConversions(ControlFlowGraph cfg) {
+    int numBoxing = 0;
+    int numUnboxing = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      for (Node node : block.getNodes()) {
+        if (!(node instanceof MethodInvocationNode call)
+            || !(call.isBoxing() || call.isUnboxing())) {
+          continue;
+        }
+        if (call.isBoxing()) {
+          numBoxing++;
+        } else {
+          numUnboxing++;
+        }
+        MethodInvocationNode treeless =
+            new MethodInvocationNode(
+                null,
+                call.getTarget(),
+                call.getArguments(),
+                call.getTreePath(),
+                call.isBoxing() ? BoxingConversion.BOXING : BoxingConversion.UNBOXING);
+        JavaExpression expected = JavaExpression.fromNode(call);
+        JavaExpression actual = JavaExpression.fromNode(treeless);
+        if (!(expected instanceof MethodCall) || !expected.equals(actual)) {
+          throw new Error("Expected the method call " + expected + ", found " + actual);
+        }
+      }
+    }
+    if (numBoxing != 1 || numUnboxing != 1) {
+      throw new Error(
+          "Expected 1 boxing and 1 unboxing conversion, found "
+              + numBoxing
+              + " and "
+              + numUnboxing);
+    }
+  }
+
+  /**
    * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional edge for
    * a checked exception, every such edge leads only to the catch block for {@code catchTypeName},
    * and the label of every such edge is {@code expectedLabel}. So an edge labeled by a supertype of
@@ -394,7 +509,8 @@ public class CFGConstruction {
    */
   private static void checkCloseThrowsCheckedExceptionTo(
       ControlFlowGraph cfg, String expectedLabel, String catchTypeName, String methodName) {
-    boolean reachesCatchBlock = false;
+    // True if some call to close() has an exceptional edge for a checked exception.
+    boolean hasCheckedEdge = false;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
@@ -429,11 +545,11 @@ public class CFGConstruction {
                     + ", found "
                     + successors);
           }
-          reachesCatchBlock = true;
+          hasCheckedEdge = true;
         }
       }
     }
-    if (reachesCatchBlock) {
+    if (hasCheckedEdge) {
       return;
     }
     throw new Error(
@@ -552,24 +668,37 @@ public class CFGConstruction {
   }
 
   /**
-   * Returns the labels of the exceptional edges of the calls to {@code close()} in {@code cfg}.
+   * Throws an Error unless {@code cfg} contains a call to {@code close()} and every such call has
+   * an exceptional successor labeled {@code label}.
    *
    * @param cfg a control flow graph
-   * @return the labels, such as "java.lang.IllegalStateException", of the exceptional edges of the
-   *     calls to {@code close()} in {@code cfg}
+   * @param label the expected label, such as "java.lang.IllegalStateException"
    */
-  private static Set<String> closeThrowsLabels(ControlFlowGraph cfg) {
-    Set<String> result = new HashSet<>();
+  private static void checkEveryCloseThrows(ControlFlowGraph cfg, String label) {
+    int numCloseCalls = 0;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
           && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        numCloseCalls++;
+        boolean found = false;
         for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-          result.add(thrownType.toString());
+          if (thrownType.toString().equals(label)) {
+            found = true;
+          }
+        }
+        if (!found) {
+          throw new Error(
+              "Expected close() to throw "
+                  + label
+                  + ", found "
+                  + exceptionBlock.getExceptionalSuccessors().keySet());
         }
       }
     }
-    return result;
+    if (numCloseCalls == 0) {
+      throw new Error("Expected a call to close()");
+    }
   }
 
   /**
