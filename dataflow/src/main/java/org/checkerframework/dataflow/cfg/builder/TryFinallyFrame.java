@@ -3,6 +3,7 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -61,12 +62,43 @@ import org.plumelib.util.ArrayMap;
   private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
 
   /**
-   * Constructs a TryFinallyFrame.
+   * Two types of exceptions on which this predicate differs never share a copy of this frame's
+   * finally block. The CFG builder uses it when a copy's edges depend on the types that the copy
+   * rethrows.
+   */
+  private final Predicate<TypeMirror> copyDiscriminator;
+
+  /**
+   * Constructs a TryFinallyFrame whose finally-block copies have the same edges, whatever types
+   * they rethrow.
    *
    * @param types a type utility object
    */
   public TryFinallyFrame(Types types) {
+    this(types, type -> false);
+  }
+
+  /**
+   * Constructs a TryFinallyFrame.
+   *
+   * @param types a type utility object
+   * @param copyDiscriminator two types of exceptions on which this predicate differs never share a
+   *     copy of this frame's finally block
+   */
+  public TryFinallyFrame(Types types, Predicate<TypeMirror> copyDiscriminator) {
     this.types = types;
+    this.copyDiscriminator = copyDiscriminator;
+  }
+
+  /**
+   * Returns the predicate that assigns types of exceptions to different copies of this frame's
+   * finally block: two types of exceptions on which the predicate differs never share a copy.
+   *
+   * @return the predicate that assigns types of exceptions to different copies of this frame's
+   *     finally block: two types of exceptions on which the predicate differs never share a copy
+   */
+  public Predicate<TypeMirror> getCopyDiscriminator() {
+    return copyDiscriminator;
   }
 
   @Override

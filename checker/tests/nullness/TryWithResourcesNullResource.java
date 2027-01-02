@@ -14,6 +14,8 @@ class TryWithResourcesNullResource {
     }
   }
 
+  class InnerRes extends Res {}
+
   void existingVariable(@Nullable Res r) {
     try (r) {}
     // :: error: [dereference.of.nullable]
@@ -35,6 +37,14 @@ class TryWithResourcesNullResource {
   void postconditionNewResource() {
     sf = null;
     try (Res r2 = new Res()) {}
+    sf.toString();
+  }
+
+  // The result of a qualified class instance creation is non-null, even though the qualifying
+  // expression might be null.
+  void postconditionQualifiedNewResource(TryWithResourcesNullResource outer) {
+    sf = null;
+    try (Res r2 = outer.new InnerRes()) {}
     sf.toString();
   }
 
