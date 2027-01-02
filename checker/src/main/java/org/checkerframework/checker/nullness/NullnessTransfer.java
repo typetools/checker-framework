@@ -4,7 +4,6 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -33,8 +32,10 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -266,8 +267,8 @@ public class NullnessTransfer
       TransferResult<NullnessValue, NullnessStore> res,
       Node firstNode,
       Node secondNode,
-      NullnessValue firstValue,
-      NullnessValue secondValue,
+      @Nullable NullnessValue firstValue,
+      @Nullable NullnessValue secondValue,
       boolean notEqualTo) {
     res =
         super.strengthenAnnotationOfEqualTo(
@@ -279,7 +280,10 @@ public class NullnessTransfer
       List<Node> secondParts = splitAssignments(secondNode);
       for (Node secondPart : secondParts) {
         JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-        if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
+        // In `(x = x.next) != null`, do not refine `x.next`, which now denotes a different value.
+        // In `(a.next = b.next) != null`, do refine `b.next`, which still denotes the tested value.
+        if (CFAbstractStore.canInsertJavaExpression(secondInternal)
+            && !mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
           thenStore = thenStore == null ? res.getThenStore() : thenStore;
           elseStore = elseStore == null ? res.getElseStore() : elseStore;
           if (notEqualTo) {
@@ -400,21 +404,51 @@ public class NullnessTransfer
     NullnessStore elseStore = result.getElseStore();
     // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
-    // pattern.
-    makeNonNull(thenStore, n.getOperand());
+    // pattern.  But a record accessor that the pattern invokes might reassign the operand, such as
+    // a field, after the test; then the operand expression might be null after the match, unless a
+    // side effect cannot make it null, as for a @MonotonicNonNull field.
+    if (!instanceOfPatternMightChangeOperand(n)
+        || isFieldThatStaysNonNull(thenStore, n.getOperand())) {
+      makeNonNull(thenStore, n.getOperand());
+    }
     LocalVariableNode bindingVar = n.getBindingPatternVariable();
     if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
     }
-    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+    return new ConditionalTransferResult<>(
+        result.getResultValue(), thenStore, elseStore, result.getExceptionalStores());
+  }
+
+  /**
+   * Returns true if {@code node} is a field access that, once it is non-null, remains non-null
+   * after code with arbitrary side effects runs. An example is a {@code @MonotonicNonNull} field
+   * whose receiver is {@code this}. The result is false if the receiver might evaluate to a
+   * different object after the side effects.
+   *
+   * @param store a store; not modified
+   * @param node an expression
+   * @return true if {@code node} is a field access that side effects cannot change from non-null to
+   *     null
+   */
+  private boolean isFieldThatStaysNonNull(NullnessStore store, Node node) {
+    if (!(JavaExpression.fromNode(node) instanceof FieldAccess fieldAccess)
+        || fieldAccess.containsOfClass(MethodCall.class)
+        || fieldAccess.getReceiver().isAssignableByOtherCode()) {
+      return false;
+    }
+    NullnessStore storeAfterSideEffect = store.copy();
+    storeAfterSideEffect.insertValue(fieldAccess, NONNULL);
+    storeAfterSideEffect.updateForUnknownSideEffect();
+    NullnessValue value = storeAfterSideEffect.getValue(fieldAccess);
+    return value != null && AnnotationUtils.containsSame(value.getAnnotations(), NONNULL);
   }
 
   @Override
   protected void refineCaseLabelBindingVariable(
-      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
-    super.refineCaseLabelBindingVariable(store, varTree, selector);
+      NullnessStore store, JavaExpression bindingExpr, @Nullable NullnessValue matchedValue) {
+    super.refineCaseLabelBindingVariable(store, bindingExpr, matchedValue);
     // A type pattern that is a case label does not match null (JLS 14.11.1.2).
-    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+    store.insertValue(bindingExpr, NONNULL);
   }
 
   @Override
