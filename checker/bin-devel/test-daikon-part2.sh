@@ -14,7 +14,7 @@ source "$SCRIPT_DIR"/clone-related.sh
 echo "running \"./gradlew assembleForJavac\" for checker-framework"
 gradle_retry assembleForJavac -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.internal.http.connectionTimeout=60000
 
-"$SCRIPT_DIR/.git-scripts/git-clone-related" codespecs daikon "$DOWNSTREAM_DIR/daikon"
+clone_downstream codespecs daikon
 cd "$DOWNSTREAM_DIR/daikon"
 git log | head -n 5
 

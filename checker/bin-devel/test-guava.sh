@@ -12,7 +12,7 @@ source "$SCRIPT_DIR"/clone-related.sh
 
 gradle_retry assembleForJavac -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.internal.http.connectionTimeout=60000
 
-"$SCRIPT_DIR/.git-scripts/git-clone-related" typetools guava "$DOWNSTREAM_DIR/guava"
+clone_downstream typetools guava
 cd "$DOWNSTREAM_DIR/guava"
 
 if [ "$TRAVIS" = "true" ]; then
