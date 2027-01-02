@@ -17,7 +17,9 @@ import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -31,6 +33,7 @@ import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.cfg.visualize.StringCFGVisualizer;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
@@ -40,14 +43,18 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.framework.qual.MonotonicQualifier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.AnnotationWithMetaAnnotation;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.MapsP;
@@ -253,13 +260,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
       // Update this value.
       // `thisValue` is the abstract value of the expression `this`.  A callee with a
-      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself.
+      // `@SideEffectsOnly` annotation can change it only if the annotation lists `this` itself or
+      // an
+      // expression that might denote the same object.
       // (At call site `x.m()`, the callee's `this` corresponds to `x`.)
-      boolean thisIsSideEffected =
-          seOnlyExpressions == null
-              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference);
       if (sideEffectsUnrefineAliases
-          && thisIsSideEffected
+          && thisValue != null
+          && (seOnlyExpressions == null
+              || seOnlyExpressions.stream().anyMatch(je -> je instanceof ThisReference)
+              || mightDenoteSideEffectedObject(
+                  new ThisReference(thisValue.getUnderlyingType()),
+                  unrefinableReceiverJe,
+                  seOnlyExpressions))
           && !(unrefinableReceiverJe instanceof ThisReference)
           && !(unrefinableReceiverJe instanceof SuperReference)) {
         thisValue = null;
@@ -276,9 +288,21 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
 
       // Update array values.
-      arrayValues
-          .entrySet()
-          .removeIf(e -> isSideEffected(e.getKey(), unrefinableReceiverJe, seOnlyExpressions));
+      Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+      while (arrayValuesIterator.hasNext()) {
+        Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
+        if (isSideEffected(entry.getKey(), unrefinableReceiverJe, seOnlyExpressions)) {
+          V newValue =
+              sideEffectsUnrefineAliases
+                  ? null
+                  : newValueAfterPossibleAssignment(entry.getKey(), entry.getValue());
+          if (newValue == null) {
+            arrayValuesIterator.remove();
+          } else {
+            entry.setValue(newValue);
+          }
+        }
+      }
 
       // Update information about method calls.
       methodCallExpressions
@@ -297,12 +321,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
-   * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
-   * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
-   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. It treats
-   * accesses of a static field through different qualifiers as the same expression. This is the
-   * counterpart of the exact-equality test used at the declaration site in {@code
-   * DisallowedSideEffects}, which checks what the method body actually modifies.
+   * #mayChangeValue} holds of it and one of those expressions, or if side effects unrefine aliases
+   * and {@link #mightDenoteSideEffectedObject} holds of it and those expressions. Those expressions
+   * use {@code this} rather than {@code super}, so this method first replaces every {@code super}
+   * in {@code expr} by {@code this}; for example, it compares a stored {@code super.f} as {@code
+   * this.f}. It treats accesses of a static field through different qualifiers as the same
+   * expression. This is the counterpart of the exact-equality test used at the declaration site in
+   * {@code DisallowedSideEffects}, which checks what the method body actually modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -333,28 +358,227 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     if (sideEffectsOnlyExpressions != null) {
-      // The side-effected expressions use `this` rather than `super` (see
-      // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
-      // `super.f` might use `super`.  The rewritten expression still refers to the same field or
-      // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
-      // field that hides `f`.
-      JavaExpression exprWithThis = JavaExpression.superToThis(expr);
-      if (sideEffectsOnlyExpressions.stream()
-          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly))) {
-        return true;
-      }
-      // `mayChangeValue` compares expressions syntactically, but `A.f` and `B.f` denote the same
-      // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
-      // expressions with each static field qualified by its declaring class.  The comparison above
-      // is necessary too:  only it relates the static call `A.m(x)` to a side-effected `A.f`.
-      JavaExpression exprWithDeclaringClass =
-          JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
-      return sideEffectsOnlyExpressions.stream()
-          .map(seOnly ->
-              JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes()))
-          .anyMatch(seOnly -> mayChangeValue(exprWithDeclaringClass, seOnly));
+      return sideEffectsOnlyMayChangeValue(analysis, expr, sideEffectsOnlyExpressions)
+          || (analysis.atypeFactory.sideEffectsUnrefineAliases
+              && mightDenoteSideEffectedObject(
+                  expr, notSideEffectedExpression, sideEffectsOnlyExpressions));
     }
     return true;
+  }
+
+  /**
+   * Returns true if a call that side-effects only the given expressions might modify the object
+   * that {@code expr} denotes, because that object might be the same object as one of those
+   * expressions, or might be reached from such an object through final instance fields (see {@link
+   * #mayBeReachedFromAlias}).
+   *
+   * <p>Such a call does not change which object {@code expr} denotes, so this matters only if
+   * {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases} is true. For example, after a
+   * call that clears the list {@code list}, a local variable {@code alias} that might hold the same
+   * list is no longer known to hold a non-empty list.
+   *
+   * @param expr an expression
+   * @param notSideEffectedExpression an expression whose object's type qualifiers the call does not
+   *     change, or null
+   * @param sideEffectsOnlyExpressions the expressions that the call might side-effect
+   * @return true if the call might modify the object that {@code expr} denotes
+   */
+  private boolean mightDenoteSideEffectedObject(
+      JavaExpression expr,
+      @Nullable JavaExpression notSideEffectedExpression,
+      List<JavaExpression> sideEffectsOnlyExpressions) {
+    if (!denotesModifiableObject(expr)) {
+      return false;
+    }
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    // The side-effected expressions use `this` rather than `super`, but the receiver of a call
+    // `super.m()` is `super`.
+    JavaExpression notSideEffectedWithThis =
+        notSideEffectedExpression == null
+            ? null
+            : JavaExpression.superToThis(notSideEffectedExpression);
+    for (JavaExpression seOnly : sideEffectsOnlyExpressions) {
+      if (!seOnly.equals(notSideEffectedWithThis)
+          && denotesModifiableObject(seOnly)
+          && mayBeReachedFromAlias(analysis, exprWithThis, seOnly)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a call that side-effects only the given expressions (the viewpoint-adapted
+   * expressions of a {@code @SideEffectsOnly} annotation; see {@link
+   * CFAbstractAnalysis#getSideEffectsOnlyExpressions}) might change the value of {@code expr}: that
+   * is, if {@link #mayChangeValue} holds of {@code expr} and one of those expressions. This is the
+   * test that {@link #isSideEffected} uses for a call to a {@code @SideEffectsOnly} method.
+   *
+   * <p>For an expression that the call passes as a field or array element that the call cannot
+   * reassign (see {@link #sideEffectsOnlyContentsOfLocation}), this method instead uses {@link
+   * #sideEffectedContentsMayChangeValue}, which is more precise.
+   *
+   * <p>This method treats accesses of a static field through different qualifiers as the same
+   * expression.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression
+   * @param sideEffectsOnlyExpressions the expressions that a call might side-effect
+   * @return true if modifying {@code sideEffectsOnlyExpressions}, or anything reached through them,
+   *     might change the value of {@code expr}
+   */
+  static boolean sideEffectsOnlyMayChangeValue(
+      CFAbstractAnalysis<?, ?, ?> analysis,
+      JavaExpression expr,
+      List<JavaExpression> sideEffectsOnlyExpressions) {
+    // The side-effected expressions use `this` rather than `super` (see
+    // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
+    // `super.f` might use `super`.  The rewritten expression still refers to the same field or
+    // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
+    // field that hides `f`.
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    // `mayChangeValue` compares some expressions syntactically, but `A.f` and `B.f` denote the same
+    // location if the classes `A` and `B` inherit the static field `f`.  So also compare the
+    // expressions with each static field qualified by its declaring class.  The comparison of the
+    // original expressions is necessary too:  only it relates the static call `A.m(x)` to a
+    // side-effected `A.f`.
+    JavaExpression exprWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(exprWithThis, analysis.getTypes());
+    return sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> {
+          JavaExpression seOnlyWithDeclaringClass =
+              JavaExpression.qualifyStaticFieldsByDeclaringClass(seOnly, analysis.getTypes());
+          // Pass `seOnly` itself, rather than `seOnlyWithDeclaringClass`, to
+          // `sideEffectsOnlyContentsOfLocation`, which looks it up by identity (see
+          // `CFAbstractAnalysis.designatesSideEffectedObject`).
+          if (sideEffectsOnlyContentsOfLocation(analysis, seOnly)) {
+            return sideEffectedContentsMayChangeValue(analysis, exprWithThis, seOnly)
+                || sideEffectedContentsMayChangeValue(
+                    analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass);
+          } else {
+            return mayChangeValue(analysis, exprWithThis, seOnly)
+                || mayChangeValue(analysis, exprWithDeclaringClass, seOnlyWithDeclaringClass);
+          }
+        });
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is a field access or an array access, and a call that
+   * side-effects it might modify the object that the location holds but cannot reassign any
+   * location that holds the object. That is the case if {@code seOnlyExpr} designates an object
+   * rather than a location (see {@link CFAbstractAnalysis#designatesSideEffectedObject}), and the
+   * object reaches no other mutable object through which the call might reassign the location. For
+   * example, a call {@code touch(rows[0])} to a method that is annotated as
+   * {@code @SideEffectsOnly("#1")} does not reassign {@code rows[0]} if {@code rows} is an {@code
+   * int[][]}.
+   *
+   * <p>Returns false if side effects unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), because then modifying an object
+   * might change the abstract value of a location that holds it, even if the location is not
+   * reassigned.
+   *
+   * @param analysis the analysis
+   * @param seOnlyExpr an expression that a call side-effects
+   * @return true if {@code seOnlyExpr} is a field access or an array access, and the call modifies
+   *     only the object that it holds
+   */
+  private static boolean sideEffectsOnlyContentsOfLocation(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
+        || analysis.atypeFactory.sideEffectsUnrefineAliases
+        || !analysis.designatesSideEffectedObject(seOnlyExpr)) {
+      return false;
+    }
+    CFAbstractTransfer<?, ?, ?> transfer = analysis.getTransferFunction();
+    return transfer != null && transfer.reachesNoOtherMutableObject(seOnlyExpr.getType());
+  }
+
+  /**
+   * Returns true if modifying the object that {@code seOnlyExpr} denotes, without modifying any
+   * other object, might change the value of {@code expr}. Unlike {@link #mayChangeValue}, this
+   * method accounts for the fact that the location that {@code seOnlyExpr} denotes is not
+   * reassigned. For example, if {@code seOnlyExpr} is {@code b[0]}, which holds an {@code int[]},
+   * this method returns false for {@code a[0]} and for {@code b[0]}, but true for {@code a[0][1]},
+   * because {@code a[0]} might be the same array as {@code b[0]}.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr a field access or an array access for which {@link
+   *     #sideEffectsOnlyContentsOfLocation} returns true, possibly with its static fields qualified
+   *     by their declaring classes
+   * @return true if modifying only the object that {@code seOnlyExpr} denotes might change the
+   *     value of {@code expr}
+   */
+  private static boolean sideEffectedContentsMayChangeValue(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (expr instanceof FieldAccess fieldAccess) {
+      if (fieldAccess.isStatic()) {
+        // A static field is not part of any object.
+        return false;
+      }
+      JavaExpression receiver = fieldAccess.getReceiver();
+      return (!fieldAccess.isFinal() && mayBeReachedFromAlias(analysis, receiver, seOnlyExpr))
+          || sideEffectedContentsMayChangeValue(analysis, receiver, seOnlyExpr);
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      JavaExpression array = arrayAccess.getArray();
+      return mayBeReachedFromAlias(analysis, array, seOnlyExpr)
+          || sideEffectedContentsMayChangeValue(analysis, array, seOnlyExpr)
+          || sideEffectedContentsMayChangeValue(analysis, arrayAccess.getIndex(), seOnlyExpr);
+    } else {
+      // This is conservative for an expression such as a method call that contains `seOnlyExpr`.
+      return mayChangeValue(analysis, expr, seOnlyExpr);
+    }
+  }
+
+  /**
+   * Returns true if a call that side-effects the given expression, which designates an object (see
+   * {@link CFAbstractAnalysis#designatesSideEffectedObject}), might write the field or array
+   * element that {@code location} denotes. The call might write a field or element of the object
+   * that {@code seOnlyExpr} denotes or of an object reached through it, so this method returns true
+   * if the object that holds {@code location} (the receiver of a field access, or the array of an
+   * array access) might be such an object.
+   *
+   * <p>Unlike {@link #sideEffectsOnlyMayChangeValue}, this method does not consider the location
+   * that holds the object that {@code seOnlyExpr} denotes to be written. For example, a call {@code
+   * touch(h.box)} to a method that is annotated as {@code @SideEffectsOnly("#1")} might write
+   * {@code h.box.value}, but it does not reassign {@code h.box} unless {@code h} might be reached
+   * through {@code h.box}.
+   *
+   * <p>This method determines whether the holder might be reached through {@code seOnlyExpr} only
+   * syntactically, through aliasing, and through final fields (see {@link #mayChangeValue} and
+   * {@link #mayBeReachedFromAlias}). It does not account for an object that is reached through a
+   * non-final field of the object that {@code seOnlyExpr} denotes: for example, {@code h.box} might
+   * have a field that refers back to {@code h}, even if no object is both of the type of {@code h}
+   * and of the type of {@code h.box}. Therefore, a caller should use this method only when that
+   * object reaches no mutable object other than itself, such as an {@code int[]}.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param location a field access or an array access
+   * @param seOnlyExpr an expression that a call side-effects and that designates an object
+   * @return true if the call might write the location that {@code location} denotes
+   */
+  static boolean sideEffectedObjectMayHoldLocation(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression location, JavaExpression seOnlyExpr) {
+    JavaExpression holder;
+    // A static field is not part of any object, so it is written only if `seOnlyExpr` is a class
+    // name that its receiver contains.
+    boolean isStaticField = false;
+    if (location instanceof FieldAccess fieldAccess) {
+      isStaticField = fieldAccess.isStatic();
+      holder = fieldAccess.getReceiver();
+    } else if (location instanceof ArrayAccess arrayAccess) {
+      holder = arrayAccess.getArray();
+    } else {
+      throw new BugInCF("Not a field access or an array access: " + location);
+    }
+    holder = JavaExpression.superToThis(holder);
+    boolean seOnlyIsObject = !isStaticField && denotesModifiableObject(seOnlyExpr);
+    // `mayChangeValue` determines whether `holder` might be reached through `seOnlyExpr`
+    // syntactically or through a non-final field of an alias, and `mayBeReachedFromAlias` whether
+    // `holder` itself might be an alias or be reached from one through final fields.  The receiver
+    // of a static field is not an object that holds it.
+    return mayChangeValue(analysis, holder, seOnlyExpr)
+        || (seOnlyIsObject && mayBeReachedFromAlias(analysis, holder, seOnlyExpr));
   }
 
   /**
@@ -367,11 +591,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>It is also the case when {@code expr} contains a method call through which {@code
    * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
    *
-   * <p>This method is unsound for two array accesses that might denote the same element without
-   * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
-   * of {@code a[i]} survives a call to a {@code @SideEffectsOnly("a[0]")} method even when {@code
-   * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
-   * same, unless the two index expressions are known to differ.
+   * <p>It is also the case when {@code seOnlyExpr} is an array access and {@code expr} contains an
+   * access of an array element that might be the same element; see {@link
+   * #containsAliasedArrayAccess}. For example, after a call to a method that is annotated as
+   * {@code @SideEffectsOnly("#1[0]")} with argument {@code a}, the refinement of {@code a[i]} is
+   * discarded because {@code i} might be 0.
+   *
+   * <p>It is also the case when {@code seOnlyExpr} is a class name and {@code expr} contains an
+   * access of a static field that the class declares, through any qualifier; see {@link
+   * #containsStaticFieldOfClass}.
    *
    * <p>It is also the case when {@code seOnlyExpr} is a field access and {@code expr} contains an
    * access of the same field on a receiver that might be the same object; see {@link
@@ -380,28 +608,247 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
-   * @param expr an expression whose value is stored in this store
+   * <p>It is also the case when {@code seOnlyExpr} denotes an object, and {@code expr} contains an
+   * access of a non-final instance field of, or of an element of, an object that might be the same
+   * object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}. For example, after a call to
+   * a method that is annotated as {@code @SideEffectsOnly("#1")} with argument {@code b}, the
+   * refinement of {@code a.f} and of {@code a[0]} is discarded because {@code a} might be {@code
+   * b}. That holds as well when {@code seOnlyExpr} is a field or array element that the annotation
+   * lists as a location, such as {@code this.box}: the call might modify the object that the
+   * location holds, not only reassign the location. Likewise for an object that {@code expr}
+   * reaches from such an object through final fields, such as the object that {@code a.inner}
+   * refers to if {@code inner} is final.
+   *
+   * <p>This method is unsound for an object that is reached from {@code seOnlyExpr} but that {@code
+   * expr} does not access through {@code seOnlyExpr} or through an object that might be the same
+   * object as {@code seOnlyExpr}. For example, after {@code c = a.inner}, a call to a method that
+   * is annotated as {@code @SideEffectsOnly("#1")} with argument {@code a} might write {@code
+   * a.inner.v}, but this method returns false for {@code c.v} and {@code a} when no object is both
+   * of the type of {@code c} and of the type of {@code a}. TODO: account for the objects that are
+   * reached from {@code seOnlyExpr}. Doing so by types alone would discard nearly every refinement
+   * of a field: an object of a non-final class might belong to a subclass that reaches an object of
+   * any type, and a method that is annotated as {@code SideEffectsOnly("this")} might write any
+   * field of that subclass.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private static boolean mayChangeValue(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    return mayChangeValueIgnoringCalls(analysis, expr, seOnlyExpr)
+        || callMayChangeValue(analysis, expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if modifying {@code seOnlyExpr}, or anything reached through it, might change the
+   * value of {@code expr} in one of the ways that {@link #mayChangeValue} describes, other than by
+   * changing the value of a method call within {@code expr} (see {@link #callMayChangeValue}).
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}, without
+   *     regard to the state that method calls within {@code expr} read
+   */
+  private static boolean mayChangeValueIgnoringCalls(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
-        || containsAliasedFieldAccess(expr, seOnlyExpr)
-        || callMayChangeValue(expr, seOnlyExpr);
+        || containsStaticFieldOfClass(expr, seOnlyExpr)
+        || containsAliasedFieldAccess(analysis, expr, seOnlyExpr)
+        || containsAliasedArrayAccess(analysis, expr, seOnlyExpr)
+        || containsAccessOfAlias(analysis, expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is a class name and {@code expr} contains, as a
+   * subexpression, an access of a static field that the class declares. An annotation such as
+   * {@code @SideEffectsOnly("Base.class")} permits writes to the static fields that {@code Base}
+   * declares, which {@code expr} might access through another qualifier, as {@code Child.f} does
+   * for a static field {@code f} that {@code Base} declares and {@code Child} inherits. Such an
+   * access does not contain {@code Base} syntactically.
+   *
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code seOnlyExpr} is a class name and {@code expr} contains an access of a
+   *     static field that the class declares
+   */
+  private static boolean containsStaticFieldOfClass(
+      JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof ClassName)) {
+      return false;
+    }
+    TypeElement seOnlyClass = TypesUtils.getTypeElement(seOnlyExpr.getType());
+    if (seOnlyClass == null) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.isStatic()) {
+          TypeElement declaringClass = ElementUtils.enclosingTypeElement(fieldAccess.getField());
+          if (declaringClass != null && declaringClass.equals(seOnlyClass)) {
+            found[0] = true;
+          }
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if {@code expr} contains, as a subexpression, an access of a non-final instance
+   * field whose receiver, or an access of an element of an array that, might be the same object as
+   * {@code seOnlyExpr}, as {@link #mayBeSameObject} determines, or might be reached from such an
+   * object through final instance fields (see {@link #mayBeReachedFromAlias}). A call that
+   * side-effects {@code seOnlyExpr} might write any such field or element.
+   *
+   * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type,
+   * is the null literal (as when the annotation lists a formal parameter and the call passes {@code
+   * null}), or is a class name.
+   *
+   * <p>A field access or an array access that the {@code @SideEffectsOnly} annotation lists as a
+   * location, such as {@code this.box}, is treated like any other expression that denotes an
+   * object: the annotation permits the call to modify the object that the location holds, as by
+   * {@code this.box.v = -1}, and not only to reassign the location (see {@link
+   * CFAbstractAnalysis#designatesSideEffectedObject}).
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code expr} contains an access of a non-final field or an element of an object
+   *     that might alias {@code seOnlyExpr}
+   */
+  private static boolean containsAccessOfAlias(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!denotesModifiableObject(seOnlyExpr)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (!fieldAccess.isStatic()
+            && !fieldAccess.isFinal()
+            && mayBeReachedFromAlias(analysis, fieldAccess.getReceiver(), seOnlyExpr)) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (mayBeReachedFromAlias(analysis, arrayAccess.getArray(), seOnlyExpr)) {
+          found[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if the object that {@code receiver} denotes might be the same object as {@code
+   * seOnlyExpr}, or might be reached from such an object through final instance fields. For
+   * example, if {@code inner} is a final field, then {@code b.inner} might be reached from {@code
+   * a} when {@code b} might be the same object as {@code a}: the finality of {@code inner} prevents
+   * reassigning {@code b.inner}, but not modifying the object that it refers to.
+   *
+   * <p>The receiver of a non-final field in the chain need not be checked here: {@link
+   * #containsAccessOfAlias} checks that field access itself, as a subexpression of the access whose
+   * receiver it is.
+   *
+   * <p>If {@code seOnlyExpr} is an array creation, then the array that it yields is fresh, so it is
+   * not the same object as any object that {@code receiver} denotes. But the call might reach, and
+   * side-effect, an object that an initializer of the array creation supplies, so this method
+   * checks each initializer in place of the array creation (see {@link #mayBeSameObject}). As for
+   * any {@code seOnlyExpr} (see {@link #mayChangeValue}), this is unsound for an object that is
+   * reached from an initializer, such as the array that {@code h.array} refers to for {@code new
+   * Holder[] {h}}, when {@code receiver} does not access it through an object that might be the
+   * same object as the initializer.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param receiver the receiver of a field access or the array of an array access
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might
+   *     be reached from it through final instance fields
+   */
+  private static boolean mayBeReachedFromAlias(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {
+    JavaExpression object = receiver;
+    while (true) {
+      if (mayBeSameObject(analysis, object, seOnlyExpr)) {
+        return true;
+      }
+      if (object instanceof FieldAccess fieldAccess
+          && !fieldAccess.isStatic()
+          && fieldAccess.isFinal()) {
+        object = fieldAccess.getReceiver();
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if the object that {@code object} denotes might be the same object as {@code
+   * seOnlyExpr}, or (if {@code seOnlyExpr} is an array creation) as an element that the array
+   * creation stores in the fresh array. A fresh array is not the same object as any existing
+   * object, but a call that side-effects it might modify the objects that its initializers supply.
+   *
+   * <p>Returns false if {@code object} is an array creation, because each evaluation of it yields a
+   * fresh array. A client that cares about the objects that the initializers of {@code object}
+   * supply must check them itself.
+   *
+   * <p>If {@code seOnlyExpr} is an element of an array creation, as in {@code (new Object[]
+   * {b})[0]}, then the only existing objects that it might denote are those that the initializers
+   * supply, so this method treats {@code seOnlyExpr} like the array creation.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param object an expression that denotes an object
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation or an
+   *     element of one, one of the array creation's initializers
+   */
+  private static boolean mayBeSameObject(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
+    if (object instanceof ArrayCreation) {
+      return false;
+    }
+    JavaExpression seOnlyArray =
+        seOnlyExpr instanceof ArrayAccess arrayAccess ? arrayAccess.getArray() : seOnlyExpr;
+    if (seOnlyArray instanceof ArrayCreation arrayCreation) {
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand
+        // (`Box`), but it denotes a `Class` object, which the call cannot modify.
+        if (denotesModifiableObject(initializer)
+            && mayBeSameObject(analysis, object, initializer)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return analysis.canAlias(object, seOnlyExpr);
   }
 
   /**
    * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
    * subexpression, an access of the same field (the same element, not merely the same name) whose
-   * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link #canAlias}
-   * determines. Accesses of different fields never match, even if one field hides the other.
+   * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link
+   * CFAbstractAnalysis#canAlias} determines, or that is a static field. Accesses of different
+   * fields never match, even if one field hides the other.
    *
-   * @param expr an expression whose value is stored in this store
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if {@code expr} contains an access of the field that {@code seOnlyExpr} accesses,
    *     on a receiver that might alias that of {@code seOnlyExpr}
    */
-  private boolean containsAliasedFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private static boolean containsAliasedFieldAccess(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
     if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)) {
       return false;
     }
@@ -411,14 +858,95 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        // A static field is the same location regardless of the receiver.
         if (fieldAccess.getField().equals(seOnlyField)
-            && canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
+            && (fieldAccess.isStatic()
+                || analysis.canAlias(fieldAccess.getReceiver(), seOnlyReceiver))) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
       }
     }.scan(expr, null);
     return found[0];
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is an array access and {@code expr} contains, as a
+   * subexpression, an array access that might denote the same element: the two arrays might be the
+   * same object, as {@link CFAbstractAnalysis#canAlias} determines, and the two indices are not
+   * different literals.
+   *
+   * <p>An access whose array is an array creation, whether in {@code seOnlyExpr} or in {@code
+   * expr}, matches no other access, because a fresh array is not the same object as any existing
+   * array. {@link #containsAccessOfAlias} accounts for an existing object that the element of a
+   * fresh array in {@code seOnlyExpr} refers to.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code expr} contains an access of an array element that might be the one that
+   *     {@code seOnlyExpr} accesses
+   */
+  private static boolean containsAliasedArrayAccess(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof ArrayAccess seOnlyArrayAccess)) {
+      return false;
+    }
+    JavaExpression seOnlyArray = seOnlyArrayAccess.getArray();
+    if (seOnlyArray instanceof ArrayCreation) {
+      return false;
+    }
+    JavaExpression seOnlyIndex = seOnlyArrayAccess.getIndex();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (!(arrayAccess.getArray() instanceof ArrayCreation)
+            && !areDifferentLiteralIndices(arrayAccess.getIndex(), seOnlyIndex)
+            && analysis.canAlias(arrayAccess.getArray(), seOnlyArray)) {
+          found[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if the given array indices are integral or character literals with different
+   * numeric values, as {@code 0} and {@code '\1'} are.
+   *
+   * @param index1 an array index
+   * @param index2 an array index
+   * @return true if {@code index1} and {@code index2} are integral or character literals with
+   *     different numeric values
+   */
+  private static boolean areDifferentLiteralIndices(JavaExpression index1, JavaExpression index2) {
+    Long value1 = literalIndexValue(index1);
+    Long value2 = literalIndexValue(index2);
+    return value1 != null && value2 != null && !value1.equals(value2);
+  }
+
+  /**
+   * Returns the numeric value of the given array index if it is an integral or character literal,
+   * or null otherwise. For example, the result for {@code '\1'} is 1.
+   *
+   * @param index an array index
+   * @return the numeric value of {@code index} if it is an integral or character literal, or null
+   */
+  private static @Nullable Long literalIndexValue(JavaExpression index) {
+    if (index instanceof ValueLiteral literal) {
+      Object value = literal.getValue();
+      if (value instanceof Integer
+          || value instanceof Long
+          || value instanceof Short
+          || value instanceof Byte) {
+        return ((Number) value).longValue();
+      } else if (value instanceof Character c) {
+        return (long) c.charValue();
+      }
+    }
+    return null;
   }
 
   /**
@@ -447,27 +975,41 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * JavaExpression#containsSyntacticEqualJavaExpression}, because a receiver or array is not
    * compared against {@code seOnlyExpr} but is descended into here.
    *
-   * @param expr an expression whose value is stored in this store
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of expr, by changing the
    *     value of a call within {@code expr}
    */
-  private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private static boolean callMayChangeValue(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
     if (expr instanceof MethodCall methodCall) {
-      if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
+      if (mayReach(analysis, methodCall.getReceiver(), seOnlyExpr)) {
         return true;
       }
       for (JavaExpression argument : methodCall.getArguments()) {
-        if (mayReach(argument, seOnlyExpr)) {
+        if (mayReach(analysis, argument, seOnlyExpr)) {
           return true;
         }
       }
       return false;
     } else if (expr instanceof FieldAccess fieldAccess) {
-      return callMayChangeValue(fieldAccess.getReceiver(), seOnlyExpr);
+      return callMayChangeValue(analysis, fieldAccess.getReceiver(), seOnlyExpr);
     } else if (expr instanceof ArrayAccess arrayAccess) {
-      return callMayChangeValue(arrayAccess.getArray(), seOnlyExpr)
-          || callMayChangeValue(arrayAccess.getIndex(), seOnlyExpr);
+      return callMayChangeValue(analysis, arrayAccess.getArray(), seOnlyExpr)
+          || callMayChangeValue(analysis, arrayAccess.getIndex(), seOnlyExpr);
+    } else if (expr instanceof ArrayCreation arrayCreation) {
+      for (JavaExpression dimension : arrayCreation.getDimensions()) {
+        if (dimension != null && callMayChangeValue(analysis, dimension, seOnlyExpr)) {
+          return true;
+        }
+      }
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        if (callMayChangeValue(analysis, initializer, seOnlyExpr)) {
+          return true;
+        }
+      }
+      return false;
     } else {
       return false;
     }
@@ -476,15 +1018,145 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
    *
+   * <p>That is the case if {@code input} might be the same object as {@code seOnlyExpr} or be
+   * reached from it through final instance fields (see {@link #mayBeReachedFromAlias}), even when
+   * neither expression contains the other. For example, after a call to a method that is annotated
+   * as {@code @SideEffectsOnly("#1")} with argument {@code b}, the refinement of {@code a.get()} is
+   * discarded because {@code a} might be {@code b}, and {@code get()} might read a field that the
+   * call writes. This does not hold if either object is immutable, such as a {@code String} (see
+   * {@link CFAbstractTransfer#isImmutableWithSubtypes}): the call cannot modify an immutable {@code
+   * seOnlyExpr}, and the stored call reads no mutable state through an immutable {@code input}. For
+   * example, a call that side-effects only a {@code String} {@code otherKey} does not change {@code
+   * a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
+   *
+   * <p>It is also the case if {@code seOnlyExpr} is a field, an array element, or the result of a
+   * method call that is reached from an object that might be the same object as {@code input} (see
+   * {@link #isReachedFromAliasOf}). For example, a call that side-effects {@code c.inner} or {@code
+   * c.getInner()} might change the value of {@code a.getInnerItem()}, if {@code a} might be {@code
+   * c}.
+   *
+   * <p>If {@code input} is an array creation, then the fresh array is not the same object as {@code
+   * seOnlyExpr}, but {@code seOnlyExpr} might be reached through an initializer. For example, after
+   * a call that side-effects {@code b}, the refinement of {@code getFirst(new Getter[] {a})} is
+   * discarded if {@code a} might be {@code b}.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
    * @return true if {@code seOnlyExpr} might be reached through {@code input}
    */
-  private boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
-    // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
-    // itself a method call.
-    return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(input, seOnlyExpr);
+  private static boolean mayReach(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
+        || mayChangeValueIgnoringCalls(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    if (input instanceof ArrayCreation arrayCreation) {
+      // Do not call `callMayChangeValue` on `input`.  It would examine the calls in each
+      // initializer, which the recursive call to `mayReach` also does, so the running time would be
+      // exponential in the nesting depth of calls to varargs methods.
+      for (JavaExpression dimension : arrayCreation.getDimensions()) {
+        if (dimension != null && callMayChangeValue(analysis, dimension, seOnlyExpr)) {
+          return true;
+        }
+      }
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        if (mayReach(analysis, initializer, seOnlyExpr)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    // This handles a nested call such as `x.getA().getB()`, whose receiver is itself a method call.
+    if (callMayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    if (!denotesModifiableObject(input)
+        || CFAbstractTransfer.isImmutableWithSubtypes(input.getType())) {
+      return false;
+    }
+    // This does not depend on the type of `seOnlyExpr`, because the call might write the location
+    // that `seOnlyExpr` denotes even if the location holds a primitive or an immutable object.
+    if (isReachedFromAliasOf(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    return denotesModifiableObject(seOnlyExpr)
+        && !CFAbstractTransfer.isImmutableWithSubtypes(seOnlyExpr.getType())
+        && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is an instance field access, an array access, or a method
+   * call, and an object through which {@code seOnlyExpr} is reached might be the same object as
+   * {@code input}. Such an object is the one that holds the field or element, the receiver or an
+   * argument of the method call, or an object through which one of those is reached. For example,
+   * if {@code seOnlyExpr} is {@code c.boxes[0]}, this method returns true if {@code input} might be
+   * the same object as {@code c.boxes} or as {@code c}. If {@code seOnlyExpr} is {@code
+   * c.getInner()}, this method returns true if {@code input} might be the same object as {@code c},
+   * because the call might return an object that {@code c} reaches.
+   *
+   * <p>This method does not test whether {@code input} might be the same object as {@code
+   * seOnlyExpr} itself; {@link #mayBeReachedFromAlias} does that.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param input an expression that denotes an object
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code seOnlyExpr} is a field, array element, or method call result that might
+   *     be reached from an object that might be the same object as {@code input}
+   */
+  private static boolean isReachedFromAliasOf(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr instanceof FieldAccess fieldAccess) {
+      return !fieldAccess.isStatic()
+          && isOrIsReachedFromAliasOf(analysis, input, fieldAccess.getReceiver());
+    } else if (seOnlyExpr instanceof ArrayAccess arrayAccess) {
+      return isOrIsReachedFromAliasOf(analysis, input, arrayAccess.getArray());
+    } else if (seOnlyExpr instanceof MethodCall methodCall) {
+      if (isOrIsReachedFromAliasOf(analysis, input, methodCall.getReceiver())) {
+        return true;
+      }
+      for (JavaExpression argument : methodCall.getArguments()) {
+        if (isOrIsReachedFromAliasOf(analysis, input, argument)) {
+          return true;
+        }
+      }
+      return false;
+    } else {
+      return false;
+    }
+  }
+
+  /**
+   * Returns true if {@code source} might be the same object as {@code input}, or might be reached
+   * from an object that might be the same object as {@code input} (see {@link
+   * #isReachedFromAliasOf}). Returns false if {@code source} is a class name, such as the receiver
+   * of a static method call, or is null or a primitive value.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param input an expression that denotes an object
+   * @param source an expression through which a side-effected expression is reached
+   * @return true if {@code source} might be, or might be reached from, the same object as {@code
+   *     input}
+   */
+  private static boolean isOrIsReachedFromAliasOf(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression source) {
+    return denotesModifiableObject(source)
+        && (mayBeSameObject(analysis, input, source)
+            || isReachedFromAliasOf(analysis, input, source));
+  }
+
+  /**
+   * Returns true if {@code expr} might denote an object that a call can modify: that is, if it does
+   * not have a primitive type, is not the null literal, and is not a class name. A class name, such
+   * as the receiver of a static call or a class literal such as {@code Box.class}, has the type of
+   * the class it names, but it denotes no object that a call can modify.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} might denote an object that a call can modify
+   */
+  private static boolean denotesModifiableObject(JavaExpression expr) {
+    TypeKind kind = expr.getType().getKind();
+    return !kind.isPrimitive() && kind != TypeKind.NULL && !(expr instanceof ClassName);
   }
 
   /**
@@ -502,7 +1174,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return the field's value after the method call, or {@code null} if the field should be removed
    *     from the store
    */
-  protected V newFieldValueAfterMethodCall(
+  protected @Nullable V newFieldValueAfterMethodCall(
       FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
     // Handle unassignable fields.
     if (!fieldAccess.isAssignableByOtherCode()) {
@@ -511,6 +1183,56 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
     // Handle fields with monotonic annotations.
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns the value of {@code expr} after a side effect that might or might not assign {@code
+   * expr} or a part of it, or {@code null} if {@code expr} should be removed from the store. An
+   * example is the value of {@code a[0]} after the assignment {@code b[i] = x} or after a method
+   * call.
+   *
+   * <p>This default implementation returns {@code null}.
+   *
+   * @param expr a field access or an array access
+   * @param value the value of {@code expr} before the side effect
+   * @return the value of {@code expr} after the side effect, or {@code null} if {@code expr} should
+   *     be removed from the store
+   */
+  protected @Nullable V newValueAfterPossibleAssignment(JavaExpression expr, V value) {
+    return null;
+  }
+
+  /**
+   * Updates or removes a store entry after an assignment to {@code assigned} that might change the
+   * value of the entry's expression. If the expression contains {@code assigned}, as {@code a[0].f}
+   * contains {@code a[0]}, then the assignment does change what the expression denotes, so this
+   * method removes the entry. Accesses of a static field through different qualifiers are the same
+   * expression for this purpose. Otherwise, this method uses {@link
+   * #newValueAfterPossibleAssignment}.
+   *
+   * @param <E> the type of the entry's expression
+   * @param entry an entry for a field access or an array access
+   * @param iterator the iterator that most recently returned {@code entry}
+   * @param assigned the target of the assignment
+   */
+  private <E extends JavaExpression> void updateOrRemove(
+      Map.Entry<E, V> entry, Iterator<Map.Entry<E, V>> iterator, JavaExpression assigned) {
+    E expr = entry.getKey();
+    // `A.f` and `B.f` denote the same location if the classes `A` and `B` inherit the static field
+    // `f`, so compare the expressions with each static field qualified by its declaring class.
+    JavaExpression exprWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(expr, analysis.getTypes());
+    JavaExpression assignedWithDeclaringClass =
+        JavaExpression.qualifyStaticFieldsByDeclaringClass(assigned, analysis.getTypes());
+    V newValue =
+        exprWithDeclaringClass.containsSyntacticEqualJavaExpression(assignedWithDeclaringClass)
+            ? null
+            : newValueAfterPossibleAssignment(expr, entry.getValue());
+    if (newValue == null) {
+      iterator.remove();
+    } else {
+      entry.setValue(newValue);
+    }
   }
 
   /**
@@ -610,10 +1332,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy other than {@code a}'s hierarchy, that
-   * information is preserved.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code a}. However, if the only common subtype of the two
+   * is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy other than
+   * {@code a}'s hierarchy, that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code a} into the store.
    *
@@ -646,8 +1370,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the greatest lower
-   * bound of the new and old value is inserted into the store.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code newAnno}. However, if the only common subtype of
+   * the two is the bottom qualifier, then this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is {@code newAnno}. That is the only
+   * difference from {@link #insertValue(JavaExpression, AnnotationMirror)}: this method prefers the
+   * new qualifier, because a programmer wrote it, for example in a postcondition.
    *
    * <p>Note that this happens per hierarchy, and if the store already contains information about a
    * hierarchy other than {@code newAnno}'s hierarchy, that information is preserved.
@@ -688,31 +1416,46 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
-    if (!canInsertJavaExpression(expr)) {
-      return;
-    }
-    if (!(permitNondeterministic || expr.isDeterministic(analysis.getTypeFactory()))) {
-      return;
-    }
-
     V newValue = analysis.createSingleAnnotationValue(newAnno, expr.getType());
-    V oldValue = getValue(expr);
-    if (oldValue == null) {
-      insertValue(
-          expr,
-          analysis.createSingleAnnotationValue(newAnno, expr.getType()),
-          permitNondeterministic);
+    V oldValue = canInsertJavaExpression(expr) ? getValue(expr) : null;
+    if (oldValue == null || !onlyCommonSubtypeIsBottom(oldValue, newAnno)) {
+      insertValue(expr, newValue, permitNondeterministic);
       return;
     }
     computeNewValueAndInsert(
         expr,
         newValue,
-        (previousValue, value) -> {
-          assert previousValue != null
-              : "@AssumeAssertion(nullness): oldValue, checked above, is non-null";
-          return previousValue.greatestLowerBound(value);
+        (old, value) -> {
+          assert value != null
+              : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
+          return combineFacts(old, value, /* preferNew= */ true);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns true if {@code value} has an annotation in the hierarchy of {@code anno}, neither of
+   * the two annotations is the bottom qualifier, and their greatest lower bound is the bottom
+   * qualifier.
+   *
+   * @param value an abstract value
+   * @param anno an annotation
+   * @return true if the bottom qualifier is the only common subtype of {@code anno} and the
+   *     annotation of {@code value} in the same hierarchy, and neither is the bottom qualifier
+   */
+  private boolean onlyCommonSubtypeIsBottom(V value, AnnotationMirror anno) {
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirror valueAnno =
+        qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
+    if (valueAnno == null) {
+      return false;
+    }
+    AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(anno);
+    AnnotationMirror glb = qualHierarchy.greatestLowerBoundQualifiersOnly(valueAnno, anno);
+    return glb != null
+        && AnnotationUtils.areSame(glb, bottom)
+        && !AnnotationUtils.areSame(valueAnno, bottom)
+        && !AnnotationUtils.areSame(anno, bottom);
   }
 
   /** Returns true if {@code expr} can be stored in this store. */
@@ -737,10 +1480,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy for which {@code value} does not
-   * contain information, then that information is preserved.
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code value}. However, in a hierarchy where the only
+   * common subtype of the two is the bottom qualifier, this method inserts the result of {@link
+   * QualifierHierarchy#combineFacts}, which by default is the old qualifier. Note that this happens
+   * per hierarchy, and if the store already contains information about a hierarchy for which {@code
+   * value} does not contain information, then that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code value} into the
    * store.
@@ -833,9 +1578,84 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return newValue.mostSpecific(old, null);
+          return combineFacts(old, newValue, /* preferNew= */ false);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns a value for an expression that both {@code old} and {@code newValue} describe. The
+   * result is the greatest lower bound of the two, except in these hierarchies:
+   *
+   * <ul>
+   *   <li>In each hierarchy where {@code newValue} has no annotation but {@code old} does, the
+   *       result has the annotation of {@code old}. The greatest lower bound alone might have no
+   *       annotation in such a hierarchy: if {@code newValue} is an unannotated type variable, then
+   *       a primary annotation of {@code old} that lies strictly between the bounds of the type
+   *       variable does not yield a type that is a subtype of both. Both values describe the
+   *       expression, however, so the annotation of {@code old} still holds.
+   *   <li>In each hierarchy where the greatest lower bound is the bottom qualifier but neither
+   *       {@code old} nor {@code newValue} has the bottom qualifier, the result has the annotation
+   *       that {@link QualifierHierarchy#combineFacts} returns. A value can satisfy two qualifiers
+   *       whose only common subtype is the bottom qualifier.
+   * </ul>
+   *
+   * @param old the previous value, or null
+   * @param newValue the new value
+   * @param preferNew true if the preferred argument to {@link QualifierHierarchy#combineFacts} is
+   *     the annotation of {@code newValue}; false if it is the annotation of {@code old}
+   * @return a value for an expression that both {@code old} and {@code newValue} describe
+   */
+  private V combineFacts(@Nullable V old, V newValue, boolean preferNew) {
+    V glb = newValue.greatestLowerBound(old);
+    if (old == null) {
+      return glb;
+    }
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet glbAnnos = glb.getAnnotations();
+    // The annotations of `old` in hierarchies where neither `newValue` nor `glb` has an annotation.
+    AnnotationMirrorSet retained = null;
+    // `glbAnnos`, with each unsound bottom annotation replaced; null if there is none.
+    AnnotationMirrorSet withoutUnsoundBottom = null;
+    for (AnnotationMirror oldAnno : old.getAnnotations()) {
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(oldAnno);
+      AnnotationMirror newAnno =
+          qualHierarchy.findAnnotationInHierarchy(newValue.getAnnotations(), top);
+      AnnotationMirror glbAnno = qualHierarchy.findAnnotationInHierarchy(glbAnnos, top);
+      if (glbAnno == null) {
+        if (newAnno == null) {
+          if (retained == null) {
+            retained = new AnnotationMirrorSet();
+          }
+          retained.add(oldAnno);
+        }
+        continue;
+      }
+      AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(oldAnno);
+      if (newAnno != null
+          && AnnotationUtils.areSame(glbAnno, bottom)
+          && !AnnotationUtils.areSame(oldAnno, bottom)
+          && !AnnotationUtils.areSame(newAnno, bottom)) {
+        if (withoutUnsoundBottom == null) {
+          withoutUnsoundBottom = new AnnotationMirrorSet(glbAnnos);
+        }
+        withoutUnsoundBottom.remove(glbAnno);
+        withoutUnsoundBottom.add(
+            preferNew
+                ? qualHierarchy.combineFacts(newAnno, oldAnno)
+                : qualHierarchy.combineFacts(oldAnno, newAnno));
+      }
+    }
+    if (withoutUnsoundBottom != null) {
+      V replacement = analysis.createAbstractValue(withoutUnsoundBottom, glb.getUnderlyingType());
+      // If the replacement cannot be created, then `old` is sound.
+      glb = replacement == null ? old : replacement;
+    }
+    if (retained == null) {
+      return glb;
+    }
+    V result = glb.withAnnotationsInMissingHierarchies(retained);
+    return result == null ? glb : result;
   }
 
   /**
@@ -1188,14 +2008,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
    * precise in every case, and removing the whole value is simpler.
    *
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @param replacement returns a supertype of its argument that does not name {@code variable}, or
    *     null to remove the value
    */
   public void removeValuesThatMightName(
-      VariableElement variable,
+      @Nullable VariableElement variable,
       @Nullable TreePath path,
       Function<? super V, ? extends @Nullable V> replacement) {
     Function<V, @Nullable V> newValue =
@@ -1277,7 +2098,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * #canAliasConservatively}) does not count: if {@code boxes} is a {@code Left[]} and {@code
    * holder} is a {@code Right}, where {@code Left} and {@code Right} are unrelated final classes
    * that inherit the field {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does
-   * not change {@code holder.arr}.
+   * not change {@code holder.arr}. An access of a static field always counts, because it is the
+   * same location regardless of the receiver.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
@@ -1296,9 +2118,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if an array index within {@code expr} contains an access of the field that {@code
    * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
-   * (see {@link #canAliasConservatively}), or a method call (which might read the field). Assigning
-   * {@code written} might change the value of such an index. For example, {@code arr[idx()]}
-   * denotes a different element after the assignment if {@code idx()} reads the field.
+   * (see {@link #canAliasConservatively}) or through any receiver if the field is static, or a
+   * method call (which might read the field). Assigning {@code written} might change the value of
+   * such an index. For example, {@code arr[idx()]} denotes a different element after the assignment
+   * if {@code idx()} reads the field.
    *
    * @param expr a Java expression
    * @param written the target of a field assignment
@@ -1320,9 +2143,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
           @Override
           protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            // A static field is the same location regardless of the receiver, as for `Left.f`
+            // and `Right.f` where `Left` and `Right` inherit `f`.
             if (inIndex
                 && fieldAccessExpr.getField().equals(field)
-                && canAliasConservatively(fieldAccessExpr.getReceiver(), writtenReceiver)) {
+                && (fieldAccessExpr.isStatic()
+                    || canAliasConservatively(fieldAccessExpr.getReceiver(), writtenReceiver))) {
               found[0] = true;
             }
             return super.visitFieldAccess(fieldAccessExpr, inIndex);
@@ -1355,13 +2181,149 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForArrayAssignment(ArrayAccess arrayAccess, @Nullable V val) {
     removeConflicting(arrayAccess, val);
-    if (!arrayAccess.containsUnknown() && val != null) {
+    // An element of a fresh array, as in `(new int[1])[0] = x` or `(new int[1][1])[0][0] = x`,
+    // denotes an element of a different array at each evaluation, so a value for it in the store
+    // describes the initial contents of each such array.  The assignment writes the element of only
+    // the array that this evaluation created.  By contrast, `(new int[][] {row})[0][0]` denotes
+    // `row[0]` at each evaluation.  Likewise, an index whose value might depend on the identity of
+    // a fresh array, as in `a[pick(new int[1])]` for a pure method `pick`, might select a different
+    // element at each evaluation.  So might an array access that is not deterministic, as
+    // `makeRow()[0]` is if `makeRow()` might return a different row at each call.
+    if (!arrayAccess.containsUnknown()
+        && val != null
+        && arrayAccess.isDeterministic(analysis.getTypeFactory())
+        && !mayDenoteDifferentArrays(arrayAccess.getArray())
+        && !mayDependOnFreshArrayIdentity(arrayAccess.getIndex())) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
         arrayValues.put(arrayAccess, val);
       }
     }
+  }
+
+  /**
+   * Returns true if the given array expression might denote a different array at each evaluation,
+   * because it contains an array creation that might create the array that it denotes. That is the
+   * case for an array creation itself, as in {@code new int[1]}, and for a row of a fresh array
+   * that the creation allocates, as in {@code (new int[1][1])[0]}, or that an initializer creates,
+   * as in {@code (new int[][] {new int[1]})[0]}, or that an initializer might obtain from a method
+   * call, as in {@code (new int[][] {make()})[0]}. It is not the case for a row of a fresh array
+   * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
+   * denotes {@code row} at each evaluation. If the index is an integer literal, only the
+   * initializer that it selects matters, so neither is it the case for {@code (new int[][] {row,
+   * new int[1]})[0]}. Nor is it the case for a row of an array that does not itself denote a
+   * different array at each evaluation, as in {@code matrix[(new int[0]).length]}, whose array
+   * creation supplies only the length that is the index, unless the index's value might depend on
+   * the identity of a fresh array, as in {@code matrix[pick(new int[1])]} for a pure method {@code
+   * pick} (see {@link #mayDependOnFreshArrayIdentity}). This method is conservative: it returns
+   * true for any other expression that contains an array creation, such as {@code id(new int[1])}.
+   *
+   * @param array the array of an array access
+   * @return true if {@code array} might denote a different array at each evaluation
+   */
+  private static boolean mayDenoteDifferentArrays(JavaExpression array) {
+    if (!array.containsOfClass(ArrayCreation.class)) {
+      return false;
+    }
+    if (array instanceof ArrayAccess rowAccess) {
+      if (rowAccess.getArray() instanceof ArrayCreation outer) {
+        if (!outer.getDimensions().isEmpty()
+            || rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
+          return true;
+        }
+        // The row is one of the initializers, each of which a later evaluation of `array`
+        // evaluates again.  An initializer denotes the same array at each evaluation unless it
+        // contains an array creation or a method call, which might return a fresh array, as
+        // `make()` might in `(new int[][] {make()})[0]`.  If the index is a constant, then only
+        // the initializer that it selects matters, as `row` in `(new int[][] {row, new
+        // int[1]})[0]`.
+        List<JavaExpression> initializers = outer.getInitializers();
+        Integer selected = constantIndex(rowAccess.getIndex());
+        if (selected != null && selected >= 0 && selected < initializers.size()) {
+          return mayBeFreshArray(initializers.get(selected));
+        }
+        for (JavaExpression initializer : initializers) {
+          if (mayBeFreshArray(initializer)) {
+            return true;
+          }
+        }
+        return initializers.isEmpty();
+      }
+      // The row is an existing row of the array that `rowAccess.getArray()` denotes, so it denotes
+      // a different array at each evaluation only if that array does or if the index might select
+      // a different row at each evaluation.
+      return mayDependOnFreshArrayIdentity(rowAccess.getIndex())
+          || mayDenoteDifferentArrays(rowAccess.getArray());
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the given initializer of an array creation might evaluate to a fresh array: if
+   * it contains an array creation or a method call, which might return a fresh array.
+   *
+   * @param initializer an initializer of an array creation
+   * @return true if {@code initializer} might evaluate to a fresh array
+   */
+  private static boolean mayBeFreshArray(JavaExpression initializer) {
+    return initializer.containsOfClass(ArrayCreation.class)
+        || initializer.containsOfClass(MethodCall.class);
+  }
+
+  /**
+   * Returns the value of the given array index if it is an integer literal, or null otherwise.
+   *
+   * @param index an array index
+   * @return the value of {@code index} if it is an integer literal, or null
+   */
+  private static @Nullable Integer constantIndex(JavaExpression index) {
+    if (index instanceof ValueLiteral literal && literal.getValue() instanceof Integer i) {
+      return i;
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if the value of the given expression might depend on the identity of an array that
+   * it creates, and therefore might differ at each evaluation, even if the expression is
+   * deterministic. For example, the value of {@code pick(new int[1])}, for a pure method {@code
+   * pick} that returns {@code System.identityHashCode(key) & 1}, might differ at each evaluation.
+   * By contrast, the length of a fresh array, as in {@code (new int[0]).length}, does not depend on
+   * its identity, nor on its initializers other than through their number, as in {@code (new
+   * Object[] {new Object[0]}).length}. This method is conservative: it returns true for any other
+   * use of an array creation, such as {@code (new int[] {i})[0]}.
+   *
+   * @param expr an expression, such as the index of an array access
+   * @return true if the value of {@code expr} might depend on the identity of an array that it
+   *     creates
+   */
+  private static boolean mayDependOnFreshArrayIdentity(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayCreation.class)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getReceiver() instanceof ArrayCreation arrayCreation
+            && fieldAccess.getField().getSimpleName().contentEquals("length")) {
+          // The length of the fresh array does not depend on its identity, but its dimensions
+          // might.  It does not depend on the values of its initializers, only on their number,
+          // so `(new Object[] {new Object[0]}).length` is always 1.
+          scan(arrayCreation.getDimensions(), unused);
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayCreation(ArrayCreation arrayCreation, Void unused) {
+        found[0] = true;
+        return null;
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -1385,7 +2347,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in this store that might not be true any more after {@code fieldAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code fieldAccess} is of the form <em>a.f</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Update the abstract value of other field accesses <em>b.g</em> where the field
@@ -1421,13 +2384,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           // The assignment might change an index in the receiver, and so which variable
           // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
           || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
-        fieldValuesIterator.remove(); // remove information completely
+        updateOrRemove(entry, fieldValuesIterator, fieldAccess);
       }
       // case 1:
       else if (fieldAccess.getField().equals(otherFieldAccess.getField())) {
         // A static field is the same location regardless of the receiver, whose type might not be
         // related to the other receiver's type, as for `Left.f` and `Right.f` where `Left` and
-        // `Right` inherit `f`.
+        // `Right` inherit `f`, or for a receiver whose type is a union type.
         if (fieldAccess.isStatic()
             || canAliasConservatively(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
           if (!otherFieldAccess.isFinal()) {
@@ -1435,8 +2398,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
               V newVal = val.leastUpperBound(otherVal);
               entry.setValue(newVal);
             } else {
-              // remove information completely
-              fieldValuesIterator.remove();
+              updateOrRemove(entry, fieldValuesIterator, fieldAccess);
             }
           }
         }
@@ -1451,8 +2413,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
           // The assignment might change an index, and so which element `otherArrayAccess`
           // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
           || indexReadsField(otherArrayAccess, fieldAccess)) {
-        // remove information completely
-        arrayValuesIterator.remove();
+        updateOrRemove(entry, arrayValuesIterator, fieldAccess);
       }
     }
 
@@ -1474,7 +2435,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Removes any information in the store that might not be true any more after {@code arrayAccess}
    * has been assigned a new value (with the abstract value {@code val}). This includes the
    * following steps (assume that {@code arrayAccess} is of the form <em>a[i]</em> for some
-   * <em>a</em>).
+   * <em>a</em>). A subclass can retain some information about a field access or an array access
+   * that the assignment might not change, by overriding {@link #newValueAfterPossibleAssignment}.
    *
    * <ol>
    *   <li value="1">Remove any abstract value for other array access <em>b[j]</em> where <em>a</em>
@@ -1501,7 +2463,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // TODO: When the arrays can be aliases, this code could be less strict:  rather than removing
       // the abstract value of the other array access, it could raise that abstract value.
       if (otherArrayAccess.containsModifiableAliasOf(this, arrayAccess)) {
-        arrayValuesIterator.remove(); // remove information completely
+        updateOrRemove(entry, arrayValuesIterator, arrayAccess);
       }
     }
 
@@ -1514,8 +2476,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       if (otherReceiver.containsModifiableAliasOf(this, arrayAccess)
           && (otherReceiver.containsOfClass(ArrayAccess.class)
               || otherReceiver.containsOfClass(MethodCall.class))) {
-        // remove information completely
-        fieldValuesIterator.remove();
+        updateOrRemove(entry, fieldValuesIterator, arrayAccess);
       }
     }
 
