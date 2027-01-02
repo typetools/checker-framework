@@ -22,6 +22,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
@@ -36,6 +37,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -160,7 +162,40 @@ public class NullnessTransfer
     }
   }
 
-  /** Refine the given result to @NonNull. */
+  /**
+   * If {@code node} is non-null in {@code storeBeforeInvocation}, sets {@code node} to non-null in
+   * each exceptional store of {@code result}.
+   *
+   * @param result the transfer result of a method invocation
+   * @param node the receiver or an argument of the method invocation
+   * @param storeBeforeInvocation the store after the receiver and all the arguments have been
+   *     evaluated, but before the method is invoked. It accounts for an argument that assigns to
+   *     {@code node}, as in {@code m(x, x = null)}.
+   */
+  private void preserveNonNullInExceptionalStores(
+      TransferResult<NullnessValue, NullnessStore> result,
+      Node node,
+      NullnessStore storeBeforeInvocation) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    JavaExpression expr = JavaExpression.fromNode(node);
+    if (exceptionalStores == null || !CFAbstractStore.canInsertJavaExpression(expr)) {
+      return;
+    }
+    NullnessValue valueBeforeInvocation = storeBeforeInvocation.getValue(expr);
+    if (valueBeforeInvocation == null
+        || !AnnotationUtils.containsSame(valueBeforeInvocation.getAnnotations(), NONNULL)) {
+      return;
+    }
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, node);
+    }
+  }
+
+  /**
+   * Refine the given result to @NonNull.
+   *
+   * @param result the transfer result whose result value to refine
+   */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
     NullnessValue refinedResultValue =
@@ -440,7 +475,8 @@ public class NullnessTransfer
    *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
-   * assumed to be non-null after the invocation.
+   * assumed to be non-null after the invocation. If the invocation throws an exception, this
+   * assumption applies only to a receiver or argument that was non-null before the invocation.
    *
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
@@ -459,6 +495,9 @@ public class NullnessTransfer
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    // The call to `super.visitMethodInvocation()` side-effects the input store.
+    NullnessStore storeBeforeInvocation =
+        nonNullAssumptionAfterInvocation ? in.getRegularStore().copy() : null;
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
     MethodInvocationTree tree = n.getTree();
@@ -473,6 +512,9 @@ public class NullnessTransfer
             || !JavaExpression.fromNode(receiver).isAssignableByOtherCode())) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
+      if (storeBeforeInvocation != null) {
+        preserveNonNullInExceptionalStores(result, receiver, storeBeforeInvocation);
+      }
     }
 
     // The rest of this method uses the tree.  A call that a CFG builder inserted, such as an
@@ -495,6 +537,25 @@ public class NullnessTransfer
               || isMethodSideEffectFree
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
+        if (storeBeforeInvocation != null) {
+          // This call has no effect on the array of variable arguments, which the next `if`
+          // statement handles, because the store cannot contain an array creation expression.
+          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+        }
+      }
+    }
+    if (storeBeforeInvocation != null && TreeUtils.isVarargsCall(tree)) {
+      // The CFG packs the variable arguments into an array.  Handle each of them.  Only the
+      // nullness of the array's component type matters, not that of the array itself, which is
+      // nullable in `void m(Object @Nullable ... args)`.
+      int varargsIndex = methodParams.size() - 1;
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) methodParams.get(varargsIndex)).getComponentType();
+      if (componentType.hasPrimaryAnnotation(NONNULL)
+          && n.getArgument(varargsIndex) instanceof ArrayCreationNode varargsArray) {
+        for (Node vararg : varargsArray.getInitializers()) {
+          preserveNonNullInExceptionalStores(result, vararg, storeBeforeInvocation);
+        }
       }
     }
 
