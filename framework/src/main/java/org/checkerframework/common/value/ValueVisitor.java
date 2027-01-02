@@ -18,6 +18,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.value.qual.IntRangeFromGTENegativeOne;
@@ -295,28 +296,30 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
         && exprAnno != null
         && atypeFactory.isIntRange(castAnno)
         && atypeFactory.isIntRange(exprAnno)) {
-      Range castRange = atypeFactory.getRange(castAnno);
+      @SuppressWarnings("nullness:assignment") // castAnno is an IntRange annotation
+      @NonNull Range castRange = atypeFactory.getRange(castAnno);
       TypeKind castTypeKind = castType.getKind();
       if (castTypeKind == TypeKind.BYTE && castRange.isByteEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.CHAR && castRange.isCharEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.SHORT && castRange.isShortEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.INT && castRange.isIntEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.LONG && castRange.isLongEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (Range.ignoreOverflow) {
         // Range.ignoreOverflow is only set if this checker is ignoring overflow.
         // In that case, do not warn if the range of the expression encompasses
         // the whole type being casted to (i.e. the warning is actually about overflow).
-        Range exprRange = atypeFactory.getRange(exprAnno);
+        @SuppressWarnings("nullness:assignment") // exprAnno is an IntRange annotation
+        @NonNull Range exprRange = atypeFactory.getRange(exprAnno);
         if (castTypeKind == TypeKind.BYTE
             || castTypeKind == TypeKind.CHAR
             || castTypeKind == TypeKind.SHORT
@@ -324,11 +327,26 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
           exprRange = NumberUtils.castRange(castType.getUnderlyingType(), exprRange);
         }
         if (castRange.equals(exprRange)) {
-          return p;
+          return scanTypeCastParts(tree, p);
         }
       }
     }
     return super.visitTypeCast(tree, p);
+  }
+
+  /**
+   * Scans the type and the operand of {@code tree}, without checking that the cast is safe. This
+   * checks the operand, such as the arguments of a method call in the operand, even when the cast
+   * needs no safety check. This also checks whether the cast is redundant.
+   *
+   * @param tree a typecast
+   * @param p the parameter of the visitor
+   * @return the result of scanning the operand
+   */
+  private Void scanTypeCastParts(TypeCastTree tree, Void p) {
+    checkTypecastRedundancy(tree);
+    scan(tree.getType(), p);
+    return scan(tree.getExpression(), p);
   }
 
   // At this point, types are like: (@IntVal(-1) byte, @IntVal(255) int) and knowledge of
