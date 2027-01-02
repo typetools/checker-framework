@@ -19,6 +19,20 @@ public class CovariantCast {
     ClassOnly<@Tainted String> c = (ClassOnly<@Tainted String>) v;
   }
 
+  interface ClassBounded<T extends Number> extends View<Class<T>> {}
+
+  // The wildcard permits every qualifier that the type argument can have.
+  void classTypeArgumentWildcard(View<Class<@Tainted Integer>> v) {
+    ClassBounded<? extends @Tainted Integer> c = (ClassBounded<? extends @Tainted Integer>) v;
+  }
+
+  // The value of `v` can be a `ClassOnly<@Tainted List<@Tainted String>>`.
+  void classTypeArgumentNestedWildcard(View<Class<@Tainted List<@Untainted String>>> v) {
+    ClassOnly<? extends @Tainted List<@Untainted String>> c =
+        // :: warning: [cast.unsafe]
+        (ClassOnly<? extends @Tainted List<@Untainted String>>) v;
+  }
+
   interface Shared<T> {}
 
   interface ClassChild<T> extends Shared<Class<T>> {
