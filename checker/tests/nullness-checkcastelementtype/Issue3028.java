@@ -493,6 +493,16 @@ public class Issue3028 {
     EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
   }
 
+  // TODO: This warning is a false positive.  Every `EnclosingOnly` that is a
+  // `SharedPair<@NonNull String, Outer<@NonNull String>.Inner>` is an
+  // `EnclosingOnly<@NonNull String>`, but the subtype check does not compare the type argument of
+  // `Outer`, so the checker cannot distinguish this cast from the unsafe cast above.
+  void safeDowncastThroughEnclosingTypeOfTypeArgument(
+      SharedPair<@NonNull String, Outer<@NonNull String>.Inner> s) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) s;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]

@@ -4166,7 +4166,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * qualifier. Neither does an occurrence within the enclosing type of a type that appears within a
    * type argument, as {@code T} in the second type argument of {@code interface W<T> extends
    * V<@NonNull T, Outer<T>.Inner>}, because {@link TypeHierarchy#isSubtype} does not compare the
-   * type arguments of such an enclosing type. The bounds of type variables are not searched.
+   * type arguments of an enclosing type. The bounds of type variables are not searched.
+   *
+   * <p>{@link TypeHierarchy#isSubtype} does not compare the type arguments of the enclosing types
+   * of {@code type} itself either, but this method does search those enclosing types. For example,
+   * this method returns true for the type {@code Outer<T>.Inner} and the type parameter {@code T}.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
